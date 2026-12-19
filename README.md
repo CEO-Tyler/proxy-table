@@ -34,11 +34,12 @@ npm workspaces monorepo (Node 22 or newer):
 npm install      # install all workspaces
 npm test         # Vitest, all packages
 npm run typecheck  # tsc --noEmit for every package (tsconfig.json and tsconfig.test.json)
-npm run server   # game server on PORT (default 8787); also serves packages/client/dist once built
+npm run server   # game server on PORT (default 8787, HOST limits it to one address); serves packages/client/dist once built
 npm run client   # Vite dev server for the web client; needs `npm run server` running (GAME_PORT if not 8787)
                  # dev only: ?demo shows a sample table, ?fixtures plays for real with sample decks
 npm run build -w @proxytable/client   # production build into packages/client/dist (the server serves it)
-npm run package  # build release/ProxyTable.exe (Windows, Node 25.5 or newer): the server with the client inside
+npm run package  # build release/ProxyTable.exe (Windows, Node 25.5 or newer): the server with the client inside,
+                 # and copy docs/PLAYING.md next to it
 ```
 
 Tests that read the real Cockatrice folder are skipped unless `COCKATRICE_DIR` points at it

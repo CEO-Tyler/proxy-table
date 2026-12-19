@@ -44,7 +44,9 @@ export async function startFromEnv(options: CliOptions): Promise<RunningServer |
     err(
       (error as NodeJS.ErrnoException).code === 'EADDRINUSE'
         ? `Port ${port} is already in use. Is the server already running in another window? Close it, or pick another port with the PORT setting (for example PORT=9000).`
-        : `Could not start the server: ${(error as Error).message}`,
+        : only
+          ? `Could not listen on "${only}" (the HOST setting): ${(error as Error).message}`
+          : `Could not start the server: ${(error as Error).message}`,
     );
     return null;
   }

@@ -112,6 +112,13 @@ describe('startFromEnv', () => {
     expect(out).not.toContain('same Wi-Fi');
   });
 
+  it('names HOST when the server cannot listen there', async () => {
+    const refused = Object.assign(new Error('getaddrinfo ENOTFOUND nowhere'), { code: 'ENOTFOUND' });
+    const { server, err } = await run({ PORT: '0', HOST: 'nowhere' }, { start: () => Promise.reject(refused) });
+    expect(server).toBeNull();
+    expect(err).toContain('Could not listen on "nowhere" (the HOST setting): getaddrinfo ENOTFOUND nowhere');
+  });
+
   it('brackets an IPv6 HOST in the address', async () => {
     const fake = { port: 8787, close: async () => {} } as unknown as RunningServer;
     const { out } = await run({ HOST: '::1' }, { start: async () => fake });

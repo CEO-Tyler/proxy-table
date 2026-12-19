@@ -22,10 +22,9 @@ to install.
 2. Windows may ask questions the first time:
    - **"Windows protected your PC"**: the program is not signed. If you got it from someone you trust,
      choose **More info**, then **Run anyway**.
-   - **A firewall question**: tick **Private networks** and choose **Allow**. Windows may call the
-     program "Node.js JavaScript Runtime", which is the engine inside it. If you press Cancel, friends
-     cannot connect. To fix that, open **Allow an app through Windows Firewall** from the Start menu and
-     tick it there.
+   - **A firewall question**: choose **Allow**. If it offers kinds of network, include **Private
+     networks**. Windows may call the program "Node.js JavaScript Runtime", which is the engine inside
+     it. If you press Cancel, friends cannot connect: see **Friends can't connect?** below.
 3. A black window appears, like this (your numbers will differ):
 
    ```
@@ -58,6 +57,23 @@ lists several, try the one starting with `192.168.` or `10.` first. The browser 
 that is expected for an address like this.
 
 The host can open the same address, or `http://localhost:8787`.
+
+### Friends can't connect?
+
+If the game opens on the host's computer but a friend's browser only waits and gives up, Windows
+Firewall is usually the reason. On the host's computer:
+
+1. **Make your home network Private.** Open **Settings > Network & internet**, click your Wi-Fi or
+   Ethernet connection, and set **Network profile type** to **Private**. Windows often marks a home
+   network as Public, and permission for private networks does not apply there. Only do this for a
+   network you trust.
+2. **Allow the program.** Open **Allow an app through Windows Firewall** from the Start menu and press
+   **Change settings** first (until then nothing can be ticked). Find **Node.js JavaScript Runtime** or
+   ProxyTable and tick it under **Private**. If neither is listed, use **Allow another app** and pick
+   `ProxyTable.exe`.
+
+Also check that the friend is on the same network (not a guest Wi-Fi) and typed the **On your network**
+address.
 
 ### Over the internet
 
@@ -129,10 +145,16 @@ numbers of cards.
 
 ## Join a room and start
 
-1. Type your name.
+1. Type your name. Pick one nobody else in the room uses: it is how you get your seat back.
 2. One person presses **New code** and tells the others the 4 letters. Everyone else types them.
-3. Press **Join**. The waiting room shows who is there.
-4. When everyone has a deck, anyone presses **Start game**. Rooms hold up to 4 players, and nobody new
+3. Pick your deck and press **Join**. (You can also join first and pick the deck in the waiting room.)
+4. In the waiting room anyone can change the **game settings**, and everyone sees them:
+   - **Starting life:** 20, 30 or 40. It is 40 unless changed.
+   - **Untap automatically** at the start of a turn, and **draw automatically** in the draw step. Both
+     are on.
+   - **The first player skips the first draw:** on with 2 players and off with 3 or 4, until someone
+     ticks or unticks it.
+5. When everyone has a deck, anyone presses **Start game**. Rooms hold up to 4 players, and nobody new
    can join after the start. You can start alone to try things out.
 
 If something goes wrong:
@@ -140,23 +162,29 @@ If something goes wrong:
 - A dropped connection reconnects by itself.
 - Reloading the page brings you back to your seat. On an `http://` address you choose the folder again
   first.
-- If you close the tab, reopening it at once with **Ctrl+Shift+T** should bring you back. Otherwise that
-  seat is lost for that game.
-- Before the start, **Leave room** gives up your seat. After the start your seat is kept: press
-  **Leave**, then join the same room code in the same tab to return.
+- If you closed the tab or the browser crashed, open the address again, type the **same name** and the
+  **room code**, and press **Join**. You don't need your deck. The log tells everyone that your seat was
+  rejoined from a new browser. Anyone who knows the room code and your name could do this while you are
+  away, so share the code only with friends.
+- If it says you are still connected, the server hasn't noticed yet that you left. Close other tabs of
+  the game, wait a minute and try again.
+- Before the start, **Leave room** gives up your seat, and a seat whose player has been disconnected for
+  60 seconds is freed. After the start your seat is kept: press **Leave**, then join the same room code
+  with the same name to return.
 - If the player whose turn it is has disconnected, anyone can press **Pass turn** for them.
 - A started game that everyone has disconnected from is kept for 30 minutes.
 - To play another game, everyone leaves and joins a new room code.
 
 ## Playing
 
-- **Start:** 7 cards each, a random first player, 40 life.
+- **Start:** 7 cards each, a random first player, and the starting life chosen in the waiting room.
 - **Mulligan:** the button above your hand. You draw 7 new cards, then drag as many cards as you have
   mulligans onto your library to put them on the bottom.
 - **Turns:** the active player clicks the phase names or **Next**, and **Pass turn** to finish. The next
-  player's cards untap and they draw automatically. The very first turn has no draw.
+  player's cards untap and they draw, unless that was turned off in the settings.
 - **Play a card:** drag it from your hand to the battlefield, or double-click it.
-- **Tap or untap:** click a card on your battlefield. The app never taps your lands for you.
+- **Tap or untap:** click a card on your battlefield. The app never taps your lands for you. Every card
+  arrives untapped, also a land that says it enters tapped: tap it yourself.
 - **Everything else:** right-click your card. Move it anywhere (including the top or bottom of your
   library), turn it face down, transform it, add counters, make its tokens, reveal it.
 - **Library:** click it to draw, look at the top cards (scry), mill, search or shuffle. Dragging a card
@@ -167,7 +195,8 @@ If something goes wrong:
 - **Commander:** it waits in the **Command** box. Each time it leaves that box, 2 is added to its tax. You
   can correct the tax by right-clicking it while it is in the box.
 - **Also:** **Token…** (type two letters to search), **d6**, **d20**, **Coin**, **Reveal hand**, and chat.
-- **Undo** takes back your last action, only while nobody else has done anything since.
+- **Undo** takes back your last action, only while nobody else has done anything since. The start, a
+  shuffle and a mulligan can't be undone.
 - Point at any card to see it large, with its text.
 
 ## What can I cast?
@@ -191,11 +220,11 @@ identity"). The **Mana** panel at the side lists those on your battlefield.
 
 1. Right-click the card on your battlefield and choose **Set what this taps for…** (or press **Set** next
    to it in the Mana panel).
-2. Pick the colors one tap can make, and how many (×1 to ×5). Or press **Any color** or **No mana**.
-3. Press **Save**.
+2. Pick the colors one tap can make, and how many (×1 to ×5), then press **Save**. Or press **Any
+   color** or **No mana**: those save at once.
 
-You can do this for any of your cards, also one the app reads wrongly. The setting is remembered for that
-card name, in your browser. **Export** saves all your settings to a file and **Import** loads one, so one
+You can do this for any of your cards on the battlefield, also one the app reads wrongly. The setting is
+remembered for that card name, in your browser. **Export** saves all your settings to a file and **Import** loads one, so one
 person can set them up and share the file.
 
 One tap makes that many mana of **one** of the colors you picked. It can't say "one blue **and** one black"
@@ -220,18 +249,12 @@ These need setting today (checked on 19 December 2026):
 - If a card has a second mana ability that costs extra, only the simple one is counted.
 - A card that is not a land and has no mana cost glows green.
 - "X up to" a number does not count cards the app can't read.
-- A cost written `{P}` is treated as one mana of any color, or 2 life. That is a guess; tell Tyler if it
-  is wrong. A few rare real-card symbols just glow yellow.
+- A cost written `{P}` is treated as any one mana (colorless too), or 2 life. That is a guess; tell
+  Tyler if it is wrong. A few rare real-card symbols just glow yellow.
 - Face-down cards never count as mana.
 
 **The table**
 
-- Everyone starts at 40 life and the first turn has no draw, also with 3 or 4 players. There is no
-  setting to change either.
-- Undoing a shuffle or mulligan and doing it again gives a different shuffle.
-- After a mulligan, the count of cards still to put on the bottom also goes down if you move a card from
-  your hand to the top of your library.
-- A click can get lost if the table updates at that moment. Click again.
 - A picture that fails to load stays as plain text until you reload the page.
 - Token pictures are a best guess; some tokens show as plain text.
 - The "You are revealing" banner can cover part of the table. Press **Hide**.
@@ -242,7 +265,9 @@ These need setting today (checked on 19 December 2026):
 - After your computer sleeps, the table may look frozen for a while. Reload the page.
 - If the host restarts the program, all games are gone. You may land in an empty waiting room with no
   explanation.
-- Rejoining with a different name keeps the old one, and two players can have the same name.
+- Reloading and typing a different name keeps the old one.
+- Two players can have the same name. If both are disconnected and have lost their tabs, neither can
+  get back by name.
 
 **Your folder**
 
@@ -260,7 +285,8 @@ The program has been checked by automated tests and on one computer. These have 
 - Choosing the real Cockatrice folder through Chrome's own folder window, with each button, and seeing how
   long it takes.
 - Seeing custom and real card pictures on the table from that folder.
-- Playing from two separate computers, including the Windows firewall question.
+- Playing from two separate computers, including the Windows firewall question and the steps under
+  **Friends can't connect?**
 - Playing over the internet (Tailscale, Cloudflare or port forwarding).
 - Trying drag and drop with a mouse, and smaller screen sizes.
 - Closing the tab mid-game and reopening it with Ctrl+Shift+T.
@@ -274,21 +300,26 @@ npm install
 npm run package
 ```
 
-This builds the web client and writes `release\ProxyTable.exe` (about 97 MB). Close a running copy
-first. Without building the program, `npm run build -w @proxytable/client` followed by `npm run server`
+This builds the web client and writes `release\ProxyTable.exe` (about 97 MB), with a copy of this guide
+next to it: give the host both. Close a running copy first. Without building the program, `npm run build -w @proxytable/client` followed by `npm run server`
 hosts a game the same way.
 
 ### Host settings
 
-Set these as environment variables before starting (as with `PORT` above). Each takes a whole number; a
-wrong value stops the program with a message.
+Set these as environment variables before starting (as with `PORT` above). The ones in the table take a
+whole number, except `HOST`; a wrong number stops the program with a message.
 
 | Setting | Meaning | Default |
 | --- | --- | --- |
 | `PORT` | Port to listen on | 8787 |
+| `HOST` | The one network address to listen on; `127.0.0.1` means this computer only | every address |
 | `MAX_ROOMS` | Rooms open at once | 500 |
 | `ROOM_TTL_MS` | How long a started game with nobody connected is kept, in milliseconds | 1800000 (30 minutes) |
 | `MAX_SOCKETS_PER_ADDRESS` | Connections at once from one address | 20 |
 | `MAX_ROOM_CREATES_PER_MINUTE` | New rooms one address may make per minute | 10 |
 
-`STATIC_DIR` (a folder, not a number) serves the web client from that folder instead of the built-in one.
+`STATIC_DIR` (a folder) serves the web client from that folder instead of the built-in one. The window
+says so if that folder has no `index.html`.
+
+An unexpected error is written in the window and the program keeps running, so games are not lost. If a
+game then misbehaves, close the window and start again.

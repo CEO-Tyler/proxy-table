@@ -4,9 +4,9 @@
 // Run it with `npm run package`, which builds the client first. The server is bundled into one
 // CommonJS file with esbuild, then Node's single executable builder (`node --build-sea`) puts that
 // file and the client's files (as assets named web/...) into a copy of this node.exe. Nothing is
-// downloaded.
+// downloaded. The playing guide is copied next to it, since the program tells the host to read it.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -61,4 +61,5 @@ writeFileSync(config, JSON.stringify({ main: bundle, output: exe, disableExperim
 const result = spawnSync(process.execPath, ['--build-sea', config], { cwd: root, stdio: 'inherit' });
 if (result.status !== 0 || !existsSync(exe)) fail('node --build-sea failed (see above).');
 
-console.log(`package: ${path.relative(root, exe)} is ready (${(statSync(exe).size / 1024 / 1024).toFixed(1)} MB, ${Object.keys(assets).length} web files inside).`);
+copyFileSync(path.join(root, 'docs', 'PLAYING.md'), path.join(release, 'PLAYING.md'));
+console.log(`package: ${path.relative(root, exe)} is ready (${(statSync(exe).size / 1024 / 1024).toFixed(1)} MB, ${Object.keys(assets).length} web files inside), with PLAYING.md next to it.`);
