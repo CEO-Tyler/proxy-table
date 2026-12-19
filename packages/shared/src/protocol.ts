@@ -40,6 +40,19 @@ export type ClientMsg =
   | { t: 'passTurn' }
   /** Set the active player's phase directly (active player only). */
   | { t: 'phase'; phase: Phase }
+  /**
+   * Look at the top n cards of your own library (n in 1..library size), or 'all' to search it.
+   * Only the sender sees them, in PlayerView.looking; they can then be moved by iid with `move`.
+   * A new look replaces the previous one.
+   */
+  | { t: 'look'; n: number | 'all' }
+  /** Stop looking; nothing moves. */
+  | { t: 'closeLook' }
+  /** Move the top n cards of your library (n in 1..library size) face-up to graveyard or exile. */
+  | { t: 'mill'; n: number; to: 'graveyard' | 'exile' }
+  /** Show your own hand or looked-at cards to every player until hideRevealed. */
+  | { t: 'reveal'; iids: string[] }
+  | { t: 'hideRevealed' }
   | { t: 'undo' }
   | { t: 'chat'; text: string }
   | { t: 'die'; sides: number };
@@ -74,6 +87,8 @@ export const LIMITS = {
   maxDelta: 1000,
   maxChat: 500,
   maxName: 32,
+  /** Most cards in one reveal message. */
+  maxReveal: 100,
 } as const;
 
 export interface CardView {
@@ -120,11 +135,15 @@ export interface PlayerView {
   /** The viewer's seat. */
   seat: number;
   started: boolean;
-  /** null in the lobby. */
+  /** null in the lobby (before `start`); always set once the game has started. */
   turn: TurnInfo | null;
   players: PlayerSummary[];
   /** The viewer's own hand only. */
   hand: CardView[];
+  /** The viewer's own library cards they are looking at, top first; [] when not looking. Never sent to others. */
+  looking: CardView[];
+  /** Cards players have revealed to everyone (hand or looked-at cards), with refs. */
+  revealed: { owner: number; card: CardView }[];
   /** Most recent game log lines, oldest first. */
   log: string[];
   settings: GameSettings;

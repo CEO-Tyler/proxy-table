@@ -46,6 +46,10 @@ interface PlayerState {
   zones: Record<Zone, CardState[]>;
   mulligans: number;
   owedBottom: number;
+  /** iids of library cards the owner is looking at (a set; the view orders them top first). */
+  looking: string[];
+  /** iids of hand or library cards the owner has revealed to everyone. */
+  revealed: string[];
 }
 
 /** Everything an undo restores. Seats (names, keys, connection) and the log live outside it. */
@@ -144,6 +148,8 @@ export class Game {
       zones: emptyZones(),
       mulligans: 0,
       owedBottom: 0,
+      looking: [],
+      revealed: [],
     });
     // An earlier snapshot would not know this seat; drop it rather than restore a table without it.
     this.undoSlot = null;
@@ -223,7 +229,10 @@ export class Game {
       }
       case 'mulligan': {
         const hand = p.zones.hand.splice(0);
-        for (const card of hand) this.enterHidden(card);
+        for (const card of hand) {
+          this.forget(p, card.iid);
+          this.enterHidden(card);
+        }
         p.zones.library.push(...hand);
         this.shuffleLibrary(p);
         p.mulligans += 1;
@@ -238,6 +247,52 @@ export class Game {
         return true;
       case 'move':
         this.move(seat, m);
+        return true;
+      case 'look': {
+        const size = p.zones.library.length;
+        const n = m.n === 'all' ? size : m.n;
+        if (!v.intIn(n, 1, size)) throw new Refused(`Look at 1 to ${size} cards (or 'all').`);
+        p.looking = p.zones.library.slice(0, n).map((c) => c.iid);
+        this.log(
+          m.n === 'all'
+            ? `${this.name(seat)} searches their library`
+            : `${this.name(seat)} looks at the top ${n === 1 ? 'card' : `${n} cards`} of their library`,
+        );
+        return true;
+      }
+      case 'closeLook':
+        p.looking = [];
+        return true;
+      case 'mill': {
+        const size = p.zones.library.length;
+        if (m.to !== 'graveyard' && m.to !== 'exile') throw new Refused('Mill to graveyard or exile.');
+        if (!v.intIn(m.n, 1, size)) throw new Refused(`Mill 1 to ${size} cards.`);
+        const milled = p.zones.library.splice(0, m.n);
+        for (const card of milled) {
+          this.forget(p, card.iid);
+          card.faceDown = false;
+        }
+        p.zones[m.to].push(...milled);
+        this.log(`${this.name(seat)} mills ${milled.map((c) => c.ref.name).join(', ')} to ${m.to}`);
+        return true;
+      }
+      case 'reveal': {
+        if (!Array.isArray(m.iids) || m.iids.length === 0 || m.iids.length > LIMITS.maxReveal) {
+          throw new Refused('Reveal 1 to 100 cards.');
+        }
+        const cards = m.iids.map((id) => {
+          const found = this.ownCard(seat, id);
+          if (found.zone !== 'hand' && found.zone !== 'library') {
+            throw new Refused('Only cards in your hand or that you are looking at can be revealed.');
+          }
+          return found.card;
+        });
+        for (const c of cards) if (!p.revealed.includes(c.iid)) p.revealed.push(c.iid);
+        this.log(`${this.name(seat)} reveals ${cards.map((c) => c.ref.name).join(', ')}`);
+        return true;
+      }
+      case 'hideRevealed':
+        p.revealed = [];
         return true;
       case 'tap': {
         if (typeof m.tapped !== 'boolean') throw new Refused('Malformed tap.');
@@ -333,6 +388,8 @@ export class Game {
       p.counters = {};
       p.mulligans = 0;
       p.owedBottom = 0;
+      p.looking = [];
+      p.revealed = [];
       this.shuffleLibrary(p);
       this.drawQuiet(p, HAND_SIZE);
     });
@@ -388,6 +445,7 @@ export class Game {
 
     const src = p.zones[from];
     src.splice(src.indexOf(card), 1);
+    this.forget(p, card.iid);
 
     if (card.token && to !== 'battlefield') {
       this.log(`${this.name(seat)}'s ${before} token leaves the battlefield and ceases to exist`);
@@ -430,6 +488,7 @@ export class Game {
     while (drawn < n) {
       const card = p.zones.library.shift();
       if (!card) break;
+      this.forget(p, card.iid);
       this.enterHidden(card);
       p.zones.hand.push(card);
       drawn += 1;
@@ -437,9 +496,11 @@ export class Game {
     return drawn;
   }
 
-  /** Fisher-Yates with the injected RNG. */
+  /** Fisher-Yates with the injected RNG. Ends any look and un-reveals library cards. */
   private shuffleLibrary(p: PlayerState): void {
     const lib = p.zones.library;
+    p.looking = [];
+    p.revealed = p.revealed.filter((id) => p.zones.hand.some((c) => c.iid === id));
     for (let i = lib.length - 1; i > 0; i--) {
       const j = this.randomInt(i + 1);
       [lib[i], lib[j]] = [lib[j]!, lib[i]!];
@@ -483,6 +544,12 @@ export class Game {
     delete card.pos;
   }
 
+  /** A card leaving its place stops being looked at or revealed. */
+  private forget(p: PlayerState, id: string): void {
+    p.looking = p.looking.filter((x) => x !== id);
+    p.revealed = p.revealed.filter((x) => x !== id);
+  }
+
   /** Turning a card face-down gives it a fresh iid, so opponents cannot link it to its face. */
   private setFaceDown(card: CardState, down: boolean): void {
     if (down && !card.faceDown) card.iid = this.nextIid();
@@ -507,7 +574,9 @@ export class Game {
       for (const zone of ZONES) {
         const card = p.zones[zone].find((c) => c.iid === id);
         if (!card) continue;
-        if (zone === 'library') throw new Refused('Cards in a library cannot be picked by id; draw them.');
+        if (zone === 'library' && !p.looking.includes(id)) {
+          throw new Refused('Cards in a library cannot be picked by id; look at or draw them.');
+        }
         return { card, zone };
       }
     }
@@ -564,6 +633,12 @@ export class Game {
       turn: this.table.turn ? { ...this.table.turn } : null,
       players,
       hand: own ? own.zones.hand.map((c) => this.cardView(c, seat)) : [],
+      looking: own ? own.zones.library.filter((c) => own.looking.includes(c.iid)).map((c) => this.cardView(c, seat)) : [],
+      revealed: this.table.players.flatMap((p, owner) =>
+        [...p.zones.hand, ...p.zones.library]
+          .filter((c) => p.revealed.includes(c.iid))
+          .map((c) => ({ owner, card: { ...this.cardView(c, owner), ref: { ...c.ref } } })),
+      ),
       log: this.logLines.slice(-LOG_VIEW),
       settings: { ...this.settings },
     };
