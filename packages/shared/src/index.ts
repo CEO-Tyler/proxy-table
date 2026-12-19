@@ -6,3 +6,5 @@ export type { Color, CostSymbol } from './manaCost.js';
 export { parseManaCost } from './manaCost.js';
 export type { ManaChoice, SourceProfile } from './manaSources.js';
 export { parseManaSource } from './manaSources.js';
+export type { CastVerdict, PayInput } from './affordability.js';
+export { evaluateCast } from './affordability.js';
