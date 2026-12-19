@@ -247,6 +247,21 @@ describe('parseManaSource: unknown (check manually)', () => {
     ['restricted mana only', '{T}: Add {R}{R}. Spend this mana only to cast instant or sorcery spells.', 'Artifact'],
     ['restricted any-color mana only', '{T}: Add mana of any color. Use this mana only to cast Shout, Dragonborn or Dragon spells.', 'Land'],
     ['mana that sacrifices another permanent', '{T}, Sacrifice a creature: Add {B}{B}.', 'Land'],
+    ['mana that sacrifices the enchanted creature', '{T}, Sacrifice enchanted creature: Add {B}{B}.', 'Artifact'],
+    ['mana that sacrifices the enchanted land', '{T}, Sacrifice enchanted land: Add {G}.', 'Artifact'],
+    ['mana that sacrifices the equipped creature', '{T}, Sacrifice equipped creature: Add {R}.', 'Artifact — Equipment'],
+    ['mana that sacrifices "the" something', '{T}, Sacrifice the creature: Add {R}.', 'Artifact'],
+    ['mana that sacrifices "that" something', '{T}, Sacrifice that permanent: Add {R}.', 'Artifact'],
+    ['mana that sacrifices a plural', '{T}, Sacrifice creatures you control: Add {G}.', 'Artifact'],
+    ['mana that sacrifices bare Treasures', '{T}, Sacrifice Treasures: Add {C}{C}.', 'Artifact'],
+    ['mana that sacrifices an unnamed noun', '{T}, Sacrifice a Food: Add {G}.', 'Artifact'],
+    ['an activation restriction ("Activate only if")', '{T}: Add {R}. Activate only if you control a Mountain.', 'Land'],
+    ['an activation restriction ("Activate only during")', '{T}: Add {C}. Activate only during your turn.', 'Artifact'],
+    ['an activation restriction (once each turn)', '{T}: Add {C}. Activate this ability only once each turn.', 'Artifact'],
+    ['an activation restriction ("Activate no more")', '{T}: Add {C}. Activate no more than twice each turn.', 'Artifact'],
+    ['a restriction on what the mana can pay for', "{T}: Add {C}. This mana can't be spent to cast creature spells.", 'Artifact'],
+    ['a restriction on what the mana can pay for (curly apostrophe)', '{T}: Add {C}. This mana can’t be spent to cast creature spells.', 'Artifact'],
+    ['a restriction on what the mana can pay for ("cannot")', '{T}: Add {C}. This mana cannot be used to activate abilities.', 'Artifact'],
     ['a trigger that adds mana on a land', 'landfall -- Whenever a land enters under you control, add {C}.', 'Legendary Land'],
     ['a saga chapter that adds mana', '(As this saga enters and after your draw step, add a lore counter. Sacrifice after IV.)\nI — Apocrypha gains "{T}: Add {W}, {U}, {R}, or {G}." and becomes tapped.\nIV — Add {W}, {U}, {R}, or {G} to your mana pool.', 'Legendary Enchantment Land — Saga'],
     ['a loyalty ability that adds mana', '+1: Add {G}{G}.', 'Planeswalker — Test'],
@@ -260,6 +275,23 @@ describe('parseManaSource: unknown (check manually)', () => {
     ['an ability with a trailing effect', '{T}: Add {W} and gain 1 life.', 'Land'],
   ])('%s', (_label, text, typeLine) => {
     expect(parseManaSource(card(text, typeLine))).toEqual(UNKNOWN);
+  });
+
+  it('keeps the dependable tap next to a mana ability that sacrifices another permanent or is restricted', () => {
+    expect(parseManaSource(card('{T}: Add {C}.\n{T}, Sacrifice enchanted creature: Add {B}{B}.', 'Artifact'))).toEqual(
+      known(['C']),
+    );
+    expect(parseManaSource(card('{T}: Add {C}.\n{T}: Add {R}. Activate only if you control a Mountain.', 'Artifact'))).toEqual(
+      known(['C']),
+    );
+  });
+
+  it('still reads a self-sacrifice written as "this", "~", "it" or the card name', () => {
+    for (const object of ['this artifact', 'this creature', 'this token', '~', 'it', 'Test Card', 'test card']) {
+      expect(parseManaSource(card(`{T}, Sacrifice ${object}: Add {G}.`, 'Artifact', 'Test Card')), object).toEqual(
+        known(['G']),
+      );
+    }
   });
 
   it('keeps the dependable tap when an extra, unmodelled mana ability sits next to it', () => {

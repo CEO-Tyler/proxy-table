@@ -160,9 +160,15 @@ function parseAddClause(clause: string): ManaChoice[] | null {
 
 // --- Reading one ability line ------------------------------------------------------------
 
-/** Ways an Add clause can be limited or changed by what follows it. */
+/**
+ * Ways an Add clause can be limited or changed by the sentences after it: a conditional upgrade
+ * ("... add {C}{C} instead"), a restriction on what the mana may pay for ("Spend this mana only
+ * to cast...", "This mana can't be spent to cast creature spells") or on when the ability may be
+ * used ("Activate only if you control a Mountain", "Activate only during your turn"). Any
+ * "only" or "activate" after the mana counts: unsure means unknown, not a too-generous source.
+ */
 const CHANGED_BY_CONDITION = /\binstead\b/i;
-const RESTRICTED_MANA = /\bmana only\b|\bonly (?:to|for|on) (?:cast|pay|activate|spend)\b/i;
+const RESTRICTED_MANA = /\bonly\b|\bactivate\b|\bcan(?:not|['’]?t) be (?:spent|used|paid)\b/i;
 
 /** A line that talks about adding mana (not "add a counter", not "mana value"). */
 const ADDS_MANA = /\badd\b[^\n]*(?:\{[^}]*\}|\bmana\b(?!\s+(?:value|cost|abilit))|\bany colou?r\b)/i;
@@ -176,17 +182,24 @@ function mentionsAddedMana(text: string): boolean {
 /** "{T}", "T", "Tap", or "Tap this land". */
 const TAP_COST = /^(?:\{t\}|t|tap(?:\s+(?:this|it|itself|~)\b.*)?)$/i;
 
-/** Words that start a sacrifice of something other than the card itself. */
-const OTHER_THAN_SELF = /^(?:a|an|another|any|one|two|three|four|x|\d+|up to|all|each|target|your)\b/i;
+/** True when `prefix` is `text` or its first words (not a cut in the middle of a word). */
+function startsWithWords(text: string, prefix: string): boolean {
+  if (prefix === '' || !text.startsWith(prefix)) return false;
+  return text.length === prefix.length || !/[a-z0-9]/.test(text.charAt(prefix.length));
+}
 
+/**
+ * Is the object of "Sacrifice ..." the card itself? Only "this ...", "~", "it" and the card's own
+ * name count (custom names are long, "Grand Canyon_ Sunset Awakened", and the text shortens them
+ * to "Grand Canyon"). Everything else ("enchanted land", "creatures you control", "Treasures")
+ * may be another permanent, so the ability is not a plain tap.
+ */
 function sacrificesSelf(object: string, name: string): boolean {
   const o = object.trim().toLowerCase().replace(/\.+$/, '');
   if (o === '') return false;
   if (/^(?:this\b|~|it$|itself$)/.test(o)) return true;
   const n = name.trim().toLowerCase();
-  // Custom names are long ("Grand Canyon_ Sunset Awakened") and the text uses a shortened form.
-  if (n !== '' && (o.startsWith(n) || n.startsWith(o))) return true;
-  return !OTHER_THAN_SELF.test(o);
+  return startsWithWords(o, n) || startsWithWords(n, o);
 }
 
 /**
