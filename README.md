@@ -19,7 +19,7 @@ npm workspaces monorepo (Node 22 or newer):
 npm install      # install all workspaces
 npm test         # Vitest, all packages
 npm run typecheck  # tsc --noEmit for every package with a tsconfig.json
-npm run server   # placeholder until the server task lands
+npm run server   # game server on PORT (default 8787); also serves packages/client/dist once built
 npm run client   # placeholder until the client task lands
 ```
 

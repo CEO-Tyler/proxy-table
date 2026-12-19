@@ -1,0 +1,636 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocket, type ClientOptions } from 'ws';
+import type { CardRef, PlayerView, ServerMsg } from '@proxytable/shared';
+import { startServer, type RunningServer, type ServerOptions } from './server.js';
+
+// ---- harness ---------------------------------------------------------------------------------
+
+const servers: RunningServer[] = [];
+const clients: TestClient[] = [];
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  for (const c of clients.splice(0)) c.ws.terminate();
+  await Promise.all(servers.splice(0).map((s) => s.close()));
+  for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+async function boot(opts: Partial<ServerOptions> = {}): Promise<RunningServer> {
+  const server = await startServer({ port: 0, host: '127.0.0.1', ...opts });
+  servers.push(server);
+  return server;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+const isReply = (m: ServerMsg) => m.t === 'seat' || m.t === 'error';
+
+/** A websocket client that remembers every raw frame it receives, so tests can search the payloads. */
+class TestClient {
+  readonly frames: string[] = [];
+  readonly msgs: ServerMsg[] = [];
+  closeInfo: { code: number; reason: string } | null = null;
+  seat = -1;
+  seatKey = '';
+  private readonly waiters = new Set<() => void>();
+
+  private constructor(readonly ws: WebSocket) {
+    ws.on('message', (data, isBinary) => {
+      const text = isBinary ? '<binary>' : data.toString();
+      this.frames.push(text);
+      this.msgs.push(JSON.parse(text) as ServerMsg);
+      this.wake();
+    });
+    ws.on('close', (code, reason) => {
+      this.closeInfo = { code, reason: reason.toString() };
+      this.wake();
+    });
+    ws.on('error', () => {});
+  }
+
+  static connect(server: RunningServer, opts?: ClientOptions): Promise<TestClient> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${server.port}`, opts);
+      const client = new TestClient(ws);
+      clients.push(client);
+      ws.once('open', () => resolve(client));
+      ws.once('error', reject);
+    });
+  }
+
+  private wake(): void {
+    for (const w of [...this.waiters]) w();
+  }
+
+  send(msg: unknown): void {
+    this.ws.send(JSON.stringify(msg));
+  }
+
+  /** Resolves when cond() is true (checked on every received frame and on close). */
+  until(cond: () => boolean, what: string, timeoutMs = 3000): Promise<void> {
+    const ok = () => {
+      try {
+        return cond();
+      } catch {
+        return false;
+      }
+    };
+    if (ok()) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const check = () => {
+        if (ok()) {
+          cleanup();
+          resolve();
+        }
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error(`timed out waiting for ${what}`));
+      }, timeoutMs);
+      const cleanup = () => {
+        clearTimeout(timer);
+        this.waiters.delete(check);
+      };
+      this.waiters.add(check);
+    });
+  }
+
+  /** Sends a join and resolves with the server's `seat` or `error` reply (after the first state). */
+  async join(room: unknown, name: string, seatKey?: unknown): Promise<ServerMsg> {
+    const mark = this.msgs.length;
+    this.send({ t: 'join', room, name, ...(seatKey === undefined ? {} : { seatKey }) });
+    await this.until(() => this.msgs.slice(mark).some(isReply), 'a reply to join');
+    const reply = this.msgs.slice(mark).find(isReply)!;
+    if (reply.t === 'seat') {
+      this.seat = reply.seat;
+      this.seatKey = reply.seatKey;
+      await this.until(() => this.msgs.slice(mark).some((m) => m.t === 'state'), 'state after seat');
+    }
+    return reply;
+  }
+
+  get view(): PlayerView {
+    for (let i = this.msgs.length - 1; i >= 0; i--) {
+      const m = this.msgs[i];
+      if (m?.t === 'state') return m.view;
+    }
+    throw new Error('no state received yet');
+  }
+
+  errorsSince(mark: number): string[] {
+    return this.msgs.slice(mark).flatMap((m) => (m.t === 'error' ? [m.text] : []));
+  }
+
+  closed(): Promise<{ code: number; reason: string }> {
+    return this.until(() => this.closeInfo !== null, 'the socket to close').then(() => this.closeInfo!);
+  }
+}
+
+/** 60 uniquely, fixed-width named cards, so a name can be searched for in raw frames. */
+function deck(tag: string): { t: 'deck'; cards: CardRef[]; commanders: CardRef[] } {
+  const cards = Array.from({ length: 60 }, (_, i) => ({ name: `${tag}-card-${String(i).padStart(3, '0')}`, set: 'TST', num: String(i) }));
+  return { t: 'deck', cards, commanders: [] };
+}
+
+/** Two players (Ann = seat 0, Bob = seat 1) in a started game. */
+async function startedPair(server: RunningServer, room = 'ABCD') {
+  const a = await TestClient.connect(server);
+  const b = await TestClient.connect(server);
+  await a.join(room, 'Ann');
+  await b.join(room, 'Bob');
+  a.send(deck('ALPHA'));
+  b.send(deck('BRAVO'));
+  await a.until(() => a.view.players.every((p) => p.hasDeck), 'both decks');
+  a.send({ t: 'start' });
+  await Promise.all([a.until(() => a.view.started, 'start (a)'), b.until(() => b.view.started, 'start (b)')]);
+  return { a, b };
+}
+
+/** Sends a chat from `from` and waits until every `to` has seen it, so everything earlier has been delivered. */
+async function syncThrough(from: TestClient, to: TestClient | TestClient[], text: string): Promise<void> {
+  from.send({ t: 'chat', text });
+  for (const c of Array.isArray(to) ? to : [to]) {
+    await c.until(() => c.msgs.some((m) => m.t === 'log' && m.text.endsWith(`: ${text}`)), `chat "${text}"`);
+    await c.until(() => c.view.log.some((l) => l.endsWith(`: ${text}`)), `state with "${text}"`);
+  }
+}
+
+function rawRequest(port: number, rawPath: string, method = 'GET') {
+  return new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: rawPath, method, agent: false }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString() }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+// ---- a scripted game over real sockets -------------------------------------------------------
+
+describe('rooms and play over websockets', () => {
+  it('plays a scripted game and never shows either player the other private cards', async () => {
+    const server = await boot();
+    const a = await TestClient.connect(server);
+    const b = await TestClient.connect(server);
+
+    // The room code is normalised to upper case, so both land in the same room.
+    expect(await a.join('abcd', 'Ann')).toMatchObject({ t: 'seat', seat: 0 });
+    expect(await b.join('ABCD', 'Bob')).toMatchObject({ t: 'seat', seat: 1 });
+    expect(a.seatKey).not.toBe(b.seatKey);
+    expect(a.seatKey.length).toBeGreaterThan(8);
+    expect(a.msgs.slice(0, 2).map((m) => m.t)).toEqual(['seat', 'state']); // seat first, then the first state
+    await a.until(() => a.view.players.length === 2, 'Bob to appear in the room');
+    expect(a.view.players.map((p) => p.name)).toEqual(['Ann', 'Bob']);
+
+    a.send(deck('ALPHA'));
+    b.send(deck('BRAVO'));
+    await a.until(() => a.view.players.every((p) => p.hasDeck), 'both decks');
+    a.send({ t: 'start' });
+    const players = [a, b];
+    await Promise.all(players.map((p) => p.until(() => p.view.started && p.view.hand.length === 7, 'a started game')));
+
+    // Both draw, then play and tap their first hand card.
+    for (const p of players) p.send({ t: 'draw', n: 1 });
+    await Promise.all(players.map((p) => p.until(() => p.view.hand.length === 8, 'a hand of 8')));
+    const played: string[][] = [[], []];
+    for (const p of players) {
+      const card = p.view.hand[0]!;
+      played[p.seat]!.push(card.ref!.name);
+      p.send({ t: 'move', iid: card.iid, to: 'battlefield', pos: { x: 10, y: 20 } });
+    }
+    await Promise.all(players.map((p) => p.until(() => p.view.players.every((s) => s.zones.battlefield.length === 1), 'both battlefields')));
+    for (const p of players) {
+      p.send({ t: 'tap', iid: p.view.players[p.seat]!.zones.battlefield[0]!.iid, tapped: true });
+    }
+    await Promise.all(players.map((p) => p.until(() => p.view.players.every((s) => s.zones.battlefield[0]?.tapped === true), 'both tapped')));
+
+    // The active player passes the turn, then the next one does.
+    const first = a.view.turn!.activeSeat;
+    players[first]!.send({ t: 'passTurn' });
+    await Promise.all(players.map((p) => p.until(() => p.view.turn?.number === 2 && p.view.turn.activeSeat === 1 - first, 'turn 2')));
+    players[1 - first]!.send({ t: 'passTurn' });
+    await Promise.all(players.map((p) => p.until(() => p.view.turn?.number === 3, 'turn 3')));
+
+    // Bob reaches for Ann's battlefield card: refused, and only Bob hears about it.
+    const aMark = a.msgs.length;
+    const bMark = b.msgs.length;
+    const annsCard = b.view.players[0]!.zones.battlefield[0]!;
+    b.send({ t: 'move', iid: annsCard.iid, to: 'hand' });
+    await syncThrough(b, [a, b], 'sync');
+    expect(b.errorsSince(bMark)).toEqual(['You can only act on your own cards.']);
+    expect(a.errorsSince(aMark)).toEqual([]);
+    expect(a.view.players[0]!.zones.battlefield).toHaveLength(1);
+
+    // Every frame a client received was its own view, with only its own hand.
+    for (const c of players) {
+      for (const m of c.msgs) {
+        if (m.t !== 'state') continue;
+        expect(m.view.seat).toBe(c.seat);
+        expect(m.view.hand.every((h) => h.owner === c.seat)).toBe(true);
+      }
+    }
+    // The only card names of the other deck that ever crossed the wire are the cards that player
+    // played face-up. Hand and library names never did.
+    const namesIn = (c: TestClient, tag: string) => new Set(c.frames.join('\n').match(new RegExp(`${tag}-card-\\d{3}`, 'g')));
+    expect(namesIn(b, 'ALPHA')).toEqual(new Set(played[0]));
+    expect(namesIn(a, 'BRAVO')).toEqual(new Set(played[1]));
+    expect(namesIn(a, 'ALPHA').size).toBeGreaterThan(8); // a does see its own cards (hand + library draws)
+  });
+
+  it('forwards log lines to everyone and the game log is part of every state', async () => {
+    const server = await boot();
+    const { a, b } = await startedPair(server);
+    a.send({ t: 'chat', text: 'hello table' });
+    await b.until(() => b.msgs.some((m) => m.t === 'log' && m.text === 'Ann: hello table'), 'the chat log line');
+    await b.until(() => b.view.log.at(-1) === 'Ann: hello table', 'state carrying the chat');
+    await a.until(() => a.msgs.some((m) => m.t === 'log' && m.text === 'Ann: hello table'), 'own chat log line');
+  });
+
+  it('refuses a fifth player in a full room with an error and no seat', async () => {
+    const server = await boot();
+    const seated: TestClient[] = [];
+    for (let i = 0; i < 4; i++) {
+      const c = await TestClient.connect(server);
+      expect(await c.join('FULL', `P${i}`)).toMatchObject({ t: 'seat', seat: i });
+      seated.push(c);
+    }
+    const fifth = await TestClient.connect(server);
+    const reply = await fifth.join('FULL', 'Late');
+    expect(reply).toMatchObject({ t: 'error', text: expect.stringMatching(/full/i) });
+    expect(fifth.msgs.some((m) => m.t === 'seat' || m.t === 'state')).toBe(false);
+    expect(fifth.ws.readyState).toBe(WebSocket.OPEN); // a refused join does not drop the socket
+    // It can still try another room.
+    expect(await fifth.join('FREE', 'Late')).toMatchObject({ t: 'seat', seat: 0 });
+    expect(server.roomCount()).toBe(2);
+  });
+
+  it('rejects invalid room codes and bad join fields without creating a room', async () => {
+    const server = await boot();
+    const c = await TestClient.connect(server);
+    for (const room of ['ab1d', 'abcde', 'abc', '', '   ', 'AB D', 'ÄBCD', 'ıııı', 123, null, undefined, ['ABCD'], { toString: 'ABCD' }]) {
+      const reply = await c.join(room, 'Ann');
+      expect(reply).toMatchObject({ t: 'error', text: expect.stringMatching(/room code/i) });
+    }
+    expect(await c.join('ABCD', 'Ann', 42)).toMatchObject({ t: 'error' });
+    expect(await c.join('ABCD', 'Ann', 'x'.repeat(500))).toMatchObject({ t: 'error' });
+    expect(server.roomCount()).toBe(0);
+    expect(c.ws.readyState).toBe(WebSocket.OPEN);
+    // Whitespace around a valid code is forgiven.
+    expect(await c.join(' abcd ', 'Ann')).toMatchObject({ t: 'seat', seat: 0 });
+    expect(server.roomCount()).toBe(1);
+  });
+
+  it('answers any game message before join, and a second join, with an error', async () => {
+    const server = await boot();
+    const c = await TestClient.connect(server);
+    c.send({ t: 'draw', n: 1 });
+    await c.until(() => c.msgs.length === 1, 'an error');
+    expect(c.msgs[0]).toMatchObject({ t: 'error', text: expect.stringMatching(/join/i) });
+    await c.join('ABCD', 'Ann');
+    const mark = c.msgs.length;
+    expect(await c.join('WXYZ', 'Ann')).toMatchObject({ t: 'error', text: 'Already seated.' });
+    expect(c.errorsSince(mark)).toEqual(['Already seated.']);
+    expect(server.roomCount()).toBe(1);
+  });
+
+  it('limits the number of open rooms', async () => {
+    const server = await boot({ maxRooms: 1 });
+    const a = await TestClient.connect(server);
+    const b = await TestClient.connect(server);
+    await a.join('ONEE', 'Ann');
+    expect(await b.join('TWOO', 'Bob')).toMatchObject({ t: 'error', text: expect.stringMatching(/rooms/i) });
+    expect(await b.join('ONEE', 'Bob')).toMatchObject({ t: 'seat', seat: 1 });
+    expect(server.roomCount()).toBe(1);
+  });
+});
+
+// ---- hostile input ---------------------------------------------------------------------------
+
+describe('bad input never reaches the game', () => {
+  it('answers non-JSON, non-object, unknown and binary frames with an error and keeps the socket', async () => {
+    const server = await boot({ maxStrikes: 1000 });
+    const c = await TestClient.connect(server);
+    const junk = ['not json', '{"t":', '[]', '"join"', '42', 'null', 'true', '{}', '{"t":7}', '{"t":"__proto__"}', '{"t":"nonsense"}'];
+    for (const text of junk) c.ws.send(text);
+    c.ws.send(Buffer.from([1, 2, 3]));
+    await c.until(() => c.msgs.length === junk.length + 1, 'an error per frame');
+    expect(c.msgs.every((m) => m.t === 'error')).toBe(true);
+    expect(c.ws.readyState).toBe(WebSocket.OPEN);
+    expect(await c.join('ABCD', 'Ann')).toMatchObject({ t: 'seat' }); // still usable
+  });
+
+  it('drops junk and oversize messages before the game: nobody else sees a thing', async () => {
+    const server = await boot({ maxStrikes: 1000 });
+    const a = await TestClient.connect(server);
+    const b = await TestClient.connect(server);
+    await a.join('ABCD', 'Ann');
+    await b.join('ABCD', 'Bob');
+    await syncThrough(a, b, 'warmup');
+
+    const aMark = a.msgs.length;
+    const bMark = b.msgs.length;
+    a.ws.send('not json');
+    a.ws.send('{"t":"nonsense"}');
+    a.ws.send('[1,2,3]');
+    // Valid chat the game would happily log, but 70 KB is over the 64 KB limit.
+    a.send({ t: 'chat', text: 'oversize but valid', pad: 'x'.repeat(70 * 1024) });
+    await syncThrough(a, b, 'sentinel');
+
+    const errs = a.errorsSince(aMark);
+    expect(errs).toHaveLength(4);
+    expect(errs.some((e) => /too large/i.test(e))).toBe(true);
+    // Everything Bob received since is the sentinel's own log line and state: the junk was never
+    // handed to the game (anything that reaches it is broadcast).
+    expect(b.msgs.slice(bMark).map((m) => m.t)).toEqual(['log', 'state']);
+    expect(b.frames.join('\n')).not.toContain('oversize but valid');
+  });
+
+  it('closes a socket that sends a frame far beyond the limit', async () => {
+    const server = await boot();
+    const c = await TestClient.connect(server);
+    c.ws.send('x'.repeat(2 * 1024 * 1024));
+    expect((await c.closed()).code).toBe(1009);
+  });
+
+  it('rate limits per socket: extra messages get an error and are dropped', async () => {
+    const server = await boot({ rateLimit: { perSecond: 1, burst: 3 }, maxStrikes: 1000 });
+    const a = await TestClient.connect(server);
+    const b = await TestClient.connect(server);
+    await a.join('ABCD', 'Ann'); // one token spent
+    await b.join('ABCD', 'Bob');
+
+    const mark = a.msgs.length;
+    for (let i = 0; i < 10; i++) a.send({ t: 'chat', text: `spam ${i}` });
+    await a.until(() => a.errorsSince(mark).length >= 7, 'rate limit errors');
+    await sleep(100);
+    expect(a.errorsSince(mark).every((e) => /slow down/i.test(e))).toBe(true);
+    const delivered = b.msgs.filter((m) => m.t === 'log' && /Ann: spam/.test(m.text)).length;
+    expect(delivered).toBeGreaterThanOrEqual(1);
+    expect(delivered).toBeLessThanOrEqual(3);
+    expect(delivered + a.errorsSince(mark).length).toBe(10);
+  });
+
+  it('closes a socket that keeps sending bad messages (1008)', async () => {
+    const server = await boot({ maxStrikes: 5 });
+    const c = await TestClient.connect(server);
+    for (let i = 0; i < 8; i++) c.ws.send('not json');
+    expect((await c.closed()).code).toBe(1008);
+
+    // Flooding past the rate limit counts as abuse too.
+    const strict = await boot({ rateLimit: { perSecond: 1, burst: 3 }, maxStrikes: 5 });
+    const flood = await TestClient.connect(strict);
+    await flood.join('ABCD', 'Ann');
+    for (let i = 0; i < 40; i++) flood.send({ t: 'chat', text: `flood ${i}` });
+    expect((await flood.closed()).code).toBe(1008);
+  });
+
+  it('forgives old strikes: only sustained abuse closes the socket', async () => {
+    const server = await boot({ maxStrikes: 3, strikeForgiveMs: 100 });
+    const c = await TestClient.connect(server);
+    c.ws.send('not json');
+    c.ws.send('not json'); // two strikes, one short of closing
+    await c.until(() => c.msgs.length === 2, 'two errors');
+    await sleep(350); // both forgiven by now
+    c.ws.send('not json');
+    c.ws.send('not json');
+    await c.until(() => c.msgs.length === 4, 'two more errors');
+    expect(c.ws.readyState).toBe(WebSocket.OPEN);
+    for (let i = 0; i < 4; i++) c.ws.send('not json'); // a burst is not forgiven
+    expect((await c.closed()).code).toBe(1008);
+  });
+
+  it('keeps a seat for the player whose socket was closed for abuse', async () => {
+    const server = await boot({ maxStrikes: 3 });
+    const a = await TestClient.connect(server);
+    const b = await TestClient.connect(server);
+    await a.join('ABCD', 'Ann');
+    await b.join('ABCD', 'Bob');
+    for (let i = 0; i < 5; i++) a.ws.send('not json');
+    expect((await a.closed()).code).toBe(1008);
+    await b.until(() => b.view.players[0]!.connected === false, 'Ann shown disconnected');
+    const back = await TestClient.connect(server);
+    expect(await back.join('ABCD', 'Ann', a.seatKey)).toMatchObject({ t: 'seat', seat: 0, seatKey: a.seatKey });
+  });
+});
+
+// ---- seats, reconnects, room lifetime --------------------------------------------------------
+
+describe('seats and reconnects', () => {
+  it('a join with a seat key that is already connected takes the seat and closes the old socket', async () => {
+    const server = await boot();
+    const old = await TestClient.connect(server);
+    const other = await TestClient.connect(server);
+    await old.join('ROOM', 'Ann');
+    await other.join('ROOM', 'Bob');
+
+    const fresh = await TestClient.connect(server);
+    const reply = await fresh.join('ROOM', 'Ann again', old.seatKey);
+    expect(reply).toMatchObject({ t: 'seat', seat: 0, seatKey: old.seatKey });
+
+    const closed = await old.closed();
+    expect(closed.code).toBe(4001);
+    expect(old.msgs.at(-1)).toMatchObject({ t: 'error', text: expect.stringMatching(/another connection/i) });
+
+    // The old socket closing must not mark the seat disconnected for anyone.
+    await syncThrough(fresh, other, 'still here');
+    expect(other.view.players[0]).toMatchObject({ name: 'Ann', connected: true });
+    expect(other.msgs.filter((m) => m.t === 'state').every((m) => m.t === 'state' && m.view.players[0]!.connected)).toBe(true);
+    expect(fresh.view.seat).toBe(0);
+    // Only the new socket drives the seat now.
+    const mark = other.msgs.length;
+    fresh.send({ t: 'chat', text: 'from the new socket' });
+    await other.until(() => other.msgs.slice(mark).some((m) => m.t === 'log' && /new socket/.test(m.text)), 'chat from the new socket');
+  });
+
+  it('shows a dropped player as disconnected and restores their seat and cards with the seat key', async () => {
+    const server = await boot();
+    const { a, b } = await startedPair(server);
+    a.send({ t: 'draw', n: 2 });
+    await a.until(() => a.view.hand.length === 9, 'a hand of 9');
+    const handBefore = a.view.hand;
+    const turnBefore = a.view.turn;
+
+    a.ws.close();
+    await a.closed();
+    await b.until(() => b.view.players[0]!.connected === false, 'Ann shown as disconnected');
+    expect(b.msgs.some((m) => m.t === 'log' && /Ann disconnected/.test(m.text))).toBe(true);
+    expect(b.view.started).toBe(true); // the game state is kept
+
+    const back = await TestClient.connect(server);
+    expect(await back.join('abcd', 'Ann', a.seatKey)).toMatchObject({ t: 'seat', seat: 0, seatKey: a.seatKey });
+    expect(back.view.hand).toEqual(handBefore);
+    expect(back.view.turn).toEqual(turnBefore);
+    expect(back.view.players.map((p) => p.connected)).toEqual([true, true]);
+    await b.until(() => b.view.players[0]!.connected === true, 'Ann shown as connected again');
+    expect(b.msgs.some((m) => m.t === 'log' && /Ann reconnected/.test(m.text))).toBe(true);
+
+    // After the start, an unknown seat key does not get in.
+    const stranger = await TestClient.connect(server);
+    expect(await stranger.join('ABCD', 'Cy', 'not-a-seat-key')).toMatchObject({ t: 'error', text: expect.stringMatching(/started/i) });
+  });
+
+  it('terminates a client that stops answering pings and shows its seat as disconnected', async () => {
+    const server = await boot({ pingIntervalMs: 40 });
+    const mute = await TestClient.connect(server, { autoPong: false });
+    const live = await TestClient.connect(server);
+    await mute.join('ABCD', 'Ann');
+    await live.join('ABCD', 'Bob');
+    await live.until(() => live.view.players[0]!.connected === false, 'the silent client dropped');
+    expect(live.view.players[1]!.connected).toBe(true); // the one that answers pings stays
+    expect((await mute.closed()).code).toBe(1006);
+  });
+
+  it('deletes a room once every seat has been disconnected for roomTtlMs', async () => {
+    const server = await boot({ roomTtlMs: 400 });
+    const a = await TestClient.connect(server);
+    await a.join('ABCD', 'Ann');
+    expect(server.roomCount()).toBe(1);
+    const left = Date.now();
+    a.ws.close();
+    await a.closed();
+    await sleep(60);
+    expect(server.roomCount()).toBe(1); // not yet
+    const deadline = Date.now() + 3000;
+    while (server.roomCount() > 0 && Date.now() < deadline) await sleep(20);
+    expect(server.roomCount()).toBe(0);
+    expect(Date.now() - left).toBeGreaterThanOrEqual(380);
+
+    // The same code starts a fresh room afterwards (the old seat key means nothing).
+    const again = await TestClient.connect(server);
+    const reply = await again.join('ABCD', 'Ann', a.seatKey);
+    expect(reply).toMatchObject({ t: 'seat', seat: 0 });
+    expect((reply as { seatKey: string }).seatKey).not.toBe(a.seatKey);
+    expect(again.view.started).toBe(false);
+  });
+
+  it('keeps a room while anyone is connected and when its players return in time', async () => {
+    const server = await boot({ roomTtlMs: 300 });
+    const a = await TestClient.connect(server);
+    const b = await TestClient.connect(server);
+    await a.join('ABCD', 'Ann');
+    await b.join('ABCD', 'Bob');
+
+    a.ws.close(); // Bob is still there
+    await a.closed();
+    await sleep(450);
+    expect(server.roomCount()).toBe(1);
+
+    b.ws.close(); // now the room is empty, and the clock starts
+    await b.closed();
+    await sleep(120);
+    const back = await TestClient.connect(server);
+    expect(await back.join('ABCD', 'Ann', a.seatKey)).toMatchObject({ t: 'seat', seat: 0 });
+    await sleep(450); // would have expired by now if the clock had not been cancelled
+    expect(server.roomCount()).toBe(1);
+
+    back.ws.close();
+    await back.closed();
+    const deadline = Date.now() + 3000;
+    while (server.roomCount() > 0 && Date.now() < deadline) await sleep(20);
+    expect(server.roomCount()).toBe(0);
+  });
+
+  it('close() disconnects clients, frees the port and may be called twice', async () => {
+    const server = await boot();
+    const c = await TestClient.connect(server);
+    await c.join('ABCD', 'Ann');
+    await server.close();
+    expect((await c.closed()).code).toBe(1001);
+    await expect(rawRequest(server.port, '/')).rejects.toThrow();
+    await server.close();
+  });
+});
+
+// ---- static files ----------------------------------------------------------------------------
+
+describe('static files', () => {
+  function makeSite() {
+    const base = mkdtempSync(path.join(tmpdir(), 'proxytable-static-'));
+    tempDirs.push(base);
+    const root = path.join(base, 'site');
+    mkdirSync(path.join(root, 'assets'), { recursive: true });
+    writeFileSync(path.join(root, 'index.html'), '<!doctype html><title>SPA-MARKER</title>');
+    writeFileSync(path.join(root, 'assets', 'app-1a2b3c.js'), 'console.log("APP-MARKER")');
+    writeFileSync(path.join(root, 'assets', 'style.css'), 'body{margin:0}');
+    writeFileSync(path.join(root, 'assets', 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    writeFileSync(path.join(base, 'package.json'), '{"secret":"OUTSIDE-MARKER"}'); // one level above the root
+    return root;
+  }
+
+  it('serves index.html, assets with content types, and a SPA fallback for extensionless paths', async () => {
+    const server = await boot({ staticDir: makeSite() });
+
+    const home = await rawRequest(server.port, '/');
+    expect(home.status).toBe(200);
+    expect(home.headers['content-type']).toMatch(/^text\/html/);
+    expect(home.body).toContain('SPA-MARKER');
+
+    const js = await rawRequest(server.port, '/assets/app-1a2b3c.js?v=1');
+    expect(js.status).toBe(200);
+    expect(js.headers['content-type']).toMatch(/^text\/javascript/);
+    expect(js.headers['x-content-type-options']).toBe('nosniff');
+    expect(js.body).toContain('APP-MARKER');
+
+    expect((await rawRequest(server.port, '/assets/style.css')).headers['content-type']).toMatch(/^text\/css/);
+    expect((await rawRequest(server.port, '/assets/logo.svg')).headers['content-type']).toBe('image/svg+xml');
+
+    for (const route of ['/room/ABCD', '/lobby', '/assets']) {
+      const r = await rawRequest(server.port, route);
+      expect(r.status, route).toBe(200);
+      expect(r.body, route).toContain('SPA-MARKER');
+    }
+
+    const missing = await rawRequest(server.port, '/assets/gone.js');
+    expect(missing.status).toBe(404);
+    expect(missing.body).not.toContain('SPA-MARKER');
+
+    const head = await rawRequest(server.port, '/assets/app-1a2b3c.js', 'HEAD');
+    expect(head.status).toBe(200);
+    expect(head.body).toBe('');
+    expect(Number(head.headers['content-length'])).toBeGreaterThan(0);
+
+    expect((await rawRequest(server.port, '/', 'POST')).status).toBe(405);
+  });
+
+  it('never serves a file outside the static directory', async () => {
+    const server = await boot({ staticDir: makeSite() });
+    const attempts = [
+      '/../package.json',
+      '/assets/../../package.json',
+      '/..%2fpackage.json',
+      '/%2e%2e/package.json',
+      '/%2e%2e%2fpackage.json',
+      '/..%5cpackage.json',
+      '/assets/..%2f..%2fpackage.json',
+      '/assets/%2e%2e/%2e%2e/package.json',
+      '/....//package.json',
+      '/%00',
+      '/index.html%00.png',
+      '/C:/Windows/win.ini',
+      '/%ZZ',
+    ];
+    for (const attempt of attempts) {
+      const r = await rawRequest(server.port, attempt);
+      expect([400, 403, 404], attempt).toContain(r.status);
+      expect(r.body, attempt).not.toContain('OUTSIDE-MARKER');
+    }
+    // The literal request from the brief.
+    expect([403, 404]).toContain((await rawRequest(server.port, '/../package.json')).status);
+  });
+
+  it('serves the websocket on the same port, and answers 404 over HTTP without a staticDir', async () => {
+    const withSite = await boot({ staticDir: makeSite() });
+    const c = await TestClient.connect(withSite);
+    expect(await c.join('ABCD', 'Ann')).toMatchObject({ t: 'seat', seat: 0 });
+
+    const bare = await boot();
+    expect((await rawRequest(bare.port, '/')).status).toBe(404);
+    expect((await rawRequest(bare.port, '/index.html')).status).toBe(404);
+  });
+});

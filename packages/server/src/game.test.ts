@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CardRef, CardView, ClientMsg, GameSettings, PlayerView, ServerMsg } from '@proxytable/shared';
+import { LIMITS } from '@proxytable/shared';
 import { Game } from './game.js';
 
 /** Small deterministic PRNG (mulberry32) so every test is reproducible. */
@@ -287,6 +288,27 @@ describe('moves and authorization', () => {
     game.applyMessage(0, { t: 'move', iid: tok.iid, to: 'graveyard' });
     expect(errors(game, 0)).toEqual([]);
     expect(findByName(game, 0, 'Goblin Token')).toBeUndefined();
+  });
+
+  it('caps a battlefield at LIMITS.maxBattlefield: more tokens are refused, nothing else changes', () => {
+    const { game } = started();
+    expect(LIMITS.maxBattlefield).toBe(300);
+    for (let i = 0; i < LIMITS.maxBattlefield; i++) game.applyMessage(0, { t: 'token', ref: ref('Goblin Token') });
+    expect(errors(game, 0)).toEqual([]);
+    expect(me(game.viewFor(0)).zones.battlefield).toHaveLength(300);
+
+    game.applyMessage(0, { t: 'token', ref: ref('Goblin Token') });
+    expect(errors(game, 0)).toEqual([expect.stringMatching(/battlefield/i)]);
+    expect(me(game.viewFor(0)).zones.battlefield).toHaveLength(300);
+
+    // Making room (a token leaves) lets the next one in; the other seat is unaffected by the cap.
+    const first = me(game.viewFor(0)).zones.battlefield[0]!;
+    game.applyMessage(0, { t: 'move', iid: first.iid, to: 'graveyard' });
+    game.applyMessage(0, { t: 'token', ref: ref('Goblin Token') });
+    game.applyMessage(1, { t: 'token', ref: ref('Elf Token') });
+    expect(errors(game, 0)).toEqual([]);
+    expect(errors(game, 1)).toEqual([]);
+    expect(me(game.viewFor(0)).zones.battlefield).toHaveLength(300);
   });
 });
 

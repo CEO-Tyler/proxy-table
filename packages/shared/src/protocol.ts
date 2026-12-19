@@ -89,6 +89,8 @@ export const LIMITS = {
   maxName: 32,
   /** Most cards in one reveal message. */
   maxReveal: 100,
+  /** Most cards on one player's battlefield; `token` is refused beyond it. */
+  maxBattlefield: 300,
 } as const;
 
 export interface CardView {
@@ -149,6 +151,12 @@ export interface PlayerView {
   settings: GameSettings;
 }
 
+/**
+ * Server to client. A `join` is answered with `seat` (store the seatKey; it is the only way back
+ * into the seat) and then `state`, or with `error`. After every later message from anyone, each
+ * connected seat gets the `log` / `error` messages queued for it, then a `state` holding its own
+ * view. `view.log` already contains every `log` line, so `log` messages are for notifications only.
+ */
 export type ServerMsg =
   | { t: 'state'; view: PlayerView }
   | { t: 'log'; text: string }

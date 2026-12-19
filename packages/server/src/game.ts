@@ -334,6 +334,9 @@ export class Game {
       case 'token': {
         const ref = v.cardRef(m.ref);
         if (!ref) throw new Refused('Malformed token.');
+        if (p.zones.battlefield.length >= LIMITS.maxBattlefield) {
+          throw new Refused(`Your battlefield is full (${LIMITS.maxBattlefield} cards); no more tokens.`);
+        }
         p.zones.battlefield.push(this.newCard(ref, seat, { token: true }));
         this.log(`${this.name(seat)} creates a ${ref.name} token`);
         return true;
