@@ -115,7 +115,7 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
       });
       return;
     }
-    // Back before the start (the start was undone), or still there.
+    // Still before the start.
     if (!waiting) showWaitingRoom(room);
     waiting!.update(view, status.state === 'joined');
   }

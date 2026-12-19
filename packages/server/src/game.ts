@@ -58,6 +58,12 @@ interface PlayerState {
   revealed: string[];
 }
 
+/**
+ * Actions nothing can be undone past: undoing them would roll the dice again, or take back cards
+ * a player has already seen.
+ */
+const FINAL = new Set(['start', 'mulligan', 'shuffle']);
+
 /** Everything an undo restores. Seats (names, keys, connection) and the log live outside it. */
 interface TableState {
   started: boolean;
@@ -233,7 +239,7 @@ export class Game {
     const before = structuredClone(this.table);
     try {
       const acted = this.dispatch(seat, raw);
-      if (acted) this.undoSlot = { seat, table: before };
+      if (acted) this.undoSlot = FINAL.has(raw.t) ? null : { seat, table: before };
     } catch (e) {
       this.table = before;
       this.error(seat, e instanceof Refused ? e.message : 'That action could not be applied.');
@@ -673,7 +679,7 @@ export class Game {
 
   /** One step: the seat's own last action, only while no other seat has acted since. */
   private undo(seat: number): void {
-    if (!this.undoSlot || this.undoSlot.seat !== seat) throw new Refused('Nothing to undo (or someone else acted since).');
+    if (!this.undoSlot || this.undoSlot.seat !== seat) throw new Refused("Nothing to undo: shuffles, mulligans and the start are final, and so is anything before another player's action.");
     this.table = this.undoSlot.table;
     this.undoSlot = null;
     this.log(`${this.name(seat)} undoes their last action`);

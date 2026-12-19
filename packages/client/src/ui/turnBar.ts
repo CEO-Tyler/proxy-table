@@ -60,7 +60,7 @@ export class TurnBar {
       tool('d20', 'Roll a twenty-sided die', die(20)),
       tool('Coin', 'Flip a coin (1 or 2)', die(2)),
       this.token,
-      tool('Undo', 'Undo your last action (only before anyone else acts)', () => this.ui().send({ t: 'undo' })),
+      tool('Undo', 'Undo your last action, if nobody has acted since. Shuffles and mulligans are final.', () => this.ui().send({ t: 'undo' })),
     );
     this.element.append(this.left, tools);
   }

@@ -383,6 +383,52 @@ describe('undo', () => {
     game.applyMessage(0, { t: 'undo' });
     expect(me(game.viewFor(0)).life).toBe(40);
   });
+
+  // Undoing these would roll the dice again, or show a player cards and then take that back.
+  it.each([
+    ['a shuffle', [{ t: 'shuffle' }]],
+    ['a mulligan', [{ t: 'mulligan' }]],
+    ['closing a search and shuffling', [{ t: 'look', n: 'all' }, { t: 'closeLook' }, { t: 'shuffle' }]],
+  ] as [string, ClientMsg[]][])('cannot go back past %s', (_, messages) => {
+    const { game } = started();
+    game.applyMessage(0, { t: 'draw', n: 1 });
+    for (const msg of messages) game.applyMessage(0, msg);
+    const before = game.viewFor(0);
+    drain(game, 0);
+    game.applyMessage(0, { t: 'undo' });
+    expect(errors(game, 0)).toEqual([expect.stringMatching(/nothing to undo.*shuffle/i)]);
+    expect(game.viewFor(0)).toEqual(before);
+  });
+
+  it('cannot take the game back to the lobby', () => {
+    const { game } = started();
+    const first = game.viewFor(0).turn!.activeSeat;
+    for (const seat of [0, 1]) game.applyMessage(seat, { t: 'undo' });
+    expect(game.viewFor(0).started).toBe(true);
+    expect(game.viewFor(0).turn!.activeSeat).toBe(first);
+    const fresh = newGame();
+    joined(fresh, 'Ann');
+    fresh.applyMessage(0, deckFor(0));
+    fresh.applyMessage(0, { t: 'start' });
+    fresh.applyMessage(0, { t: 'undo' });
+    expect(fresh.viewFor(0).started).toBe(true);
+  });
+
+  it('works again for what comes after a shuffle', () => {
+    const { game } = started();
+    game.applyMessage(0, { t: 'shuffle' });
+    game.applyMessage(0, { t: 'life', delta: -2 });
+    game.applyMessage(0, { t: 'undo' });
+    expect(me(game.viewFor(0)).life).toBe(40);
+  });
+
+  it('keeps the earlier step when a shuffle is refused', () => {
+    const { game } = started();
+    game.applyMessage(0, { t: 'life', delta: -2 });
+    game.applyMessage(0, { t: 'start' }); // refused: already started
+    game.applyMessage(0, { t: 'undo' });
+    expect(me(game.viewFor(0)).life).toBe(40);
+  });
 });
 
 describe('hidden information', () => {

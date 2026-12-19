@@ -34,7 +34,7 @@ export class Room {
     return this.peers.size;
   }
 
-  /** The game has been started (and not undone back to the lobby). */
+  /** The game has been started. */
   get started(): boolean {
     return this.game.started;
   }

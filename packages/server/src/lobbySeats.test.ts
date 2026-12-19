@@ -220,7 +220,7 @@ describe('a lobby seat nobody is on', () => {
     ]);
   });
 
-  it('is kept during a game, and counts down again if the start is undone', () => {
+  it('is kept during a game, and the start cannot be undone to free it', () => {
     vi.useFakeTimers();
     const { room } = openRoom();
     const ann = sit(room, 'Ann');
@@ -235,11 +235,9 @@ describe('a lobby seat nobody is on', () => {
     expect(ann.view().players).toHaveLength(2);
 
     act(room, ann, { t: 'undo' });
-    expect(ann.view().started).toBe(false);
-    vi.advanceTimersByTime(GRACE - 1);
+    expect(ann.view().started).toBe(true);
+    vi.advanceTimersByTime(10 * GRACE);
     expect(ann.view().players).toHaveLength(2);
-    vi.advanceTimersByTime(1);
-    expect(ann.view().players).toHaveLength(1);
   });
 
   it('is freed at once by leaving in the lobby, and kept when leaving a game', () => {
