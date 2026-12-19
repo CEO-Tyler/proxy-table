@@ -86,6 +86,21 @@ export async function selectDeck(
   return { file, summary, commanders: deckChoice(summary, commanders ?? summary.commanderZone).commanders };
 }
 
+/**
+ * The deck in force after a picker change: `attempt` is what was read, why it could not be, or null
+ * for a cleared choice. A deck already in force stays (in the waiting room the server still holds
+ * it), so what the picker shows is always what would be played.
+ */
+export function settleDeck(
+  kept: DeckSelection | null,
+  attempt: DeckSelection | Error | null,
+): { selection: DeckSelection | null; problem: string | null; changed: boolean } {
+  if (attempt && !(attempt instanceof Error)) return { selection: attempt, problem: null, changed: true };
+  const why = attempt ? attempt.message : kept ? 'A deck is needed.' : null;
+  const problem = why !== null && kept ? `${why} Still using "${kept.summary.name}".` : why;
+  return { selection: kept, problem, changed: false };
+}
+
 // ---- room codes ------------------------------------------------------------------------------
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -137,10 +152,32 @@ export function seatRows(view: PlayerView): SeatRow[] {
 }
 
 export function startState(view: PlayerView): { canStart: boolean; text: string } {
-  const waiting = view.players.filter((p) => !p.hasDeck).map((p) => p.name);
-  if (waiting.length > 0) return { canStart: false, text: `Waiting for a deck from ${waiting.join(', ')}.` };
-  if (view.players.length === 1) return { canStart: true, text: 'You are the only one here. Nobody can join once the game starts.' };
-  return { canStart: true, text: 'Everyone is ready.' };
+  const names = (players: PlayerView['players']): string => players.map((p) => p.name).join(', ');
+  const waiting = view.players.filter((p) => !p.hasDeck);
+  const lost = waiting.filter((p) => !p.connected);
+  const dealtIn = view.players.filter((p) => p.hasDeck && !p.connected);
+
+  const away: string[] = [];
+  if (lost.length > 0) {
+    const they = lost.length === 1 ? 'is disconnected; the seat frees' : 'are disconnected; their seats free';
+    away.push(`${names(lost)} ${they} up shortly if they do not return.`);
+  }
+  if (dealtIn.length > 0) {
+    away.push(`${names(dealtIn)} ${dealtIn.length === 1 ? 'is' : 'are'} disconnected and will be dealt in if the game starts now.`);
+  }
+
+  let lead = '';
+  if (waiting.length > 0) lead = `Waiting for a deck from ${names(waiting)}.`;
+  else if (view.players.length === 1) lead = 'You are the only one here. Nobody can join once the game starts.';
+  else if (away.length === 0) lead = 'Everyone is ready.';
+  return { canStart: waiting.length === 0, text: [lead, ...away].filter(Boolean).join(' ') };
+}
+
+/** The seat holds a deck the picker cannot show. It is still the one that will be played, so say so. */
+export function heldDeckNotice(view: PlayerView, shown: DeckSelection | null): string | null {
+  const mine = view.players.find((p) => p.seat === view.seat);
+  if (!mine?.hasDeck || shown) return null;
+  return 'Your seat still has the deck you chose earlier, which could not be read again here. It will be played unless you choose another.';
 }
 
 export function shareHint(page: { origin: string; hostname: string }, room: string): string {

@@ -22,6 +22,11 @@ export type ClientMsg =
   | { t: 'join'; room: string; name: string; seatKey?: string }
   | { t: 'deck'; cards: CardRef[]; commanders: CardRef[] }
   | { t: 'start' }
+  /**
+   * Give the seat up. Before the game starts the seat is freed (later seats move down one) and the
+   * server closes the socket; in a started game it does nothing, and the seat is kept.
+   */
+  | { t: 'leave' }
   | { t: 'draw'; n: number }
   | { t: 'mulligan' }
   | { t: 'shuffle' }

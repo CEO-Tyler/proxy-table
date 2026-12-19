@@ -496,6 +496,59 @@ describe('seats and reconnects', () => {
     expect(await stranger.join('ABCD', 'Cy', 'not-a-seat-key')).toMatchObject({ t: 'error', text: expect.stringMatching(/started/i) });
   });
 
+  it('frees the seat of a player who leaves the lobby, who can then come back as new', async () => {
+    const server = await boot();
+    const [a, b, c] = [await TestClient.connect(server), await TestClient.connect(server), await TestClient.connect(server)];
+    await a.join('ROOM', 'Ann');
+    await b.join('ROOM', 'Bob');
+    await c.join('ROOM', 'Cy');
+    await a.until(() => a.view.players.length === 3, 'three players');
+
+    b.send({ t: 'leave' });
+    expect((await b.closed()).code).toBe(1000);
+    await a.until(() => a.view.players.length === 2, 'two players');
+    expect(a.view.players.map((p) => [p.seat, p.name, p.connected])).toEqual([
+      [0, 'Ann', true],
+      [1, 'Cy', true],
+    ]);
+    // Cy moved down a seat and still drives their own.
+    await c.until(() => c.view.seat === 1, 'the new seat number');
+    c.send(deck('CHARLIE'));
+    await a.until(() => a.view.players[1]!.hasDeck, "Cy's deck");
+    expect(a.view.players[0]!.hasDeck).toBe(false);
+
+    const back = await TestClient.connect(server);
+    const reply = await back.join('ROOM', 'Bob', b.seatKey);
+    expect(reply).toMatchObject({ t: 'seat', seat: 2 });
+    expect(back.seatKey).not.toBe(b.seatKey);
+  });
+
+  it('keeps the seat of a player who leaves a started game', async () => {
+    const server = await boot({ seatGraceMs: 30 });
+    const { a, b } = await startedPair(server);
+    b.send({ t: 'leave' });
+    b.ws.close();
+    await a.until(() => a.view.players[1]!.connected === false, 'Bob shown as disconnected');
+    await sleep(100);
+    await syncThrough(a, a, 'still two');
+    expect(a.view.players).toHaveLength(2);
+
+    const back = await TestClient.connect(server);
+    expect(await back.join('ABCD', 'Bob', b.seatKey)).toMatchObject({ t: 'seat', seat: 1, seatKey: b.seatKey });
+  });
+
+  it('frees a lobby seat whose socket closed, after seatGraceMs', async () => {
+    const server = await boot({ seatGraceMs: 50 });
+    const a = await TestClient.connect(server);
+    const b = await TestClient.connect(server);
+    await a.join('ROOM', 'Ann');
+    await b.join('ROOM', 'Bob');
+    await a.until(() => a.view.players.length === 2, 'two players');
+    b.ws.close();
+    await a.until(() => a.view.players.length === 1, "Bob's seat freed");
+    expect(a.msgs.some((m) => m.t === 'log' && m.text === 'Bob left')).toBe(true);
+  });
+
   it('terminates a client that stops answering pings and shows its seat as disconnected', async () => {
     const server = await boot({ pingIntervalMs: 40 });
     const mute = await TestClient.connect(server, { autoPong: false });

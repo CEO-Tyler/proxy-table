@@ -3,7 +3,7 @@ import type { PlayerView } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
 import { DeckPicker } from './deckPicker.js';
 import { h, setChildren, setText } from './dom.js';
-import { seatRows, shareHint, startState, type DeckSelection } from './lobbyModel.js';
+import { heldDeckNotice, seatRows, shareHint, startState, type DeckSelection } from './lobbyModel.js';
 
 /** How many recent log lines the waiting room shows. */
 const LOG_SHOWN = 6;
@@ -13,7 +13,7 @@ export interface WaitingRoomOptions {
   index: CardIndex;
   room: string;
   page: { origin: string; hostname: string };
-  /** The deck joined with, shown in the picker. */
+  /** The deck in force (what was last sent), shown in the picker; null when it could not be read. */
   deck: DeckSelection | null;
   onStart(): void;
   /** The player picked a different deck or commander. */
@@ -36,8 +36,11 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
   const start = h('button.btn.accent', { type: 'button', onclick: () => options.onStart() }, 'Start game');
   const errors = h('div.errors');
   const recent = h('div.recent');
+  const held = h('p.warn-text', { hidden: true });
   const picker = new DeckPicker(index, (selection, byPlayer) => {
-    if (selection && byPlayer) options.onDeck(selection);
+    if (!selection || !byPlayer) return;
+    held.hidden = true;
+    options.onDeck(selection);
   });
   const seated = h(
     'div',
@@ -46,6 +49,7 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
     seats,
     startText,
     h('p.start-actions', null, start),
+    held,
     h('details.your-deck', { open: deck === null }, h('summary', null, 'Your deck'), picker.element),
     recent,
   );
@@ -60,7 +64,7 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
     errors,
     h('p.start-actions', null, h('button.btn', { type: 'button', onclick: () => options.onLeave() }, 'Leave room')),
   );
-  void picker.open({ file: deck?.file ?? null, commanders: deck?.commanders });
+  void (deck ? picker.show(deck) : picker.open());
 
   let shownLog = '';
   return {
@@ -83,6 +87,9 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
       const state = startState(view);
       setText(startText, state.text);
       start.disabled = !state.canStart || !connected;
+      const notice = heldDeckNotice(view, picker.inForce);
+      held.hidden = notice === null;
+      setText(held, notice ?? '');
       const lines = view.log.slice(-LOG_SHOWN);
       if (lines.join('\n') !== shownLog) {
         shownLog = lines.join('\n');

@@ -15,6 +15,7 @@ import type {
   Zone,
 } from '@proxytable/shared';
 import { DEFAULT_SETTINGS, LIMITS, PHASES, PUBLIC_ZONES, ZONES } from '@proxytable/shared';
+import { closeGap } from './seatShift.js';
 import { restoreFace, transform } from './transform.js';
 import * as v from './validate.js';
 
@@ -168,6 +169,36 @@ export class Game {
     info.connected = false;
     this.outbox.set(seat, []);
     this.log(`${info.name} disconnected`);
+  }
+
+  /**
+   * Frees a seat while no game is running; the seats after it move down by one, so the caller must
+   * renumber what it keeps by seat. False, changing nothing, in a started game: there a seat stays
+   * its player's.
+   */
+  removeSeat(seat: number): boolean {
+    const info = this.seats[seat];
+    if (!info || this.table.started) return false;
+    this.seats.splice(seat, 1);
+    this.table.players.splice(seat, 1);
+    closeGap(this.outbox, seat);
+    // A snapshot still holds the freed seat.
+    this.undoSlot = null;
+    this.log(`${info.name} left`);
+    return true;
+  }
+
+  get started(): boolean {
+    return this.table.started;
+  }
+
+  /** The seat this key belongs to, or -1. */
+  seatOfKey(seatKey: string): number {
+    return this.seats.findIndex((s) => s.seatKey === seatKey);
+  }
+
+  seatStatus(): { seatKey: string; connected: boolean }[] {
+    return this.seats.map(({ seatKey, connected }) => ({ seatKey, connected }));
   }
 
   /** Log lines and errors queued for this seat since the last call (empty while disconnected). */

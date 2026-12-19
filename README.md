@@ -26,8 +26,9 @@ the folder an "upload", but the files stay on that computer: the server only rec
 codes and collector numbers. Anyone can press Start once everyone is in; nobody new can join after that.
 
 A dropped connection reconnects by itself, and refreshing the tab returns to the same seat (on a plain
-`http://` address the folder has to be chosen again first). Closing the tab loses the seat (reopening it
-with Ctrl+Shift+T should bring it back).
+`http://` address the folder has to be chosen again first). Before the game starts, "Leave room" gives the
+seat up, and a seat nobody comes back to is freed after a minute. Once the game has started the seat is
+kept: closing the tab loses the way back to it (reopening it with Ctrl+Shift+T should bring it back).
 
 ## Layout
 

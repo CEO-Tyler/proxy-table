@@ -11,6 +11,7 @@ function registry(over: Partial<RegistryOptions> = {}): RoomRegistry {
     ttlMs: 30 * MIN,
     unstartedTtlMs: 2 * MIN,
     maxRooms: 3,
+    seatGraceMs: 60_000,
     makeGame: () => new Game({ rng: () => 0.5 }),
     ...over,
   });

@@ -3,7 +3,7 @@
 import { LIMITS, type CardRef } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
 import { h, setChildren } from './dom.js';
-import { commanderChoices, selectDeck, type DeckSelection } from './lobbyModel.js';
+import { commanderChoices, selectDeck, settleDeck, type DeckSelection } from './lobbyModel.js';
 
 const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 /** How many missing card names are spelled out. */
@@ -14,73 +14,108 @@ export class DeckPicker {
   private readonly select = h('select.deck-select', null, h('option', { value: '' }, 'Choose a deck…'));
   private readonly info = h('div.deck-info');
   private readonly commanders = h('div.commanders');
+  /** The deck in force: the last one that could be used. */
   private current: DeckSelection | null = null;
+  private loading = false;
   /** Bumped by every load, so a slow one cannot overwrite a newer choice. */
   private loads = 0;
 
   constructor(
     private readonly index: CardIndex,
-    /** `byPlayer` is false while the picker restores an earlier choice. */
+    /** `byPlayer` is true when the player put a different deck or commander in force. */
     private readonly onChange: (selection: DeckSelection | null, byPlayer: boolean) => void,
   ) {
     this.element = h('div.deck-picker', null, h('label.field', null, h('span', null, 'Deck'), this.select), this.info, this.commanders);
     this.select.addEventListener('change', () => void this.load(this.select.value, undefined, true));
   }
 
+  /** What Join would use: nothing while a file is being read. */
   get selection(): DeckSelection | null {
+    return this.loading ? null : this.current;
+  }
+
+  /** The deck in force, also while another is being read. */
+  get inForce(): DeckSelection | null {
     return this.current;
   }
 
   /** Lists the decks and restores an earlier choice if that file is still there. */
   async open(initial?: { file: string | null; commanders?: CardRef[] | undefined }): Promise<void> {
+    const files = await this.list();
+    if (!initial?.file || !files.includes(initial.file)) return;
+    this.select.value = initial.file;
+    await this.load(initial.file, initial.commanders, false);
+  }
+
+  /** Shows a deck that is already in force (the one the server holds) without reading it again. */
+  async show(selection: DeckSelection): Promise<void> {
+    this.current = selection;
+    this.render(null);
+    // The file may have gone or been renamed since it was read; it is still the deck in force.
+    if (!(await this.list()).includes(selection.file)) {
+      this.select.append(h('option', { value: selection.file }, selection.summary.name));
+    }
+    if (this.current) this.select.value = this.current.file;
+  }
+
+  private async list(): Promise<string[]> {
     try {
       const decks = await this.index.listDecks();
       this.select.append(...decks.map((d) => h('option', { value: d.file }, d.name)));
-      if (decks.length === 0) {
+      if (decks.length === 0 && !this.current) {
         this.info.replaceChildren(h('p.warn-text', null, 'No decks in the decks folder. Save one in Cockatrice, then reload this page.'));
-      } else if (initial?.file && decks.some((d) => d.file === initial.file)) {
-        this.select.value = initial.file;
-        await this.load(initial.file, initial.commanders, false);
       }
+      return decks.map((d) => d.file);
     } catch (error) {
       this.info.replaceChildren(h('p.form-error', null, `Could not list the decks: ${describe(error)}`));
+      return [];
     }
   }
 
   private async load(file: string, commanders: CardRef[] | undefined, byPlayer: boolean): Promise<void> {
     const load = ++this.loads;
-    this.current = null;
-    this.commanders.replaceChildren();
-    this.info.replaceChildren(file ? h('p.muted', null, 'Reading the deck…') : '');
-    if (!file) return this.onChange(null, byPlayer);
-    try {
-      const selection = await selectDeck(this.index, file, commanders);
+    let attempt: DeckSelection | Error | null = null;
+    if (file) {
+      this.loading = true;
+      this.commanders.replaceChildren();
+      this.info.replaceChildren(h('p.muted', null, 'Reading the deck…'));
+      try {
+        attempt = await selectDeck(this.index, file, commanders);
+      } catch (error) {
+        attempt = error instanceof Error ? error : new Error(String(error));
+      }
       if (load !== this.loads) return;
-      this.current = selection;
-      this.showInfo();
-      this.showCommanders();
-    } catch (error) {
-      if (load !== this.loads) return;
-      this.info.replaceChildren(h('p.form-error', { role: 'alert' }, describe(error)));
     }
-    this.onChange(this.current, byPlayer);
+    this.loading = false;
+    const settled = settleDeck(this.current, attempt);
+    this.current = settled.selection;
+    // The list shows what is in force; with nothing in force it stays on the file that failed.
+    if (this.current) this.select.value = this.current.file;
+    this.render(settled.problem);
+    this.onChange(this.current, byPlayer && settled.changed);
   }
 
-  private showInfo(): void {
-    const { cards, missing } = this.current!.summary;
-    const names = missing.slice(0, MISSING_SHOWN).join(', ') + (missing.length > MISSING_SHOWN ? ', …' : '');
-    setChildren(this.info, [
-      h('p.muted', null, `${cards.length} cards.`),
-      ...(missing.length > 0
-        ? [h('p.warn-text', null, `Not in your card database, shown as placeholders (${missing.length}): ${names}`)]
-        : []),
-    ]);
+  /** The deck in force and, if the last change was not made, why. */
+  private render(problem: string | null): void {
+    const notes: HTMLElement[] = [];
+    if (this.current) {
+      const { cards, missing } = this.current.summary;
+      const names = missing.slice(0, MISSING_SHOWN).join(', ') + (missing.length > MISSING_SHOWN ? ', …' : '');
+      notes.push(h('p.muted', null, `${cards.length} cards.`));
+      if (missing.length > 0) {
+        notes.push(h('p.warn-text', null, `Not in your card database, shown as placeholders (${missing.length}): ${names}`));
+      }
+    }
+    if (problem) notes.push(h('p.form-error', { role: 'alert' }, problem));
+    setChildren(this.info, notes);
+    if (this.current) this.showCommanders();
+    else this.commanders.replaceChildren();
   }
 
   private setCommanders(commanders: CardRef[]): void {
     if (!this.current) return;
     this.current = { ...this.current, commanders };
-    this.showCommanders();
+    this.render(null);
     this.onChange(this.current, true);
   }
 

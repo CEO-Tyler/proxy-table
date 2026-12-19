@@ -21,6 +21,8 @@ export interface SavedSession {
 export interface SeatStore {
   seatKey(room: string): string | undefined;
   setSeatKey(room: string, seatKey: string): void;
+  /** The seat was given up. */
+  forgetSeatKey(room: string): void;
   session(): SavedSession | null;
   saveSession(session: SavedSession): void;
   clearSession(): void;
@@ -108,6 +110,7 @@ export function createSeatStore(storage: StringStore = browserStrings('sessionSt
   return {
     seatKey: (room) => store.getItem(seatKeyName(room)) ?? undefined,
     setSeatKey: (room, seatKey) => store.setItem(seatKeyName(room), seatKey),
+    forgetSeatKey: (room) => store.removeItem(seatKeyName(room)),
     session: () => parseSession(store.getItem(SESSION_KEY)),
     saveSession: (session) => store.setItem(SESSION_KEY, JSON.stringify(session)),
     clearSession: () => store.removeItem(SESSION_KEY),

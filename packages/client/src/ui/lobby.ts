@@ -127,6 +127,7 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
     client = createRoomClient(
       connect(serverUrl(location), room, name, { seats }),
       deck ? deckChoice(deck.summary, deck.commanders) : null,
+      seats,
     );
     client.onChange(render);
     client.onError((text) => (atTable ? tableNotice(text, root) : waiting?.showError(text)));
@@ -134,7 +135,7 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
     render();
   }
 
-  /** Forgets the connection and the room to return to. The seat key stays, so the seat can be had again. */
+  /** Forgets the connection and the room to return to. In a game the seat key stays; a lobby seat is given up. */
   function drop(): void {
     client?.leave();
     client = null;

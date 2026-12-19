@@ -20,6 +20,8 @@ export interface ServerOptions {
   roomTtlMs?: number;
   /** How long a lobby that never started survives once empty (capped at roomTtlMs). Default 2 minutes. */
   unstartedRoomTtlMs?: number;
+  /** How long a disconnected seat is held before the game starts. Default 60 s. */
+  seatGraceMs?: number;
   /**
    * Most rooms open at once. Default 500. At the limit a new room evicts the oldest empty lobby; it
    * is refused only when every room is occupied or has a game in progress.
@@ -78,6 +80,7 @@ const CLIENT_TYPES: Record<ClientMsg['t'], true> = {
   join: true,
   deck: true,
   start: true,
+  leave: true,
   draw: true,
   mulligan: true,
   shuffle: true,
@@ -127,7 +130,6 @@ function closeSocket(ws: WebSocket, code: number, reason: string): void {
 
 class Conn implements Peer {
   room: Room | null = null;
-  seat = -1;
   /** Answered the last ping (or sent anything) since the previous one went out. */
   alive = true;
   /** Recent bad messages; leaks away at one per strikeForgiveMs. */
@@ -154,7 +156,6 @@ class Conn implements Peer {
 
   evict(): void {
     this.room = null;
-    this.seat = -1;
     this.send({ t: 'error', text: 'This seat was taken over by another connection.' });
     this.ws.close(CLOSE_TAKEN_OVER, 'Seat taken over');
   }
@@ -177,6 +178,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     ttlMs: roomTtlMs,
     unstartedTtlMs: Math.min(opts.unstartedRoomTtlMs ?? 2 * 60_000, roomTtlMs),
     maxRooms: opts.maxRooms ?? 500,
+    seatGraceMs: opts.seatGraceMs ?? 60_000,
     makeGame: () => new Game({ rng }),
   });
   const roomCreates = new SlidingWindowLimit(opts.maxRoomCreatesPerMinute ?? 10, 60_000, now);
@@ -221,9 +223,19 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (type !== 'join') return abuse(conn, 'Join a room first.');
       return join(conn, msg as Record<string, unknown>);
     }
+    if (type === 'leave') return leave(conn, room);
     // From here Game validates every field itself; it refuses (and reports) rather than throws.
-    room.game.applyMessage(conn.seat, msg as ClientMsg);
+    room.game.applyMessage(room.seatOf(conn), msg as ClientMsg);
     room.broadcast();
+  }
+
+  /** In a lobby the seat is freed and the socket is done with; in a game the seat is kept. */
+  function leave(conn: Conn, room: Room): void {
+    if (!room.vacate(conn)) return;
+    conn.room = null;
+    closeSocket(conn.ws, 1000, 'Left the room');
+    room.broadcast();
+    registry.release(room);
   }
 
   function reply(conn: Conn, text: string): void {
@@ -257,7 +269,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     // A seat key that is already connected means a refresh or a second tab: the newest one wins.
     room.attach(joined.seat, conn)?.evict();
     conn.room = room;
-    conn.seat = joined.seat;
     clearTimeout(conn.joinTimer);
     registry.activate(room);
 
@@ -274,9 +285,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const open = (socketsByAddress.get(conn.address) ?? 1) - 1;
     if (open > 0) socketsByAddress.set(conn.address, open);
     else socketsByAddress.delete(conn.address);
-    const { room, seat } = conn;
+    const { room } = conn;
     conn.room = null;
     // A seat taken over by a newer socket is not disconnected: only the current holder counts.
+    const seat = room?.seatOf(conn) ?? -1;
     if (!room || !room.detach(seat, conn)) return;
     room.game.disconnect(seat);
     room.broadcast();

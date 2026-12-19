@@ -12,6 +12,17 @@ describe('seat keys', () => {
     expect(seats.seatKey('QQQQ')).toBeUndefined();
   });
 
+  it('forgets the key of one room, for good', () => {
+    const storage = memoryStrings();
+    const seats = createSeatStore(storage);
+    seats.setSeatKey('ABCD', 'key-one');
+    seats.setSeatKey('WXYZ', 'key-two');
+    seats.forgetSeatKey('abcd');
+    expect(seats.seatKey('ABCD')).toBeUndefined();
+    expect(createSeatStore(storage).seatKey('ABCD')).toBeUndefined();
+    expect(seats.seatKey('WXYZ')).toBe('key-two');
+  });
+
   it('reads the same room whatever the letter case, and survives a reload (same storage)', () => {
     const storage = memoryStrings();
     createSeatStore(storage).setSeatKey('abcd', 'key-one');

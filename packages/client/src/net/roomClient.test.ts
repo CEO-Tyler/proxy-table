@@ -215,3 +215,32 @@ describe('what the screens get', () => {
     expect(changes).toBe(0);
   });
 });
+
+describe('leaving the seat', () => {
+  function leaving(state_: PlayerView | null, connected = true) {
+    const fake = fakeConnection();
+    const forgotten: string[] = [];
+    const client = createRoomClient(fake.conn, null, { forgetSeatKey: (room) => void forgotten.push(room) });
+    fake.seat();
+    if (state_) fake.receive(state(state_));
+    if (!connected) fake.setStatus({ state: 'waiting', delayMs: 500, code: 1006 });
+    client.leave();
+    return { sent: fake.sent, forgotten, closed: fake.isClosed() };
+  }
+
+  it('in the lobby gives the seat up and forgets its key', () => {
+    expect(leaving(view(true))).toEqual({ sent: [{ t: 'leave' }], forgotten: ['ABCD'], closed: true });
+  });
+
+  it('in a started game keeps the seat and the key', () => {
+    expect(leaving(view(true, true))).toEqual({ sent: [], forgotten: [], closed: true });
+  });
+
+  it('keeps the key when there is no connection to say so on', () => {
+    expect(leaving(view(true), false)).toEqual({ sent: [], forgotten: [], closed: true });
+  });
+
+  it('keeps the key when it is not yet known whether the game has started', () => {
+    expect(leaving(null)).toEqual({ sent: [], forgotten: [], closed: true });
+  });
+});

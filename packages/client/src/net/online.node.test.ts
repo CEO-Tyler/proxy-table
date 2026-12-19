@@ -19,8 +19,8 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function boot(): Promise<RunningServer> {
-  const server = await startServer({ port: 0, host: '127.0.0.1' });
+async function boot(options: { seatGraceMs?: number } = {}): Promise<RunningServer> {
+  const server = await startServer({ port: 0, host: '127.0.0.1', ...options });
   cleanups.push(() => server.close());
   return server;
 }
@@ -57,8 +57,9 @@ function player(url: string, name: string, deck: DeckChoice | null, storage: Str
   const sent: ClientMsg[] = [];
   const errors: string[] = [];
   let sockets = 0;
+  const seats = createSeatStore(storage);
   const conn = connect(url, 'ABCD', name, {
-    seats: createSeatStore(storage),
+    seats,
     createSocket: (to) => {
       sockets += 1;
       const ws = new WebSocket(to);
@@ -71,7 +72,7 @@ function player(url: string, name: string, deck: DeckChoice | null, storage: Str
       return ws as unknown as SocketLike;
     },
   });
-  const room = createRoomClient(conn, deck);
+  const room = createRoomClient(conn, deck, seats);
   room.onError((text) => errors.push(text));
   cleanups.push(() => room.leave());
   return {
@@ -179,6 +180,52 @@ describe('two players against the real server', () => {
     expect(tab.sent.filter((m) => m.t === 'deck')).toEqual([]);
     expect(tab.errors).toEqual([]);
   }, 30_000);
+
+  it('leaving the lobby frees the seat, and leaving a game keeps it', async () => {
+    const server = await boot();
+    const url = `ws://127.0.0.1:${server.port}/ws`;
+    const ann = player(url, 'Ann', deckFor('Ann'));
+    await until(() => ann.view.players.length === 1, 'Ann to be seated');
+    const storage = memoryStrings();
+    const bob = player(url, 'Bob', deckFor('Bob'), storage);
+    await until(() => ann.view.players.length === 2, 'Bob to be seated');
+    await until(() => bob.view.players.length === 2, 'Bob to have a state');
+
+    bob.room.leave();
+    await until(() => ann.view.players.length === 1, 'the seat to be freed');
+    expect(createSeatStore(storage).seatKey('ABCD')).toBeUndefined();
+
+    const again = player(url, 'Bob', deckFor('Bob'), storage);
+    await until(() => ann.view.players.length === 2 && ann.view.players.every((p) => p.hasDeck), 'Bob back with a deck');
+    ann.room.send({ t: 'start' });
+    await until(() => ann.view.started && again.view.started, 'the start');
+
+    again.room.leave();
+    await until(() => ann.view.players[1]!.connected === false, 'Bob gone from the game');
+    expect(createSeatStore(storage).seatKey('ABCD')).toBeDefined();
+    const returned = player(url, 'Bob', null, storage);
+    await until(() => returned.view.started && returned.view.hand.length === 7, 'Bob back in the game');
+    expect(returned.view.seat).toBe(1);
+    expect([ann.errors, returned.errors]).toEqual([[], []]);
+  }, 20_000);
+
+  it('a player back after their lobby seat was freed simply joins as new, deck and all', async () => {
+    const server = await boot({ seatGraceMs: 100 });
+    const lineB = await relay(server.port);
+    const ann = player(`ws://127.0.0.1:${server.port}/ws`, 'Ann', deckFor('Ann'));
+    await until(() => ann.view.players.length === 1, 'Ann to be seated');
+    const bob = player(lineB.url, 'Bob', deckFor('Bob'));
+    await until(() => ann.view.players.length === 2 && ann.view.players.every((p) => p.hasDeck), 'both decks');
+
+    // The first retry comes after 500 ms, long after the 100 ms this server holds a lobby seat.
+    lineB.cut();
+    await until(() => ann.view.players.length === 1, 'the seat to be freed');
+    await until(() => ann.view.players.length === 2 && ann.view.players.every((p) => p.hasDeck), 'Bob back with a deck');
+    expect(ann.view.players[1]!.name).toBe('Bob');
+    expect(bob.room.status).toEqual({ state: 'joined' });
+    expect(bob.sent.filter((m) => m.t === 'deck')).toHaveLength(2);
+    expect(bob.errors).toEqual([]);
+  }, 20_000);
 
   it('a newcomer to a started game is told why and is not retried', async () => {
     const server = await boot();

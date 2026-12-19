@@ -3,6 +3,7 @@
 // only, and only while the game has not started, so rejoining can never disturb a game.
 import type { CardRef, ClientMsg, PlayerView, ServerMsg } from '@proxytable/shared';
 import type { Connection, ConnectionStatus } from './connection.js';
+import type { SeatStore } from './seatStore.js';
 
 /** What the `deck` message carries. */
 export interface DeckChoice {
@@ -23,10 +24,16 @@ export interface RoomClient {
   onChange(cb: () => void): () => void;
   onError(cb: (text: string) => void): () => void;
   retry(): void;
+  /** Ends the visit. Before the game starts this gives the seat up; in a game it is kept. */
   leave(): void;
 }
 
-export function createRoomClient(conn: Connection, initialDeck: DeckChoice | null): RoomClient {
+export function createRoomClient(
+  conn: Connection,
+  initialDeck: DeckChoice | null,
+  /** Where the seat key is forgotten once the seat has been given up. */
+  seats?: Pick<SeatStore, 'forgetSeatKey'>,
+): RoomClient {
   const changeListeners = new Set<() => void>();
   const errorListeners = new Set<(text: string) => void>();
   let view: PlayerView | null = null;
@@ -93,6 +100,9 @@ export function createRoomClient(conn: Connection, initialDeck: DeckChoice | nul
     },
     retry: () => conn.retry(),
     leave() {
+      // Without a state or a connection the seat cannot be given up here; the server frees an
+      // abandoned lobby seat by itself, and the kept key gets it back if the player is quick.
+      if (view && !view.started && conn.send({ t: 'leave' })) seats?.forgetSeatKey(conn.room);
       offMessage();
       offStatus();
       changeListeners.clear();

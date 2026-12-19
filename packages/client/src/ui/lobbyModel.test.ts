@@ -8,11 +8,14 @@ import {
   randomRoomCode,
   roomCodeInput,
   seatRows,
+  heldDeckNotice,
   selectDeck,
+  settleDeck,
   shareHint,
   startState,
   statusMessage,
   summarizeDeck,
+  type DeckSelection,
 } from './lobbyModel.js';
 
 const card = (name: string, typeLine: string, text = ''): IndexCard =>
@@ -167,6 +170,35 @@ describe('the waiting room', () => {
     });
   });
 
+  it('names disconnected seats and says they will be dealt in', () => {
+    expect(startState(view([player(0, 'Ann', true), player(1, 'Bob', true, false)]))).toEqual({
+      canStart: true,
+      text: 'Bob is disconnected and will be dealt in if the game starts now.',
+    });
+    expect(startState(view([player(0, 'Ann', true), player(1, 'Bob', true, false), player(2, 'Cat', true, false)])).text).toBe(
+      'Bob, Cat are disconnected and will be dealt in if the game starts now.',
+    );
+  });
+
+  it('says a disconnected seat without a deck frees up by itself', () => {
+    expect(startState(view([player(0, 'Ann', true), player(1, 'Bob', false, false)]))).toEqual({
+      canStart: false,
+      text: 'Waiting for a deck from Bob. Bob is disconnected; the seat frees up shortly if they do not return.',
+    });
+    expect(startState(view([player(0, 'Ann', false), player(1, 'Bob', true, false)])).text).toBe(
+      'Waiting for a deck from Ann. Bob is disconnected and will be dealt in if the game starts now.',
+    );
+  });
+
+  it('says so when the seat has a deck the picker cannot show', () => {
+    const shown = {} as DeckSelection;
+    expect(heldDeckNotice(view([player(0, 'Ann', true)]), null)).toBe(
+      'Your seat still has the deck you chose earlier, which could not be read again here. It will be played unless you choose another.',
+    );
+    expect(heldDeckNotice(view([player(0, 'Ann', true)]), shown)).toBeNull();
+    expect(heldDeckNotice(view([player(0, 'Ann', false)]), null)).toBeNull();
+  });
+
   it('allows a solo test but says nobody can join afterwards', () => {
     const solo = startState(view([player(0, 'Ann', true)]));
     expect(solo.canStart).toBe(true);
@@ -232,5 +264,32 @@ describe('selectDeck', () => {
 
   it('drops a remembered commander the deck no longer has', async () => {
     expect((await selectDeck(source, 'd.cod', [ref('Gone')])).commanders).toEqual([]);
+  });
+});
+
+describe('the deck in force on a picker', () => {
+  const alpha = { file: 'a.cod', summary: { name: 'Alpha' }, commanders: [] } as unknown as DeckSelection;
+  const beta = { file: 'b.cod', summary: { name: 'Beta' }, commanders: [] } as unknown as DeckSelection;
+
+  it('becomes the one just read', () => {
+    expect(settleDeck(null, alpha)).toEqual({ selection: alpha, problem: null, changed: true });
+    expect(settleDeck(alpha, beta)).toEqual({ selection: beta, problem: null, changed: true });
+  });
+
+  it('stays, with the reason shown, when the new one cannot be used', () => {
+    expect(settleDeck(alpha, new Error('The deck "Beta" has no cards to play.'))).toEqual({
+      selection: alpha,
+      problem: 'The deck "Beta" has no cards to play. Still using "Alpha".',
+      changed: false,
+    });
+  });
+
+  it('stays when the player clears the choice', () => {
+    expect(settleDeck(alpha, null)).toEqual({ selection: alpha, problem: 'A deck is needed. Still using "Alpha".', changed: false });
+  });
+
+  it('is nothing when there was nothing to fall back on', () => {
+    expect(settleDeck(null, new Error('Broken.'))).toEqual({ selection: null, problem: 'Broken.', changed: false });
+    expect(settleDeck(null, null)).toEqual({ selection: null, problem: null, changed: false });
   });
 });
