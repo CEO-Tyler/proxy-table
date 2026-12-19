@@ -1,4 +1,4 @@
-# Handoff: Proxy Table
+ # Handoff: Proxy Table
 
 For any Claude (or person) picking this up. Last updated: 2026-12-19, after the final review.
 
@@ -13,13 +13,14 @@ Code is on branch `2026-12-18-proxy-table`. There is no `main` branch and no git
 **The next step is the real playtest (Tyler and one friend).** Fix what it turns up.
 
 ## Read these
+0. `START-HERE.html` - Tyler's illustrated guide: hosting, joining, internet links, updating. Keep it in step with the app. Its fact sheets are `guide-facts-*.md` in the build folder. Tyler wants to send friends a link; a tunnel needs no code change and is untried. Do not build anything for it unless Tyler asks.
 1. `design.md` - the approved design.
 2. `docs/PLAYING.md` - how to host and play, "Known issues" and "Still to do (not tried yet)".
 3. `docs/DECISIONS.md` - calls made on Tyler's behalf, and leftover minor issues.
 4. `docs/superpowers/plans/2026-12-18-proxy-table.md` - the 12-task plan.
 5. `.superpowers/sdd/2026-12-18-proxy-table/` - build ledger, per-task reports and screenshots. Git-ignored, so only on this PC.
 
-## How to work on it
+## How to work on it 
 - Node 26 is installed (winget, approved by Tyler). If a shell can't find it: add `C:\Program Files\nodejs` to PATH.
 - `npm test`, `npm run typecheck`, `npm run server`, `npm run client`, `npm run package`.
 - `npm test -w shared` does not work; use root `npm test`.
