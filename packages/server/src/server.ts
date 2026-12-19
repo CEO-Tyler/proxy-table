@@ -1,4 +1,4 @@
-// HTTP + WebSocket transport. One port serves the web client (when staticDir is given) and the
+// HTTP + WebSocket transport. One port serves the web client (when one is given) and the
 // game websocket. All game rules live in Game; this file only does framing, rooms, abuse limits
 // and fan-out of per-seat views.
 import http from 'node:http';
@@ -7,13 +7,15 @@ import type { ClientMsg, ServerMsg } from '@proxytable/shared';
 import { Game } from './game.js';
 import { SlidingWindowLimit, TokenBucket } from './rateLimit.js';
 import { Room, RoomRegistry, type Peer } from './rooms.js';
-import { createStaticHandler } from './staticFiles.js';
+import { createAssetHandler, createStaticHandler } from './staticFiles.js';
 
 export interface ServerOptions {
   /** 0 picks a free port; the bound port is returned. */
   port: number;
   /** Serve the built web client from this directory on the same port. */
   staticDir?: string;
+  /** Or serve it from memory: path below the web root to bytes. Ignored when staticDir is given. */
+  staticAssets?: ReadonlyMap<string, Uint8Array>;
   /** Interface to bind; default: all of them. */
   host?: string;
   /** How long a started game with every seat disconnected survives. Default 30 minutes. */
@@ -184,7 +186,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const roomCreates = new SlidingWindowLimit(opts.maxRoomCreatesPerMinute ?? 10, 60_000, now);
   const socketsByAddress = new Map<string, number>();
 
-  const httpServer = http.createServer(opts.staticDir ? createStaticHandler(opts.staticDir) : notFound);
+  const webClient = opts.staticDir
+    ? createStaticHandler(opts.staticDir)
+    : opts.staticAssets
+      ? createAssetHandler(opts.staticAssets)
+      : notFound;
+  const httpServer = http.createServer(webClient);
   const wss = new WebSocketServer({ server: httpServer, maxPayload: maxMessageBytes * HARD_LIMIT_FACTOR });
   wss.on('error', () => {}); // listen failures reach the caller through httpServer below
   const conns = new Set<Conn>();

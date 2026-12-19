@@ -7,7 +7,10 @@ See `design.md` for the spec and `docs/` for the implementation plan.
 
 ## Playing with friends
 
-The host, once:
+**[docs/PLAYING.md](docs/PLAYING.md)** is the guide: starting the host, connecting friends, choosing the
+Cockatrice folder, playing, mana settings and known issues.
+
+In short, the host runs `release\ProxyTable.exe` (built with `npm run package`), or:
 
 ```
 npm install
@@ -15,20 +18,7 @@ npm run build -w @proxytable/client
 npm run server
 ```
 
-The server window prints an "On your network" address such as `http://192.168.1.20:8787`. Everyone on
-the same network opens it (the host too, so the address shown in the room is the one to share); playing
-over the internet needs port 8787 forwarded or a private network. Windows may ask whether to let
-Node.js accept connections.
-
-Each player chooses their own Cockatrice folder (usually `%LOCALAPPDATA%\Cockatrice\Cockatrice`),
-picks a deck and commander, and joins with the same 4-letter room code. The browser may call choosing
-the folder an "upload", but the files stay on that computer: the server only receives card names, set
-codes and collector numbers. Anyone can press Start once everyone is in; nobody new can join after that.
-
-A dropped connection reconnects by itself, and refreshing the tab returns to the same seat (on a plain
-`http://` address the folder has to be chosen again first). Before the game starts, "Leave room" gives the
-seat up, and a seat nobody comes back to is freed after a minute. Once the game has started the seat is
-kept: closing the tab loses the way back to it (reopening it with Ctrl+Shift+T should bring it back).
+and everyone opens the address the server window prints, in Chrome or Edge.
 
 ## Layout
 
@@ -48,6 +38,7 @@ npm run server   # game server on PORT (default 8787); also serves packages/clie
 npm run client   # Vite dev server for the web client; needs `npm run server` running (GAME_PORT if not 8787)
                  # dev only: ?demo shows a sample table, ?fixtures plays for real with sample decks
 npm run build -w @proxytable/client   # production build into packages/client/dist (the server serves it)
+npm run package  # build release/ProxyTable.exe (Windows, Node 25.5 or newer): the server with the client inside
 ```
 
 Tests that read the real Cockatrice folder are skipped unless `COCKATRICE_DIR` points at it
