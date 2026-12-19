@@ -162,14 +162,15 @@ If something goes wrong:
 - A dropped connection reconnects by itself.
 - Reloading the page brings you back to your seat. On an `http://` address you choose the folder again
   first.
-- If you closed the tab or the browser crashed, open the address again, type the **same name** and the
-  **room code**, and press **Join**. You don't need your deck. The log tells everyone that your seat was
+- After the start, if you closed the tab or the browser crashed, open the address again, type the
+  **same name** and the **room code**, and press **Join**. You don't need your deck. The log tells everyone that your seat was
   rejoined from a new browser. Anyone who knows the room code and your name could do this while you are
   away, so share the code only with friends.
 - If it says you are still connected, the server hasn't noticed yet that you left. Close other tabs of
   the game, wait a minute and try again.
 - Before the start, **Leave room** gives up your seat, and a seat whose player has been disconnected for
-  60 seconds is freed. After the start your seat is kept: press **Leave**, then join the same room code
+  60 seconds is freed. So if you dropped out before the start, just join again as usual (if the room
+  says it is full, wait a minute). After the start your seat is kept: press **Leave**, then join the same room code
   with the same name to return.
 - If the player whose turn it is has disconnected, anyone can press **Pass turn** for them.
 - A started game that everyone has disconnected from is kept for 30 minutes.
