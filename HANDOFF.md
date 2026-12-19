@@ -1,6 +1,6 @@
 # Handoff: Proxy Table
 
-For any Claude (or person) picking this up. Last updated: 2026-12-19, during Task 11.
+For any Claude (or person) picking this up. Last updated: 2026-12-19, during Task 12.
 
 ## What this is
 An online browser tabletop for Tyler and friends to play their homemade Magic proxy cards. It reads their Cockatrice data folder, does bookkeeping (draw, untap, turns, life, counters) and highlights castable cards. It never judges or blocks a play. Original name and look, not a copy of any existing product.
@@ -15,8 +15,9 @@ An online browser tabletop for Tyler and friends to play their homemade Magic pr
 - Repo `F:\Claude Cockatrice`, branch `2026-12-18-proxy-table`. Never commit on main.
 - Tasks 1-9: done, reviewed, committed (shared logic, game server, WebSocket server, browser data layer).
 - Task 10 (table UI): done, reviewed, committed (0f4bfa3, 784a160). `?demo` in the Vite dev server shows a sample game.
-- Task 11 (lobby + networking): in progress. Brief: `task-11-brief.md`.
-- Task 12 (packaging + `docs/PLAYING.md`) and the final whole-branch review: not started.
+- Task 11 (lobby + networking): done, reviewed, committed (1f5f8e0, c5de63a).
+- Task 12 (packaging + `docs/PLAYING.md`): in progress. Brief: `task-12-brief.md`, extra requirements: `task-12-rulings.md`.
+- Final whole-branch review and its one fix round: not started (see `references/final-review.md` in the subagent-driven-development skill).
 - If an agent died mid-task, its work is uncommitted in the tree: run `git status`, treat it as unreviewed, finish it.
 
 ## How to work on it
