@@ -21,6 +21,9 @@ export interface Ui {
   showDetails(card: CardView, zone: Zone): void;
   openPile(seat: number, zone: PublicZone): void;
   openTokenPicker(): void;
+  /** Opens the mana source editor for a card name (from the card's menu). */
+  editSource(name: string): void;
+  clearSource(name: string): void;
   /** Draw the table again from the last view (after a local change such as an override). */
   rerender(): void;
 }

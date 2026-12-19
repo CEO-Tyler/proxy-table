@@ -11,17 +11,31 @@ export function intIn(v: unknown, min: number, max: number): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
 }
 
+const spaceControls = (s: string): string => s.replace(/[\u0000-\u001f\u007f]/g, ' ');
+
 /** A string with control characters removed and trimmed, within length bounds; else null. */
 export function cleanText(v: unknown, min: number, max: number): string | null {
   if (typeof v !== 'string') return null;
-  const s = v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  const s = spaceControls(v).trim();
   return s.length >= min && s.length <= max ? s : null;
 }
+
+/**
+ * A card name, NOT trimmed: Cockatrice tells same-named tokens apart by trailing spaces. Control
+ * characters become spaces; a blank or over-long name is null.
+ */
+function cardName(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const s = spaceControls(v);
+  return s.trim() !== '' && s.length <= MAX_CARD_NAME ? s : null;
+}
+
+const MAX_CARD_NAME = 200;
 
 /** Copies only name/set/num, so no extra payload rides along on a card. */
 export function cardRef(v: unknown): CardRef | null {
   if (!isObject(v)) return null;
-  const name = cleanText(v.name, 1, 200);
+  const name = cardName(v.name);
   const set = v.set === undefined ? '' : cleanText(v.set, 0, 32);
   const num = v.num === undefined ? '' : cleanText(v.num, 0, 32);
   if (name === null || set === null || num === null) return null;

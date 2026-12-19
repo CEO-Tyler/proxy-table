@@ -87,6 +87,8 @@ class Table {
       showDetails: (card, zone) => self.zoom.show(card, zone),
       openPile: (seat: number, zone: PublicZone) => self.overlays.openPile(seat, zone),
       openTokenPicker: () => self.overlays.openTokens(),
+      editSource: (name: string) => self.sources.edit(name),
+      clearSource: (name: string) => self.sources.clear(name),
       rerender: () => self.update(self.view, self.ctx),
     };
     const get = (): Ui => this.ui;

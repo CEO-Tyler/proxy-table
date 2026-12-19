@@ -5,7 +5,7 @@ import { cardArt, cardBack } from './cardFace.js';
 import { h, setChildren } from './dom.js';
 import { counterRow, openMenu, type MenuEntry } from './menus.js';
 import type { Slot, Ui } from './uiTypes.js';
-import { lookup, refKey, relatedTokenNames, tokenRefFor } from './viewModel.js';
+import { doubleClickTarget, lookup, refKey, relatedTokenNames, tokenRefFor, transformChoice } from './viewModel.js';
 
 const DRAG_TYPE = 'application/x-proxytable-card';
 
@@ -13,6 +13,7 @@ interface CardMeta {
   card: CardView;
   zone: Zone;
   mine: boolean;
+  slot: Slot;
 }
 
 interface Entry {
@@ -77,7 +78,7 @@ export class CardElements {
     }
 
     const { el } = entry;
-    this.meta.set(el, { card, zone, mine });
+    this.meta.set(el, { card, zone, mine, slot });
     el.dataset.iid = card.iid;
     el.draggable = mine;
     el.classList.toggle('small', opts.small === true);
@@ -126,9 +127,10 @@ export class CardElements {
     });
     el.addEventListener('dblclick', (e) => {
       const m = this.meta.get(el);
-      if (!m?.mine || m.zone === 'battlefield') return;
+      const to = m ? doubleClickTarget(m.slot, m.zone, m.mine) : null;
+      if (!m || to === null) return;
       e.stopPropagation();
-      this.ui().send({ t: 'move', iid: m.card.iid, to: m.zone === 'library' ? 'hand' : 'battlefield' });
+      this.ui().send({ t: 'move', iid: m.card.iid, to });
     });
     el.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -199,6 +201,18 @@ export function cardMenu(ui: Ui, card: CardView, zone: Zone): MenuEntry[] {
   }
   if (zone === 'battlefield' || zone === 'exile') {
     entries.push({ label: card.faceDown ? 'Turn face up' : 'Turn face down', action: () => ui.send({ t: 'faceDown', iid, down: !card.faceDown }) });
+  }
+  if (zone === 'battlefield') {
+    const flip = transformChoice(card, ui.index);
+    if (flip) {
+      const label = flip.ref === null ? 'Transform back' : 'Transform';
+      entries.push({ label, hint: flip.ref?.name ?? '', action: () => ui.send({ t: 'transform', iid, ref: flip.ref }) });
+    }
+    if (card.ref !== null) {
+      const name = data?.name ?? card.ref.name; // overrides are kept per card name
+      entries.push({ label: 'Set what this taps for…', action: () => ui.editSource(name) });
+      if (ui.overrides.get(name)) entries.push({ label: 'Clear mana override', action: () => ui.clearSource(name) });
+    }
   }
   if (zone === 'hand' || zone === 'library') {
     entries.push({ label: 'Reveal to everyone', action: () => ui.send({ t: 'reveal', iids: [iid] }) });

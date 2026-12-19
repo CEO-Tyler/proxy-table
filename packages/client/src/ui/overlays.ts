@@ -5,7 +5,7 @@ import { LIMITS, type CardView, type ClientMsg, type PublicZone, type Zone } fro
 import type { CardIndex, IndexCard } from '../data/cardIndex.js';
 import { h, setChildren, setText } from './dom.js';
 import type { Ui } from './uiTypes.js';
-import { lookup, relatedTokenNames, tokenRefFor, viewerOf } from './viewModel.js';
+import { isNewLook, lookQuery, lookup, relatedTokenNames, tokenRefFor, viewerOf } from './viewModel.js';
 
 const ZONE_NAME: Readonly<Record<PublicZone, string>> = { battlefield: 'battlefield', graveyard: 'graveyard', exile: 'exile', command: 'command zone' };
 
@@ -59,6 +59,7 @@ export class Overlays {
   /** Whether the current look is a search of the whole library; null until known. */
   private searching: boolean | null = null;
   private lookWasOpen = false;
+  private lookIds: string[] = [];
   private readonly revealEl = h('div.reveal-banner');
   private tokensOpen = false;
   private readonly tokenEl = h('div.token-picker');
@@ -81,7 +82,9 @@ export class Overlays {
 
   /** Told what the viewer sends, so a search stays a search after a card is put back into the library. */
   noteSent(msg: ClientMsg): void {
-    if (msg.t === 'look') this.searching = msg.n === 'all';
+    if (msg.t !== 'look') return;
+    this.searching = msg.n === 'all';
+    this.lookFilter.value = '';
   }
 
   openPile(seat: number, zone: PublicZone): void {
@@ -130,17 +133,21 @@ export class Overlays {
       this.lookGrid.replaceChildren();
       this.lookTiles.clear();
       this.lookFilter.value = '';
+      this.lookIds = [];
       // A look that was just requested has not arrived yet, so only forget a finished one.
       if (this.lookWasOpen) this.searching = null;
       this.lookWasOpen = false;
       return;
     }
     this.lookWasOpen = true;
+    const ids = looking.map((c) => c.iid);
+    if (isNewLook(this.lookIds, ids)) this.lookFilter.value = '';
+    this.lookIds = ids;
     const total = viewerOf(ui.view)?.libraryCount ?? looking.length;
     // After a reload there was no request to go by: the whole library means a search.
     this.searching ??= looking.length >= total && total > 1;
     const search = this.searching;
-    const query = this.lookFilter.value.trim().toLowerCase();
+    const query = lookQuery(search, this.lookFilter.value);
     const shown = query
       ? looking.filter((c) => {
           const data = lookup(ui.index, c);

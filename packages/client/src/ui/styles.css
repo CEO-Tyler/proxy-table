@@ -236,6 +236,7 @@ section.me { display: flex; flex-direction: column; min-height: 0; padding-top: 
 .src-status { font-size: 11px; white-space: nowrap; }
 .src-status.unknown { color: var(--warn); }
 .src-status.set { color: var(--good); }
+.src-status.read { color: var(--muted); }
 .src-empty { font-size: 12px; }
 .src-editor { display: flex; flex-direction: column; gap: 5px; padding: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .src-editor-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }

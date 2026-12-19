@@ -1,7 +1,8 @@
 // Small pure helpers that shape a PlayerView for display.
-import { PHASES, type Card, type CardRef, type CardView, type Phase, type PlayerSummary, type PlayerView } from '@proxytable/shared';
+import { PHASES, type Card, type CardRef, type CardView, type Phase, type PlayerSummary, type PlayerView, type Zone } from '@proxytable/shared';
 import type { CardIndex, IndexCard } from '../data/cardIndex.js';
 import { normalizeCollectorNumber } from '../data/collectorNumber.js';
+import type { Slot } from './uiTypes.js';
 
 export type CardLookup = Pick<CardIndex, 'findCard'>;
 
@@ -74,6 +75,37 @@ export function flipRef(front: CardRef, other: Card | undefined, name: string): 
   const wanted = `${front.set.toLowerCase()}|${normalizeCollectorNumber(front.num)}`;
   const same = other?.printings.some((p) => `${p.set.toLowerCase()}|${normalizeCollectorNumber(p.num)}` === wanted);
   return same ? { name, set: front.set, num: front.num } : { name, set: '', num: '' };
+}
+
+/**
+ * What `transform` should carry for one of the viewer's battlefield cards: the other face, or
+ * null to go back. Undefined when the card has no other face.
+ */
+export function transformChoice(card: CardView, index: CardLookup): { ref: CardRef | null } | undefined {
+  if (card.ref === null) return undefined;
+  if (card.transformed) return { ref: null };
+  const data = lookup(index, card);
+  const other = data ? flipTarget(data) : null;
+  if (other === null) return undefined;
+  const face = index.findCard({ name: other, set: card.ref.set, num: card.ref.num });
+  return { ref: flipRef(card.ref, face, face?.name ?? other) };
+}
+
+/** Where double-clicking a card sends it, or null. A pile's top card only opens the pile. */
+export function doubleClickTarget(slot: Slot, zone: Zone, mine: boolean): Zone | null {
+  if (!mine || slot === 'pile' || zone === 'battlefield') return null;
+  return zone === 'library' ? 'hand' : 'battlefield';
+}
+
+/** Whether the cards looked at are a new look (one was not there before), not the last one shrinking. */
+export function isNewLook(before: readonly string[], now: readonly string[]): boolean {
+  const seen = new Set(before);
+  return now.some((iid) => !seen.has(iid));
+}
+
+/** The filter text to apply to the look panel. Only a search shows the box, so only a search filters. */
+export function lookQuery(searching: boolean, typed: string): string {
+  return searching ? typed.trim().toLowerCase() : '';
 }
 
 /**

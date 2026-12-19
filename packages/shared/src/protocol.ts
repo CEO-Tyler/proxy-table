@@ -33,6 +33,11 @@ export type ClientMsg =
   | { t: 'move'; iid: string; to: Zone; pos?: { x: number; y: number }; index?: number; faceDown?: boolean }
   | { t: 'tap'; iid: string; tapped: boolean }
   | { t: 'faceDown'; iid: string; down: boolean }
+  /**
+   * Show the other face of your own battlefield card to everyone (`ref` is that face), or with
+   * null go back to the original. Leaving the battlefield also restores the original.
+   */
+  | { t: 'transform'; iid: string; ref: CardRef | null }
   | { t: 'life'; delta: number }
   /** iid null: a player counter (poison, energy, experience, `cmdr:<seat>` commander damage taken). */
   | { t: 'counter'; iid: string | null; kind: string; delta: number }
@@ -107,6 +112,8 @@ export interface CardView {
   token: boolean;
   /** false when hidden from the viewer. */
   commander: boolean;
+  /** true while a `transform` shows another face; absent otherwise and when hidden from the viewer. */
+  transformed?: boolean;
 }
 
 export interface PlayerSummary {

@@ -191,26 +191,32 @@ export interface UnknownSource {
   count: number;
   /** The override in force, if the player set one. */
   override?: OverrideProfile;
+  /** What the parser reads, when it does read something and there is no override. */
+  reads?: SourceProfile;
   /** The card is not in this player's index at all. */
   missing: boolean;
 }
 
 /**
  * The viewer's battlefield cards the parser cannot read (profile `unknown`, or missing from the
- * index), once per name, tapped or not, plus any card with an override so it can be changed.
+ * index), once per name, tapped or not, plus any card with an override so it can be changed, and
+ * the card named `editing` (which the player is setting from its menu), whatever it is.
  */
-export function unknownSources(view: PlayerView, index: CardLookup, overrides: OverrideLookup): UnknownSource[] {
+export function unknownSources(view: PlayerView, index: CardLookup, overrides: OverrideLookup, editing?: string): UnknownSource[] {
   const byName = new Map<string, UnknownSource>();
   for (const card of viewerOf(view)?.zones.battlefield ?? []) {
-    if (card.faceDown || card.ref === null) continue;
+    if (card.ref === null) continue;
     const data = lookup(index, card);
     const name = data?.name ?? card.ref.name;
+    const asked = name === editing;
+    if (card.faceDown && !asked) continue;
     const override = overrides.get(name);
-    const unknown = data === undefined || parseManaSource(data).kind === 'unknown';
-    if (!unknown && !override) continue;
+    const parsed = data === undefined ? undefined : parseManaSource(data);
+    const unknown = parsed === undefined || parsed.kind === 'unknown';
+    if (!unknown && !override && !asked) continue;
     const known = byName.get(name);
     if (known) known.count++;
-    else byName.set(name, { name, count: 1, missing: data === undefined, ...(override ? { override } : {}) });
+    else byName.set(name, { name, count: 1, missing: data === undefined, ...(override ? { override } : unknown ? {} : { reads: parsed }) });
   }
   return [...byName.values()];
 }

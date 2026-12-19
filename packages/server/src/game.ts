@@ -15,6 +15,7 @@ import type {
   Zone,
 } from '@proxytable/shared';
 import { DEFAULT_SETTINGS, LIMITS, PHASES, PUBLIC_ZONES, ZONES } from '@proxytable/shared';
+import { restoreFace, transform } from './transform.js';
 import * as v from './validate.js';
 
 export interface GameOptions {
@@ -30,6 +31,8 @@ export type JoinResult = { seat: number; seatKey: string } | { error: string };
 interface CardState {
   iid: string;
   ref: CardRef;
+  /** The original face while another is showing (see transform.ts). */
+  front?: CardRef;
   owner: number;
   tapped: boolean;
   faceDown: boolean;
@@ -309,6 +312,15 @@ export class Game {
         this.log(`${this.name(seat)} turns ${m.down ? shown : this.label(card)} face ${m.down ? 'down' : 'up'}`);
         return true;
       }
+      case 'transform': {
+        const { card, zone } = this.ownCard(seat, m.iid);
+        const was = this.label(card, zone);
+        const result = transform(card, zone, m.ref);
+        if ('refused' in result) throw new Refused(result.refused);
+        // A face-down card gets no log line: even "transforms" would say what kind of card it is.
+        if (result.changed && !card.faceDown) this.log(`${this.name(seat)} transforms ${was} into ${card.ref.name}`);
+        return result.changed;
+      }
       case 'life': {
         if (!v.intIn(m.delta, -LIMITS.maxDelta, LIMITS.maxDelta) || m.delta === 0) throw new Refused('Bad life change.');
         const was = p.life;
@@ -382,6 +394,7 @@ export class Game {
         // A commander also listed among the cards leaves the library: exact printing first, else by name.
         let i = library.findIndex((x) => x.name === c.name && x.set === c.set && x.num === c.num);
         if (i < 0) i = library.findIndex((x) => x.name === c.name);
+        if (i < 0) i = library.findIndex((x) => x.name.trim() === c.name.trim());
         if (i >= 0) library.splice(i, 1);
       }
       p.zones = emptyZones();
@@ -459,6 +472,7 @@ export class Game {
       card.tapped = false;
       this.clearCounters(card);
       delete card.pos;
+      restoreFace(card);
     }
     if (to === 'hand' || to === 'library') {
       this.enterHidden(card);
@@ -662,6 +676,7 @@ export class Game {
       commander: hidden ? false : card.commander,
     };
     if (card.pos) view.pos = { ...card.pos };
+    if (card.front && !hidden) view.transformed = true;
     return view;
   }
 

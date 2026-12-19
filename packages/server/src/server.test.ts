@@ -183,6 +183,18 @@ function rawRequest(port: number, rawPath: string, method = 'GET') {
 // ---- a scripted game over real sockets -------------------------------------------------------
 
 describe('rooms and play over websockets', () => {
+  it('carries a transform to the other player', async () => {
+    const { a, b } = await startedPair(await boot());
+    a.send({ t: 'move', iid: a.view.hand[0]!.iid, to: 'battlefield' });
+    await a.until(() => a.view.players[0]!.zones.battlefield.length === 1, 'the card on the battlefield');
+    const mark = a.msgs.length;
+    const face = { name: 'Night Side', set: '', num: '' };
+    a.send({ t: 'transform', iid: a.view.players[0]!.zones.battlefield[0]!.iid, ref: face });
+    await b.until(() => b.view.players[0]!.zones.battlefield[0]!.transformed === true, 'Bob to see the other face');
+    expect(b.view.players[0]!.zones.battlefield[0]!.ref).toEqual(face);
+    expect(a.errorsSince(mark)).toEqual([]);
+  });
+
   it('plays a scripted game and never shows either player the other private cards', async () => {
     const server = await boot();
     const a = await TestClient.connect(server);

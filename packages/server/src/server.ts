@@ -84,6 +84,7 @@ const CLIENT_TYPES: Record<ClientMsg['t'], true> = {
   move: true,
   tap: true,
   faceDown: true,
+  transform: true,
   life: true,
   counter: true,
   token: true,

@@ -1,5 +1,6 @@
 // The mana panel: a summary of untapped sources, and the list of the viewer's permanents the
-// parser cannot read, where the player says what each one makes (stored per card name).
+// parser cannot read, where the player says what each one makes (stored per card name). Any other
+// permanent can be set too, from its card menu; it stays listed once it has an override.
 import type { ManaChoice } from '@proxytable/shared';
 import { manaSummary, unknownSources } from './castable.js';
 import { h } from './dom.js';
@@ -30,7 +31,7 @@ export class SourcesPanel {
   render(): void {
     const ui = this.ui();
     const summary = manaSummary(ui.view, ui.index, ui.overrides);
-    const list = unknownSources(ui.view, ui.index, ui.overrides);
+    const list = unknownSources(ui.view, ui.index, ui.overrides, this.editing?.name);
 
     const editing = this.editing ? [this.editing.name, [...this.editing.picks], this.editing.amount] : null;
     const signature = JSON.stringify([summary, list, editing, this.note]);
@@ -55,7 +56,9 @@ export class SourcesPanel {
     for (const source of list) {
       const status = source.override
         ? h('span.src-status.set', null, `makes ${describeProfile(source.override)}`)
-        : h('span.src-status.unknown', null, source.missing ? 'not in your database' : 'unknown: highlights say check');
+        : source.reads
+          ? h('span.src-status.read', null, `reads as ${describeProfile(source.reads)}`)
+          : h('span.src-status.unknown', null, source.missing ? 'not in your database' : 'unknown: highlights say check');
       rows.push(
         h(
           'div.src-row',
@@ -87,7 +90,12 @@ export class SourcesPanel {
     );
   }
 
-  private edit(name: string): void {
+  clear(name: string): void {
+    void this.save(name, null);
+  }
+
+  /** Opens the editor for a card name, listed or not. */
+  edit(name: string): void {
     const current = this.ui().overrides.get(name);
     const picks = new Set<Mana>();
     let amount = 1;
@@ -97,6 +105,7 @@ export class SourcesPanel {
     }
     this.editing = { name, picks, amount };
     this.render();
+    this.element.querySelector('.src-editor')?.scrollIntoView({ block: 'nearest' });
   }
 
   private editor(state: Editing): HTMLElement {
@@ -141,7 +150,7 @@ export class SourcesPanel {
   }
 
   private async save(name: string, profile: Parameters<Ui['overrides']['set']>[1]): Promise<void> {
-    this.editing = null;
+    if (this.editing?.name === name) this.editing = null;
     try {
       await this.ui().overrides.set(name, profile);
       this.note = '';
