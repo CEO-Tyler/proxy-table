@@ -28,3 +28,46 @@ export class TokenBucket {
     return true;
   }
 }
+
+/**
+ * At most `max` recorded events per key in any `windowMs`. `allows` asks, `record` counts, so a
+ * caller can check first and only count what actually happened.
+ */
+export class SlidingWindowLimit {
+  private readonly hits = new Map<string, number[]>();
+  private nextSweepAt = 1000;
+
+  constructor(
+    private readonly max: number,
+    private readonly windowMs: number,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** Keys currently remembered (for tests and diagnostics). */
+  get size(): number {
+    return this.hits.size;
+  }
+
+  allows(key: string): boolean {
+    return this.live(key).length < this.max;
+  }
+
+  record(key: string): void {
+    if (this.hits.size >= this.nextSweepAt) {
+      for (const k of [...this.hits.keys()]) this.live(k);
+      this.nextSweepAt = Math.max(1000, this.hits.size * 2);
+    }
+    const list = this.live(key);
+    list.push(this.now());
+    this.hits.set(key, list);
+  }
+
+  /** The key's events still inside the window; forgets the key when none are. */
+  private live(key: string): number[] {
+    const cutoff = this.now() - this.windowMs;
+    const list = (this.hits.get(key) ?? []).filter((t) => t > cutoff);
+    if (list.length === 0) this.hits.delete(key);
+    else this.hits.set(key, list);
+    return list;
+  }
+}

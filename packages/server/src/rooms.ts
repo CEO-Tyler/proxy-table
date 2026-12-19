@@ -24,6 +24,11 @@ export class Room {
     return this.peers.size;
   }
 
+  /** The game has been started (and not undone back to the lobby). */
+  get started(): boolean {
+    return this.game.viewFor(-1).started;
+  }
+
   /** Puts a connection on a seat and returns the one it replaces, if any. */
   attach(seat: number, peer: Peer): Peer | undefined {
     const previous = this.peers.get(seat);
@@ -53,8 +58,10 @@ export class Room {
 }
 
 export interface RegistryOptions {
-  /** How long a room with nobody connected lives before it is deleted. */
+  /** How long a room with a started game and nobody connected lives before it is deleted. */
   ttlMs: number;
+  /** The same for a room that never started (a lobby): much shorter, since nothing is lost. */
+  unstartedTtlMs: number;
   maxRooms: number;
   makeGame: () => Game;
 }
@@ -75,9 +82,19 @@ export class RoomRegistry {
     return this.rooms.get(code);
   }
 
-  /** A fresh room under this code, or null when the server is at its room limit. */
+  /** Rooms with no connected seat. */
+  get emptyCount(): number {
+    let n = 0;
+    for (const room of this.rooms.values()) if (room.connected === 0) n += 1;
+    return n;
+  }
+
+  /**
+   * A fresh room under this code. At the room limit it first evicts the oldest (by creation) room
+   * that is empty and unstarted; null when there is no such room to make space with.
+   */
   create(code: string): Room | null {
-    if (this.rooms.size >= this.opts.maxRooms) return null;
+    if (this.rooms.size >= this.opts.maxRooms && !this.evictOldestEmptyLobby()) return null;
     const room = new Room(code, this.opts.makeGame());
     this.rooms.set(code, room);
     return room;
@@ -98,10 +115,11 @@ export class RoomRegistry {
   release(room: Room): void {
     if (this.disposed || room.connected > 0) return;
     this.cancelIdle(room);
+    const ttlMs = room.started ? this.opts.ttlMs : this.opts.unstartedTtlMs;
     room.idleTimer = setTimeout(() => {
       room.idleTimer = undefined;
       if (room.connected === 0 && this.rooms.get(room.code) === room) this.rooms.delete(room.code);
-    }, Math.min(this.opts.ttlMs, MAX_TIMER_MS));
+    }, Math.min(ttlMs, MAX_TIMER_MS));
     room.idleTimer.unref();
   }
 
@@ -109,6 +127,17 @@ export class RoomRegistry {
   dispose(): void {
     this.disposed = true;
     for (const room of this.rooms.values()) this.cancelIdle(room);
+  }
+
+  private evictOldestEmptyLobby(): boolean {
+    // A Map iterates in insertion order, which is creation order.
+    for (const room of this.rooms.values()) {
+      if (room.connected === 0 && !room.started) {
+        this.discard(room);
+        return true;
+      }
+    }
+    return false;
   }
 
   private cancelIdle(room: Room): void {

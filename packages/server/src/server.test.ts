@@ -150,6 +150,15 @@ async function startedPair(server: RunningServer, room = 'ABCD') {
   return { a, b };
 }
 
+/** Polls until cond() holds (server-side effects such as a close being processed have no client event). */
+async function eventually(cond: () => boolean, what: string, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!cond()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await sleep(10);
+  }
+}
+
 /** Sends a chat from `from` and waits until every `to` has seen it, so everything earlier has been delivered. */
 async function syncThrough(from: TestClient, to: TestClient | TestClient[], text: string): Promise<void> {
   from.send({ t: 'chat', text });
@@ -632,5 +641,116 @@ describe('static files', () => {
     const bare = await boot();
     expect((await rawRequest(bare.port, '/')).status).toBe(404);
     expect((await rawRequest(bare.port, '/index.html')).status).toBe(404);
+  });
+});
+
+// ---- room creation, idle rooms and connection limits -----------------------------------------
+
+describe('room and connection limits', () => {
+  it('deletes an empty lobby after unstartedRoomTtlMs, but a started game only after roomTtlMs', async () => {
+    const server = await boot({ roomTtlMs: 1500, unstartedRoomTtlMs: 150 });
+    const { a, b } = await startedPair(server, 'GAME');
+    const lobby = await TestClient.connect(server);
+    await lobby.join('LOBB', 'Cy');
+    expect(server.roomCount()).toBe(2);
+
+    const left = Date.now();
+    a.ws.close();
+    b.ws.close();
+    lobby.ws.close();
+    await eventually(() => server.roomCount() === 1, 'the empty lobby to be deleted');
+    expect(Date.now() - left).toBeGreaterThanOrEqual(130);
+    // The started game is still there: its player can come back.
+    const back = await TestClient.connect(server);
+    expect(await back.join('GAME', 'Ann', a.seatKey)).toMatchObject({ t: 'seat', seat: 0, seatKey: a.seatKey });
+    back.ws.close();
+    const closedAt = Date.now();
+    await eventually(() => server.roomCount() === 0, 'the started game to be deleted', 5000);
+    expect(Date.now() - closedAt).toBeGreaterThanOrEqual(1400);
+  });
+
+  it('at maxRooms, a new room evicts the oldest empty unstarted one and the join succeeds', async () => {
+    const server = await boot({ maxRooms: 3 });
+    const [a, b, c, d] = await Promise.all([1, 2, 3, 4].map(() => TestClient.connect(server)));
+    await a!.join('AAAA', 'Ann');
+    await b!.join('BBBB', 'Bob');
+    await c!.join('CCCC', 'Cy');
+    a!.ws.close();
+    b!.ws.close();
+    await eventually(() => server.stats().emptyRooms === 2, 'both lobbies to be empty');
+
+    expect(await d!.join('DDDD', 'Di')).toMatchObject({ t: 'seat', seat: 0 });
+    expect(server.stats()).toMatchObject({ rooms: 3, emptyRooms: 1 });
+
+    // BBBB survived (its player can return); AAAA, the oldest, was evicted.
+    const b2 = await TestClient.connect(server);
+    expect(await b2.join('BBBB', 'Bob', b!.seatKey)).toMatchObject({ t: 'seat', seat: 0, seatKey: b!.seatKey });
+    const a2 = await TestClient.connect(server);
+    expect(await a2.join('AAAA', 'Ann', a!.seatKey)).toMatchObject({ t: 'error', text: expect.stringMatching(/too many rooms/i) });
+  });
+
+  it('at maxRooms, refuses when every room is occupied or has a game in progress', async () => {
+    const server = await boot({ maxRooms: 2 });
+    const lone = await TestClient.connect(server);
+    await lone.join('LONE', 'Ann');
+    const { a, b } = await startedPair(server, 'GAME');
+    a.ws.close();
+    b.ws.close();
+    await eventually(() => server.stats().emptyRooms === 1, 'the game room to be empty');
+
+    const late = await TestClient.connect(server);
+    expect(await late.join('NEWW', 'Cy')).toMatchObject({ t: 'error', text: expect.stringMatching(/too many rooms/i) });
+    expect(server.roomCount()).toBe(2);
+    // Nothing was evicted: the game's player can still come back.
+    const back = await TestClient.connect(server);
+    expect(await back.join('GAME', 'Ann', a.seatKey)).toMatchObject({ t: 'seat', seat: 0, seatKey: a.seatKey });
+  });
+
+  it('closes a socket that has not joined within joinTimeoutMs (4000) and leaves joined ones alone', async () => {
+    const server = await boot({ joinTimeoutMs: 300 });
+    const idle = await TestClient.connect(server);
+    const joined = await TestClient.connect(server);
+    await joined.join('ABCD', 'Ann');
+
+    expect((await idle.closed()).code).toBe(4000);
+    expect(idle.msgs.at(-1)).toMatchObject({ t: 'error', text: expect.stringMatching(/join/i) });
+    await sleep(150);
+    expect(joined.ws.readyState).toBe(WebSocket.OPEN); // its timer was cancelled by the join
+    expect(server.stats().sockets).toBe(1);
+  });
+
+  it('caps open sockets per address: the excess gets an error and a close, and room frees up when one leaves', async () => {
+    const server = await boot({ maxSocketsPerAddress: 2 });
+    const c1 = await TestClient.connect(server);
+    const c2 = await TestClient.connect(server);
+    const c3 = await TestClient.connect(server);
+    expect((await c3.closed()).code).toBe(1008);
+    expect(c3.msgs).toEqual([{ t: 'error', text: expect.stringMatching(/too many connections/i) }]);
+    expect(server.stats().sockets).toBe(2); // the refused socket was never counted
+    expect(await c1.join('ABCD', 'Ann')).toMatchObject({ t: 'seat', seat: 0 }); // the others are unaffected
+    expect(c2.ws.readyState).toBe(WebSocket.OPEN);
+
+    c1.ws.close();
+    await eventually(() => server.stats().sockets === 1, 'the first socket to be released');
+    const c4 = await TestClient.connect(server);
+    expect(await c4.join('ABCD', 'Bob')).toMatchObject({ t: 'seat', seat: 1 });
+  });
+
+  it('caps room creations per address per minute, and recovers when the window passes', async () => {
+    let now = 5_000_000;
+    const server = await boot({ maxRoomCreatesPerMinute: 2, now: () => now });
+    const [a, b, c, d] = await Promise.all([1, 2, 3, 4].map(() => TestClient.connect(server)));
+    await a!.join('AAAA', 'Ann');
+    await b!.join('BBBB', 'Bob');
+
+    expect(await c!.join('CCCC', 'Cy')).toMatchObject({ t: 'error', text: expect.stringMatching(/created too many rooms/i) });
+    expect(server.roomCount()).toBe(2);
+    // Joining a room that already exists is not a creation.
+    expect(await c!.join('AAAA', 'Cy')).toMatchObject({ t: 'seat', seat: 1 });
+    expect(server.roomCount()).toBe(2);
+
+    now += 61_000;
+    expect(await d!.join('CCCC', 'Di')).toMatchObject({ t: 'seat', seat: 0 });
+    expect(server.roomCount()).toBe(3);
   });
 });

@@ -5,7 +5,7 @@ import http from 'node:http';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import type { ClientMsg, ServerMsg } from '@proxytable/shared';
 import { Game } from './game.js';
-import { TokenBucket } from './rateLimit.js';
+import { SlidingWindowLimit, TokenBucket } from './rateLimit.js';
 import { Room, RoomRegistry, type Peer } from './rooms.js';
 import { createStaticHandler } from './staticFiles.js';
 
@@ -16,10 +16,27 @@ export interface ServerOptions {
   staticDir?: string;
   /** Interface to bind; default: all of them. */
   host?: string;
-  /** How long a room with every seat disconnected survives. Default 30 minutes. */
+  /** How long a started game with every seat disconnected survives. Default 30 minutes. */
   roomTtlMs?: number;
-  /** Most rooms open at once. Default 500. */
+  /** How long a lobby that never started survives once empty (capped at roomTtlMs). Default 2 minutes. */
+  unstartedRoomTtlMs?: number;
+  /**
+   * Most rooms open at once. Default 500. At the limit a new room evicts the oldest empty lobby; it
+   * is refused only when every room is occupied or has a game in progress.
+   */
   maxRooms?: number;
+  /** A socket that has not joined a room this long after connecting is closed (4000). 0 turns it off. Default 10 s. */
+  joinTimeoutMs?: number;
+  /**
+   * Open sockets allowed per remote address, 20 by default. The address is the TCP peer address:
+   * X-Forwarded-For is never trusted, so friends behind one NAT (or one reverse proxy) share it.
+   * 20 leaves room for a 4-player pod, a second tab each and reconnects while old sockets linger.
+   */
+  maxSocketsPerAddress?: number;
+  /** New rooms one address may create per minute, 10 by default (same address rules as above). */
+  maxRoomCreatesPerMinute?: number;
+  /** Clock for the rate limits and strike forgiveness (milliseconds); tests inject a fake. Default Date.now. */
+  now?: () => number;
   /** Largest accepted message in bytes. Default 64 KiB. */
   maxMessageBytes?: number;
   /** Per-socket limit: `burst` messages at once, refilled at `perSecond`. Default 30/s, burst 60. */
@@ -39,6 +56,8 @@ export interface RunningServer {
   port: number;
   /** Rooms currently open. */
   roomCount(): number;
+  /** Rooms open, rooms with no connected seat, and accepted sockets (for tests and diagnostics). */
+  stats(): { rooms: number; emptyRooms: number; sockets: number };
   /** Disconnects everyone and stops listening. Safe to call more than once. */
   close(): Promise<void>;
 }
@@ -46,6 +65,8 @@ export interface RunningServer {
 /** Close code sent to a socket whose seat was taken over; a client must not auto-reconnect on it. */
 export const CLOSE_TAKEN_OVER = 4001;
 const CLOSE_ABUSE = 1008;
+/** Close code for a socket that did not join a room in time. */
+export const CLOSE_JOIN_TIMEOUT = 4000;
 /** ws drops a socket that sends a frame beyond this many times maxMessageBytes (close code 1009). */
 const HARD_LIMIT_FACTOR = 16;
 /** A client that lets this much pile up unread is dropped instead of buffered forever. */
@@ -89,6 +110,20 @@ export function normalizeRoomCode(raw: unknown): string | null {
   return /^[A-Za-z]{4}$/.test(code) ? code.toUpperCase() : null;
 }
 
+/** The TCP peer address (never a forwarded header); IPv4-mapped IPv6 is folded into plain IPv4. */
+function remoteAddress(req: http.IncomingMessage): string {
+  const address = req.socket.remoteAddress ?? 'unknown';
+  return address.startsWith('::ffff:') ? address.slice(7) : address;
+}
+
+/** Closes politely, and force-terminates after a second for a peer that ignores the close frame. */
+function closeSocket(ws: WebSocket, code: number, reason: string): void {
+  ws.close(code, reason);
+  const force = setTimeout(() => ws.terminate(), 1000);
+  force.unref();
+  ws.once('close', () => clearTimeout(force));
+}
+
 class Conn implements Peer {
   room: Room | null = null;
   seat = -1;
@@ -98,9 +133,13 @@ class Conn implements Peer {
   strikes = 0;
   lastStrikeAt = 0;
 
+  /** Fires if the socket has not joined a room in time; cleared by the join or the close. */
+  joinTimer: ReturnType<typeof setTimeout> | undefined;
+
   constructor(
     readonly ws: WebSocket,
     readonly bucket: TokenBucket,
+    readonly address: string,
   ) {}
 
   send(msg: ServerMsg): void {
@@ -124,16 +163,23 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const maxMessageBytes = opts.maxMessageBytes ?? 64 * 1024;
   const maxStrikes = opts.maxStrikes ?? 20;
   const strikeForgiveMs = opts.strikeForgiveMs ?? 10_000;
+  const now = opts.now ?? Date.now;
+  const roomTtlMs = opts.roomTtlMs ?? 30 * 60_000;
+  const joinTimeoutMs = opts.joinTimeoutMs ?? 10_000;
+  const maxSocketsPerAddress = opts.maxSocketsPerAddress ?? 20;
   const perSecond = opts.rateLimit?.perSecond ?? 30;
   const burst = opts.rateLimit?.burst ?? perSecond * 2;
   const pingIntervalMs = opts.pingIntervalMs ?? 30_000;
   const rng = opts.rng ?? secureRandom;
 
   const registry = new RoomRegistry({
-    ttlMs: opts.roomTtlMs ?? 30 * 60_000,
+    ttlMs: roomTtlMs,
+    unstartedTtlMs: Math.min(opts.unstartedRoomTtlMs ?? 2 * 60_000, roomTtlMs),
     maxRooms: opts.maxRooms ?? 500,
     makeGame: () => new Game({ rng }),
   });
+  const roomCreates = new SlidingWindowLimit(opts.maxRoomCreatesPerMinute ?? 10, 60_000, now);
+  const socketsByAddress = new Map<string, number>();
 
   const httpServer = http.createServer(opts.staticDir ? createStaticHandler(opts.staticDir) : notFound);
   const wss = new WebSocketServer({ server: httpServer, maxPayload: maxMessageBytes * HARD_LIMIT_FACTOR });
@@ -145,9 +191,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** A bad message: tell the sender, count a strike, and close the socket at the limit. */
   function abuse(conn: Conn, text: string): void {
     conn.send({ t: 'error', text });
-    const now = Date.now();
-    conn.strikes = Math.max(0, conn.strikes - (now - conn.lastStrikeAt) / strikeForgiveMs) + 1;
-    conn.lastStrikeAt = now;
+    const at = now();
+    conn.strikes = Math.max(0, conn.strikes - (at - conn.lastStrikeAt) / strikeForgiveMs) + 1;
+    conn.lastStrikeAt = at;
     if (conn.strikes >= maxStrikes) conn.ws.close(CLOSE_ABUSE, 'Too many bad messages');
   }
 
@@ -194,8 +240,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     let room = registry.get(code) ?? null;
     const isNew = room === null;
     if (!room) {
+      if (!roomCreates.allows(conn.address)) {
+        return reply(conn, 'You have created too many rooms recently; join an existing room or wait a minute.');
+      }
       room = registry.create(code);
       if (!room) return reply(conn, 'The server has too many rooms open right now; try again later.');
+      roomCreates.record(conn.address);
     }
     const joined = room.game.join(typeof m.name === 'string' ? m.name : '', seatKey);
     if ('error' in joined) {
@@ -207,6 +257,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     room.attach(joined.seat, conn)?.evict();
     conn.room = room;
     conn.seat = joined.seat;
+    clearTimeout(conn.joinTimer);
     registry.activate(room);
 
     // The joiner gets its key and a full state; the join log line is already in that state's log.
@@ -218,6 +269,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   function onClose(conn: Conn): void {
     conns.delete(conn);
+    clearTimeout(conn.joinTimer);
+    const open = (socketsByAddress.get(conn.address) ?? 1) - 1;
+    if (open > 0) socketsByAddress.set(conn.address, open);
+    else socketsByAddress.delete(conn.address);
     const { room, seat } = conn;
     conn.room = null;
     // A seat taken over by a newer socket is not disconnected: only the current holder counts.
@@ -227,9 +282,26 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     registry.release(room);
   }
 
-  wss.on('connection', (ws) => {
-    const conn = new Conn(ws, new TokenBucket(perSecond, burst));
+  wss.on('connection', (ws, req) => {
+    const address = remoteAddress(req);
+    const open = socketsByAddress.get(address) ?? 0;
+    ws.on('error', () => {}); // always followed by 'close'
+    if (open >= maxSocketsPerAddress) {
+      // Told and dropped; never counted, so a flood of refused sockets cannot lock out the address.
+      ws.send(JSON.stringify({ t: 'error', text: 'Too many connections from your address.' } satisfies ServerMsg));
+      closeSocket(ws, CLOSE_ABUSE, 'Too many connections');
+      return;
+    }
+    socketsByAddress.set(address, open + 1);
+    const conn = new Conn(ws, new TokenBucket(perSecond, burst, now), address);
     conns.add(conn);
+    if (joinTimeoutMs > 0) {
+      conn.joinTimer = setTimeout(() => {
+        conn.send({ t: 'error', text: 'You must join a room right after connecting.' });
+        closeSocket(ws, CLOSE_JOIN_TIMEOUT, 'Join timeout');
+      }, joinTimeoutMs);
+      conn.joinTimer.unref();
+    }
     ws.on('pong', () => {
       conn.alive = true;
     });
@@ -242,7 +314,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         reply(conn, 'The server could not handle that message.');
       }
     });
-    ws.on('error', () => {}); // always followed by 'close'
     ws.on('close', () => onClose(conn));
   });
 
@@ -277,9 +348,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   async function shutdown(): Promise<void> {
     if (pinger) clearInterval(pinger);
     registry.dispose();
-    for (const conn of conns) conn.ws.close(1001, 'Server shutting down');
+    for (const ws of wss.clients) ws.close(1001, 'Server shutting down');
     const force = setTimeout(() => {
-      for (const conn of conns) conn.ws.terminate();
+      for (const ws of wss.clients) ws.terminate();
     }, 1000);
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     clearTimeout(force);
@@ -292,6 +363,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   return {
     port: typeof address === 'object' && address ? address.port : opts.port,
     roomCount: () => registry.size,
+    stats: () => ({ rooms: registry.size, emptyRooms: registry.emptyCount, sockets: conns.size }),
     close: () => (closing ??= shutdown()),
   };
 }
