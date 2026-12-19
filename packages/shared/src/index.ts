@@ -8,3 +8,5 @@ export type { ManaChoice, SourceProfile } from './manaSources.js';
 export { parseManaSource } from './manaSources.js';
 export type { CastVerdict, PayInput } from './affordability.js';
 export { evaluateCast } from './affordability.js';
+export type { DeckEntry, DeckList, DeckZone } from './deck.js';
+export { buildNameIndex, parseCod, resolveDeck } from './deck.js';
