@@ -4,6 +4,7 @@
 // Enter first. Bundled as CommonJS, so there is no top-level await here.
 import { getAssetKeys, getRawAsset } from 'node:sea';
 import { startFromEnv, waitForEnter } from './cli.js';
+import { installCrashGuard } from './crashGuard.js';
 import { webFiles } from './staticFiles.js';
 import { stopOnSignals } from './stopOnSignals.js';
 
@@ -14,10 +15,7 @@ async function fail(): Promise<never> {
   process.exit(1);
 }
 
-process.on('uncaughtException', (error) => {
-  console.error('Proxy Table stopped because of an unexpected error:', error);
-  void fail();
-});
+const guard = installCrashGuard({ events: process, log: (text, error) => console.error(text, error), failStart: () => void fail() });
 
 async function run(): Promise<void> {
   const server = await startFromEnv({
@@ -27,10 +25,8 @@ async function run(): Promise<void> {
     err: (line) => console.error(line),
   });
   if (!server) return fail();
+  guard.started();
   stopOnSignals(server);
 }
 
-void run().catch((error: unknown) => {
-  console.error('Proxy Table could not start:', error);
-  void fail();
-});
+void run().catch((error: unknown) => guard.startFailed(error));

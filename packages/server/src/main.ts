@@ -5,9 +5,12 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startFromEnv } from './cli.js';
+import { installCrashGuard } from './crashGuard.js';
 import { stopOnSignals } from './stopOnSignals.js';
 
 const clientDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'client', 'dist');
+
+const guard = installCrashGuard({ events: process, log: (text, error) => console.error(text, error), failStart: () => process.exit(1) });
 
 const server = await startFromEnv({
   env: process.env,
@@ -16,4 +19,5 @@ const server = await startFromEnv({
   err: (line) => console.error(line),
 });
 if (!server) process.exit(1);
+guard.started();
 stopOnSignals(server);
