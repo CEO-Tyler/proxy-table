@@ -17,7 +17,7 @@ An online browser tabletop for Tyler and friends to play their homemade Magic pr
 - Task 10 (table UI): done, reviewed, committed (0f4bfa3, 784a160). `?demo` in the Vite dev server shows a sample game.
 - Task 11 (lobby + networking): done, reviewed, committed (1f5f8e0, c5de63a).
 - Task 12 (packaging + `docs/PLAYING.md`): committed (bde4439). `npm run package` writes `release/ProxyTable.exe`.
-- Task 12 review and the final whole-branch review: running. Their findings get ONE fix agent, then one scoped re-review (see `references/final-review.md` in the subagent-driven-development skill). If they were lost, run them again; review base is the root commit (there is no `main` branch).
+- Task 12 review and the final whole-branch review: done. One fix agent is working through `final-fix-findings.md` (items F1-F12); its report will be `final-fix-report.md`. After it: one scoped re-review from commit 67441e2, then superpowers:finishing-a-development-branch. There is no `main` branch.
 - If an agent died mid-task, its work is uncommitted in the tree: run `git status`, treat it as unreviewed, finish it.
 
 ## How to work on it
