@@ -1,0 +1,223 @@
+// Card art. Custom cards use the player's own `pics\CUSTOM` files (shown through object URLs, never
+// uploaded). Real cards use Scryfall by set and collector number (through a browser-side cache).
+// A custom card with no art is `null`, never a Scryfall lookup: Scryfall has no such card.
+import { customImageCandidates, imageFileName, type CardRef } from '@proxytable/shared';
+import {
+  findDirectory,
+  findEntry,
+  listDirectory,
+  type DirHandleLike,
+  type DirListing,
+  type FileHandleLike,
+} from '../fs/cockatriceFolder.js';
+import type { CardIndex, IndexCard } from './cardIndex.js';
+import { normalizeCollectorNumber } from './collectorNumber.js';
+import type { RemoteImageCache } from './scryfallCache.js';
+
+/** Where an index finds card art. Created by `loadIndex`; one per index. */
+export interface ImageStore {
+  /**
+   * An object URL for a custom card's art in `pics\CUSTOM`, or null when there is none. `names` are
+   * tried in order, each as written and trimmed; the folders named by `sets` are searched before all
+   * the other folders. Results (hits and misses) are remembered.
+   */
+  customArt(names: readonly string[], sets: readonly string[]): Promise<string | null>;
+  /** What to display for a Scryfall image URL; see `RemoteImageCache.resolve`. */
+  remote(url: string): Promise<string | null>;
+  /** Forgets remembered lookups so art added or changed on disk is noticed. Existing URLs stay valid. */
+  refresh(): void;
+  /** Revokes every object URL this store made, and releases the remote cache. */
+  dispose(): void;
+}
+
+export interface ImageStoreOptions {
+  /** The Cockatrice data folder; its `pics\CUSTOM` is searched. Null: no local art. */
+  root: DirHandleLike | null;
+  /** Default: none (Scryfall URLs are returned as they are). */
+  remote?: RemoteImageCache | null;
+  createObjectUrl?: (blob: Blob) => string;
+  revokeObjectUrl?: (url: string) => void;
+}
+
+const byName = (a: string, b: string): number => a.localeCompare(b, 'en', { sensitivity: 'base', numeric: true });
+
+export function createImageStore(options: ImageStoreOptions): ImageStore {
+  const createUrl = options.createObjectUrl ?? ((blob: Blob) => URL.createObjectURL(blob));
+  const revokeUrl = options.revokeObjectUrl ?? ((url: string) => URL.revokeObjectURL(url));
+  const remote = options.remote ?? null;
+
+  let customRoot: Promise<DirHandleLike | null> | undefined;
+  let listings = new Map<string, Promise<DirListing>>();
+  let lookups = new Map<string, Promise<string | null>>();
+  /** Object URLs by file identity: path, modified time and size, so an edited file gets a new one. */
+  const urls = new Map<string, string>();
+
+  const reset = (): void => {
+    customRoot = undefined;
+    listings = new Map();
+    lookups = new Map();
+  };
+
+  const picsCustom = (): Promise<DirHandleLike | null> => {
+    customRoot ??= options.root ? findDirectory(options.root, 'pics', 'CUSTOM') : Promise.resolve(null);
+    return customRoot;
+  };
+
+  const listAt = (path: string, dir: DirHandleLike): Promise<DirListing> => {
+    let listing = listings.get(path);
+    if (!listing) {
+      listing = listDirectory(dir);
+      listings.set(path, listing);
+    }
+    return listing;
+  };
+
+  /** Follows `a/b/c.jpg` through cached listings, ignoring letter case; null if any step is missing. */
+  async function resolveFile(relativePath: string): Promise<{ path: string; handle: FileHandleLike } | null> {
+    let dir = await picsCustom();
+    if (!dir) return null;
+    const segments = relativePath.split('/');
+    let path = '';
+    for (const [position, segment] of segments.entries()) {
+      const entry = findEntry(await listAt(path, dir), segment);
+      if (!entry) return null;
+      path = path === '' ? entry.name : `${path}/${entry.name}`;
+      if (position === segments.length - 1) return entry.kind === 'file' ? { path, handle: entry } : null;
+      if (entry.kind !== 'directory') return null;
+      dir = entry;
+    }
+    return null;
+  }
+
+  /** The `pics\CUSTOM` sub-folders to search: the card's own sets first, then the rest A to Z. */
+  async function foldersFor(sets: readonly string[]): Promise<string[]> {
+    const dir = await picsCustom();
+    if (!dir) return [];
+    const listing = await listAt('', dir);
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    const add = (name: string): void => {
+      const key = name.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      ordered.push(name);
+    };
+    for (const set of sets) {
+      const entry = findEntry(listing, imageFileName(set));
+      if (entry?.kind === 'directory') add(entry.name);
+    }
+    const all = [...listing.values()].filter((entry) => entry.kind === 'directory').map((entry) => entry.name);
+    for (const name of all.sort(byName)) add(name);
+    return ordered;
+  }
+
+  async function urlFor(hit: { path: string; handle: FileHandleLike }): Promise<string> {
+    const file = await hit.handle.getFile();
+    const identity = `${hit.path}|${file.lastModified}|${file.size}`;
+    let url = urls.get(identity);
+    if (url === undefined) {
+      url = createUrl(file);
+      urls.set(identity, url);
+    }
+    return url;
+  }
+
+  async function findCustomArt(names: readonly string[], sets: readonly string[]): Promise<string | null> {
+    const variants: string[] = [];
+    for (const name of names) {
+      for (const variant of [name, name.trim()]) {
+        if (variant !== '' && !variants.includes(variant)) variants.push(variant);
+      }
+    }
+    for (const folder of await foldersFor(sets)) {
+      for (const name of variants) {
+        for (const candidate of customImageCandidates(name, folder)) {
+          const hit = await resolveFile(candidate);
+          if (hit) return urlFor(hit);
+        }
+      }
+    }
+    return null;
+  }
+
+  return {
+    customArt(names, sets) {
+      const key = `${names.join('\u0000')}\u0001${sets.join('\u0000')}`;
+      let found = lookups.get(key);
+      if (!found) {
+        found = findCustomArt(names, sets);
+        lookups.set(key, found);
+      }
+      return found;
+    },
+    remote(url) {
+      return remote ? remote.resolve(url) : Promise.resolve(url);
+    },
+    refresh: reset,
+    dispose() {
+      for (const url of urls.values()) revokeUrl(url);
+      urls.clear();
+      reset();
+      remote?.dispose();
+    },
+  };
+}
+
+// ---- Choosing the image for a card ----
+
+/** Layouts whose back face Scryfall serves with `face=back`. */
+const TWO_FACED = new Set(['transform', 'modal_dfc', 'double_faced_token']);
+
+/**
+ * The Scryfall image URL for a printing: `https://api.scryfall.com/cards/<set>/<number>`, the
+ * `normal` size. Scryfall answers with a redirect to the image file, so it works as an <img> source.
+ */
+export function scryfallImageUrl(set: string, num: string, options: { back?: boolean } = {}): string {
+  const code = encodeURIComponent(set.trim().toLowerCase());
+  const number = encodeURIComponent(normalizeCollectorNumber(num));
+  const url = `https://api.scryfall.com/cards/${code}/${number}?format=image&version=normal`;
+  return options.back ? `${url}&face=back` : url;
+}
+
+/** The set and number to ask Scryfall for: what the deck line says, else the card's first printing. */
+function scryfallTarget(card: IndexCard | undefined, ref: CardRef): { set: string; num: string } | null {
+  const set = ref.set.trim();
+  const num = ref.num.trim();
+  if (set !== '' && num !== '') return { set, num };
+  const printing = card?.printings.find((p) => p.set.trim() !== '' && p.num.trim() !== '');
+  return printing ? { set: printing.set.trim(), num: printing.num.trim() } : null;
+}
+
+/** Appends `value` unless it is blank or already there. */
+function pushUnique(list: string[], value: string | undefined): void {
+  if (value !== undefined && value.trim() !== '' && !list.includes(value)) list.push(value);
+}
+
+/**
+ * What to show for a card: a custom card's local art (an object URL), a real card's Scryfall image
+ * (an object URL from the cache, or the Scryfall URL itself), or null for no image (the caller draws
+ * a text face). A card counts as custom when the index flags it, or when its set is one of the custom
+ * sets, in which case it never goes to Scryfall.
+ */
+export async function imageUrl(index: CardIndex, ref: CardRef): Promise<string | null> {
+  const card = index.findCard(ref);
+  const refSet = ref.set.trim().toLowerCase();
+  const isCustom = card?.isCustom === true || (refSet !== '' && index.customSets.has(refSet));
+
+  if (isCustom) {
+    const names: string[] = [];
+    pushUnique(names, card?.name);
+    pushUnique(names, ref.name);
+    const sets: string[] = [];
+    pushUnique(sets, ref.set.trim());
+    for (const printing of card?.printings ?? []) pushUnique(sets, printing.set.trim());
+    return index.images.customArt(names, sets);
+  }
+
+  const target = scryfallTarget(card, ref);
+  if (!target) return null;
+  const back = card !== undefined && card.side === 'back' && TWO_FACED.has(card.layout);
+  // Scryfall keeps tokens in their own sets: "t" plus the parent set code.
+  const set = card?.isToken ? `t${target.set}` : target.set;
+  return index.images.remote(scryfallImageUrl(set, target.num, { back }));
+}

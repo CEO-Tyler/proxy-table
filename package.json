@@ -14,7 +14,7 @@
     "test": "vitest run",
     "typecheck": "node scripts/typecheck.mjs",
     "server": "tsx packages/server/src/main.ts",
-    "client": "node -e \"console.log('client: not implemented yet (lands in a later task)')\""
+    "client": "npm run dev -w @proxytable/client"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

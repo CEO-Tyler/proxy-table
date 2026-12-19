@@ -4,7 +4,16 @@
   "private": true,
   "type": "module",
   "description": "Vite web client for Proxy Table.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
   "dependencies": {
-    "@proxytable/shared": "*"
+    "@proxytable/shared": "*",
+    "idb-keyval": "^6.3.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.4"
   }
 }
