@@ -1,0 +1,210 @@
+// The game table. `renderTable` is called with every `state` message; the first call builds the
+// layout inside the root element, later calls update it in place, so images do not flicker and
+// open menus, panels and half-typed chat survive.
+import type { CardView, ClientMsg, PlayerView, PublicZone, Zone } from '@proxytable/shared';
+import type { CardIndex } from '../data/cardIndex.js';
+import { imageUrl } from '../data/imageResolver.js';
+import { ImageCache, type ImageProvider } from './cardFace.js';
+import { CardElements } from './cards.js';
+import { analyzeCasts, type CastInfo } from './castable.js';
+import { ChatPanel } from './chat.js';
+import { h, setChildren } from './dom.js';
+import { renderHand } from './hand.js';
+import { closeMenu } from './menus.js';
+import { Overlays } from './overlays.js';
+import type { Overrides } from './overrides.js';
+import { OpponentArea, OwnArea } from './playerArea.js';
+import { SourcesPanel } from './sourcesPanel.js';
+import { renderTurnBar } from './turnBar.js';
+import type { Slot, Ui } from './uiTypes.js';
+import { opponentsOf } from './viewModel.js';
+import { ZoomPanel } from './zoom.js';
+
+export { castableMap, analyzeCasts } from './castable.js';
+export { Overrides } from './overrides.js';
+
+export interface TableContext {
+  index: CardIndex;
+  send: (m: ClientMsg) => void;
+  overrides: Overrides;
+  /** Where to draw. Default: the #app element. */
+  root?: HTMLElement;
+  /** Card images. Default: `imageUrl(index, ref)` (local custom art, Scryfall for real cards). */
+  images?: ImageProvider;
+  /** Text for the top of the side panel, such as the room code. */
+  title?: string;
+}
+
+const COUNTER_KINDS = ['+1/+1', '-1/-1', 'charge', 'loyalty', 'shield', 'stun', 'oil', 'time', 'lore', 'flood'];
+
+class Table {
+  private view: PlayerView;
+  private ctx: TableContext;
+  private casts = new Map<string, CastInfo>();
+  readonly images: ImageCache;
+  private readonly cards: CardElements;
+  private readonly zoom: ZoomPanel;
+  private readonly sources: SourcesPanel;
+  private readonly chat: ChatPanel;
+  private readonly overlays: Overlays;
+  private readonly own: OwnArea;
+  private readonly opponents = new Map<number, OpponentArea>();
+  private readonly oppRow = h('div.opponents');
+  private readonly turnBar = h('div.turnbar');
+  private readonly titleEl = h('span.room-title');
+  private readonly unsubscribe: () => void;
+  readonly ui: Ui;
+
+  constructor(
+    private readonly root: HTMLElement,
+    view: PlayerView,
+    ctx: TableContext,
+  ) {
+    this.view = view;
+    this.ctx = ctx;
+    const index = ctx.index;
+    this.images = new ImageCache(ctx.images ?? ((ref) => imageUrl(index, ref)));
+    const self = this;
+    this.ui = {
+      get view() {
+        return self.view;
+      },
+      get index() {
+        return self.ctx.index;
+      },
+      get overrides() {
+        return self.ctx.overrides;
+      },
+      get casts() {
+        return self.casts;
+      },
+      images: this.images,
+      send: (msg) => {
+        self.overlays.noteSent(msg);
+        self.ctx.send(msg);
+      },
+      card: (slot: Slot, card: CardView, zone: Zone, opts?: { small?: boolean }) => self.cards.get(slot, card, zone, opts),
+      showDetails: (card, zone) => self.zoom.show(card, zone),
+      openPile: (seat: number, zone: PublicZone) => self.overlays.openPile(seat, zone),
+      openTokenPicker: () => self.overlays.openTokens(),
+      rerender: () => self.update(self.view, self.ctx),
+    };
+    const get = (): Ui => this.ui;
+    this.cards = new CardElements(get);
+    this.zoom = new ZoomPanel(get);
+    this.sources = new SourcesPanel(get);
+    this.chat = new ChatPanel(get);
+    this.overlays = new Overlays(get);
+    this.own = new OwnArea(get);
+    this.unsubscribe = ctx.overrides.onChange(() => this.ui.rerender());
+
+    const datalist = h('datalist', { id: 'counter-kinds' }, ...COUNTER_KINDS.map((k) => h('option', { value: k })));
+    const side = h(
+      'aside.side',
+      null,
+      h('div.brand', null, h('span.brand-mark', null, 'PT'), h('span.brand-name', null, 'Proxy Table'), this.titleEl),
+      this.zoom.element,
+      this.sources.element,
+      this.chat.element,
+    );
+    const main = h('main.table', null, this.oppRow, this.turnBar, this.own.element);
+    root.replaceChildren(h('div.pt-root', null, main, side, this.overlays.element, datalist));
+  }
+
+  update(view: PlayerView, ctx: TableContext): void {
+    this.view = view;
+    this.ctx = ctx;
+    this.casts = analyzeCasts(view, ctx.index, ctx.overrides);
+    this.titleEl.textContent = ctx.title ?? '';
+
+    this.cards.beginRender();
+    renderTurnBar(this.ui, this.turnBar);
+    this.own.render();
+    renderHand(this.ui, { cards: this.own.handCards, bar: this.own.handBar });
+    this.renderOpponents();
+    this.overlays.render();
+    this.sources.render();
+    this.chat.render();
+    this.cards.endRender();
+    this.zoom.refresh((iid) => this.find(iid));
+  }
+
+  notice(text: string): void {
+    this.chat.notice(text);
+  }
+
+  destroy(): void {
+    this.unsubscribe();
+    closeMenu();
+    this.root.replaceChildren();
+  }
+
+  private renderOpponents(): void {
+    const opps = opponentsOf(this.view).slice(0, 3);
+    const areas: HTMLElement[] = [];
+    for (const p of opps) {
+      let area = this.opponents.get(p.seat);
+      if (!area) {
+        area = new OpponentArea(() => this.ui);
+        this.opponents.set(p.seat, area);
+      }
+      area.render(p);
+      areas.push(area.element);
+    }
+    for (const seat of this.opponents.keys()) if (!opps.some((p) => p.seat === seat)) this.opponents.delete(seat);
+    if (areas.length === 0) areas.push(h('div.opp-empty', null, this.view.started ? 'No opponents at this table.' : 'Waiting for other players to join…'));
+    this.oppRow.dataset.count = String(opps.length);
+    setChildren(this.oppRow, areas);
+  }
+
+  private find(iid: string): { card: CardView; zone: Zone } | undefined {
+    const v = this.view;
+    for (const card of v.hand) if (card.iid === iid) return { card, zone: 'hand' };
+    for (const card of v.looking) if (card.iid === iid) return { card, zone: 'library' };
+    for (const p of v.players) {
+      for (const zone of ['battlefield', 'graveyard', 'exile', 'command'] as const) {
+        const card = p.zones[zone].find((c) => c.iid === iid);
+        if (card) return { card, zone };
+      }
+    }
+    return undefined;
+  }
+}
+
+const tables = new WeakMap<HTMLElement, Table>();
+
+function rootOf(ctx: { root?: HTMLElement }): HTMLElement {
+  const root = ctx.root ?? document.getElementById('app');
+  if (!root) throw new Error('renderTable: no root element (pass ctx.root or add #app).');
+  return root;
+}
+
+/**
+ * Draws the table for this view. Call it with every `state` message; it updates in place.
+ * A different `ctx.index` (a reloaded card database) rebuilds the table.
+ */
+export function renderTable(view: PlayerView, ctx: TableContext): void {
+  const root = rootOf(ctx);
+  let table = tables.get(root);
+  if (table && table.ui.index !== ctx.index) {
+    table.destroy();
+    table = undefined;
+  }
+  if (!table) {
+    table = new Table(root, view, ctx);
+    tables.set(root, table);
+  }
+  table.update(view, ctx);
+}
+
+/** Shows a short-lived line in the log panel, for `{t:'error'}` messages from the server. */
+export function tableNotice(text: string, root?: HTMLElement): void {
+  tables.get(rootOf({ ...(root ? { root } : {}) }))?.notice(text);
+}
+
+/** Removes the table from its root (leaving the game). */
+export function disposeTable(root?: HTMLElement): void {
+  const el = rootOf({ ...(root ? { root } : {}) });
+  tables.get(el)?.destroy();
+  tables.delete(el);
+}

@@ -20,7 +20,7 @@ npm install      # install all workspaces
 npm test         # Vitest, all packages
 npm run typecheck  # tsc --noEmit for every package with a tsconfig.json
 npm run server   # game server on PORT (default 8787); also serves packages/client/dist once built
-npm run client   # Vite dev server for the web client (data-layer check page until the UI lands)
+npm run client   # Vite dev server for the web client (add ?demo to the URL for a sample table, no server needed)
 npm run build -w @proxytable/client   # production build into packages/client/dist (the server serves it)
 ```
 
