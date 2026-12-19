@@ -1,0 +1,125 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<cockatrice_carddatabase version="4">
+  <sets>
+    <set>
+      <name>Luke</name>
+      <longname>Luke</longname>
+      <settype>Custom</settype>
+      <releasedate>2026-12-08</releasedate>
+    </set>
+  </sets>
+  <cards>
+    <card>
+      <name>General Tullius</name>
+      <text>Vigilance.
+Whenever you cast your first spell each turn, recruit.
+Your first spell you cast each turn cost X less to cast where X is the number of creatures you control.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Legendary Creature — Human Soldier</type>
+        <maintype>Creature</maintype>
+        <manacost>1WU</manacost>
+        <cmc>3</cmc>
+        <colors>WU</colors>
+        <coloridentity>WU</coloridentity>
+        <pt>2/4</pt>
+        <format-commander>legal</format-commander>
+      </prop>
+      <set rarity="mythic" num="100">Luke</set>
+      <related>Soldier</related>
+      <tablerow>2</tablerow>
+    </card>
+    <card>
+      <name>Ahzidal 1</name>
+      <text>Flying
+Drop Loot
+Instant spells you cast cost {1} less to cast.
+Instant spells your opponents cast cost {1} more to cast.</text>
+      <prop>
+        <layout>transform</layout>
+        <side>front</side>
+        <type>Legendary Creature — Zombie Warlock</type>
+        <maintype>Creature</maintype>
+        <manacost>{B/R}{B/R}</manacost>
+        <cmc>2</cmc>
+        <colors>BR</colors>
+        <coloridentity>BR</coloridentity>
+        <pt>5/5</pt>
+        <format-commander>legal</format-commander>
+      </prop>
+      <set rarity="rare" num="3">Luke</set>
+      <related attach="transform">Ahzidal 2</related>
+      <tablerow>2</tablerow>
+    </card>
+    <card>
+      <name>Ahzidal 2</name>
+      <text>Equipped creature gets +3/+2.
+Equip {3}.
+Instant spells you cast cost {1} less to cast.</text>
+      <prop>
+        <layout>transform</layout>
+        <side>back</side>
+        <type>Legendary Artifact — Equipment</type>
+        <maintype>Artifact</maintype>
+        <cmc>0</cmc>
+        <colors>R</colors>
+        <coloridentity>R</coloridentity>
+        <format-commander>legal</format-commander>
+      </prop>
+      <set rarity="rare" num="4">Luke</set>
+      <tablerow>1</tablerow>
+    </card>
+    <card>
+      <name>Soldier</name>
+      <text>Vigilance</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Token Creature — Soldier</type>
+        <maintype>Creature</maintype>
+        <cmc>0</cmc>
+        <colors>W</colors>
+        <pt>1/1</pt>
+      </prop>
+      <set num="8">Luke</set>
+      <set rarity="common" num="9">Luke2</set>
+      <token>1</token>
+      <tablerow>1</tablerow>
+    </card>
+    <card>
+      <name>120 Conch Street</name>
+      <text>{T}: Add {C}.
+{1}, {T}, Sacrifice this land: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Land — Cave</type>
+        <maintype>Land</maintype>
+        <cmc>0</cmc>
+        <flavortext>"Don't geniuses live in a lamp?"</flavortext>
+      </prop>
+      <set rarity="common" num="1">Luke</set>
+      <tablerow>0</tablerow>
+    </card>
+    <card>
+      <name>Abraham Lincoln</name>
+      <text>+2: Gettysburg Address - Draw a card, then you may have target creature you control gain indestructible until end of turn.
+-3: Emmancipation Proclamation - All tokens you control gain trample, hexproff, menace, and +1/-1 until end of turn.
+-11: Secession - Exile up to eleven target non-land permanents.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Legendary Planeswalker — Abraham Lincoln</type>
+        <maintype>Planeswalker</maintype>
+        <manacost>1GWU</manacost>
+        <cmc>4</cmc>
+        <colors>WUG</colors>
+        <coloridentity>WUG</coloridentity>
+        <loyalty>3</loyalty>
+      </prop>
+      <set rarity="mythic" num="4">Luke</set>
+      <tablerow>1</tablerow>
+    </card>
+  </cards>
+</cockatrice_carddatabase>

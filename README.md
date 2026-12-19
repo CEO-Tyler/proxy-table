@@ -18,6 +18,14 @@ npm workspaces monorepo (Node 22 or newer):
 ```
 npm install      # install all workspaces
 npm test         # Vitest, all packages
+npm run typecheck  # tsc --noEmit for every package with a tsconfig.json
 npm run server   # placeholder until the server task lands
 npm run client   # placeholder until the client task lands
+```
+
+Tests that read the real Cockatrice folder are skipped unless `COCKATRICE_DIR` points at it
+(for example `C:\Users\<you>\AppData\Local\Cockatrice\Cockatrice`):
+
+```
+COCKATRICE_DIR="C:\Users\<you>\AppData\Local\Cockatrice\Cockatrice" npm test
 ```
