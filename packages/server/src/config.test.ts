@@ -38,6 +38,16 @@ describe('readConfig', () => {
     expect(good({ PORT: '', STATIC_DIR: '  ', MAX_ROOMS: ' ', ROOM_TTL_MS: '' })).toEqual({ port: 8787, limits: {} });
   });
 
+  it('ignores spaces around STATIC_DIR and HOST too', () => {
+    expect(good({ STATIC_DIR: ' site ', HOST: ' 127.0.0.1 ' })).toEqual({
+      port: 8787,
+      staticDir: path.resolve('site'),
+      host: '127.0.0.1',
+      limits: {},
+    });
+    expect(good({ HOST: '  ' })).toEqual({ port: 8787, limits: {} });
+  });
+
   it('ignores spaces around a number (cmd.exe keeps the one before "&&")', () => {
     expect(good({ PORT: '9000 ', MAX_ROOMS: ' 5' })).toEqual({ port: 9000, limits: { maxRooms: 5 } });
   });

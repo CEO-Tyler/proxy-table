@@ -1,4 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import { tmpdir } from 'node:os';
 import { PassThrough } from 'node:stream';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -13,6 +15,14 @@ afterEach(async () => {
 });
 
 const SITE = new Map<string, Uint8Array>([['index.html', Buffer.from('<title>BUILT-IN</title>')]]);
+
+/** A new folder, holding a web client when `page` is given. */
+function folder(page?: string): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'proxytable-cli-'));
+  if (page !== undefined) writeFileSync(path.join(dir, 'index.html'), page);
+  closers.push(async () => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
 
 /** Runs startFromEnv on the loopback interface, recording what it prints and passes to the server. */
 async function run(env: Record<string, string>, extra: Partial<CliOptions> = {}) {
@@ -73,10 +83,46 @@ describe('startFromEnv', () => {
   });
 
   it('serves STATIC_DIR instead of the built-in client when it is set', async () => {
-    const { started, out } = await run({ PORT: '0', STATIC_DIR: 'somewhere' });
-    expect(started[0]!.staticDir).toBe(path.resolve('somewhere'));
+    const dir = folder('<title>OWN</title>');
+    const { server, started, out, err } = await run({ PORT: '0', STATIC_DIR: ` ${dir} ` });
+    expect(started[0]!.staticDir).toBe(dir);
     expect(started[0]!.staticAssets).toBeUndefined();
-    expect(out).toContain(`Serving the web client from ${path.resolve('somewhere')}`);
+    expect(out).toContain(`Serving the web client from ${dir}`);
+    expect(err).toBe('');
+    expect(await body(server!)).toContain('OWN');
+  });
+
+  it.each([
+    ['an empty folder', () => folder()],
+    ['a folder that is not there', () => path.join(folder(), 'nowhere')],
+  ])('says clearly when STATIC_DIR is %s', async (_, make) => {
+    const dir = make();
+    const { server, out, err } = await run({ PORT: '0', STATIC_DIR: dir });
+    expect(server).not.toBeNull();
+    expect(err).toContain(`STATIC_DIR is "${dir}", which has no index.html`);
+    expect(err).toContain('unset STATIC_DIR');
+    expect(out).not.toContain('Serving the web client');
+  });
+
+  it('listens on HOST alone when it is set, and says so', async () => {
+    const { server, started, out } = await run({ PORT: '0', HOST: '127.0.0.1' }, { host: undefined });
+    expect(started[0]!.host).toBe('127.0.0.1');
+    expect(out).toContain(`Only on 127.0.0.1 (the HOST setting): http://127.0.0.1:${server!.port}`);
+    expect(out).not.toContain('192.168.1.20');
+    expect(out).not.toContain('same Wi-Fi');
+  });
+
+  it('brackets an IPv6 HOST in the address', async () => {
+    const fake = { port: 8787, close: async () => {} } as unknown as RunningServer;
+    const { out } = await run({ HOST: '::1' }, { start: async () => fake });
+    expect(out).toContain('http://[::1]:8787');
+  });
+
+  it.each(['0.0.0.0', '::'])('shows the network addresses as usual for HOST=%s, which is every interface', async (every) => {
+    const fake = { port: 8787, close: async () => {} } as unknown as RunningServer;
+    const { out } = await run({ HOST: every }, { start: async () => fake });
+    expect(out).toContain('On your network:  http://192.168.1.20:8787');
+    expect(out).not.toContain('HOST setting');
   });
 
   it('serves a client folder when that is what it was given', async () => {

@@ -11,6 +11,8 @@ export interface Config {
   port: number;
   /** STATIC_DIR, made absolute: serve the web client from here instead of the built-in one. */
   staticDir?: string;
+  /** HOST: the one network address to listen on. Unset: all of them. */
+  host?: string;
   limits: LimitOptions;
 }
 
@@ -44,8 +46,9 @@ export function readConfig(env: Record<string, string | undefined>): ConfigResul
   };
 
   const config: Config = { port: number('PORT', 0, 65535, ' from 0 to 65535') ?? DEFAULT_PORT, limits: {} };
-  const staticDir = env.STATIC_DIR;
-  if (staticDir !== undefined && staticDir.trim() !== '') config.staticDir = path.resolve(staticDir);
+  const staticDir = read('STATIC_DIR');
+  if (staticDir !== '') config.staticDir = path.resolve(staticDir);
+  if (read('HOST') !== '') config.host = read('HOST');
   for (const [name, key] of LIMIT_VARIABLES) {
     const value = number(name, 1, Number.MAX_SAFE_INTEGER, ', 1 or more');
     if (value !== undefined) config.limits[key] = value;

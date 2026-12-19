@@ -1,6 +1,6 @@
 // Command line entry: `npm run server`. Settings come from the environment (see config.ts): PORT,
-// STATIC_DIR, MAX_ROOMS, ROOM_TTL_MS, MAX_SOCKETS_PER_ADDRESS, MAX_ROOM_CREATES_PER_MINUTE. Without
-// STATIC_DIR the built client in packages/client/dist is served, when it exists.
+// HOST, STATIC_DIR, MAX_ROOMS, ROOM_TTL_MS, MAX_SOCKETS_PER_ADDRESS, MAX_ROOM_CREATES_PER_MINUTE.
+// Without STATIC_DIR the built client in packages/client/dist is served, when it exists.
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
