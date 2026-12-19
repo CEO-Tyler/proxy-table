@@ -58,7 +58,7 @@ export class ZoomPanel {
       return;
     }
     const change = card.owner === ui.view.seat && zone === 'battlefield' ? transformChoice(card, ui.index) : undefined;
-    const other = !change && base ? flipTarget(base) : null;
+    const other = !change && base ? flipTarget(base, ui.index.byName) : null;
     const flipped = this.shown?.flipped === true && other !== null;
     const data: Card | undefined = flipped && other ? ui.index.byName.get(other) : base;
     const ref: CardRef = flipped && other ? flipRef(card.ref, data, other) : card.ref;

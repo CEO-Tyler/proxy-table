@@ -61,10 +61,31 @@ export function playerName(view: PlayerView, seat: number): string {
   return view.players.find((p) => p.seat === seat)?.name ?? `Seat ${seat + 1}`;
 }
 
-/** The name of the other face of a transform or meld card, from its `related` transform link. */
-export function flipTarget(card: Card): string | null {
+/** For each card name, the one card whose transform link points to it; null when several do. */
+const pointersByIndex = new WeakMap<ReadonlyMap<string, Card>, Map<string, string | null>>();
+
+function pointedFrom(name: string, byName: ReadonlyMap<string, Card>): string | null {
+  let pointers = pointersByIndex.get(byName);
+  if (!pointers) {
+    pointers = new Map();
+    for (const card of byName.values()) {
+      for (const link of card.related) {
+        if (link.attach === 'transform') pointers.set(link.name, pointers.has(link.name) && pointers.get(link.name) !== card.name ? null : card.name);
+      }
+    }
+    pointersByIndex.set(byName, pointers);
+  }
+  return pointers.get(name) ?? null;
+}
+
+/**
+ * The name of the other face of a transform or meld card: from its own `related` transform link,
+ * or, where the data only links one way, from the card that points to it.
+ */
+export function flipTarget(card: Card, byName?: ReadonlyMap<string, Card>): string | null {
   const link = card.related.find((r) => r.attach === 'transform');
-  return link ? link.name : null;
+  if (link) return link.name;
+  return byName ? pointedFrom(card.name, byName) : null;
 }
 
 /**
@@ -81,11 +102,11 @@ export function flipRef(front: CardRef, other: Card | undefined, name: string): 
  * What `transform` should carry for one of the viewer's battlefield cards: the other face, or
  * null to go back. Undefined when the card has no other face.
  */
-export function transformChoice(card: CardView, index: CardLookup): { ref: CardRef | null } | undefined {
+export function transformChoice(card: CardView, index: Pick<CardIndex, 'findCard' | 'byName'>): { ref: CardRef | null } | undefined {
   if (card.ref === null) return undefined;
   if (card.transformed) return { ref: null };
   const data = lookup(index, card);
-  const other = data ? flipTarget(data) : null;
+  const other = data ? flipTarget(data, index.byName) : null;
   if (other === null) return undefined;
   const face = index.findCard({ name: other, set: card.ref.set, num: card.ref.num });
   return { ref: flipRef(card.ref, face, face?.name ?? other) };

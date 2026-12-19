@@ -10,6 +10,7 @@ import { createInlineParser } from '../data/workerParser.js';
 import { dirFromFileList } from '../fs/fileListFolder.js';
 import { fileListOf, nodeDir } from '../testing/nodeFs.js';
 import { deckChoice, summarizeDeck } from '../ui/lobbyModel.js';
+import { flipTarget } from '../ui/viewModel.js';
 import { connect, type SocketLike } from './connection.js';
 import { createRoomClient, type DeckChoice } from './roomClient.js';
 import { createSeatStore, memoryStrings, type StringStore } from './seatStore.js';
@@ -277,6 +278,11 @@ describe.skipIf(!realDir)('two players with the real decks (COCKATRICE_DIR)', ()
     const deps = { store, parser: createInlineParser(), remote: null };
     const index: CardIndex = await loadIndex(nodeDir(realDir!), () => {}, deps);
     expect(index.warnings).toEqual([]);
+
+    // A meld front with no transform link of its own: only the other face points to it.
+    const front = index.byName.get('Konahrik the Warlord 1')!;
+    expect(front.related.filter((r) => r.attach === 'transform')).toEqual([]);
+    expect(flipTarget(front, index.byName)).toBe('Konahrik the Warlord 2');
 
     // The file-input route over the same folder reuses the saved parse and sees the same decks.
     const progress: string[] = [];

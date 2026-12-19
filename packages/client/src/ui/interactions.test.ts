@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { IndexCard } from '../data/cardIndex.js';
 import { unknownSources } from './castable.js';
 import { Overrides } from './overrides.js';
-import { doubleClickTarget, isNewLook, lookQuery, transformChoice } from './viewModel.js';
+import { doubleClickTarget, flipTarget, isNewLook, lookQuery, transformChoice } from './viewModel.js';
 
 function card(name: string, typeLine: string, extra: Partial<Card> = {}): IndexCard {
   return {
@@ -37,7 +37,7 @@ const CARDS = [
   card('Maker', 'Creature', { related: [{ name: 'Spirit' }] }),
 ];
 const BY_NAME = new Map(CARDS.map((c) => [c.name, c]));
-const index = { findCard: (ref: CardRef) => BY_NAME.get(ref.name) };
+const index = { byName: BY_NAME, findCard: (ref: CardRef) => BY_NAME.get(ref.name) };
 
 let nextId = 1;
 function cv(name: string, opts: Partial<CardView> = {}): CardView {
@@ -82,6 +82,24 @@ describe('transformChoice', () => {
     expect(transformChoice(cv('Night Wolf', { transformed: true }), index)).toEqual({ ref: null });
     expect(transformChoice(cv('Whole Thing', { transformed: true }), index)).toEqual({ ref: null });
     expect(transformChoice(cv('Not In Index', { transformed: true }), index)).toEqual({ ref: null });
+  });
+
+  it('follows a link that only the other face has, as on some meld fronts', () => {
+    // "Night Watch" links to the front; the front links to nothing.
+    const front = { ...BY_NAME.get('Plains')!, name: 'Warlord 1', printings: [] };
+    const back = { ...front, name: 'Warlord 2', related: [{ name: 'Warlord 1', attach: 'transform' as const }] };
+    const byName = new Map([front, back].map((c) => [c.name, c]));
+    const oneWay = { byName, findCard: (ref: CardRef) => byName.get(ref.name) };
+    expect(transformChoice(cv('Warlord 1'), oneWay)).toEqual({ ref: { name: 'Warlord 2', set: '', num: '' } });
+    expect(flipTarget(front, byName)).toBe('Warlord 2');
+  });
+
+  it('does not guess when several cards point at one', () => {
+    const result = { ...BY_NAME.get('Plains')!, name: 'Team' };
+    const half = (name: string) => ({ ...result, name, related: [{ name: 'Team', attach: 'transform' as const }] });
+    const byName = new Map([result, half('Left'), half('Right')].map((c) => [c.name, c]));
+    expect(flipTarget(result, byName)).toBeNull();
+    expect(transformChoice(cv('Team'), { byName, findCard: (ref: CardRef) => byName.get(ref.name) })).toBeUndefined();
   });
 
   it('is nothing for a card without another face', () => {
