@@ -19,7 +19,8 @@ export interface ImageStore {
   /**
    * An object URL for a custom card's art in `pics\CUSTOM`, or null when there is none. `names` are
    * tried in order, each as written and trimmed; the folders named by `sets` are searched before all
-   * the other folders. Results (hits and misses) are remembered.
+   * the other folders. A lookup that finishes (hit or miss) is remembered. It never rejects: a read
+   * error (file locked, permission lost) gives null and is not remembered, so the next call retries.
    */
   customArt(names: readonly string[], sets: readonly string[]): Promise<string | null>;
   /** What to display for a Scryfall image URL; see `RemoteImageCache.resolve`. */
@@ -58,16 +59,27 @@ export function createImageStore(options: ImageStoreOptions): ImageStore {
     lookups = new Map();
   };
 
+  // A failed read must not stay in these memos, or one transient error would stick until `refresh()`.
   const picsCustom = (): Promise<DirHandleLike | null> => {
-    customRoot ??= options.root ? findDirectory(options.root, 'pics', 'CUSTOM') : Promise.resolve(null);
+    if (!customRoot) {
+      const attempt = options.root ? findDirectory(options.root, 'pics', 'CUSTOM') : Promise.resolve(null);
+      customRoot = attempt;
+      attempt.catch(() => {
+        if (customRoot === attempt) customRoot = undefined;
+      });
+    }
     return customRoot;
   };
 
   const listAt = (path: string, dir: DirHandleLike): Promise<DirListing> => {
     let listing = listings.get(path);
     if (!listing) {
-      listing = listDirectory(dir);
-      listings.set(path, listing);
+      const attempt = listDirectory(dir);
+      listing = attempt;
+      listings.set(path, attempt);
+      attempt.catch(() => {
+        if (listings.get(path) === attempt) listings.delete(path);
+      });
     }
     return listing;
   };
@@ -143,12 +155,16 @@ export function createImageStore(options: ImageStoreOptions): ImageStore {
   return {
     customArt(names, sets) {
       const key = `${names.join('\u0000')}\u0001${sets.join('\u0000')}`;
-      let found = lookups.get(key);
-      if (!found) {
-        found = findCustomArt(names, sets);
-        lookups.set(key, found);
-      }
-      return found;
+      const known = lookups.get(key);
+      if (known) return known;
+      // Hits and true misses stay remembered; a lookup that hit an I/O error is forgotten, so the
+      // next call tries again, and answers null (text face) for now.
+      const attempt: Promise<string | null> = findCustomArt(names, sets).catch(() => {
+        if (lookups.get(key) === attempt) lookups.delete(key);
+        return null;
+      });
+      lookups.set(key, attempt);
+      return attempt;
     },
     remote(url) {
       return remote ? remote.resolve(url) : Promise.resolve(url);
@@ -196,7 +212,8 @@ function pushUnique(list: string[], value: string | undefined): void {
 /**
  * What to show for a card: a custom card's local art (an object URL), a real card's Scryfall image
  * (an object URL from the cache, or the Scryfall URL itself), or null for no image (the caller draws
- * a text face). A card counts as custom when the index flags it, or when its set is one of the custom
+ * a text face). It never rejects: a read error on a custom card's art is null (and retried on the next
+ * call), and a failing real-card cache falls back to the plain Scryfall URL. A card counts as custom when the index flags it, or when its set is one of the custom
  * sets, in which case it never goes to Scryfall.
  */
 export async function imageUrl(index: CardIndex, ref: CardRef): Promise<string | null> {
@@ -211,7 +228,11 @@ export async function imageUrl(index: CardIndex, ref: CardRef): Promise<string |
     const sets: string[] = [];
     pushUnique(sets, ref.set.trim());
     for (const printing of card?.printings ?? []) pushUnique(sets, printing.set.trim());
-    return index.images.customArt(names, sets);
+    try {
+      return await index.images.customArt(names, sets);
+    } catch {
+      return null;
+    }
   }
 
   const target = scryfallTarget(card, ref);
@@ -219,5 +240,10 @@ export async function imageUrl(index: CardIndex, ref: CardRef): Promise<string |
   const back = card !== undefined && card.side === 'back' && TWO_FACED.has(card.layout);
   // Scryfall keeps tokens in their own sets: "t" plus the parent set code.
   const set = card?.isToken ? `t${target.set}` : target.set;
-  return index.images.remote(scryfallImageUrl(set, target.num, { back }));
+  const url = scryfallImageUrl(set, target.num, { back });
+  try {
+    return await index.images.remote(url);
+  } catch {
+    return url;
+  }
 }

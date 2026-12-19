@@ -77,6 +77,8 @@ async function showDeck(file: string): Promise<void> {
           caption.textContent = `${entry.name} (art failed to load)`;
         };
         figure.prepend(picture);
+      }).catch(() => {
+        caption.textContent = `${entry.name} (no art)`;
       });
     }
   } catch (error) {
