@@ -9,7 +9,9 @@ life totals and shows what you can cast. It never stops you from making a play.
 - **Google Chrome or Microsoft Edge** on a computer. Firefox, Safari, phones and tablets are not
   supported.
 - **Your Cockatrice folder**, with the group's custom sets and your decks. Keep your sets up to date: a
-  card you don't have shows as a plain placeholder.
+  card you don't have shows as a plain placeholder, or, if a real card has the same name, as that real
+  card with no warning. `START-HERE.html` in the project folder is the illustrated version of this
+  guide, including how to update and share sets.
 - **Internet**, for pictures of real cards (they come from Scryfall). Pictures of your custom cards come
   from your own computer.
 
@@ -101,7 +103,7 @@ instructions. None of the three ways below has been tried with Proxy Table yet.
 - Anyone who has the address can reach your server while the tunnel runs, so send it only to friends.
   Cloudflare does not promise these free tunnels will stay up.
 - The address is new each time. Your browser treats it as a different website, so it won't remember
-  your name or your mana settings (use Export and Import, below).
+  your folder, name, deck or mana settings (Export them from the table before closing, below).
 - The server sees everyone behind the tunnel as one visitor, so its limits (20 connections at once, 10
   new rooms a minute) are shared by the whole group. That is enough for four players.
 
@@ -272,8 +274,10 @@ These need setting today (checked on 19 December 2026):
 
 **Your folder**
 
-- On an `http://` address (or with **Choose folder another way**), the app sees your files as they were
-  when you chose the folder. After changing a deck or adding pictures, reload the page and choose again.
+- After updating cards, a custom set or pictures in Cockatrice, reload the page. On an `http://` address
+  (or with **Choose folder another way**) you also choose the folder again, because the app sees your
+  files as they were when you chose it.
+- Custom pictures must be in a sub-folder of `pics\CUSTOM`; loose files there are not found.
 - Only the folder you choose is read. If you moved your decks or pictures elsewhere in Cockatrice's
   settings, they are not found.
 
@@ -297,11 +301,11 @@ The program has been checked by automated tests and on one computer. These have 
 On Windows, with Node 25.5 or newer (built and checked with 26.15.1), in the project folder:
 
 ```
-npm install
-npm run package
+npm.cmd install
+npm.cmd run package
 ```
 
-This builds the web client and writes `release\ProxyTable.exe` (about 97 MB), with a copy of this guide
+(`npm.cmd` rather than `npm`, so that PowerShell's script blocking does not get in the way.) This builds the web client and writes `release\ProxyTable.exe` (about 97 MB), with a copy of this guide
 next to it: give the host both. Close a running copy first. Without building the program, `npm run build -w @proxytable/client` followed by `npm run server`
 hosts a game the same way.
 
