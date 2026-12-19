@@ -48,9 +48,6 @@ const TYPE_COUNT = 6;
 const COLORLESS = 5;
 const TYPE_INDEX: Readonly<Record<Color | 'C', number>> = { W: 0, U: 1, B: 2, R: 3, G: 4, C: COLORLESS };
 
-/** What an unknown source is assumed to make when asking "could it possibly be payable": any one mana. */
-const WILDCARD_CHOICES: readonly ManaChoice[] = [['W'], ['U'], ['B'], ['R'], ['G'], ['C']];
-
 /** Life paid for one Phyrexian symbol instead of mana. */
 const PHYREXIAN_LIFE = 2;
 
@@ -325,8 +322,8 @@ function wholeAmount(n: number | undefined): number {
  * Can the player pay this cost with these untapped sources? Each known source taps for one of its
  * choices; sources that make no mana are ignored. Paying with mana is preferred to paying life.
  *
- * Unknown sources are never counted as mana. When the cost cannot be paid without them but could be
- * if each were one free mana of any type, the answer is `check`.
+ * Unknown sources are never counted as mana. When the known sources can pay, the answer is the normal
+ * one; when they cannot and any unknown source is untapped, the answer is `check`, never a shortfall.
  */
 export function evaluateCast(input: PayInput): CastVerdict {
   if (input.cost === null) return CHECK;
@@ -345,11 +342,9 @@ export function evaluateCast(input: PayInput): CastVerdict {
       : { status: 'castable', lifeCost: payment.life };
   }
 
-  if (unknown > 0) {
-    const hopeful = [...groups, { picks: usefulPicks(WILDCARD_CHOICES), count: unknown }];
-    const possible = solve(requirements, hopeful, false);
-    if (possible === TOO_BIG || possible !== null) return CHECK;
-  }
+  // An unknown source may make any amount of mana, of any type, so it could turn any shortfall into
+  // a cast. Never a red verdict while one is untapped.
+  if (unknown > 0) return CHECK;
 
   const cheapest = Math.min(...requirements.map((r) => r.size));
   return totalSupply(groups) >= cheapest ? { status: 'short-colors' } : { status: 'short-mana' };

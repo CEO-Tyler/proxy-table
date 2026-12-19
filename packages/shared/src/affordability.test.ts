@@ -355,30 +355,43 @@ describe('evaluateCast: unknown sources and unparseable costs', () => {
     });
   });
 
-  it('gives the real shortfall when one unknown source cannot make up a double color', () => {
-    // {W}{W} with an Island and one unknown: the unknown could make one W at most.
+  it('answers check, never a shortfall, when an unknown source might make several mana', () => {
+    // An unknown source can be anything, including a land that makes {W}{W} or {C}{C} in one tap.
     expect(evaluateCast({ cost: cost('WW'), sources: [island, unknown], life: 20 })).toEqual({
-      status: 'short-mana',
+      status: 'check',
     });
+    expect(evaluateCast({ cost: cost('4'), sources: [forest, unknown], life: 20 })).toEqual({
+      status: 'check',
+    });
+    // The same costs without the unknown source are real shortfalls.
+    expect(evaluateCast({ cost: cost('WW'), sources: [island], life: 20 })).toEqual({ status: 'short-mana' });
+    expect(evaluateCast({ cost: cost('WW'), sources: [island, island], life: 20 })).toEqual({
+      status: 'short-colors',
+    });
+    expect(evaluateCast({ cost: cost('4'), sources: [forest], life: 20 })).toEqual({ status: 'short-mana' });
   });
 
   it('answers castable, not check, when the known sources already pay', () => {
     expect(evaluateCast({ cost: cost('1W'), sources: [plains, island, unknown], life: 20 })).toEqual(castable());
   });
 
-  it('gives the real shortfall when even unknown sources as free mana could not pay', () => {
-    // {3}: one Plains plus one unknown is two mana at most.
+  it('answers check however far the known sources fall short', () => {
+    // No amount of mana is ruled out for an unknown source, so even {9} is a check.
     expect(evaluateCast({ cost: cost('3'), sources: [plains, unknown], life: 20 })).toEqual({
-      status: 'short-mana',
+      status: 'check',
     });
+    expect(evaluateCast({ cost: cost('9'), sources: [plains, unknown], life: 20 })).toEqual({
+      status: 'check',
+    });
+    expect(evaluateCast({ cost: cost('3'), sources: [plains], life: 20 })).toEqual({ status: 'short-mana' });
   });
 
-  it('counts each unknown source as one mana only', () => {
+  it('answers check with several unknown sources too', () => {
     expect(evaluateCast({ cost: cost('3'), sources: [plains, unknown, unknown], life: 20 })).toEqual({
       status: 'check',
     });
     expect(evaluateCast({ cost: cost('4'), sources: [plains, unknown, unknown], life: 20 })).toEqual({
-      status: 'short-mana',
+      status: 'check',
     });
   });
 
@@ -621,7 +634,9 @@ describe('evaluateCast: agrees with an exhaustive search', () => {
         // Unpayable with the known sources: short-*, or check when unknown sources could rescue it.
         unpayable++;
         expect(verdict.status, label).not.toBe('castable');
-        if (!sources.some((s) => s.kind === 'unknown')) expect(verdict.status, label).not.toBe('check');
+        // An unknown source turns every shortfall into check; without one, check never appears.
+        const hasUnknown = sources.some((s) => s.kind === 'unknown');
+        expect(verdict.status === 'check', label).toBe(hasUnknown);
       }
     }
     // The generator must reach both sides and the life path, or the comparison proves little.
