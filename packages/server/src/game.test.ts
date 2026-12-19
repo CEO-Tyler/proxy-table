@@ -165,6 +165,29 @@ describe('start and mulligan', () => {
     expect(p.owedBottom).toBe(0);
     expect(p.libraryCount).toBe(54);
   });
+
+  it('counts only a card that lands on the bottom toward what a mulligan owes', () => {
+    const { game } = started();
+    game.applyMessage(0, { t: 'mulligan' });
+    const put = (index?: number) =>
+      game.applyMessage(0, { t: 'move', iid: handCard(game, 0).iid, to: 'library', ...(index === undefined ? {} : { index }) });
+    const owed = () => me(game.viewFor(0)).owedBottom;
+
+    put(); // no index is the top
+    put(0);
+    put(3);
+    expect(owed()).toBe(1);
+    put(-1);
+    expect(owed()).toBe(0);
+  });
+
+  it('counts a card put into an empty library, where top and bottom are one', () => {
+    const { game } = started();
+    game.applyMessage(0, { t: 'mulligan' });
+    while (me(game.viewFor(0)).libraryCount > 0) game.applyMessage(0, { t: 'draw', n: 20 });
+    game.applyMessage(0, { t: 'move', iid: handCard(game, 0).iid, to: 'library' });
+    expect(me(game.viewFor(0)).owedBottom).toBe(0);
+  });
 });
 
 describe('turn flow', () => {

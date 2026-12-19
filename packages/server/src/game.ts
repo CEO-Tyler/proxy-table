@@ -551,7 +551,8 @@ export class Game {
     const at = index < 0 ? Math.max(0, dest.length + 1 + index) : Math.min(index, dest.length);
     dest.splice(at, 0, card);
 
-    if (from === 'hand' && to === 'library' && p.owedBottom > 0) p.owedBottom -= 1;
+    // Only the bottom counts toward what a mulligan owes. (In an empty library it is also the top.)
+    if (from === 'hand' && to === 'library' && at === dest.length - 1 && p.owedBottom > 0) p.owedBottom -= 1;
     const shown = isPublic(to) && !card.faceDown ? this.label(card, to) : before;
     const where = to === 'library' ? (at === 0 ? 'the top of their library' : at === dest.length - 1 ? 'the bottom of their library' : 'their library') : to;
     if (from !== to) this.log(`${this.name(seat)} moves ${shown} from ${from} to ${where}`);
