@@ -1,6 +1,6 @@
 # Handoff: Proxy Table
 
-For any Claude (or person) picking this up. Last updated: 2026-12-19, during Task 10.
+For any Claude (or person) picking this up. Last updated: 2026-12-19, during Task 11.
 
 ## What this is
 An online browser tabletop for Tyler and friends to play their homemade Magic proxy cards. It reads their Cockatrice data folder, does bookkeeping (draw, untap, turns, life, counters) and highlights castable cards. It never judges or blocks a play. Original name and look, not a copy of any existing product.
@@ -14,8 +14,10 @@ An online browser tabletop for Tyler and friends to play their homemade Magic pr
 ## State
 - Repo `F:\Claude Cockatrice`, branch `2026-12-18-proxy-table`. Never commit on main.
 - Tasks 1-9: done, reviewed, committed (shared logic, game server, WebSocket server, browser data layer).
-- Task 10 (table UI): in progress. A builder died mid-task when usage credits ran out, leaving `packages/client/src/ui/` uncommitted. Requirements beyond the plan: `.superpowers/sdd/2026-12-18-proxy-table/task-10-rulings.md`.
-- Task 11 (lobby + networking), Task 12 (packaging + `docs/PLAYING.md`), final whole-branch review: not started.
+- Task 10 (table UI): done, reviewed, committed (0f4bfa3, 784a160). `?demo` in the Vite dev server shows a sample game.
+- Task 11 (lobby + networking): in progress. Brief: `task-11-brief.md`.
+- Task 12 (packaging + `docs/PLAYING.md`) and the final whole-branch review: not started.
+- If an agent died mid-task, its work is uncommitted in the tree: run `git status`, treat it as unreviewed, finish it.
 
 ## How to work on it
 - Node 26 is installed (winget, approved by Tyler). If a shell can't find it: add `C:\Program Files\nodejs` to PATH.
@@ -30,6 +32,8 @@ An online browser tabletop for Tyler and friends to play their homemade Magic pr
 
 ## Notes for Task 11 (client networking)
 Join only once the user clicks join (server closes unjoined sockets after 10 s, code 4000). Never auto-reconnect on close code 4001 (seat taken over). Back off on 1008. `view.turn` is null in the lobby. A deck that parses to 0 cards is an error.
+
+Friends open `http://HOST:8787`, which is not a secure context (no `showDirectoryPicker`, Cache Storage or `crypto.randomUUID`), and Chrome likely refuses AppData folders in that picker anyway. So an `<input webkitdirectory>` folder choice must always be offered, and the server should serve `packages/client/dist` by default.
 
 ## Notes for Task 12
 `server/main.ts` should read MAX_ROOMS, ROOM_TTL_MS, MAX_SOCKETS_PER_ADDRESS, MAX_ROOM_CREATES_PER_MINUTE from env and pass them to `startServer`. `tsx` is only a dev dependency, so packaging must bundle or compile.
