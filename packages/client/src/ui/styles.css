@@ -21,6 +21,8 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body, #app { height: 100%; margin: 0; }
+/* Keeps the first screens' top margin inside #app instead of pushing the page into a scroll. */
+#app { display: flow-root; }
 body { background: var(--bg); color: var(--text); font: 13px/1.35 system-ui, 'Segoe UI', sans-serif; }
 button, input, select { font: inherit; color: inherit; }
 h1, h3, p { margin: 0 0 6px; }
@@ -295,3 +297,30 @@ section.me { display: flex; flex-direction: column; min-height: 0; padding-top: 
 .start-screen h1 { color: var(--accent); }
 .start-actions { display: flex; gap: 8px; }
 .load-status { min-height: 4em; margin: 10px 0; white-space: pre-wrap; color: var(--muted); }
+
+/* ---- lobby ---- */
+.start-screen.lobby { margin-top: 5vh; margin-bottom: 5vh; }
+.start-screen code.path { user-select: all; color: var(--accent); }
+.field { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; margin: 10px 0; }
+.field-label { display: block; margin-bottom: 3px; }
+.field-row { display: flex; align-items: center; gap: 6px; }
+.name-input, .deck-select { width: 280px; max-width: 100%; }
+.commander-select { max-width: 240px; }
+input[type='text'].room-code-input { width: 8ch; text-transform: uppercase; letter-spacing: 0.2em; font-weight: 700; }
+.commanders { margin: 8px 0; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; padding: 1px 4px 1px 9px; background: var(--panel-2); border: 1px solid var(--accent); border-radius: 12px; }
+.warn-text { color: var(--warn); overflow-wrap: anywhere; }
+.form-error { margin: 6px 0; padding: 4px 8px; color: #fff; background: var(--bad); border-radius: 5px; }
+.room-code-big { font-size: 40px; font-weight: 800; letter-spacing: 0.25em; color: var(--accent); user-select: all; }
+.share { user-select: text; }
+.seats { margin: 0 0 8px; padding: 0; list-style: none; }
+.seats li { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 4px; padding: 4px 10px; background: var(--felt); border: 1px solid var(--line); border-radius: 6px; }
+.seats li.offline { border-style: dashed; color: var(--muted); }
+.seat-name { font-weight: 700; }
+.seat-note { color: var(--muted); }
+.seat-note.ready { color: var(--good); }
+.your-deck { margin: 8px 0; }
+.your-deck summary { cursor: pointer; font-weight: 700; }
+.recent { margin: 8px 0; font-size: 12px; }
+.net-banner { position: fixed; z-index: 200; top: 8px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; width: max-content; max-width: 92vw; padding: 6px 12px; background: var(--panel-2); border: 1px solid var(--warn); border-radius: 8px; box-shadow: 0 8px 24px #000a; }

@@ -1,6 +1,7 @@
 // Runs `tsc --noEmit -p <package>` for every package that has a tsconfig.json.
 // Packages without a tsconfig (yet) are skipped, so this keeps working as
-// the client and server packages gain theirs.
+// the client and server packages gain theirs. A package's tsconfig.test.json,
+// when it has one, is checked too (tests that need other types than the app).
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -21,9 +22,13 @@ if (packages.length === 0) {
   process.exit(0);
 }
 
+const projects = packages.flatMap((name) => {
+  const tests = join('packages', name, 'tsconfig.test.json');
+  return [join('packages', name), ...(existsSync(join(root, tests)) ? [tests] : [])];
+});
+
 let failed = false;
-for (const name of packages) {
-  const project = join('packages', name);
+for (const project of projects) {
   console.log(`typecheck: tsc --noEmit -p ${project}`);
   const result = spawnSync(process.execPath, [tsc, '--noEmit', '-p', project], {
     cwd: root,

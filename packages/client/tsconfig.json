@@ -5,5 +5,6 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
     "types": []
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/**/*.node.test.ts", "src/testing/nodeFs.ts"]
 }

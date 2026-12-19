@@ -1,7 +1,8 @@
 import { parseCardDatabase, parseCod } from '@proxytable/shared';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cardsXml, codXml, fakeDir, FakeFile, type FakeTree } from '../testing/fakeFs.js';
 import { cacheKey, cardRefForEntry, DeckLoadError, loadIndex, setNumKey, type LoadIndexDeps } from './cardIndex.js';
+import { imageUrl } from './imageResolver.js';
 import { createMemoryStore } from './kvStore.js';
 import type { FileParser } from './workerParser.js';
 
@@ -260,5 +261,25 @@ describe('decks', () => {
       set: '',
       num: '',
     });
+  });
+});
+
+describe('real card art in a browser without Cache Storage (a plain http address)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('still fetches through the throttled cache, keeping the image for the session', async () => {
+    const fetched: string[] = [];
+    vi.stubGlobal('document', {});
+    vi.stubGlobal('fetch', async (url: string) => {
+      fetched.push(url);
+      return new Response('jpg');
+    });
+    const { index } = await load(cockatriceTree(), { createObjectUrl: () => 'blob:art', revokeObjectUrl: () => {} });
+    const ref = { name: 'Plains', set: '10E', num: '365' };
+    expect(await imageUrl(index, ref)).toBe('blob:art');
+    expect(await imageUrl(index, ref)).toBe('blob:art');
+    expect(fetched).toEqual(['https://api.scryfall.com/cards/10e/365?format=image&version=normal']);
   });
 });

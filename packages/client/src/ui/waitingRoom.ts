@@ -1,0 +1,98 @@
+// The room before the game starts: who is seated, who has a deck, your deck, and Start.
+import type { PlayerView } from '@proxytable/shared';
+import type { CardIndex } from '../data/cardIndex.js';
+import { DeckPicker } from './deckPicker.js';
+import { h, setChildren, setText } from './dom.js';
+import { seatRows, shareHint, startState, type DeckSelection } from './lobbyModel.js';
+
+/** How many recent log lines the waiting room shows. */
+const LOG_SHOWN = 6;
+const ERROR_MS = 8000;
+
+export interface WaitingRoomOptions {
+  index: CardIndex;
+  room: string;
+  page: { origin: string; hostname: string };
+  /** The deck joined with, shown in the picker. */
+  deck: DeckSelection | null;
+  onStart(): void;
+  /** The player picked a different deck or commander. */
+  onDeck(deck: DeckSelection): void;
+  onLeave(): void;
+}
+
+export interface WaitingRoom {
+  element: HTMLElement;
+  /** `view` null: not seated yet. `connected` false greys out Start. */
+  update(view: PlayerView | null, connected: boolean): void;
+  showError(text: string): void;
+}
+
+export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
+  const { index, room, page, deck } = options;
+  const joining = h('p.muted', null, `Joining room ${room}…`);
+  const seats = h('ul.seats');
+  const startText = h('p.start-text');
+  const start = h('button.btn.accent', { type: 'button', onclick: () => options.onStart() }, 'Start game');
+  const errors = h('div.errors');
+  const recent = h('div.recent');
+  const picker = new DeckPicker(index, (selection, byPlayer) => {
+    if (selection && byPlayer) options.onDeck(selection);
+  });
+  const seated = h(
+    'div',
+    { hidden: true },
+    h('h3', null, 'Players'),
+    seats,
+    startText,
+    h('p.start-actions', null, start),
+    h('details.your-deck', { open: deck === null }, h('summary', null, 'Your deck'), picker.element),
+    recent,
+  );
+  const element = h(
+    'div.start-screen.lobby',
+    null,
+    h('h1', null, 'Proxy Table'),
+    h('div.room-code-big', null, room),
+    h('p.share', null, shareHint(page, room)),
+    joining,
+    seated,
+    errors,
+    h('p.start-actions', null, h('button.btn', { type: 'button', onclick: () => options.onLeave() }, 'Leave room')),
+  );
+  void picker.open({ file: deck?.file ?? null, commanders: deck?.commanders });
+
+  let shownLog = '';
+  return {
+    element,
+    update(view, connected) {
+      joining.hidden = view !== null;
+      seated.hidden = view === null;
+      if (!view) return;
+      setChildren(
+        seats,
+        seatRows(view).map((row) =>
+          h(
+            'li',
+            { class: row.offline ? 'offline' : '' },
+            h('span.seat-name', null, `${row.seat + 1}. ${row.name}${row.you ? ' (you)' : ''}`),
+            h('span.seat-note', { class: row.ready ? 'ready' : '' }, row.note),
+          ),
+        ),
+      );
+      const state = startState(view);
+      setText(startText, state.text);
+      start.disabled = !state.canStart || !connected;
+      const lines = view.log.slice(-LOG_SHOWN);
+      if (lines.join('\n') !== shownLog) {
+        shownLog = lines.join('\n');
+        recent.replaceChildren(...lines.map((line) => h('div.log-line', null, line)));
+      }
+    },
+    showError(text) {
+      const line = h('p.form-error', { role: 'alert' }, text);
+      errors.append(line);
+      setTimeout(() => line.remove(), ERROR_MS);
+    },
+  };
+}

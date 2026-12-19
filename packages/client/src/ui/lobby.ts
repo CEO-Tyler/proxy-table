@@ -1,0 +1,160 @@
+// From "cards loaded" to playing: the join form, the waiting room, the table, and back. All game
+// state comes from the server; this only decides which screen shows the latest view.
+import type { CardIndex } from '../data/cardIndex.js';
+import { connect, serverUrl } from '../net/connection.js';
+import { createRoomClient, type RoomClient } from '../net/roomClient.js';
+import { browserStrings, createSeatStore, type SavedSession } from '../net/seatStore.js';
+import { h } from './dom.js';
+import { createJoinForm, type JoinRequest } from './joinForm.js';
+import { deckChoice, selectDeck, type DeckSelection } from './lobbyModel.js';
+import { createNetBanner } from './netBanner.js';
+import type { Overrides } from './overrides.js';
+import { disposeTable, renderTable, tableNotice } from './table.js';
+import { createWaitingRoom, type WaitingRoom } from './waitingRoom.js';
+
+const NAME_KEY = 'proxytable:name';
+const DECK_KEY = 'proxytable:deck';
+
+export interface LobbyServices {
+  root: HTMLElement;
+  index: CardIndex;
+  overrides: Overrides;
+}
+
+export function enterLobby({ root, index, overrides }: LobbyServices): void {
+  const seats = createSeatStore();
+  const preferences = browserStrings('localStorage');
+  const prefer = (key: string, value: string): void => {
+    try {
+      preferences.setItem(key, value);
+    } catch {
+      // Only a convenience.
+    }
+  };
+
+  let client: RoomClient | null = null;
+  let waiting: WaitingRoom | null = null;
+  let atTable = false;
+  let deck: DeckSelection | null = null;
+  let playerName = '';
+  const banner = createNetBanner(document.body, { retry: () => client?.retry(), leave: () => leave() });
+
+  function closeTable(): void {
+    if (atTable) disposeTable(root);
+    atTable = false;
+  }
+
+  function showJoin(last?: SavedSession | null, error?: string): void {
+    closeTable();
+    waiting = null;
+    banner.hide();
+    root.replaceChildren(
+      createJoinForm({
+        index,
+        initial: {
+          name: last?.name ?? (playerName || (preferences.getItem(NAME_KEY) ?? '')),
+          room: last?.room ?? '',
+          deckFile: deck?.file ?? last?.deckFile ?? preferences.getItem(DECK_KEY),
+          commanders: deck?.commanders ?? (last?.deckFile ? last.commanders : undefined),
+        },
+        error,
+        onJoin: (request: JoinRequest) => {
+          prefer(NAME_KEY, request.name);
+          join(request.room, request.name, request.deck);
+        },
+      }),
+    );
+  }
+
+  function remember(room: string): void {
+    if (deck) prefer(DECK_KEY, deck.file);
+    seats.saveSession({ room, name: playerName, deckFile: deck?.file ?? null, commanders: deck?.commanders ?? [] });
+  }
+
+  function showWaitingRoom(room: string): void {
+    closeTable();
+    waiting = createWaitingRoom({
+      index,
+      room,
+      page: location,
+      deck,
+      onStart: () => client?.send({ t: 'start' }),
+      onDeck: (selection) => {
+        deck = selection;
+        remember(room);
+        client?.setDeck(deckChoice(selection.summary, selection.commanders));
+      },
+      onLeave: () => leave(),
+    });
+    root.replaceChildren(waiting.element);
+  }
+
+  function render(): void {
+    if (!client) return;
+    const { view, status, room } = client;
+    banner.show(status);
+    // A join the server refused before showing anything: back to the form with its reason.
+    if (status.state === 'refused' && !view) {
+      const last = seats.session();
+      drop();
+      return showJoin(last, status.text);
+    }
+    if (view?.started) {
+      waiting = null;
+      atTable = true;
+      renderTable(view, {
+        index,
+        overrides,
+        root,
+        send: (m) => void client?.send(m),
+        title: `Room ${room}`,
+        onLeave: () => {
+          if (window.confirm('Leave this game? Your seat is kept: join the same room in this tab to return.')) leave();
+        },
+      });
+      return;
+    }
+    // Back before the start (the start was undone), or still there.
+    if (!waiting) showWaitingRoom(room);
+    waiting!.update(view, status.state === 'joined');
+  }
+
+  function join(room: string, name: string, selection: DeckSelection | null): void {
+    drop();
+    deck = selection;
+    playerName = name;
+    remember(room);
+    client = createRoomClient(
+      connect(serverUrl(location), room, name, { seats }),
+      deck ? deckChoice(deck.summary, deck.commanders) : null,
+    );
+    client.onChange(render);
+    client.onError((text) => (atTable ? tableNotice(text, root) : waiting?.showError(text)));
+    showWaitingRoom(room);
+    render();
+  }
+
+  /** Forgets the connection and the room to return to. The seat key stays, so the seat can be had again. */
+  function drop(): void {
+    client?.leave();
+    client = null;
+    seats.clearSession();
+  }
+
+  function leave(): void {
+    const last = seats.session();
+    drop();
+    showJoin(last);
+  }
+
+  /** After a refresh: straight back to the same seat. The deck only matters if the server lost it. */
+  async function rejoin(session: SavedSession): Promise<void> {
+    root.replaceChildren(h('div.start-screen', null, h('p.muted', null, `Returning to room ${session.room}…`)));
+    const selection = session.deckFile ? await selectDeck(index, session.deckFile, session.commanders).catch(() => null) : null;
+    join(session.room, session.name, selection);
+  }
+
+  const session = seats.session();
+  if (session && seats.seatKey(session.room) !== undefined) void rejoin(session);
+  else showJoin(session);
+}

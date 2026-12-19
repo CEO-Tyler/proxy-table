@@ -333,9 +333,13 @@ export async function loadIndex(
   return index;
 }
 
-/** The browser's real-card art cache, or none where Cache Storage is missing (then plain URLs are used). */
+/**
+ * The browser's real-card art cache. Cache Storage exists only on https and localhost; on a plain
+ * http address the cache keeps images for the session only, still fetching one at a time. Outside a
+ * browser there is none (plain URLs are used).
+ */
 function defaultRemoteCache(deps: LoadIndexDeps): RemoteImageCache | null {
-  if (typeof caches === 'undefined') return null;
+  if (typeof caches === 'undefined' && typeof document === 'undefined') return null;
   return createScryfallCache({
     ...(deps.createObjectUrl && { createObjectUrl: deps.createObjectUrl }),
     ...(deps.revokeObjectUrl && { revokeObjectUrl: deps.revokeObjectUrl }),

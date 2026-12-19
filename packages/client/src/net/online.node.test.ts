@@ -1,0 +1,245 @@
+// End to end: the real game server, and two players going through the client's own connection and
+// room code over real websockets. A small TCP relay per player lets a test cut one line.
+import net from 'node:net';
+import type { CardRef, ClientMsg, PlayerView } from '@proxytable/shared';
+import { afterEach, describe, expect, it } from 'vitest';
+import { startServer, type RunningServer } from '../../../server/src/server.js';
+import { loadIndex, type CardIndex } from '../data/cardIndex.js';
+import { createMemoryStore } from '../data/kvStore.js';
+import { createInlineParser } from '../data/workerParser.js';
+import { dirFromFileList } from '../fs/fileListFolder.js';
+import { fileListOf, nodeDir } from '../testing/nodeFs.js';
+import { deckChoice, summarizeDeck } from '../ui/lobbyModel.js';
+import { connect, type SocketLike } from './connection.js';
+import { createRoomClient, type DeckChoice } from './roomClient.js';
+import { createSeatStore, memoryStrings, type StringStore } from './seatStore.js';
+
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function boot(): Promise<RunningServer> {
+  const server = await startServer({ port: 0, host: '127.0.0.1' });
+  cleanups.push(() => server.close());
+  return server;
+}
+
+/** Forwards to the server until `cut()`, which drops the line the way a lost network does. */
+async function relay(port: number): Promise<{ url: string; cut(): void }> {
+  const live = new Set<net.Socket>();
+  const listener = net.createServer((client) => {
+    const upstream = net.connect(port, '127.0.0.1');
+    for (const [socket, other] of [[client, upstream], [upstream, client]] as const) {
+      live.add(socket);
+      socket.on('error', () => {});
+      socket.on('close', () => {
+        live.delete(socket);
+        other.destroy();
+      });
+    }
+    client.pipe(upstream);
+    upstream.pipe(client);
+  });
+  await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
+  const cut = () => {
+    for (const socket of live) socket.destroy();
+  };
+  cleanups.push(() => {
+    cut();
+    listener.close();
+  });
+  return { url: `ws://127.0.0.1:${(listener.address() as net.AddressInfo).port}/ws`, cut };
+}
+
+function player(url: string, name: string, deck: DeckChoice | null, storage: StringStore = memoryStrings()) {
+  const received: string[] = [];
+  const sent: ClientMsg[] = [];
+  const errors: string[] = [];
+  let sockets = 0;
+  const conn = connect(url, 'ABCD', name, {
+    seats: createSeatStore(storage),
+    createSocket: (to) => {
+      sockets += 1;
+      const ws = new WebSocket(to);
+      ws.addEventListener('message', (event) => received.push(String(event.data)));
+      const send = ws.send.bind(ws);
+      ws.send = (data) => {
+        sent.push(JSON.parse(String(data)) as ClientMsg);
+        send(data);
+      };
+      return ws as unknown as SocketLike;
+    },
+  });
+  const room = createRoomClient(conn, deck);
+  room.onError((text) => errors.push(text));
+  cleanups.push(() => room.leave());
+  return {
+    conn,
+    room,
+    storage,
+    received,
+    sent,
+    errors,
+    get sockets() {
+      return sockets;
+    },
+    get view(): PlayerView {
+      return room.view!;
+    },
+    get me() {
+      return room.view!.players[room.view!.seat]!;
+    },
+  };
+}
+
+async function until(condition: () => boolean, what: string, timeoutMs = 5000): Promise<void> {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      if (condition()) return;
+    } catch {
+      // Not there yet (no view).
+    }
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const ref = (name: string): CardRef => ({ name, set: 'TST', num: '1' });
+const deckFor = (who: string): DeckChoice => ({
+  cards: [...Array.from({ length: 40 }, (_, i) => ref(`${who} Secret ${i}`)), ref(`${who} Boss`)],
+  commanders: [ref(`${who} Boss`)],
+});
+
+describe('two players against the real server', () => {
+  it('join, choose decks, start, draw, pass the turn, drop, return and get taken over', async () => {
+    const server = await boot();
+    const lineA = await relay(server.port);
+    const lineB = await relay(server.port);
+    const ann = player(lineA.url, 'Ann', deckFor('Ann'));
+    await until(() => ann.view.players.length === 1, 'Ann to be seated');
+    const bob = player(lineB.url, 'Bob', deckFor('Bob'));
+    const both = [ann, bob];
+    await until(() => both.every((p) => p.view.players.length === 2 && p.view.players.every((q) => q.hasDeck)), 'both decks');
+
+    ann.room.send({ t: 'start' });
+    await until(() => both.every((p) => p.view.started), 'the game to start');
+    expect(ann.view.hand).toHaveLength(7);
+    expect(bob.view.hand).toHaveLength(7);
+    expect(ann.me.zones.command.map((c) => c.ref?.name)).toEqual(['Ann Boss']);
+    expect(ann.me.libraryCount).toBe(33);
+
+    // Turn 1: the first player has no turn draw, but can draw by hand. Then the turn passes.
+    const [first, second] = ann.view.turn!.activeSeat === ann.view.seat ? [ann, bob] : [bob, ann];
+    first.room.send({ t: 'phase', phase: 'Draw' });
+    first.room.send({ t: 'draw', n: 1 });
+    await until(() => first.view.hand.length === 8, 'the drawn card');
+    first.room.send({ t: 'passTurn' });
+    await until(() => second.view.turn!.activeSeat === second.view.seat && second.view.hand.length === 8, 'the next turn');
+    expect(second.view.turn).toMatchObject({ number: 2, phase: 'Main1' });
+
+    // Hands and libraries never cross the wire to the other player.
+    await until(() => bob.view.players[ann.view.seat]!.handCount === ann.view.hand.length, 'Bob to be up to date');
+    expect(bob.received.join('\n')).not.toContain('Ann Secret');
+    expect(ann.received.join('\n')).not.toContain('Bob Secret');
+
+    // A card that is played becomes public.
+    const played = ann.view.hand[0]!;
+    ann.room.send({ t: 'move', iid: played.iid, to: 'battlefield' });
+    await until(() => bob.view.players[ann.view.seat]!.zones.battlefield.length === 1, 'the played card');
+    expect(bob.view.players[ann.view.seat]!.zones.battlefield[0]!.ref?.name).toBe(played.ref!.name);
+
+    // Bob's line drops: same seat and same hand when it comes back.
+    const bobHand = bob.view.hand;
+    const bobSeat = bob.view.seat;
+    const socketsBefore = bob.sockets;
+    lineB.cut();
+    await until(() => bob.room.status.state === 'waiting', 'Bob to notice');
+    await until(() => ann.view.players[bobSeat]!.connected === false, 'Ann to see Bob gone');
+    await until(() => bob.room.status.state === 'joined' && ann.view.players[bobSeat]!.connected, 'Bob to return');
+    await until(() => bob.view.players[bobSeat]!.connected, 'Bob to have the new state');
+    expect(bob.view.seat).toBe(bobSeat);
+    expect(bob.view.hand).toEqual(bobHand);
+    expect(bob.sockets).toBe(socketsBefore + 1);
+    expect(bob.sent.filter((m) => m.t === 'deck')).toHaveLength(1);
+    expect(bob.errors).toEqual([]);
+
+    // A second tab with Ann's seat key (a duplicated tab) takes the seat; the first one stays out.
+    const annHand = ann.view.hand;
+    const tab = player(lineA.url, 'Ann', deckFor('Ann'), ann.storage);
+    await until(() => ann.room.status.state === 'taken-over' && tab.view.players.length === 2, 'the takeover');
+    await sleep(1500);
+    expect(ann.room.status).toEqual({ state: 'taken-over' });
+    expect(ann.sockets).toBe(1);
+    expect(tab.room.status).toEqual({ state: 'joined' });
+    expect(tab.view.seat).toBe(ann.view.seat);
+    expect(tab.view.hand).toEqual(annHand);
+    expect(tab.sent.filter((m) => m.t === 'deck')).toEqual([]);
+    expect(tab.errors).toEqual([]);
+  }, 30_000);
+
+  it('a newcomer to a started game is told why and is not retried', async () => {
+    const server = await boot();
+    const url = `ws://127.0.0.1:${server.port}/ws`;
+    const ann = player(url, 'Ann', deckFor('Ann'));
+    await until(() => ann.view.players[0]!.hasDeck, 'the deck');
+    ann.room.send({ t: 'start' });
+    await until(() => ann.view.started, 'the start');
+    const late = player(url, 'Late', deckFor('Late'));
+    await until(() => late.room.status.state === 'refused', 'the refusal');
+    expect(late.errors).toEqual(['The game has already started; this room takes no new players.']);
+    await sleep(700);
+    expect(late.sockets).toBe(1);
+  }, 20_000);
+});
+
+const realDir = process.env.COCKATRICE_DIR;
+
+describe.skipIf(!realDir)('two players with the real decks (COCKATRICE_DIR)', () => {
+  it('loads the real folder both ways and plays the two decks', async () => {
+    const store = createMemoryStore();
+    const deps = { store, parser: createInlineParser(), remote: null };
+    const index: CardIndex = await loadIndex(nodeDir(realDir!), () => {}, deps);
+    expect(index.warnings).toEqual([]);
+
+    // The file-input route over the same folder reuses the saved parse and sees the same decks.
+    const progress: string[] = [];
+    const listed = await loadIndex(dirFromFileList(await fileListOf(realDir!)), (line) => progress.push(line), deps);
+    expect(progress.filter((line) => line.startsWith('Parsing'))).toEqual([]);
+    expect(listed.byName.size).toBe(index.byName.size);
+    expect(await listed.listDecks()).toEqual(await index.listDecks());
+
+    const summaries = [];
+    for (const file of ['SGA Deck.cod', 'Reality Fracture Jace.cod']) {
+      summaries.push(summarizeDeck(file, await listed.loadDeck(file), listed));
+    }
+    const [sga, jace] = [summaries[0]!, summaries[1]!];
+    expect([sga.missing, jace.missing]).toEqual([[], []]);
+    expect(sga.commanderZone).toEqual([]);
+    expect(jace.commanderZone.map((c) => c.name)).toEqual(['Jace, Multiverse Architect']);
+
+    const server = await boot();
+    const url = `ws://127.0.0.1:${server.port}/ws`;
+    const ann = player(url, 'Ann', deckChoice(sga, sga.commanderZone));
+    await until(() => ann.view.players.length === 1, 'Ann to be seated');
+    const bob = player(url, 'Bob', deckChoice(jace, jace.commanderZone));
+    await until(() => ann.view.players.length === 2 && ann.view.players.every((p) => p.hasDeck), 'both decks');
+    ann.room.send({ t: 'start' });
+    await until(() => ann.view.started && bob.view.started, 'the start');
+
+    expect(ann.me.libraryCount + ann.view.hand.length).toBe(sga.cards.length);
+    expect(bob.me.libraryCount + bob.view.hand.length).toBe(jace.cards.length - 1);
+    expect(bob.me.zones.command.map((c) => c.ref?.name)).toEqual(['Jace, Multiverse Architect']);
+    for (const p of [ann, bob]) for (const card of p.view.hand) expect(listed.findCard(card.ref!)?.name).toBe(card.ref!.name);
+    for (const p of [ann, bob]) {
+      const upload = p.sent.find((m) => m.t === 'deck')!;
+      expect(JSON.stringify(upload).length).toBeLessThan(64 * 1024);
+      if (upload.t === 'deck') for (const card of upload.cards) expect(Object.keys(card).sort()).toEqual(['name', 'num', 'set']);
+    }
+    expect([ann.errors, bob.errors]).toEqual([[], []]);
+    index.dispose();
+    listed.dispose();
+  }, 120_000);
+});

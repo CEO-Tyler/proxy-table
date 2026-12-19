@@ -33,6 +33,8 @@ export interface TableContext {
   images?: ImageProvider;
   /** Text for the top of the side panel, such as the room code. */
   title?: string;
+  /** Adds a Leave button beside the title. */
+  onLeave?: () => void;
 }
 
 const COUNTER_KINDS = ['+1/+1', '-1/-1', 'charge', 'loyalty', 'shield', 'stun', 'oil', 'time', 'lore', 'flood'];
@@ -104,7 +106,14 @@ class Table {
     const side = h(
       'aside.side',
       null,
-      h('div.brand', null, h('span.brand-mark', null, 'PT'), h('span.brand-name', null, 'Proxy Table'), this.titleEl),
+      h(
+        'div.brand',
+        null,
+        h('span.brand-mark', null, 'PT'),
+        h('span.brand-name', null, 'Proxy Table'),
+        this.titleEl,
+        ctx.onLeave ? h('button.btn.ghost.small', { type: 'button', title: 'Leave the table', onclick: () => this.ctx.onLeave?.() }, 'Leave') : null,
+      ),
       this.zoom.element,
       this.sources.element,
       this.chat.element,
