@@ -1,0 +1,137 @@
+// Wire protocol between the Proxy Table client and server. Types and constants only, so it is
+// safe to import in the browser as well as in Node.
+
+export type Zone = 'library' | 'hand' | 'battlefield' | 'graveyard' | 'exile' | 'command';
+export const ZONES: readonly Zone[] = ['library', 'hand', 'battlefield', 'graveyard', 'exile', 'command'];
+
+/** Zones every player can see (a face-down card in them still hides its identity). */
+export type PublicZone = 'battlefield' | 'graveyard' | 'exile' | 'command';
+export const PUBLIC_ZONES: readonly PublicZone[] = ['battlefield', 'graveyard', 'exile', 'command'];
+
+export type Phase = 'Untap' | 'Upkeep' | 'Draw' | 'Main1' | 'Combat' | 'Main2' | 'End';
+export const PHASES: readonly Phase[] = ['Untap', 'Upkeep', 'Draw', 'Main1', 'Combat', 'Main2', 'End'];
+
+/** All the server ever knows about a card. */
+export interface CardRef {
+  name: string;
+  set: string;
+  num: string;
+}
+
+export type ClientMsg =
+  | { t: 'join'; room: string; name: string; seatKey?: string }
+  | { t: 'deck'; cards: CardRef[]; commanders: CardRef[] }
+  | { t: 'start' }
+  | { t: 'draw'; n: number }
+  | { t: 'mulligan' }
+  | { t: 'shuffle' }
+  /**
+   * `index`: position in the destination zone; 0 is the top of the library / the start of other
+   * zones, negative counts from the end (-1 = library bottom). Omitted: library top, end of others.
+   * `faceDown`: optional, sets the card face-down/up as it arrives (ignored for hand/library).
+   */
+  | { t: 'move'; iid: string; to: Zone; pos?: { x: number; y: number }; index?: number; faceDown?: boolean }
+  | { t: 'tap'; iid: string; tapped: boolean }
+  | { t: 'faceDown'; iid: string; down: boolean }
+  | { t: 'life'; delta: number }
+  /** iid null: a player counter (poison, energy, experience, `cmdr:<seat>` commander damage taken). */
+  | { t: 'counter'; iid: string | null; kind: string; delta: number }
+  | { t: 'token'; ref: CardRef }
+  | { t: 'passTurn' }
+  /** Set the active player's phase directly (active player only). */
+  | { t: 'phase'; phase: Phase }
+  | { t: 'undo' }
+  | { t: 'chat'; text: string }
+  | { t: 'die'; sides: number };
+
+export interface GameSettings {
+  startingLife: number;
+  /** Untap the new active player's permanents on passTurn. */
+  autoUntap: boolean;
+  /** Draw a card when the active player's turn reaches the Draw step. */
+  autoDraw: boolean;
+  /** The first player skips the draw of turn 1. */
+  skipFirstDraw: boolean;
+}
+
+export const DEFAULT_SETTINGS: GameSettings = {
+  startingLife: 40,
+  autoUntap: true,
+  autoDraw: true,
+  skipFirstDraw: true,
+};
+
+/** Input bounds the server enforces; clients can use them to shape their controls. */
+export const LIMITS = {
+  maxPlayers: 4,
+  /** Cards plus commanders, per player. */
+  maxDeckSize: 400,
+  maxCommanders: 4,
+  maxDraw: 20,
+  minDieSides: 2,
+  maxDieSides: 1000,
+  /** Largest |delta| for life and counters in one message. */
+  maxDelta: 1000,
+  maxChat: 500,
+  maxName: 32,
+} as const;
+
+export interface CardView {
+  iid: string;
+  /** null when the card is face-down and the viewer is not its owner. */
+  ref: CardRef | null;
+  owner: number;
+  tapped: boolean;
+  faceDown: boolean;
+  /** Card counters; a commander's `tax` counter holds its commander tax in mana (2 per cast). */
+  counters: Record<string, number>;
+  pos?: { x: number; y: number };
+  /** Tokens cease to exist when they leave the battlefield. false when hidden from the viewer. */
+  token: boolean;
+  /** false when hidden from the viewer. */
+  commander: boolean;
+}
+
+export interface PlayerSummary {
+  seat: number;
+  name: string;
+  connected: boolean;
+  life: number;
+  /** Player counters: poison, energy, experience, `cmdr:<seat>` (commander damage taken from that seat). */
+  counters: Record<string, number>;
+  handCount: number;
+  libraryCount: number;
+  zones: Record<PublicZone, CardView[]>;
+  hasDeck: boolean;
+  /** London mulligans taken this game. */
+  mulligans: number;
+  /** Cards this player still owes to the library bottom after a mulligan. */
+  owedBottom: number;
+}
+
+export interface TurnInfo {
+  activeSeat: number;
+  phase: Phase;
+  /** Game turn counter, 1 for the first player's first turn. */
+  number: number;
+}
+
+export interface PlayerView {
+  /** The viewer's seat. */
+  seat: number;
+  started: boolean;
+  /** null in the lobby. */
+  turn: TurnInfo | null;
+  players: PlayerSummary[];
+  /** The viewer's own hand only. */
+  hand: CardView[];
+  /** Most recent game log lines, oldest first. */
+  log: string[];
+  settings: GameSettings;
+}
+
+export type ServerMsg =
+  | { t: 'state'; view: PlayerView }
+  | { t: 'log'; text: string }
+  | { t: 'error'; text: string }
+  | { t: 'seat'; seatKey: string; seat: number };

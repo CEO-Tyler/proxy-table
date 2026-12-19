@@ -10,3 +10,17 @@ export type { CastVerdict, PayInput } from './affordability.js';
 export { evaluateCast } from './affordability.js';
 export type { DeckEntry, DeckList, DeckZone } from './deck.js';
 export { buildNameIndex, parseCod, resolveDeck } from './deck.js';
+export type {
+  CardRef,
+  CardView,
+  ClientMsg,
+  GameSettings,
+  Phase,
+  PlayerSummary,
+  PlayerView,
+  PublicZone,
+  ServerMsg,
+  TurnInfo,
+  Zone,
+} from './protocol.js';
+export { DEFAULT_SETTINGS, LIMITS, PHASES, PUBLIC_ZONES, ZONES } from './protocol.js';
