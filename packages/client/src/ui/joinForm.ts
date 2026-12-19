@@ -1,4 +1,5 @@
-// The join screen: your name, your deck and commander(s), and a room code.
+// The join screen: your name, your deck and commander(s), and a room code. A deck is not needed to
+// join: it can be picked in the waiting room, and a player returning to a game needs none.
 import { LIMITS, type CardRef } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
 import { DeckPicker } from './deckPicker.js';
@@ -8,7 +9,8 @@ import { isRoomCode, randomRoomCode, roomCodeInput, type DeckSelection } from '.
 export interface JoinRequest {
   room: string;
   name: string;
-  deck: DeckSelection;
+  /** null: none chosen. */
+  deck: DeckSelection | null;
 }
 
 export interface JoinFormOptions {
@@ -30,11 +32,15 @@ export function createJoinForm({ index, initial, error, onJoin }: JoinFormOption
   function refresh(): void {
     const needs = [
       name.value.trim() === '' ? 'enter your name' : '',
-      picker.selection === null ? 'choose a deck' : '',
+      picker.busy ? 'wait for the deck to be read' : '',
       isRoomCode(code.value) ? '' : 'enter a 4-letter room code',
     ].filter(Boolean);
     join.disabled = needs.length > 0;
-    hint.textContent = needs.length > 0 ? `To join: ${needs.join(', ')}.` : '';
+    const noDeck =
+      !picker.busy && picker.selection === null
+        ? 'No deck chosen: you can pick one in the waiting room. To return to a game already under way you need none: type its room code and the exact name you played as.'
+        : '';
+    hint.textContent = [needs.length > 0 ? `To join: ${needs.join(', ')}.` : '', noDeck].filter(Boolean).join(' ');
   }
 
   name.addEventListener('input', refresh);
@@ -63,12 +69,12 @@ export function createJoinForm({ index, initial, error, onJoin }: JoinFormOption
   );
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    const deck = picker.selection;
-    if (join.disabled || !deck) return;
-    onJoin({ room: code.value, name: name.value.trim(), deck });
+    if (join.disabled || picker.busy) return;
+    onJoin({ room: code.value, name: name.value.trim(), deck: picker.selection });
   });
 
-  refresh();
+  // Opening first, so the form starts out waiting for the deck it is about to read.
   void picker.open({ file: initial.deckFile, commanders: initial.commanders });
+  refresh();
   return form;
 }

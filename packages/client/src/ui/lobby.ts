@@ -110,7 +110,7 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
         send: (m) => void client?.send(m),
         title: `Room ${room}`,
         onLeave: () => {
-          if (window.confirm('Leave this game? Your seat is kept: join the same room in this tab to return.')) leave();
+          if (window.confirm('Leave this game? Your seat is kept: join the same room with the same name to return.')) leave();
         },
       });
       return;

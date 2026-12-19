@@ -195,6 +195,29 @@ describe('rooms and play over websockets', () => {
     expect(b.errorsSince(mark)).toEqual([]);
   });
 
+  it('gives a closed tab its seat back by name, and nobody else its hand', async () => {
+    const { a, b } = await startedPair(await boot());
+    const server = servers.at(-1)!;
+    const hand = b.view.hand;
+    b.ws.terminate();
+    await a.until(() => a.view.players[1]!.connected === false, 'Bob to be gone');
+    const mark = a.frames.length;
+
+    const c = await TestClient.connect(server);
+    expect(await c.join('ABCD', ' bob ')).toMatchObject({ t: 'seat', seat: 1 });
+    expect(c.seatKey).not.toBe(b.seatKey);
+    expect(c.view.hand).toEqual(hand);
+    await a.until(() => a.view.players[1]!.connected, 'Ann to see Bob back');
+    await a.until(() => a.msgs.some((m) => m.t === 'log' && m.text === "Bob's seat was rejoined from a new browser"), 'the log line');
+    expect(a.frames.slice(mark).join('')).not.toContain('BRAVO-card-');
+    expect(c.frames.join('')).not.toContain('ALPHA-card-');
+
+    // The old key is dead: with the seat in use it gets nothing.
+    const d = await TestClient.connect(server);
+    expect(await d.join('ABCD', 'Bob', b.seatKey)).toMatchObject({ t: 'error', text: expect.stringMatching(/still connected/i) });
+    expect(d.msgs.some((m) => m.t === 'state')).toBe(false);
+  });
+
   it('carries a transform to the other player', async () => {
     const { a, b } = await startedPair(await boot());
     a.send({ t: 'move', iid: a.view.hand[0]!.iid, to: 'battlefield' });

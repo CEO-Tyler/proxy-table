@@ -15,6 +15,7 @@ import type {
   Zone,
 } from '@proxytable/shared';
 import { LIMITS, PHASES, PUBLIC_ZONES, ZONES } from '@proxytable/shared';
+import { seatToReclaim } from './reclaim.js';
 import { closeGap } from './seatShift.js';
 import { changeSettings, initialSettings, settingsFor, type ChosenSettings } from './settings.js';
 import { restoreFace, transform } from './transform.js';
@@ -123,8 +124,9 @@ export class Game {
   // ---- seats -------------------------------------------------------------------------------
 
   /**
-   * Seat a player. A known seatKey restores that seat (reconnect, also after start). Otherwise the
-   * next free seat is taken, only in the lobby and only up to 4 players; spectators are refused.
+   * Seat a player. A known seatKey restores that seat (reconnect, also after start). Otherwise, in
+   * the lobby the next free seat is taken, up to 4 players; in a started game only a disconnected
+   * seat can be taken back, by its name. Spectators are refused.
    */
   join(name: string, seatKey?: string): JoinResult {
     if (seatKey !== undefined) {
@@ -137,7 +139,7 @@ export class Game {
         return { seat, seatKey: info.seatKey };
       }
     }
-    if (this.table.started) return { error: 'The game has already started; this room takes no new players.' };
+    if (this.table.started) return this.reclaim(name);
     if (this.seats.length >= LIMITS.maxPlayers) return { error: 'The room is full.' };
     const seat = this.seats.length;
     const info: SeatInfo = {
@@ -160,6 +162,18 @@ export class Game {
     this.undoSlot = null;
     this.outbox.set(seat, []);
     this.log(`${info.name} joined (seat ${seat + 1})`);
+    return { seat, seatKey: info.seatKey };
+  }
+
+  /** A disconnected seat taken back by name (reclaim.ts). The old key stops working. */
+  private reclaim(name: string): JoinResult {
+    const seat = seatToReclaim(this.seats, name);
+    if (typeof seat !== 'number') return seat;
+    const info = this.seats[seat]!;
+    info.seatKey = this.newSeatKey();
+    info.connected = true;
+    this.outbox.set(seat, []);
+    this.log(`${info.name}'s seat was rejoined from a new browser`);
     return { seat, seatKey: info.seatKey };
   }
 

@@ -17,6 +17,8 @@ export class DeckPicker {
   /** The deck in force: the last one that could be used. */
   private current: DeckSelection | null = null;
   private loading = false;
+  /** Listing the decks on the way to restoring one. */
+  private opening = false;
   /** Bumped by every load, so a slow one cannot overwrite a newer choice. */
   private loads = 0;
 
@@ -34,6 +36,11 @@ export class DeckPicker {
     return this.loading ? null : this.current;
   }
 
+  /** A deck file is being read, or is about to be. */
+  get busy(): boolean {
+    return this.loading || this.opening;
+  }
+
   /** The deck in force, also while another is being read. */
   get inForce(): DeckSelection | null {
     return this.current;
@@ -41,8 +48,10 @@ export class DeckPicker {
 
   /** Lists the decks and restores an earlier choice if that file is still there. */
   async open(initial?: { file: string | null; commanders?: CardRef[] | undefined }): Promise<void> {
+    this.opening = Boolean(initial?.file);
     const files = await this.list();
-    if (!initial?.file || !files.includes(initial.file)) return;
+    this.opening = false;
+    if (!initial?.file || !files.includes(initial.file)) return this.onChange(this.current, false);
     this.select.value = initial.file;
     await this.load(initial.file, initial.commanders, false);
   }
@@ -79,6 +88,7 @@ export class DeckPicker {
       this.loading = true;
       this.commanders.replaceChildren();
       this.info.replaceChildren(h('p.muted', null, 'Reading the deck…'));
+      this.onChange(this.current, false);
       try {
         attempt = await selectDeck(this.index, file, commanders);
       } catch (error) {

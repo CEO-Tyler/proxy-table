@@ -236,9 +236,36 @@ describe('two players against the real server', () => {
     await until(() => ann.view.started, 'the start');
     const late = player(url, 'Late', deckFor('Late'));
     await until(() => late.room.status.state === 'refused', 'the refusal');
-    expect(late.errors).toEqual(['The game has already started; this room takes no new players.']);
+    expect(late.errors).toEqual([
+      'The game has already started and takes no new players. To get your seat back, join with the exact name you played as.',
+    ]);
     await sleep(700);
     expect(late.sockets).toBe(1);
+  }, 20_000);
+
+  it('a new tab with no seat key and no deck gets the seat back by name', async () => {
+    const server = await boot();
+    const url = `ws://127.0.0.1:${server.port}/ws`;
+    const ann = player(url, 'Ann', deckFor('Ann'));
+    await until(() => ann.view.players.length === 1, 'Ann to be seated');
+    const oldTab = memoryStrings();
+    const bob = player(url, 'Bob', deckFor('Bob'), oldTab);
+    await until(() => ann.view.players.length === 2 && ann.view.players.every((p) => p.hasDeck), 'both decks');
+    ann.room.send({ t: 'start' });
+    await until(() => ann.view.started && bob.view.started, 'the start');
+    const hand = bob.view.hand;
+    bob.room.leave(); // the tab is gone
+    await until(() => ann.view.players[1]!.connected === false, 'Bob gone');
+
+    const newTab = memoryStrings();
+    const back = player(url, 'bob', null, newTab);
+    await until(() => back.view.started && back.view.hand.length === 7, 'Bob back in the game');
+    expect(back.view.seat).toBe(1);
+    expect(back.view.hand).toEqual(hand);
+    expect(createSeatStore(newTab).seatKey('ABCD')).toBeDefined();
+    expect(createSeatStore(newTab).seatKey('ABCD')).not.toBe(createSeatStore(oldTab).seatKey('ABCD'));
+    expect(back.sent.filter((m) => m.t === 'deck')).toEqual([]);
+    expect(back.errors).toEqual([]);
   }, 20_000);
 });
 
