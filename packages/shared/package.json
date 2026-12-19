@@ -1,0 +1,10 @@
+{
+  "name": "@proxytable/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure logic shared by server and client: Cockatrice parsing, mana, affordability, deck parsing, protocol types.",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

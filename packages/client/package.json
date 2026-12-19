@@ -1,0 +1,10 @@
+{
+  "name": "@proxytable/client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Vite web client for Proxy Table.",
+  "dependencies": {
+    "@proxytable/shared": "*"
+  }
+}

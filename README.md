@@ -1,0 +1,23 @@
+# Proxy Table
+
+A browser-based online Magic tabletop that reads Cockatrice custom sets and decks.
+Players use Chrome or Edge (File System Access API). 2-4 players per room, no accounts.
+
+See `design.md` for the spec and `docs/` for the implementation plan.
+
+## Layout
+
+npm workspaces monorepo (Node 22 or newer):
+
+- `packages/shared` - pure logic (Cockatrice XML parsing, mana, affordability, deck parsing, protocol types)
+- `packages/server` - authoritative WebSocket game server
+- `packages/client` - Vite web client
+
+## Commands
+
+```
+npm install      # install all workspaces
+npm test         # Vitest, all packages
+npm run server   # placeholder until the server task lands
+npm run client   # placeholder until the client task lands
+```

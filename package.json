@@ -1,0 +1,22 @@
+{
+  "name": "proxy-table",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Proxy Table: a browser-based online Magic tabletop that reads Cockatrice custom sets.",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "server": "node -e \"console.log('server: not implemented yet (lands in a later task)')\"",
+    "client": "node -e \"console.log('client: not implemented yet (lands in a later task)')\""
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
