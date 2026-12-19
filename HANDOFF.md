@@ -16,8 +16,8 @@ An online browser tabletop for Tyler and friends to play their homemade Magic pr
 - Tasks 1-9: done, reviewed, committed (shared logic, game server, WebSocket server, browser data layer).
 - Task 10 (table UI): done, reviewed, committed (0f4bfa3, 784a160). `?demo` in the Vite dev server shows a sample game.
 - Task 11 (lobby + networking): done, reviewed, committed (1f5f8e0, c5de63a).
-- Task 12 (packaging + `docs/PLAYING.md`): in progress. Brief: `task-12-brief.md`, extra requirements: `task-12-rulings.md`.
-- Final whole-branch review and its one fix round: not started (see `references/final-review.md` in the subagent-driven-development skill).
+- Task 12 (packaging + `docs/PLAYING.md`): committed (bde4439). `npm run package` writes `release/ProxyTable.exe`.
+- Task 12 review and the final whole-branch review: running. Their findings get ONE fix agent, then one scoped re-review (see `references/final-review.md` in the subagent-driven-development skill). If they were lost, run them again; review base is the root commit (there is no `main` branch).
 - If an agent died mid-task, its work is uncommitted in the tree: run `git status`, treat it as unreviewed, finish it.
 
 ## How to work on it
@@ -42,5 +42,5 @@ Friends open `http://HOST:8787`, which is not a secure context (no `showDirector
 ## Needs Tyler (no agent can do these)
 - In real Chrome: pick the Cockatrice folder through the picker, confirm Chrome allows the AppData folder, check load times and card art.
 - Playtest with a friend (SGA Deck and Reality Fracture Jace).
-- Set mana overrides for cards the app can't read: 5g Tower, Command Tower, Skaal VIllage, All Star Arena, Windhelm, Nordic Barrow, Apocrypha, Red Mountain, Skyrim Map, Soul Cairn, Sovngarde, Arcane Signet, Championship Champagne, Jarl Balgruuf, NBA Finals Ring, Ring of Sol Rings, Soul Gem.
+- Set mana overrides for cards the app can't read. `docs/PLAYING.md` has the current list with full card names.
 - Confirm the guess that a bare `{P}` cost means one mana of any color or 2 life.
