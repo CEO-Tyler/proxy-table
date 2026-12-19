@@ -44,7 +44,7 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
     atTable = false;
   }
 
-  function showJoin(last?: SavedSession | null, error?: string): void {
+  function showJoin(last?: SavedSession | null, error?: string, leftRoom?: string): void {
     closeTable();
     waiting = null;
     banner.hide();
@@ -58,6 +58,7 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
           commanders: deck?.commanders ?? (last?.deckFile ? last.commanders : undefined),
         },
         error,
+        leftRoom,
         onJoin: (request: JoinRequest) => {
           prefer(NAME_KEY, request.name);
           join(request.room, request.name, request.deck);
@@ -145,8 +146,9 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
 
   function leave(): void {
     const last = seats.session();
+    const leftRoom = client?.view?.started ? client.room : undefined;
     drop();
-    showJoin(last);
+    showJoin(last, undefined, leftRoom);
   }
 
   /** After a refresh: straight back to the same seat. The deck only matters if the server lost it. */

@@ -4,7 +4,7 @@ import { LIMITS, type CardRef } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
 import { DeckPicker } from './deckPicker.js';
 import { h } from './dom.js';
-import { isRoomCode, randomRoomCode, roomCodeInput, type DeckSelection } from './lobbyModel.js';
+import { isRoomCode, leftGameHint, randomRoomCode, roomCodeInput, type DeckSelection } from './lobbyModel.js';
 
 export interface JoinRequest {
   room: string;
@@ -18,18 +18,24 @@ export interface JoinFormOptions {
   initial: { name: string; room: string; deckFile: string | null; commanders?: CardRef[] | undefined };
   /** Why the player is back here, for example the server's refusal. */
   error?: string | undefined;
+  /** The room of a started game the player has just left. */
+  leftRoom?: string | undefined;
   onJoin(request: JoinRequest): void;
 }
 
-export function createJoinForm({ index, initial, error, onJoin }: JoinFormOptions): HTMLElement {
+export function createJoinForm({ index, initial, error, leftRoom, onJoin }: JoinFormOptions): HTMLElement {
   const name = h('input.name-input', { type: 'text', maxLength: LIMITS.maxName, placeholder: 'Your name', value: initial.name, autocomplete: 'off' });
   const code = h('input.room-code-input', { type: 'text', placeholder: 'ABCD', value: initial.room, autocomplete: 'off', spellcheck: false });
   const newCode = h('button.btn', { type: 'button' }, 'New code');
   const join = h('button.btn.accent', { type: 'submit', disabled: true }, 'Join');
   const hint = h('p.muted');
+  const leftGame = h('p.warn-text.left-game');
   const picker = new DeckPicker(index, () => refresh());
 
   function refresh(): void {
+    const left = leftGameHint(code.value, leftRoom);
+    leftGame.textContent = left;
+    leftGame.hidden = left === '';
     const needs = [
       name.value.trim() === '' ? 'enter your name' : '',
       picker.busy ? 'wait for the deck to be read' : '',
@@ -63,6 +69,7 @@ export function createJoinForm({ index, initial, error, onJoin }: JoinFormOption
     picker.element,
     h('label.field', null, h('span', null, 'Room code'), h('span.field-row', null, code, newCode)),
     h('p.muted', null, 'Type the code your friends gave you, or make a new one and tell them.'),
+    leftGame,
     h('p.start-actions', null, join),
     hint,
     error ? h('p.form-error', { role: 'alert' }, error) : null,

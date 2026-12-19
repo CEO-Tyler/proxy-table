@@ -117,6 +117,12 @@ export function isRoomCode(code: string): boolean {
   return /^[A-Za-z]{4}$/.test(code);
 }
 
+/** Under the room code after leaving a started game, so the old code is not reused by accident. */
+export function leftGameHint(code: string, leftRoom: string | undefined): string {
+  if (leftRoom === undefined || code.toUpperCase() !== leftRoom.toUpperCase()) return '';
+  return `You left a game in room ${leftRoom}. Join takes you back into it. For a new game, press New code and tell your friends.`;
+}
+
 /** A whole number below `max`. `getRandomValues` works over plain http (unlike `randomUUID`). */
 function randomBelow(max: number): number {
   if (typeof globalThis.crypto?.getRandomValues === 'function') {

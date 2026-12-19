@@ -52,6 +52,29 @@ describe('joining', () => {
     expect(f.joined).toEqual([{ room: 'ABCD', name: 'Bob', deck: null }]);
   });
 
+  it('says to pick a new code while the field holds the game just left', async () => {
+    const f = form({ leftRoom: 'ABCD' });
+    await settle();
+    const note = f.element.find('left-game note', (el) => el.className === 'warn-text left-game');
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toBe('You left a game in room ABCD. Join takes you back into it. For a new game, press New code and tell your friends.');
+    expect(f.join.disabled).toBe(false); // returning stays one press away
+
+    const code = f.element.find('room code', (el) => el.className === 'room-code-input');
+    code.value = 'wxyz';
+    code.dispatch('input');
+    expect(note.hidden).toBe(true);
+    code.value = 'abcd';
+    code.dispatch('input');
+    expect(note.hidden).toBe(false);
+  });
+
+  it('shows no such note otherwise', async () => {
+    const f = form({ initial: { room: '' } });
+    await settle();
+    expect(f.element.find('left-game note', (el) => el.className === 'warn-text left-game').hidden).toBe(true);
+  });
+
   it('still needs a name and a room code', async () => {
     const f = form({ initial: { name: '', room: 'AB' } });
     await settle();
