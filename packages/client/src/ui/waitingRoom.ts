@@ -1,9 +1,11 @@
-// The room before the game starts: who is seated, who has a deck, your deck, and Start.
-import type { PlayerView } from '@proxytable/shared';
+// The room before the game starts: who is seated, who has a deck, the game settings, your deck, and
+// Start.
+import type { GameSettings, PlayerView } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
 import { DeckPicker } from './deckPicker.js';
 import { h, setChildren, setText } from './dom.js';
 import { heldDeckNotice, seatRows, shareHint, startState, type DeckSelection } from './lobbyModel.js';
+import { createRoomSettings } from './roomSettings.js';
 
 /** How many recent log lines the waiting room shows. */
 const LOG_SHOWN = 6;
@@ -18,6 +20,8 @@ export interface WaitingRoomOptions {
   onStart(): void;
   /** The player picked a different deck or commander. */
   onDeck(deck: DeckSelection): void;
+  /** The player changed a game setting. */
+  onSettings(change: Partial<GameSettings>): void;
   onLeave(): void;
 }
 
@@ -42,11 +46,13 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
     held.hidden = true;
     options.onDeck(selection);
   });
+  const settings = createRoomSettings((change) => options.onSettings(change));
   const seated = h(
     'div',
     { hidden: true },
     h('h3', null, 'Players'),
     seats,
+    settings.element,
     startText,
     h('p.start-actions', null, start),
     held,
@@ -84,6 +90,7 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
           ),
         ),
       );
+      settings.update(view.settings, connected);
       const state = startState(view);
       setText(startText, state.text);
       start.disabled = !state.canStart || !connected;

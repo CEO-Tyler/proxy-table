@@ -23,6 +23,11 @@ export type ClientMsg =
   | { t: 'deck'; cards: CardRef[]; commanders: CardRef[] }
   | { t: 'start' }
   /**
+   * Change the room's settings, before the start only; anything left out stays as it is. Until
+   * someone sends `skipFirstDraw` it is on for 1 or 2 players and off for 3 or 4.
+   */
+  | ({ t: 'settings' } & Partial<GameSettings>)
+  /**
    * Give the seat up. Before the game starts the seat is freed (later seats move down one) and the
    * server closes the socket; in a started game it does nothing, and the seat is kept.
    */
@@ -73,7 +78,7 @@ export interface GameSettings {
   autoUntap: boolean;
   /** Draw a card when the active player's turn reaches the Draw step. */
   autoDraw: boolean;
-  /** The first player skips the draw of turn 1. */
+  /** The first player skips the draw of turn 1. The default below is the two-player one. */
   skipFirstDraw: boolean;
 }
 

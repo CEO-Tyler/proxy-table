@@ -14,8 +14,9 @@ import type {
   TurnInfo,
   Zone,
 } from '@proxytable/shared';
-import { DEFAULT_SETTINGS, LIMITS, PHASES, PUBLIC_ZONES, ZONES } from '@proxytable/shared';
+import { LIMITS, PHASES, PUBLIC_ZONES, ZONES } from '@proxytable/shared';
 import { closeGap } from './seatShift.js';
+import { changeSettings, initialSettings, settingsFor, type ChosenSettings } from './settings.js';
 import { restoreFace, transform } from './transform.js';
 import * as v from './validate.js';
 
@@ -98,7 +99,8 @@ function isPublic(zone: Zone): zone is PublicZone {
 
 export class Game {
   private readonly rng: () => number;
-  private readonly settings: GameSettings;
+  /** Changed in the lobby by `settings` messages; outside the table, so undo leaves it alone. */
+  private chosen: ChosenSettings;
   private readonly newSeatKey: () => string;
   private table: TableState = { started: false, turn: null, drewThisTurn: false, players: [] };
   private readonly seats: SeatInfo[] = [];
@@ -109,14 +111,13 @@ export class Game {
 
   constructor(opts: GameOptions) {
     this.rng = opts.rng;
-    const s = { ...DEFAULT_SETTINGS, ...opts.settings };
-    this.settings = {
-      startingLife: v.intIn(s.startingLife, 1, 1000) ? s.startingLife : DEFAULT_SETTINGS.startingLife,
-      autoUntap: s.autoUntap === true,
-      autoDraw: s.autoDraw === true,
-      skipFirstDraw: s.skipFirstDraw === true,
-    };
+    this.chosen = initialSettings(opts.settings);
     this.newSeatKey = opts.newSeatKey ?? (() => globalThis.crypto.randomUUID());
+  }
+
+  /** The settings in force; an unchosen first-draw skip follows the number of seats. */
+  private get settings(): GameSettings {
+    return settingsFor(this.chosen, this.seats.length);
   }
 
   // ---- seats -------------------------------------------------------------------------------
@@ -251,6 +252,9 @@ export class Game {
       case 'start':
         this.start();
         return true;
+      case 'settings':
+        this.changeSettings(seat, m);
+        return false;
     }
 
     if (!this.table.started) throw new Refused('The game has not started yet.');
@@ -411,6 +415,15 @@ export class Game {
     this.player(seat).deck = { cards, commanders };
     const cmdr = commanders.length ? `; commander: ${commanders.map((c) => c.name).join(', ')}` : '';
     this.log(`${this.name(seat)} chose a deck (${cards.length} cards${cmdr})`);
+  }
+
+  private changeSettings(seat: number, m: Record<string, unknown>): void {
+    if (this.table.started) throw new Refused('Settings can only be changed before the game starts.');
+    const result = changeSettings(this.chosen, m, this.seats.length);
+    if (!result) throw new Refused('Malformed settings.');
+    this.chosen = result.chosen;
+    for (const p of this.table.players) p.life = this.chosen.startingLife;
+    if (result.notes.length > 0) this.log(`${this.name(seat)} changed the settings: ${result.notes.join(', ')}`);
   }
 
   /** Every seated player must have sent a deck. */

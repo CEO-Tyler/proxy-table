@@ -20,6 +20,10 @@ describe('demo board', () => {
     expect(third?.connected).toBe(false);
   });
 
+  it('leaves the viewer exactly the seven planned cards: setting it up draws nothing', () => {
+    expect(view.hand).toHaveLength(7);
+  });
+
   it('has a hand with castable, check, short-colors and short-mana cards', () => {
     const casts = analyzeCasts(view, index, overrides);
     const hand = view.hand.map((c) => casts.get(c.iid)?.verdict.status);

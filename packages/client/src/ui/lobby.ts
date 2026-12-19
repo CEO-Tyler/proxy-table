@@ -84,6 +84,7 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
         remember(room);
         client?.setDeck(deckChoice(selection.summary, selection.commanders));
       },
+      onSettings: (change) => void client?.send({ t: 'settings', ...change }),
       onLeave: () => leave(),
     });
     root.replaceChildren(waiting.element);

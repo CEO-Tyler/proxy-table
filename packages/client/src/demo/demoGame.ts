@@ -118,7 +118,8 @@ export function createDemoGame(options: { lobby?: boolean } = {}): Game {
   // Fixed during setup (seat 0 goes first, same board every time), random afterwards.
   let settingUp = true;
   let keys = 0;
-  const game = new Game({ rng: () => (settingUp ? 0 : Math.random()), newSeatKey: () => `demo-${++keys}` });
+  // Three seats would draw on turn 1; skipping it keeps the planned board.
+  const game = new Game({ rng: () => (settingUp ? 0 : Math.random()), newSeatKey: () => `demo-${++keys}`, settings: { skipFirstDraw: true } });
   for (const p of PLAYERS) game.join(p.name);
   for (const [seat, p] of PLAYERS.entries()) act(game, seat, { t: 'deck', cards: deckOf(p), commanders: [ref(p.commander)] });
 

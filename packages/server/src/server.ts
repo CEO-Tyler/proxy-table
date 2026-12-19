@@ -82,6 +82,7 @@ const CLIENT_TYPES: Record<ClientMsg['t'], true> = {
   join: true,
   deck: true,
   start: true,
+  settings: true,
   leave: true,
   draw: true,
   mulligan: true,

@@ -183,6 +183,18 @@ function rawRequest(port: number, rawPath: string, method = 'GET') {
 // ---- a scripted game over real sockets -------------------------------------------------------
 
 describe('rooms and play over websockets', () => {
+  it('carries a settings change to everyone in the lobby', async () => {
+    const server = await boot();
+    const a = await TestClient.connect(server);
+    const b = await TestClient.connect(server);
+    await a.join('ABCD', 'Ann');
+    await b.join('ABCD', 'Bob');
+    const mark = b.msgs.length;
+    b.send({ t: 'settings', startingLife: 20, autoDraw: false });
+    await a.until(() => a.view.settings.startingLife === 20 && a.view.settings.autoDraw === false, 'Ann to see the settings');
+    expect(b.errorsSince(mark)).toEqual([]);
+  });
+
   it('carries a transform to the other player', async () => {
     const { a, b } = await startedPair(await boot());
     a.send({ t: 'move', iid: a.view.hand[0]!.iid, to: 'battlefield' });

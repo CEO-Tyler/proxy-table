@@ -320,6 +320,10 @@ input[type='text'].room-code-input { width: 8ch; text-transform: uppercase; lett
 .seat-name { font-weight: 700; }
 .seat-note { color: var(--muted); }
 .seat-note.ready { color: var(--good); }
+.room-settings { margin: 8px 0 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.room-settings h3 { font-size: 13px; }
+.life-row, .check { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
+.room-settings p { margin: 6px 0 0; font-size: 12px; }
 .your-deck { margin: 8px 0; }
 .your-deck summary { cursor: pointer; font-weight: 700; }
 .recent { margin: 8px 0; font-size: 12px; }
