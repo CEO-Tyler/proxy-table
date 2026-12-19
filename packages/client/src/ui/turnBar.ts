@@ -1,76 +1,107 @@
 // The turn bar: whose turn it is, the phase track, next phase and pass turn, plus table tools
-// (dice, coin, tokens, undo).
-import { PHASES } from '@proxytable/shared';
-import { h } from './dom.js';
+// (dice, coin, tokens, undo). Built once; a state update only changes text and what is greyed out,
+// so a click is never lost to a redraw. Handlers read the view of the moment they are clicked.
+import { PHASES, type PlayerView } from '@proxytable/shared';
+import { h, setChildren, setText } from './dom.js';
 import type { Ui } from './uiTypes.js';
 import { nextPhase, PHASE_LABEL, playerName } from './viewModel.js';
 
-export function renderTurnBar(ui: Ui, el: HTMLElement): void {
-  const { view } = ui;
+function mayPass(view: PlayerView): boolean {
   const turn = view.turn;
-  const left: HTMLElement[] = [];
+  if (!turn) return false;
+  return turn.activeSeat === view.seat || view.players.find((p) => p.seat === turn.activeSeat)?.connected === false;
+}
 
-  if (turn === null) {
-    left.push(h('span.turn-who', null, view.started ? 'Starting…' : 'Waiting to start'));
-    left.push(
-      h('button.btn.accent', { type: 'button', title: 'Start once every player has chosen a deck', onclick: () => ui.send({ t: 'start' }) }, 'Start game'),
+export class TurnBar {
+  readonly element = h('div.turnbar');
+  private readonly left = h('div.turn-left');
+  private readonly number = h('span.turn-num');
+  private readonly who = h('span.turn-who');
+  private readonly start: HTMLButtonElement;
+  private readonly track = h('div.phases');
+  private readonly phases: HTMLButtonElement[];
+  private readonly next: HTMLButtonElement;
+  private readonly pass: HTMLButtonElement;
+  private readonly token: HTMLButtonElement;
+
+  constructor(private readonly ui: () => Ui) {
+    this.start = h(
+      'button.btn.accent',
+      { type: 'button', title: 'Start once every player has chosen a deck', onclick: () => this.ui().send({ t: 'start' }) },
+      'Start game',
     );
-  } else {
-    const active = view.players.find((p) => p.seat === turn.activeSeat);
-    const mine = turn.activeSeat === view.seat;
-    const canPass = mine || active?.connected === false;
-    left.push(
-      h('span.turn-num', null, `Turn ${turn.number}`),
-      h('span.turn-who', { class: mine ? 'me' : '' }, mine ? 'Your turn' : `${playerName(view, turn.activeSeat)}'s turn`),
+    this.phases = PHASES.map((phase) =>
+      h('button.phase', { type: 'button', onclick: () => this.ui().send({ t: 'phase', phase }) }, PHASE_LABEL[phase]),
     );
-    const track = h('div.phases');
-    for (const phase of PHASES) {
-      track.append(
-        h(
-          'button.phase',
-          {
-            type: 'button',
-            class: phase === turn.phase ? 'current' : '',
-            disabled: !mine,
-            title: mine ? `Go to ${PHASE_LABEL[phase]}` : 'Only the active player changes the phase',
-            onclick: () => ui.send({ t: 'phase', phase }),
-          },
-          PHASE_LABEL[phase],
-        ),
-      );
-    }
-    left.push(track);
-    const next = nextPhase(turn.phase);
-    left.push(
-      h(
-        'button.btn',
-        { type: 'button', disabled: !mine || next === null, title: 'Next phase', onclick: () => next && ui.send({ t: 'phase', phase: next }) },
-        'Next ▸',
-      ),
-      h(
-        'button.btn.accent',
-        {
-          type: 'button',
-          disabled: !canPass,
-          title: mine ? 'End your turn' : canPass ? `${active?.name ?? 'The active player'} is disconnected: pass for them` : 'Only the active player can pass',
-          onclick: () => {
-            if (!mine && !window.confirm(`Pass the turn for ${active?.name ?? 'the active player'}?`)) return;
-            ui.send({ t: 'passTurn' });
-          },
+    this.track.append(...this.phases);
+    this.next = h(
+      'button.btn',
+      {
+        type: 'button',
+        title: 'Next phase',
+        onclick: () => {
+          const turn = this.ui().view.turn;
+          const phase = turn ? nextPhase(turn.phase) : null;
+          if (phase) this.ui().send({ t: 'phase', phase });
         },
-        'Pass turn',
-      ),
+      },
+      'Next ▸',
     );
+    this.pass = h('button.btn.accent', { type: 'button', onclick: () => this.passTurn() }, 'Pass turn');
+
+    const tool = (label: string, title: string, onclick: () => void): HTMLButtonElement =>
+      h('button.btn.ghost', { type: 'button', title, onclick }, label);
+    const die = (sides: number) => (): void => this.ui().send({ t: 'die', sides });
+    this.token = tool('Token…', 'Create a token', () => this.ui().openTokenPicker());
+    const tools = h(
+      'div.tools',
+      null,
+      tool('d6', 'Roll a six-sided die', die(6)),
+      tool('d20', 'Roll a twenty-sided die', die(20)),
+      tool('Coin', 'Flip a coin (1 or 2)', die(2)),
+      this.token,
+      tool('Undo', 'Undo your last action (only before anyone else acts)', () => this.ui().send({ t: 'undo' })),
+    );
+    this.element.append(this.left, tools);
   }
 
-  const tools = h(
-    'div.tools',
-    null,
-    h('button.btn.ghost', { type: 'button', title: 'Roll a six-sided die', onclick: () => ui.send({ t: 'die', sides: 6 }) }, 'd6'),
-    h('button.btn.ghost', { type: 'button', title: 'Roll a twenty-sided die', onclick: () => ui.send({ t: 'die', sides: 20 }) }, 'd20'),
-    h('button.btn.ghost', { type: 'button', title: 'Flip a coin (1 or 2)', onclick: () => ui.send({ t: 'die', sides: 2 }) }, 'Coin'),
-    h('button.btn.ghost', { type: 'button', title: 'Create a token', disabled: !view.started, onclick: () => ui.openTokenPicker() }, 'Token…'),
-    h('button.btn.ghost', { type: 'button', title: 'Undo your last action (only before anyone else acts)', onclick: () => ui.send({ t: 'undo' }) }, 'Undo'),
-  );
-  el.replaceChildren(h('div.turn-left', null, ...left), tools);
+  render(): void {
+    const { view } = this.ui();
+    const turn = view.turn;
+    this.token.disabled = !view.started;
+    if (turn === null) {
+      setText(this.who, view.started ? 'Starting…' : 'Waiting to start');
+      this.who.classList.remove('me');
+      setChildren(this.left, [this.who, this.start]);
+      return;
+    }
+
+    const mine = turn.activeSeat === view.seat;
+    setText(this.number, `Turn ${turn.number}`);
+    setText(this.who, mine ? 'Your turn' : `${playerName(view, turn.activeSeat)}'s turn`);
+    this.who.classList.toggle('me', mine);
+    PHASES.forEach((phase, i) => {
+      const button = this.phases[i]!;
+      button.classList.toggle('current', phase === turn.phase);
+      button.disabled = !mine;
+      button.title = mine ? `Go to ${PHASE_LABEL[phase]}` : 'Only the active player changes the phase';
+    });
+    this.next.disabled = !mine || nextPhase(turn.phase) === null;
+    const can = mayPass(view);
+    this.pass.disabled = !can;
+    this.pass.title = mine
+      ? 'End your turn'
+      : can
+        ? `${playerName(view, turn.activeSeat)} is disconnected: pass for them`
+        : 'Only the active player can pass';
+    setChildren(this.left, [this.number, this.who, this.track, this.next, this.pass]);
+  }
+
+  private passTurn(): void {
+    const { view } = this.ui();
+    if (!view.turn || !mayPass(view)) return;
+    const name = playerName(view, view.turn.activeSeat);
+    if (view.turn.activeSeat !== view.seat && !window.confirm(`Pass the turn for ${name}?`)) return;
+    this.ui().send({ t: 'passTurn' });
+  }
 }

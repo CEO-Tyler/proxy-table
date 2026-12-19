@@ -10,6 +10,13 @@ export class FakeNode {
   remove(): void {
     this.parentNode?.detach(this);
   }
+
+  /** Removals of this node or anything it sits in: unchanged means it never left the page. */
+  get disturbances(): number {
+    let total = 0;
+    for (let at: FakeNode | null = this; at !== null; at = at.parentNode) total += at.removals;
+    return total;
+  }
 }
 
 export class FakeText extends FakeNode {
@@ -36,6 +43,11 @@ export class FakeElement extends FakeNode {
   autocomplete = '';
   min = '';
   max = '';
+  src = '';
+  alt = '';
+  decoding = '';
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
   maxLength = -1;
   disabled = false;
   hidden = false;
@@ -84,6 +96,11 @@ export class FakeElement extends FakeNode {
     for (const item of items) this.insertBefore(typeof item === 'string' ? new FakeText(item) : item, null);
   }
 
+  prepend(...items: FakeNode[]): void {
+    const first = this.childNodes[0] ?? null;
+    for (const item of items) this.insertBefore(item, first);
+  }
+
   replaceChildren(...items: (FakeNode | string)[]): void {
     for (const node of [...this.childNodes]) this.detach(node);
     this.append(...items);
@@ -97,6 +114,10 @@ export class FakeElement extends FakeNode {
   contains(node: FakeNode | null): boolean {
     for (let at: FakeNode | null = node; at !== null; at = at.parentNode) if (at === this) return true;
     return false;
+  }
+
+  get isConnected(): boolean {
+    return this.parentNode !== null;
   }
 
   get childElementCount(): number {

@@ -42,11 +42,17 @@ export function append(el: Element, children: Child[]): void {
   }
 }
 
-/** Replaces an element's children only when the list actually differs (keeps nodes, focus and scroll). */
+/**
+ * Makes `children` the element's children, moving only what has to move (keeps nodes, focus and
+ * scroll). A node that stays is never taken out: that would lose a click already started on it.
+ */
 export function setChildren(el: Element, children: readonly Node[]): void {
-  const current = el.childNodes;
-  if (current.length === children.length && children.every((c, i) => current[i] === c)) return;
-  el.replaceChildren(...children);
+  const wanted = new Set<Node>(children);
+  for (const node of Array.from(el.childNodes)) if (!wanted.has(node)) node.remove();
+  children.forEach((child, i) => {
+    const there = el.childNodes[i] ?? null;
+    if (there !== child) el.insertBefore(child, there);
+  });
 }
 
 /** Sets text only when it changed. */

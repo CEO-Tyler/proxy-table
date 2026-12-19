@@ -18,6 +18,14 @@ function panel(title: HTMLElement | string, onClose: (() => void) | null, ...bod
   );
 }
 
+/** The look panel's buttons, built once. */
+interface LookButtons {
+  reveal: HTMLButtonElement;
+  spacer: HTMLElement;
+  shuffle: HTMLButtonElement;
+  done: HTMLButtonElement;
+}
+
 interface LookTile {
   el: HTMLElement;
   position: HTMLElement;
@@ -55,18 +63,34 @@ export class Overlays {
   private readonly lookTitle = h('span');
   private readonly lookGrid = h('div.card-grid.look-grid');
   private readonly lookActions = h('div.float-actions');
+  private readonly lookButtons: LookButtons;
   private readonly lookTiles = new Map<string, LookTile>();
   /** Whether the current look is a search of the whole library; null until known. */
   private searching: boolean | null = null;
   private lookWasOpen = false;
   private lookIds: string[] = [];
   private readonly revealEl = h('div.reveal-banner');
+  private readonly revealText = h('span');
   private tokensOpen = false;
   private readonly tokenEl = h('div.token-picker');
   private readonly tokenSearch = h('input.search', { type: 'search', placeholder: 'Search tokens (tokens.xml)' });
   private readonly tokenResults = h('div.token-results');
+  /** What the token list shows, so an unrelated state update leaves its buttons alone. */
+  private tokensDrawn = '';
 
   constructor(private readonly ui: () => Ui) {
+    const send = (msg: ClientMsg): void => this.ui().send(msg);
+    this.lookButtons = {
+      reveal: h(
+        'button.btn.small',
+        { type: 'button', title: 'Show these cards to everyone', onclick: () => send({ t: 'reveal', iids: this.ui().view.looking.map((c) => c.iid) }) },
+        'Reveal all',
+      ),
+      spacer: h('span.spacer'),
+      shuffle: h('button.btn.small', { type: 'button', onclick: () => (send({ t: 'closeLook' }), send({ t: 'shuffle' })) }, 'Done and shuffle'),
+      done: h('button.btn.small.accent', { type: 'button', title: 'Stop looking; the rest stay where they are', onclick: () => send({ t: 'closeLook' }) }, 'Done'),
+    };
+    this.revealEl.append(this.revealText, h('button.mini', { type: 'button', onclick: () => send({ t: 'hideRevealed' }) }, 'Hide'));
     this.element.append(this.revealEl, this.lookEl, this.pileEl, this.tokenEl);
     // Built once: state updates change the contents, never the filter input, so typing is not interrupted.
     this.lookEl.append(panel(this.lookTitle, null, this.lookFilter, this.lookGrid, this.lookActions));
@@ -157,12 +181,9 @@ export class Overlays {
 
     for (const iid of this.lookTiles.keys()) if (!looking.some((c) => c.iid === iid)) this.lookTiles.delete(iid);
     setChildren(this.lookGrid, shown.map((card) => this.lookTile(card, looking.indexOf(card))));
-    this.lookActions.replaceChildren(
-      h('button.btn.small', { type: 'button', title: 'Show these cards to everyone', disabled: looking.length > LIMITS.maxReveal, onclick: () => ui.send({ t: 'reveal', iids: looking.map((c) => c.iid) }) }, 'Reveal all'),
-      h('span.spacer'),
-      ...(search ? [h('button.btn.small', { type: 'button', onclick: () => (ui.send({ t: 'closeLook' }), ui.send({ t: 'shuffle' })) }, 'Done and shuffle')] : []),
-      h('button.btn.small.accent', { type: 'button', title: 'Stop looking; the rest stay where they are', onclick: () => ui.send({ t: 'closeLook' }) }, 'Done'),
-    );
+    const { reveal, spacer, shuffle, done } = this.lookButtons;
+    reveal.disabled = looking.length > LIMITS.maxReveal;
+    setChildren(this.lookActions, [reveal, spacer, ...(search ? [shuffle] : []), done]);
     setText(
       this.lookTitle,
       search ? `Searching your library · ${looking.length}` : `Looking at ${looking.length} card${looking.length === 1 ? '' : 's'} of your library, top first`,
@@ -208,14 +229,7 @@ export class Overlays {
     const ui = this.ui();
     const mine = ui.view.revealed.filter((r) => r.owner === ui.view.seat);
     this.revealEl.hidden = mine.length === 0;
-    this.revealEl.replaceChildren(
-      ...(mine.length === 0
-        ? []
-        : [
-            h('span', null, `You are revealing ${mine.length} card${mine.length === 1 ? '' : 's'}: ${mine.map((r) => r.card.ref?.name ?? '?').join(', ')}`),
-            h('button.mini', { type: 'button', onclick: () => ui.send({ t: 'hideRevealed' }) }, 'Hide'),
-          ]),
-    );
+    setText(this.revealText, `You are revealing ${mine.length} card${mine.length === 1 ? '' : 's'}: ${mine.map((r) => r.card.ref?.name ?? '?').join(', ')}`);
   }
 
   private renderTokens(): void {
@@ -249,6 +263,9 @@ export class Overlays {
       if (data) for (const name of relatedTokenNames(data)) suggested.add(name);
     }
     const query = this.tokenSearch.value.trim().toLowerCase();
+    const signature = JSON.stringify([query, [...suggested]]);
+    if (signature === this.tokensDrawn) return;
+    this.tokensDrawn = signature;
     const button = (name: string, card: IndexCard | undefined, note: string): HTMLElement =>
       h(
         'button.token-item',

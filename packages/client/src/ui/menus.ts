@@ -1,6 +1,6 @@
 // Pop-up menus (right-click on cards, the library pile, counters). One menu at a time; it lives
 // outside the table DOM, so a re-render never closes it.
-import { h } from './dom.js';
+import { h, setText } from './dom.js';
 
 export type MenuEntry =
   | { label: string; action: () => void; disabled?: boolean; hint?: string; keepOpen?: boolean }
@@ -86,22 +86,33 @@ export function numberField(label: string, initial: number, min: number, max: nu
   };
 }
 
-/** A counter row for menus: "kind  [−] n [+]". */
-export function counterRow(kind: string, value: number, change: (delta: number) => void, by = 1): HTMLElement {
-  // The menu is not re-rendered by state updates, so it shows the expected value itself.
-  let shown = value;
-  const val = h('span.counter-val', null, String(value));
-  const step = (sign: number): void => {
-    change(sign * by);
-    shown += sign * by;
-    val.textContent = String(shown);
-  };
-  return h(
+/** A counter row, "kind  [−] n [+]", whose number is set from outside. */
+export function counterControl(kind: string, change: (delta: number) => void, by = 1): { element: HTMLElement; set(value: number): void } {
+  const val = h('span.counter-val');
+  const element = h(
     'div.counter-row',
     null,
     h('span.counter-kind', null, kind),
-    h('button.mini', { type: 'button', title: `Remove a ${kind} counter`, onclick: () => step(-1) }, '−'),
+    h('button.mini', { type: 'button', title: `Remove a ${kind} counter`, onclick: () => change(-by) }, '−'),
     val,
-    h('button.mini', { type: 'button', title: `Add a ${kind} counter`, onclick: () => step(1) }, '+'),
+    h('button.mini', { type: 'button', title: `Add a ${kind} counter`, onclick: () => change(by) }, '+'),
   );
+  return { element, set: (value) => setText(val, String(value)) };
+}
+
+/** A counter row for menus. */
+export function counterRow(kind: string, value: number, change: (delta: number) => void, by = 1): HTMLElement {
+  // The menu is not re-rendered by state updates, so it shows the expected value itself.
+  let shown = value;
+  const row = counterControl(
+    kind,
+    (delta) => {
+      change(delta);
+      shown += delta;
+      row.set(shown);
+    },
+    by,
+  );
+  row.set(value);
+  return row.element;
 }

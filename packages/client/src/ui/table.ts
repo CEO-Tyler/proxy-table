@@ -9,13 +9,13 @@ import { CardElements } from './cards.js';
 import { analyzeCasts, type CastInfo } from './castable.js';
 import { ChatPanel } from './chat.js';
 import { h, setChildren } from './dom.js';
-import { renderHand } from './hand.js';
+import { Hand } from './hand.js';
 import { closeMenu } from './menus.js';
 import { Overlays } from './overlays.js';
 import type { Overrides } from './overrides.js';
 import { OpponentArea, OwnArea } from './playerArea.js';
 import { SourcesPanel } from './sourcesPanel.js';
-import { renderTurnBar } from './turnBar.js';
+import { TurnBar } from './turnBar.js';
 import type { Slot, Ui } from './uiTypes.js';
 import { opponentsOf } from './viewModel.js';
 import { ZoomPanel } from './zoom.js';
@@ -50,9 +50,10 @@ class Table {
   private readonly chat: ChatPanel;
   private readonly overlays: Overlays;
   private readonly own: OwnArea;
+  private readonly hand: Hand;
   private readonly opponents = new Map<number, OpponentArea>();
   private readonly oppRow = h('div.opponents');
-  private readonly turnBar = h('div.turnbar');
+  private readonly turnBar: TurnBar;
   private readonly titleEl = h('span.room-title');
   private readonly unsubscribe: () => void;
   readonly ui: Ui;
@@ -100,6 +101,8 @@ class Table {
     this.chat = new ChatPanel(get);
     this.overlays = new Overlays(get);
     this.own = new OwnArea(get);
+    this.hand = new Hand(get, { cards: this.own.handCards, bar: this.own.handBar });
+    this.turnBar = new TurnBar(get);
     this.unsubscribe = ctx.overrides.onChange(() => this.ui.rerender());
 
     const datalist = h('datalist', { id: 'counter-kinds' }, ...COUNTER_KINDS.map((k) => h('option', { value: k })));
@@ -118,7 +121,7 @@ class Table {
       this.sources.element,
       this.chat.element,
     );
-    const main = h('main.table', null, this.oppRow, this.turnBar, this.own.element);
+    const main = h('main.table', null, this.oppRow, this.turnBar.element, this.own.element);
     root.replaceChildren(h('div.pt-root', null, main, side, this.overlays.element, datalist));
   }
 
@@ -129,9 +132,9 @@ class Table {
     this.titleEl.textContent = ctx.title ?? '';
 
     this.cards.beginRender();
-    renderTurnBar(this.ui, this.turnBar);
+    this.turnBar.render();
     this.own.render();
-    renderHand(this.ui, { cards: this.own.handCards, bar: this.own.handBar });
+    this.hand.render();
     this.renderOpponents();
     this.overlays.render();
     this.sources.render();

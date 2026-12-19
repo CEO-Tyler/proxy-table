@@ -432,6 +432,15 @@ describe('bad input never reaches the game', () => {
     expect(delivered + a.errorsSince(mark).length).toBe(10);
   });
 
+  it('counts every click of a very fast burst under the default limits', async () => {
+    const { a, b } = await startedPair(await boot());
+    const mark = a.msgs.length;
+    for (let i = 0; i < 40; i++) a.send({ t: 'life', delta: -1 }); // far faster than anyone clicks
+    await b.until(() => b.view.players[0]!.life === 0, 'all forty to arrive');
+    expect(a.errorsSince(mark)).toEqual([]);
+    expect(a.closeInfo).toBeNull();
+  });
+
   it('closes a socket that keeps sending bad messages (1008)', async () => {
     const server = await boot({ maxStrikes: 5 });
     const c = await TestClient.connect(server);
