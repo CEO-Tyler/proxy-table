@@ -135,9 +135,12 @@ export function readSeat(seat: number, cards: ReadonlyMap<string, RulesCard>, ov
   for (const [k, val] of Object.entries(overrides?.keywords ?? {})) base[k.trim().toLowerCase()] = val;
   const book = learnKeywords(all.map(asCard), base);
   const defs = new Map<DefKey, CardDef>();
-  for (const w of all) {
-    if (w.side === 'back' && backs.has(nameKey(w.name))) continue;
-    const backWire = w.transform !== undefined ? cards.get(nameKey(w.transform)) : undefined;
+  for (const listed of all) {
+    // A back face joins its front's def. A deck may still list it as a card of its own (players
+    // print both faces as proxies): it gets a def of its own too, read as a one-faced card.
+    const isBack = listed.side === 'back' && backs.has(nameKey(listed.name));
+    const w: RulesCard = isBack ? { ...listed, side: 'front', layout: 'normal' } : listed;
+    const backWire = !isBack && w.transform !== undefined ? cards.get(nameKey(w.transform)) : undefined;
     const front = asRead(w);
     const back = backWire ? asRead(backWire) : undefined;
     const compiled = compileCard(front, overrides, { owner: seat, keywords: book, ...(back ? { back } : {}) });

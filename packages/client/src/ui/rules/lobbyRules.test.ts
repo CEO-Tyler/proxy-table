@@ -97,6 +97,26 @@ describe('the waiting room of a rules room', () => {
     return { w, root: asFake(w.element), sent, overrides };
   }
 
+  it('keeps the reason a deck was refused in sight until the deck is taken', () => {
+    const w = createWaitingRoom({
+      index: deckIndex(),
+      room: 'ABCD',
+      page: { origin: 'http://table', pathname: '/' } as Location,
+      deck: null,
+      onDeck: () => {},
+      onStart: () => {},
+      onSettings: () => {},
+      onLeave: () => {},
+    });
+    const line = () => asFake(w.element).elements().find((el) => el.className.includes('deck-refused'))!;
+    w.update({ ...lobbyView(RULES, false), seat: 0 }, true, STATE);
+    w.showError('No card data for 1 card of this deck (Moonlit Hound). Send its cards first.');
+    expect(line().hidden).toBe(false);
+    expect(text(line())).toBe('Your deck was not taken: No card data for 1 card of this deck (Moonlit Hound). Send its cards first.');
+    w.update({ ...lobbyView(RULES, true), seat: 0 }, true, STATE);
+    expect(line().hidden).toBe(true);
+  });
+
   it('tells everyone the room plays with rules, and shows each deck in numbers', () => {
     const { root } = room(1);
     expect(text(root)).toContain('This room plays with the rules engine');

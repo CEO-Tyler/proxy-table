@@ -51,9 +51,13 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
   const notice = h('p.warn-text.room-notice', { hidden: true });
   const recent = h('div.recent');
   const held = h('p.warn-text', { hidden: true });
+  /** Why the server did not take this player's deck: it stays until the deck is taken or chosen again. */
+  const refused = h('p.form-error.deck-refused', { role: 'alert', hidden: true });
+  let haveDeck = false;
   const picker = new DeckPicker(index, (selection, byPlayer) => {
     if (!selection || !byPlayer) return;
     held.hidden = true;
+    refused.hidden = true;
     options.onDeck(selection);
   });
   const settings = createRoomSettings((change) => options.onSettings(change));
@@ -75,6 +79,7 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
     settings.element,
     rulesSlot,
     startText,
+    refused,
     startRow,
     held,
     yourDeck,
@@ -123,6 +128,8 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
         }
         rulesLobby.update(view, rules, connected);
       }
+      haveDeck = view.players.find((p) => p.seat === view.seat)?.hasDeck === true;
+      if (haveDeck) refused.hidden = true;
       const state = startState(view);
       setText(startText, state.text);
       start.disabled = !state.canStart || !connected;
@@ -140,6 +147,11 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
       setText(notice, text);
     },
     showError(text) {
+      // In the lobby, an error while this seat has no deck is almost always the deck being refused.
+      if (seatedNow && !haveDeck && !options.spectator) {
+        refused.hidden = false;
+        setText(refused, 'Your deck was not taken: ' + text);
+      }
       const line = h('p.form-error', { role: 'alert' }, text);
       errors.append(line);
       joining.hidden = true;
