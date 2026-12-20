@@ -954,7 +954,10 @@ export function objectsIn(state: GameState, zone: ZoneName, seat?: Seat): GameOb
   return ids.map((id) => getObject(state, id));
 }
 
-/** Objects on the battlefield controlled by a seat (CR 110.2). */
+/**
+ * Objects on the battlefield whose BASE controller is a seat. For "the permanents this player
+ * controls now" (CR 110.2) use characteristics.controlledBy, which applies layer 2.
+ */
 export function permanentsOf(state: GameState, seat: Seat): GameObject[] {
   return objectsIn(state, 'battlefield').filter((o) => o.controller === seat);
 }

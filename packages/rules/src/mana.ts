@@ -10,7 +10,7 @@
 // number. Anything else (a mana cost, "deals damage to you", "for each ...") is reported as
 // unsupported and never offered or planned: the players use a fix for it.
 import type { Color } from '@proxytable/shared';
-import { allChars, chars } from './characteristics.js';
+import { allChars, chars, controllerOf } from './characteristics.js';
 import { clone } from './clone.js';
 import { identity } from './commander.js';
 import type { ManaSource, Outcome, Refusal } from './contracts.js';
@@ -184,7 +184,7 @@ export function sickForTap(state: GameState, obj: GameObject, d: Derived): boole
 export function checkActivation(state: GameState, lib: CardLibrary, seat: Seat, id: ObjId, index: number): { ok: true; obj: GameObject; d: Derived; info: ManaAbilityInfo } | Refusal {
   const obj = findObject(state, id);
   if (!obj || obj.zone !== 'battlefield') return refuse('That is not on the battlefield.');
-  if (obj.controller !== seat) return refuse('You do not control that.');
+  if (controllerOf(state, lib, obj) !== seat) return refuse('You do not control that.');
   const d = chars(state, lib, id);
   const info = readManaAbility(state, lib, d, index);
   if (!info) return refuse(d.name + ' has no mana ability with that number.');

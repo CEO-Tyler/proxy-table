@@ -7,6 +7,7 @@
 // priority (CR 117.3a) or, in the untap step, ends the step (CR 502.4). When all players pass
 // with an empty stack, priority.pass queues 'endStep', which runs nextStep.
 import { ask, makePrompt, pushTask, takeAnswer } from './agenda.js';
+import { controlledBy } from './characteristics.js';
 import * as combat from './combat.js';
 import type { TurnModule } from './contracts.js';
 import { emit } from './events.js';
@@ -45,7 +46,7 @@ function performTurnBasedActions(state: GameState, lib: CardLibrary, step: Step)
   switch (step) {
     case 'untap':
       // CR 502.3. Phasing (502.1) and day and night (502.2) are not supported.
-      if (active !== null) untapAll(state, active);
+      if (active !== null) untapAll(state, lib, active);
       return;
     case 'draw':
       // CR 504.1; the player who goes first may skip their first draw (CR 103.8a, settings.skipFirstDraw).
@@ -87,9 +88,9 @@ function performTurnBasedActions(state: GameState, lib: CardLibrary, step: Step)
 
 
 /** CR 502.3: the active player's permanents untap, all at once. */
-function untapAll(state: GameState, seat: Seat): void {
-  for (const obj of objectsIn(state, 'battlefield')) {
-    if (obj.controller !== seat || !obj.status.tapped) continue;
+function untapAll(state: GameState, lib: CardLibrary, seat: Seat): void {
+  for (const obj of controlledBy(state, lib, seat)) {
+    if (!obj.status.tapped) continue;
     obj.status.tapped = false;
     emit(state, 'public', { k: 'untap', obj: obj.id });
   }
@@ -203,6 +204,17 @@ function endNextTurnEffects(state: GameState, seat: Seat): void {
 
 /** Ends every continuous effect, replacement effect and delayed trigger whose duration matches (CR 500.4-500.5, 514.2). */
 export function expire(state: GameState, ends: (duration: EffectDuration) => boolean): void {
+  // A permanent whose control effect ends comes under another player's control again: it has
+  // not been controlled continuously (CR 302.6) and leaves combat (CR 506.4).
+  for (const e of state.effects) {
+    if (e.layer !== '2' || !ends(e.duration) || !('locked' in e.affected)) continue;
+    for (const id of e.affected.locked) {
+      const obj = findObject(state, id);
+      if (!obj || obj.zone !== 'battlefield') continue;
+      obj.controlSinceTurn = state.turn.number;
+      combat.removeFromCombat(state, id);
+    }
+  }
   state.effects = state.effects.filter((e) => !ends(e.duration));
   state.replacements = state.replacements.filter((e) => !ends(e.duration));
   state.delayed = state.delayed.filter((e) => !ends(e.duration));

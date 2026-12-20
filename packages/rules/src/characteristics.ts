@@ -10,7 +10,7 @@ import type { CharacteristicsModule } from './contracts.js';
 import { applyLayers, setCopiable } from './layers.js';
 import type { CardLibrary } from './library.js';
 import { printedValues } from './library.js';
-import type { CopiableValues, Derived, GameObject, GameState, ObjId } from './state.js';
+import type { CopiableValues, Derived, GameObject, GameState, ObjId, Seat } from './state.js';
 import { cardOf, getObject, isCommander, objectsIn } from './state.js';
 
 /** The values of an object that has none: an emblem, or an ability on the stack (CR 113.7a). */
@@ -63,6 +63,24 @@ export const chars: CharacteristicsModule['chars'] = (state, lib, id) => {
   applyLayers(state, lib, { [id]: d });
   return d;
 };
+
+/**
+ * Who controls an object now (CR 108.4): for a permanent, after control-changing effects
+ * (layer 2, CR 613.1b). GameObject.controller is the BASE controller, the one it has with no
+ * such effect; every rules decision about a permanent's controller goes through here or
+ * through chars().controller. Off the battlefield it is GameObject.controller.
+ */
+export function controllerOf(state: GameState, lib: CardLibrary, obj: GameObject): Seat {
+  if (obj.zone !== 'battlefield' || !state.effects.some((e) => e.layer === '2')) return obj.controller;
+  return chars(state, lib, obj.id).controller;
+}
+
+/** The permanents a seat controls now (controllerOf), in battlefield order. */
+export function controlledBy(state: GameState, lib: CardLibrary, seat: Seat): GameObject[] {
+  const all = objectsIn(state, 'battlefield');
+  if (!state.effects.some((e) => e.layer === '2')) return all.filter((o) => o.controller === seat);
+  return all.filter((o) => chars(state, lib, o.id).controller === seat);
+}
 
 export const allChars: CharacteristicsModule['allChars'] = (state, lib, zone = 'battlefield') => {
   const objects = objectsIn(state, zone);

@@ -6,7 +6,7 @@
 // planner's proposal (payment.ts) or to pay from the pool after tapping by hand (CR 605.3a).
 import type { CostSymbol } from '@proxytable/shared';
 import { ask, makePrompt, openPrompts, takeAnswer, takeAnswers } from './agenda.js';
-import { allChars, chars } from './characteristics.js';
+import { allChars, chars, controllerOf } from './characteristics.js';
 import { clone } from './clone.js';
 import { tax } from './commander.js';
 import type { AnswerChecker, CostsModule, Refusal, TaskRunner } from './contracts.js';
@@ -140,7 +140,7 @@ function zoneOfPart(part: ObjectPart): ZoneName {
 function usable(state: GameState, lib: CardLibrary, seat: Seat, part: ObjectPart, source: ObjId | null, id: ObjId, filter: ObjectFilter | null): boolean {
   const obj = findObject(state, id);
   if (!obj || obj.zone !== zoneOfPart(part)) return false;
-  if (obj.zone === 'battlefield' ? obj.controller !== seat : obj.owner !== seat) return false;
+  if (obj.zone === 'battlefield' ? controllerOf(state, lib, obj) !== seat : obj.owner !== seat) return false;
   if (part.k === 'tapOther' && obj.status.tapped) return false;
   if (filter === null) return true;
   return matchesFilter(filter, chars(state, lib, id), { controller: seat, source });
@@ -277,7 +277,7 @@ export const payCost: CostsModule['payCost'] = (state, lib, seat, cost, source, 
   let sourceObj: ReturnType<typeof findObject> = undefined;
   if (cost.tap || cost.untap) {
     sourceObj = source === null ? undefined : findObject(state, source);
-    if (!sourceObj || sourceObj.zone !== 'battlefield' || sourceObj.controller !== seat) return refuse('There is nothing of yours to tap for this cost.');
+    if (!sourceObj || sourceObj.zone !== 'battlefield' || controllerOf(state, lib, sourceObj) !== seat) return refuse('There is nothing of yours to tap for this cost.');
     if (cost.tap && sourceObj.status.tapped) return refuse(chars(state, lib, sourceObj.id).name + ' is already tapped.');
     if (cost.untap && !sourceObj.status.tapped) return refuse(chars(state, lib, sourceObj.id).name + ' is not tapped.');
     if (sickForTap(state, sourceObj, chars(state, lib, sourceObj.id))) return refuse('It came under your control this turn, so it cannot use {T} yet.');
@@ -346,7 +346,7 @@ function pay(state: GameState, seat: Seat, n: number): number {
 export function canPayFor(state: GameState, lib: CardLibrary, seat: Seat, cost: CostIR, source: ObjId | null, forObj: ObjId | null, x: number | null): boolean {
   if (cost.tap || cost.untap) {
     const obj = source === null ? undefined : findObject(state, source);
-    if (!obj || obj.zone !== 'battlefield' || obj.controller !== seat) return false;
+    if (!obj || obj.zone !== 'battlefield' || controllerOf(state, lib, obj) !== seat) return false;
     if (cost.tap && obj.status.tapped) return false;
     if (cost.untap && !obj.status.tapped) return false;
     if (sickForTap(state, obj, chars(state, lib, obj.id))) return false;

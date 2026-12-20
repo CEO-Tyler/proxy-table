@@ -9,7 +9,7 @@
 // with one public 'fix' event, emitted before its effects so the log reads in order.
 import type { Action, FixOp, FixOf } from './actions.js';
 import { dropPending, pushTask } from './agenda.js';
-import { chars } from './characteristics.js';
+import { chars, controllerOf } from './characteristics.js';
 import { clone, findNonJson } from './clone.js';
 import { defenderFor, removeFromCombat } from './combat.js';
 import type { FixModule, Outcome, Refusal } from './contracts.js';
@@ -315,7 +315,7 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
       return;
     case 'control': {
       const obj = findObject(state, op.obj) as GameObject;
-      const from = obj.controller;
+      const from = controllerOf(state, lib, obj);
       if (op.until === 'permanent') {
         // Control is not a characteristic (CR 109.3): a lasting change is the object's own controller.
         obj.controller = op.to;

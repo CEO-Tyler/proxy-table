@@ -9,7 +9,7 @@
 // can be started meanwhile because the agenda is not empty.
 import type { CostSymbol } from '@proxytable/shared';
 import { ask, dropPending, makePrompt, openPrompts, pushTask, pushTasks, takeAnswer } from './agenda.js';
-import { chars } from './characteristics.js';
+import { chars, controlledBy, controllerOf } from './characteristics.js';
 import { clone } from './clone.js';
 import { tax as commanderTax } from './commander.js';
 import type { ActionHint, CastingModule, Refusal } from './contracts.js';
@@ -140,7 +140,7 @@ export function activateProblem(state: GameState, lib: CardLibrary, seat: Seat, 
   if (ability.mana) return 'A mana ability does not use the stack: activate it as a mana ability.';
   if (obj.zone !== (ability.zone ?? 'battlefield')) return 'That ability cannot be activated from there.';
   // CR 602.2: the controller of the source, or its owner where it has no controller.
-  if ((obj.zone === 'battlefield' ? obj.controller : obj.owner) !== seat) return 'You do not control that.';
+  if ((obj.zone === 'battlefield' ? controllerOf(state, lib, obj) : obj.owner) !== seat) return 'You do not control that.';
   if (ability.timing === 'sorcery' || ability.loyalty !== undefined) {
     // CR 602.5d, 606.3.
     const timing = sorcerySpeedProblem(state, seat, 'activate that');
@@ -578,7 +578,7 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
         }
       }
     }
-    for (const perm of permanentsOf(state, seat)) {
+    for (const perm of controlledBy(state, lib, seat)) {
       const d = chars(state, lib, perm.id);
       d.abilities.forEach((a, i) => {
         if (a.ir.kind !== 'activated' || a.ir.mana) return;
