@@ -16,11 +16,13 @@
 import { ask, makePrompt, takeAnswers } from './agenda.js';
 import { allChars, chars } from './characteristics.js';
 import type { AnswerChecker, CombatModule } from './contracts.js';
+import { dealDamage } from './damage.js';
 import { emit } from './events.js';
 import {
-  cantAttack, damageSteps, evasionAllows, hasDeathtouch, hasLifelink, hasTrample, ignoresSummoningSickness, minBlockers, tapsToAttack,
+  cantAttack, damageSteps, hasDeathtouch, hasTrample, ignoresSummoningSickness, minBlockers, tapsToAttack,
 } from './keywords.js';
 import type { CardLibrary } from './library.js';
+import { hasRule, mayBlock, ruleBoard } from './rules.js';
 import type { Answer, AnswerOf, AttackOption, BlockOption, Prompt, PromptBodyOf } from './prompts.js';
 import type { CombatAttacker, CombatState, Derived, GameState, Json, ObjId, Seat, Target, TaskOf } from './state.js';
 import {
@@ -109,11 +111,12 @@ export const attackOptions: CombatModule['attackOptions'] = (state, lib) => {
   }
   if (targets.length === 0) return [];
   const already = new Set(state.turn.combat?.attackers.map((a) => a.id) ?? []);
+  const rb = ruleBoard(state, lib, Object.values(b));
   const options: AttackOption[] = [];
   for (const id of ids) {
     const d = at(b, id);
     if (!d || d.controller !== active || !isCombatCreature(d) || d.tapped || already.has(id)) continue;
-    if (cantAttack(d.keywords)) continue;                                                        // CR 702.3b
+    if (cantAttack(d.keywords) || hasRule(state, rb, 'cantAttack', d)) continue;                 // CR 702.3b, 508.1c
     if (isSummoningSick(state, getObject(state, id)) && !ignoresSummoningSickness(d.keywords)) continue;   // CR 302.6, 702.10b
     options.push({ id, targets: targets.map((t) => ({ ...t })) });
   }
@@ -150,12 +153,15 @@ function askAttackers(state: GameState, lib: CardLibrary, task: TaskOf<'declareA
     combat.attackersDeclared = true;   // no possible attacker: none is declared
     return;
   }
-  const must: ObjId[] = [];
+  // CR 508.1d: creatures that attack each combat if able (goad, "attacks each combat if able").
+  const b = board(state, lib);
+  const rb = ruleBoard(state, lib, Object.values(b));
+  const must: ObjId[] = options.filter((o) => { const d = at(b, o.id); return d !== undefined && hasRule(state, rb, 'mustAttack', d); }).map((o) => o.id);
   const prompt = makePrompt(state, {
     seat: state.turn.active,
     title: 'declaring attackers',
     body: { k: 'attackers', options, must },
-    default: { k: 'attackers', attacks: [] },
+    default: { k: 'attackers', attacks: must.flatMap((id) => { const o = options.find((x) => x.id === id); return o && o.targets[0] ? [{ id, target: { ...o.targets[0] } }] : []; }) },
   });
   ask(state, prompt, { k: 'declareAttackers', stage: task.stage + 1, memo: {} });
 }
@@ -213,10 +219,11 @@ export const blockOptions: CombatModule['blockOptions'] = (state, lib, defender)
     const d = at(b, id);
     return d !== undefined && d.controller === defender && isCombatCreature(d) && !d.tapped && !blocking.has(id) && !combat.attackers.some((a) => a.id === id);
   });
+  const rb = ruleBoard(state, lib, Object.values(b));
   const options: BlockOption[] = blockers.map((id) => ({
     id,
     canBlock: attackers
-      .filter((a) => evasionAllows((at(b, a.id) as Derived).keywords, (at(b, id) as Derived).keywords))   // CR 509.1b, 702.9b, 702.17b
+      .filter((a) => mayBlock(state, rb, at(b, a.id) as Derived, at(b, id) as Derived))   // CR 509.1b, 702.9b, 702.17b and rules.ts
       .map((a) => a.id),
     maxBlocks: MAX_BLOCKS,
   }));
@@ -489,49 +496,8 @@ function dealAll(state: GameState, lib: CardLibrary, plan: readonly Assignment[]
       if (r && (hasType(r, 'creature') || hasType(r, 'planeswalker'))) hits.push({ src, to, n });   // CR 120.1a
     });
   }
-  const dealt: Record<ObjId, number> = {};
-  for (const { src, to, n } of hits) {
-    dealt[src.id] = (dealt[src.id] ?? 0) + n;
-    if ('player' in to) {
-      const p = state.players[to.player];
-      if (!p) continue;
-      const srcObj = getObject(state, src.id);
-      const card = isCommander(state, srcObj) ? srcObj.card : null;
-      p.life -= n;   // CR 120.3a
-      if (card !== null) p.commanderDamage[card] = (p.commanderDamage[card] ?? 0) + n;   // CR 903.10a
-      emit(state, 'public', { k: 'damage', src: src.id, to: { player: to.player }, n, combat: true, commander: card });
-      emit(state, 'public', { k: 'life', seat: to.player, delta: -n, cause: 'damage' });
-      continue;
-    }
-    const obj = getObject(state, to.obj);
-    const r = at(b, to.obj) as Derived;
-    if (hasType(r, 'creature')) {
-      obj.damage += n;   // CR 120.3e
-      if (hasDeathtouch(src.keywords)) obj.deathtouched = true;   // CR 702.2b, for sba.ts
-    }
-    emit(state, 'public', { k: 'damage', src: src.id, to: { obj: to.obj }, n, combat: true, commander: null });
-    if (hasType(r, 'planeswalker')) {
-      // CR 120.3c: that many loyalty counters are removed.
-      const removed = Math.min(n, countersOn(obj, 'loyalty'));
-      if (removed > 0) {
-        const left = countersOn(obj, 'loyalty') - removed;
-        if (left > 0) obj.counters.loyalty = left;
-        else delete obj.counters.loyalty;
-        emit(state, 'public', { k: 'counters', on: { obj: to.obj }, kind: 'loyalty', delta: -removed });
-      }
-    }
-  }
-  // CR 702.15b, 702.15e: each lifelink source is its own life gain.
-  for (const a of plan) {
-    const src = at(b, a.src);
-    const n = dealt[a.src] ?? 0;
-    if (!src || n <= 0 || !hasLifelink(src.keywords)) continue;
-    const p = state.players[src.controller];
-    if (!p || !isPlaying(state, src.controller)) continue;
-    p.life += n;
-    emit(state, 'public', { k: 'life', seat: src.controller, delta: n, cause: 'gain' });
-    dealt[a.src] = 0;
-  }
+  // CR 120.3: what damage does is the same for combat and for effects (damage.ts).
+  dealDamage(state, lib, hits, true);
 }
 
 const planOf = (memo: Record<string, Json>): Assignment[] => (Array.isArray(memo.plan) ? (memo.plan as unknown as Assignment[]) : []);

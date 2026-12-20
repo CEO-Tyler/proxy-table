@@ -10,6 +10,9 @@ export const player: P<PlayerRef> = alt<P<PlayerRef>[]>(
   map(lit('each of your opponents'), () => 'eachOpponent' as const),
   map(lit('each player'), () => 'eachPlayer' as const),
   map(lit('target player'), () => 'targetPlayer' as const),
+  map(lit('target opponent'), () => 'targetOpponent' as const),
+  map(lit('that player'), () => 'thatPlayer' as const),
+  map(lit('that opponent'), () => 'thatPlayer' as const),
   map(lit('defending player'), () => 'defendingPlayer' as const),
   map(lit('the defending player'), () => 'defendingPlayer' as const),
   map(lit("its controller"), () => 'controllerOfIt' as const),
@@ -24,6 +27,7 @@ export const player: P<PlayerRef> = alt<P<PlayerRef>[]>(
 export const PLAYER_WORDS: Readonly<Record<PlayerRef, string>> = {
   you: 'you', eachOpponent: 'each opponent', eachPlayer: 'each player', targetPlayer: 'target player',
   defendingPlayer: 'defending player', controllerOfIt: 'its controller', ownerOfIt: 'its owner',
+  thatPlayer: 'that player', targetOpponent: 'target opponent',
 };
 
 /** True for players named in the third person singular ("each opponent loses", "you lose"). */

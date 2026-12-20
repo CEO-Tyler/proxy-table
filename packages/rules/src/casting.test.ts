@@ -529,7 +529,7 @@ describe('activating an ability (CR 602)', () => {
     }
   });
 
-  it('from announcement to resolution: targets, activated, resolved by hand, gone', () => {
+  it('from announcement to resolution: targets, activated, carried out, gone', () => {
     const t = table({ battlefield: [[pinger], [bear]] });
     const source = t.sc.id('Test Pinger');
     const begun = t.d.act(0, { t: 'activate', obj: source, ability: 0 });
@@ -542,8 +542,8 @@ describe('activating an ability (CR 602)', () => {
     expect(getObject(t.sc.state, id).stack).toMatchObject({ complete: true, text: '{T}: This deals 1 damage to any target.', sourceLki: { name: 'Test Pinger' }, ability: { kind: 'activated' } });
     expect(t.sc.state.turn.priority).toBe(0);
     passAround(t);
-    expect(prompt0(t)).toMatchObject({ seat: 0, body: { k: 'resolveByHand', obj: id } });
-    t.d.answerDefault(0);
+    expect(t.sc.state.pending).toBeNull();
+    expect(t.sc.find('Test Bear').damage).toBe(1);
     expect(t.sc.state.objects[id]).toBeUndefined();
   });
 

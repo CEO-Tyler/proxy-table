@@ -71,6 +71,10 @@ export type EventBody =
   | { k: 'gameOver'; winners: Seat[]; draw: boolean }
   | { k: 'shuffle'; seat: Seat }
   | { k: 'reveal'; to: Seat[] | 'all'; objs: ObjId[] }
+  /** A spell or ability on the stack, cast or put there complete, has these targets (CR 115.1, 601.2c, 603.3d). */
+  | { k: 'target'; obj: ObjId; controller: Seat; targets: Target[] }
+  /** A permanent turned to its other face (CR 701.27). */
+  | { k: 'transform'; obj: ObjId }
   /** The loop guard stopped automation (docs/RULES-ENGINE.md section 2.1). */
   | { k: 'loop' }
   /** A manual correction (docs section 5.4); always public. */

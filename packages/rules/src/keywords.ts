@@ -39,6 +39,18 @@ export const KEYWORDS: KeywordsModule['KEYWORDS'] = {
   persist: info('persist', 'Persist', '702.79', 4),
   crew: info('crew', 'Crew', '702.122', 4, 'number'),
   cascade: info('cascade', 'Cascade', '702.85', 4),
+  fear: info('fear', 'Fear', '702.36', 4),
+  intimidate: info('intimidate', 'Intimidate', '702.13', 4),
+  skulk: info('skulk', 'Skulk', '702.118', 4),
+  shadow: info('shadow', 'Shadow', '702.28', 4),
+  horsemanship: info('horsemanship', 'Horsemanship', '702.31', 4),
+  infect: info('infect', 'Infect', '702.90', 4),
+  wither: info('wither', 'Wither', '702.80', 4),
+  toxic: info('toxic', 'Toxic', '702.164', 4, 'number'),
+  cycling: info('cycling', 'Cycling', '702.29', 4, 'cost'),
+  flashback: info('flashback', 'Flashback', '702.34', 4, 'cost'),
+  devoid: info('devoid', 'Devoid', '702.114', 4),
+  exalted: info('exalted', 'Exalted', '702.83', 4),
 };
 
 const squash = (text: string): string => text.toLowerCase().replace(/[^a-z]/g, '');

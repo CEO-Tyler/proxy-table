@@ -13,6 +13,7 @@ import { defenderFor, removeFromCombat } from './combat.js';
 import type { MoveResult, StackAbilityInit, ZonesModule } from './contracts.js';
 import type { Visibility } from './events.js';
 import { emit } from './events.js';
+import { enteringChanges, replaceEntering, replaceLeaving } from './replace.js';
 import { newId, shuffle } from './rng.js';
 import type { Derived, GameObject, GameState, Json, MoveRequest, ObjId, Seat, Task, TaskOf, ZoneName } from './state.js';
 import {
@@ -236,6 +237,8 @@ function moveOne(
       return { k: 'deferred' };
     }
   }
+  // CR 614: how it enters, and where it goes instead.
+  req = replaceEntering(state, lib, obj, replaceLeaving(state, lib, obj, req));
   return carryOut(state, req, lki ?? lastKnown(state, lib, obj.id), batch, batchNo);
 }
 
@@ -264,13 +267,17 @@ export const moveObjects: ZonesModule['moveObjects'] = (state, lib, requests) =>
 export const createToken: ZonesModule['createToken'] = (state, lib, def, controller, opts) => {
   const ids: ObjId[] = [];
   const taken = idTaken(state);
+  // CR 614.12: replacement effects on how it enters, its own and other permanents'.
+  const v = def.values;
+  const entering = enteringChanges(state, lib, { id: '', types: v.types, subtypes: v.subtypes, supertypes: v.supertypes, colors: v.colors, name: v.name, abilities: [], kind: 'token', owner: controller }, v.abilities, controller, null);
   for (let i = 0; i < opts.n; i++) {
     // CR 111.2: the player who creates a token is its owner; it enters under their control.
     const obj = makeObject({
       id: freshId(state, taken), kind: 'token', owner: controller, controller, zone: 'battlefield',
       timestamp: stamp(state), tokenDef: clone(def), controlSinceTurn: state.turn.number,
     });
-    obj.status.tapped = opts.tapped;
+    obj.status.tapped = opts.tapped || entering.tapped;
+    obj.counters = { ...entering.counters };
     state.objects[obj.id] = obj;
     state.zones.battlefield.push(obj.id);
     // CR 508.4: put onto the battlefield attacking; it was never declared, so no 'attack' event.

@@ -5,7 +5,7 @@
 // phrase that was not understood makes it 'none' (targets are never guessed); a line nothing
 // reads is an 'unread' ability with its words kept.
 import type { Card } from '@proxytable/shared';
-import type { AbilityIR, CompiledCard, CompiledFace, Confidence, CostIR, CostPart, EffectIR, Ref, Span, StepIR } from '../ir.js';
+import type { AbilityIR, CompiledCard, CompiledFace, Confidence, CostIR, CostPart, EffectIR, PlayerRef, Ref, Span, StepIR } from '../ir.js';
 import { minConfidence } from '../ir.js';
 import { defKey } from '../library.js';
 import type { Seat } from '../state.js';
@@ -235,8 +235,26 @@ function numberTargets(body: AbilityBody): AbilityBody {
   let next = 0;
   const ref = (r: Ref): Ref => (r.t === 'target' ? { ...r, i: next++ } : r);
   const steps = (e: EffectIR): EffectIR => ({ steps: e.steps.map(step) });
+  const opt = (e: EffectIR | undefined): EffectIR | undefined => (e === undefined ? undefined : steps(e));
+  // "Target player draws ...", "target opponent discards ...": the player is a target like any
+  // other (CR 115.1). One phrase, one target: later steps about "target player" mean the same one.
+  let playerTarget: Ref | null = null;
+  const who = <T extends { who: PlayerRef; whoRef?: Ref }>(s: T): T => {
+    if (s.whoRef) return { ...s, whoRef: ref(s.whoRef) };
+    if (s.who !== 'targetPlayer' && s.who !== 'targetOpponent') return s;
+    if (playerTarget === null) {
+      const opponent = s.who === 'targetOpponent';
+      playerTarget = { t: 'target', i: next++, req: { what: 'player', players: opponent ? 'opponent' : 'any', min: 1, max: 1, text: opponent ? 'target opponent' : 'target player' } };
+    }
+    return { ...s, whoRef: playerTarget };
+  };
+  const drop = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
   const step = (s: StepIR): StepIR => {
     switch (s.op) {
+      case 'draw': case 'discard': case 'mill': case 'scry': case 'surveil': case 'gainLife': case 'loseLife': case 'playerSacrifices': return who(s);
+      case 'pay': { const w = who(s); return drop({ ...w, then: opt(s.then), otherwise: opt(s.otherwise) }); }
+      case 'if': return drop({ ...s, then: steps(s.then), otherwise: opt(s.otherwise) });
+      case 'rule': case 'transform': return { ...s, what: ref(s.what) };
       case 'damage': return s.from ? { ...s, from: ref(s.from), to: ref(s.to) } : { ...s, to: ref(s.to) };
       case 'destroy': case 'exile': case 'tap': case 'untap': case 'sacrifice': case 'returnToHand': case 'counter': case 'goad': case 'control':
         return { ...s, what: ref(s.what) };
@@ -244,7 +262,7 @@ function numberTargets(body: AbilityBody): AbilityBody {
       case 'counters': return { ...s, on: ref(s.on) };
       case 'fight': { const a = ref(s.a); return { ...s, a, b: ref(s.b) }; }
       case 'attach': { const what = ref(s.what); return { ...s, what, to: ref(s.to) }; }
-      case 'may': return s.ifYouDo ? { ...s, body: steps(s.body), ifYouDo: steps(s.ifYouDo) } : { ...s, body: steps(s.body) };
+      case 'may': return drop({ ...s, body: steps(s.body), ifYouDo: opt(s.ifYouDo), whenYouDo: opt(s.whenYouDo) });
       case 'modal': return { ...s, modes: s.modes.map(steps) };
       case 'delayed': return { ...s, body: steps(s.body) };
       default: return s;

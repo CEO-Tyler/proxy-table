@@ -290,6 +290,27 @@ function stepText(s: StepIR, next?: StepIR): { text: string; used: number } {
     case 'may': return one('you may ' + chainText(s.body.steps));
     case 'modal': return one(modalHead(s) + '\n' + s.modes.map((m) => '• ' + cap(effectText(m)) + '.').join('\n'));
     case 'delayed': return one(chainText(s.body.steps));
+    case 'playerSacrifices': return one(PLAYER_WORDS[s.who] + ' sacrifices ' + (s.n === 1 ? aFilter(s.filter) : amountText(s.n) + ' ' + filterText(s.filter, true)));
+    case 'pay': {
+      const head = s.who === 'you' ? 'you may pay ' + costText(s.cost) : PLAYER_WORDS[s.who] + ' may pay ' + costText(s.cost);
+      const then = s.then ? '. If ' + (s.who === 'you' ? 'you do' : 'they do') + ', ' + chainText(s.then.steps) : '';
+      const otherwise = s.otherwise ? '. If ' + (s.who === 'you' ? "you don't" : "they don't") + ', ' + chainText(s.otherwise.steps) : '';
+      return one(head + then + otherwise);
+    }
+    case 'dig': {
+      const top = 'look at the top ' + cardsText(s.n) + ' of your library';
+      const pick = (s.filter ? 'you may ' + (s.reveal ? 'reveal ' : 'take ') + aFilter(s.filter) + ' card from among them and put it' : 'put ' + (s.take === 1 ? 'one of them' : amountText(s.take) + ' of them'))
+        + (s.to === 'hand' ? ' into your hand' : ' onto the battlefield');
+      const rest = s.rest === 'bottom' ? 'the rest on the bottom of your library' : s.rest === 'graveyard' ? 'the rest into your graveyard' : 'the rest on top of your library';
+      return one(top + ', ' + pick + ' and ' + rest);
+    }
+    case 'impulse': return one('exile the top ' + cardsText(s.n) + ' of your library, you may play ' + (s.n === 1 ? 'it' : 'them') + (s.dur === 'untilEOT' ? ' this turn' : ' until the end of your next turn'));
+    case 'rule': {
+      const words = { cantBlock: "can't block", cantAttack: "can't attack", cantBeBlocked: "can't be blocked", mustAttack: 'attacks if able', doesntUntap: "doesn't untap" }[s.rule];
+      return one(refText(s.what) + ' ' + words + (s.dur === 'nextUntap' ? " during its controller's next untap step" : s.dur === 'untilEOT' ? ' this turn' : durText(s.dur)));
+    }
+    case 'transform': return one('transform ' + refText(s.what));
+    case 'if': return one('if ' + conditionText(s.cond) + ', ' + chainText(s.then.steps) + (s.otherwise ? '. Otherwise, ' + chainText(s.otherwise.steps) : ''));
   }
 }
 

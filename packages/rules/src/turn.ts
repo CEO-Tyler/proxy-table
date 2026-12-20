@@ -17,6 +17,7 @@ import { givePriority } from './priority.js';
 import { performSBAs } from './sba.js';
 import type { EffectDuration, GameState, Seat, Step, TaskOf } from './state.js';
 import { findObject, isPlaying, makeCombat, makeMoveRequest, nextSeat, objectsIn, playerOf, STEPS, task, zoneList } from './state.js';
+import { hasRule, maxHandSize, ruleBoard } from './rules.js';
 import { collect } from './triggers.js';
 import * as zones from './zones.js';
 
@@ -89,11 +90,21 @@ function performTurnBasedActions(state: GameState, lib: CardLibrary, step: Step)
 
 /** CR 502.3: the active player's permanents untap, all at once. */
 function untapAll(state: GameState, lib: CardLibrary, seat: Seat): void {
-  for (const obj of controlledBy(state, lib, seat)) {
+  const rb = ruleBoard(state, lib);
+  const mine = controlledBy(state, lib, seat);
+  for (const obj of mine) {
     if (!obj.status.tapped) continue;
+    // CR 502.3: "doesn't untap during its controller's untap step".
+    const d = rb.byId.get(obj.id);
+    if (d && hasRule(state, rb, 'doesntUntap', d)) continue;
     obj.status.tapped = false;
     emit(state, 'public', { k: 'untap', obj: obj.id });
   }
+  // "... during its controller's next untap step": this was that step.
+  const ids = new Set(mine.map((o) => o.id));
+  state.ruleEffects = state.ruleEffects
+    .map((e) => (e.duration === 'nextUntap' ? { ...e, objs: e.objs.filter((id) => !ids.has(id)) } : e))
+    .filter((e) => e.duration !== 'nextUntap' || e.objs.some((id) => findObject(state, id) !== undefined));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -200,6 +211,7 @@ function endNextTurnEffects(state: GameState, seat: Seat): void {
   state.effects = state.effects.filter((e) => !(e.duration === 'untilYourNextTurn' && e.controller === seat));
   state.replacements = state.replacements.filter((e) => !(e.duration === 'untilYourNextTurn' && e.controller === seat));
   state.delayed = state.delayed.filter((e) => !(e.duration === 'untilYourNextTurn' && e.controller === seat));
+  state.ruleEffects = state.ruleEffects.filter((e) => !(e.duration === 'untilYourNextTurn' && e.controller === seat));
 }
 
 /** Ends every continuous effect, replacement effect and delayed trigger whose duration matches (CR 500.4-500.5, 514.2). */
@@ -218,6 +230,7 @@ export function expire(state: GameState, ends: (duration: EffectDuration) => boo
   state.effects = state.effects.filter((e) => !ends(e.duration));
   state.replacements = state.replacements.filter((e) => !ends(e.duration));
   state.delayed = state.delayed.filter((e) => !ends(e.duration));
+  state.ruleEffects = state.ruleEffects.filter((e) => e.duration === 'nextUntap' || !ends(e.duration));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -246,7 +259,7 @@ function cleanup(state: GameState, lib: CardLibrary, t: TaskOf<'cleanup'>): void
   if (t.phase === 'discard') {
     if (t.stage === 0) {
       // CR 514.1: the active player discards down to their maximum hand size (CR 402.2).
-      const max = isPlaying(state, active) ? playerOf(state, active).maxHandSize : null;
+      const max = isPlaying(state, active) ? maxHandSize(state, lib, active) : null;
       const hand = zoneList(state, 'hand', active);
       if (max !== null && hand.length > max) {
         const n = hand.length - max;

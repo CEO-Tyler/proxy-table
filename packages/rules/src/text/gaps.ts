@@ -20,13 +20,6 @@ export interface IrGap {
 
 export const IR_GAPS: readonly IrGap[] = [
   {
-    id: 'player-subject',
-    what: 'A player found by the event or by a target as the subject of a step: "that player", "that opponent", "target opponent", "defending player" doing something (draws, discards, sacrifices). PlayerRef has targetPlayer and defendingPlayer for a few ops but no bound player ("that player") and no "target opponent" (a player target restricted to opponents).',
-    example: 'Whenever ~ deals combat damage to a player, that player discards a card.',
-    survey: 40,
-    compiledAs: 'partial: the clause is a manual step',
-  },
-  {
     id: 'pay-unless',
     what: 'An optional or forced payment inside an effect: "you may pay {2}. If you do, ...", "... unless that player pays {1}" (CR 118.12). No StepIR pays a cost.',
     example: 'When ~ enters, you may pay {1}{G}. If you do, create a Treasure token.',

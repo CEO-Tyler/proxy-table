@@ -14,6 +14,7 @@ import { BASIC_LAND_MANA, tapForMana } from './ir.js';
 import { manaValueOf } from './library.js';
 import type { ContinuousEffect, CopiableValues, Derived, DerivedAbility, GameState, Layer, Modification, ObjId, Seat } from './state.js';
 import { findObject, hasSubtype, LAYERS, STEPS } from './state.js';
+import { staticEffects } from './statics.js';
 
 // ---------------------------------------------------------------------------------------------
 // Building blocks shared with characteristics.ts
@@ -146,8 +147,11 @@ export function matchesObjectFilter(state: GameState, f: ObjectFilter, d: Derive
   return matchBody(state, f, d, controller, source);
 }
 
-function matchBody(state: GameState, f: ObjectFilter, d: Derived, controller: Seat, source: ObjId | null): boolean {
+/** matchesObjectFilter without the zone: for objects that are judged as they would be elsewhere (a spell, a card entering). */
+export function matchBody(state: GameState, f: ObjectFilter, d: Derived, controller: Seat, source: ObjId | null): boolean {
   if (f.types && !f.types.some((t) => d.types.includes(t))) return false;
+  if (f.allTypes && !f.allTypes.every((t) => d.types.includes(t))) return false;
+  if (f.allSubtypes && !f.allSubtypes.every((s) => hasSubtype(d, s))) return false;
   if (f.subtypes && !f.subtypes.some((s) => hasSubtype(d, s))) return false;
   if (f.supertypes && !f.supertypes.some((s) => d.supertypes.includes(s))) return false;
   if (f.colors && !f.colors.some((c) => d.colors.includes(c))) return false;
@@ -234,10 +238,10 @@ const byTimestamp = (a: Prepared, b: Prepared): number =>
  * A pair that depends on each other in both directions (a loop) is suspect too, although
  * timestamp order is then what the rules do: the contract asks to flag it.
  */
-function planEffects(state: GameState): Prepared[][] {
+function planEffects(state: GameState, derived: readonly ContinuousEffect[]): Prepared[][] {
   const plan: Prepared[][] = LAYERS.map(() => []);
-  for (const e of state.effects) {
-    if (!effectActive(state, e)) continue;
+  for (const e of [...state.effects, ...derived]) {
+    if (e.origin !== 'static' && !effectActive(state, e)) continue;
     const layer: Layer = e.cda && e.modify.k === 'setPT' ? '7a' : e.layer;
     const list = plan[LAYERS.indexOf(layer)];
     if (list) list.push({ e, reads: 'filter' in e.affected ? readsOf(e.affected.filter) : 0, writes: writesOf(e.modify), suspect: false });
@@ -340,7 +344,7 @@ const PT_COUNTER = /^([+-]\d+)\/([+-]\d+)$/;
  * it (613.5). Changes d in place. Counters (+N/+N) are applied at the start of 7c (613.4c); P/T
  * of a noncreature permanent is null and of a creature never null (208.3, 208.5).
  */
-export const applyLayers: LayersModule['applyLayers'] = (state, _lib, base) => {
+export const applyLayers: LayersModule['applyLayers'] = (state, lib, base) => {
   const bf: Derived[] = [];
   for (const id of Object.keys(base)) {
     const d = base[id];
@@ -350,7 +354,9 @@ export const applyLayers: LayersModule['applyLayers'] = (state, _lib, base) => {
   }
   if (bf.length === 0) return;
 
-  const plan = state.effects.length === 0 ? null : planEffects(state);
+  // CR 611.3: the effects of static abilities are read from the battlefield now, never stored.
+  const derived = staticEffects(state, lib);
+  const plan = state.effects.length === 0 && derived.length === 0 ? null : planEffects(state, derived);
   const retype = new Set<ObjId>();
 
   for (const [index, layer] of LAYERS.entries()) {

@@ -1,0 +1,168 @@
+// Playing invented cards through engine.apply in tests: cards written as rules text and compiled
+// (the same path a player's deck takes), and a table that carries a spell or ability from its
+// announcement to the end of its resolution, answering what is asked on the way.
+import type { Card } from '@proxytable/shared';
+import { defaultAnswer, waitingOn } from '../engine.js';
+import type { GameEvent } from '../events.js';
+import type { AbilityIR, Confidence, StepIR } from '../ir.js';
+import { printedName } from '../library.js';
+import { dataSpan } from '../ir.js';
+import type { Answer, Prompt } from '../prompts.js';
+import type { WireCard } from '../library.js';
+import type { ObjId, Seat } from '../state.js';
+import { stackTop } from '../state.js';
+import { compileCard } from '../text/compile.js';
+import { driver, everyoneStopsEverywhere } from './harness.js';
+import type { CardSpec, Scenario, ScenarioOptions } from './scenario.js';
+import { scenario } from './scenario.js';
+
+/**
+ * An invented card given as its rules text and compiled by the text compiler: what the type
+ * line says ('Creature — Soldier', 'Instant', 'Artifact — Equipment'), its cost and its text.
+ */
+export function written(name: string, typeLine: string, manaCost: string, text: string, more: { pt?: string; loyalty?: string; back?: CardSpec } = {}): CardSpec {
+  const mainType = (typeLine.split(' \u{2014} ')[0] ?? typeLine).split(' ').pop() ?? typeLine;
+  const card: WireCard = {
+    name, text, typeLine, mainType, manaCost, colors: [], colorIdentity: [], layout: more.back ? 'transform' : 'normal', side: 'front',
+    isToken: false, related: [], ...(more.pt !== undefined ? { pt: more.pt } : {}), ...(more.loyalty !== undefined ? { loyalty: more.loyalty } : {}),
+  };
+  const compiled = compileCard({ ...card, cmc: 0, printings: [] } as unknown as Card);
+  const spec: CardSpec = { card, extra: compiled.faces[0]?.abilities ?? [], commander: false };
+  if (more.back) spec.back = { ...more.back, card: { ...more.back.card, side: 'back', layout: 'transform' } };
+  return spec;
+}
+
+/** How well the compiler read each ability of a written card, for assertions that the pipeline is real. */
+export const readings = (card: CardSpec): Confidence[] => card.extra.map((a) => a.conf);
+
+/** The body of an instant or sorcery, as data. */
+export const spellOf = (text: string, steps: StepIR[], conf: Confidence = 'understood'): AbilityIR =>
+  ({ kind: 'spell', conf, span: dataSpan(text), effect: { steps } });
+
+/** What a test answers to a prompt; undefined takes the default. */
+export type Chooser = (prompt: Prompt, t: PlayTable) => Answer | undefined;
+
+export interface PlayTable {
+  sc: Scenario;
+  d: ReturnType<typeof driver>;
+  /** Every prompt answered by settle(), in order. */
+  asked: Prompt[];
+  /**
+   * Answers and passes until nothing is on the stack and nobody is asked anything: prompts by
+   * choose (or their default), priority by passing. Returns every event on the way.
+   */
+  settle(choose?: Chooser, max?: number): GameEvent[];
+  /** Casts a card from hand (or wherever it may be cast from) and carries it to the end. */
+  cast(seat: Seat, name: string, choose?: Chooser): GameEvent[];
+  /** Activates an ability and carries it to the end. */
+  activate(seat: Seat, name: string, ability: number, choose?: Chooser): GameEvent[];
+  /** Casts without resolving: answers what casting asks, and stops with the spell on the stack. */
+  put(seat: Seat, name: string, choose?: Chooser): ObjId;
+  life(seat: Seat): number;
+  hand(seat: Seat): ObjId[];
+  names(ids: readonly ObjId[]): string[];
+}
+
+/** Every seat stops everywhere and has mana of every colour floating, so that a cast is paid by the proposed plan. */
+export function playTable(opts: ScenarioOptions = {}): PlayTable {
+  const sc = scenario({ pools: Array.from({ length: opts.players ?? 2 }, () => 'WWWUUUBBBRRRGGG'), ...opts });
+  everyoneStopsEverywhere(sc.state);
+  const d = driver(sc);
+  const asked: Prompt[] = [];
+  const t: PlayTable = {
+    sc, d,
+    /** Every prompt answered by settle(), in order. */
+    asked,
+    /**
+     * Answers and passes until nothing is on the stack and nobody is asked anything: prompts by
+     * choose (or their default), priority by passing. Returns every event on the way.
+     */
+    settle(choose: Chooser = () => undefined, max = 200): GameEvent[] {
+      const events: GameEvent[] = [];
+      for (let i = 0; i < max; i++) {
+        const state = sc.state;
+        if (state.pending) {
+          const seat = waitingOn(state)[0]?.seat;
+          if (seat === undefined) throw new Error('a prompt waits for nobody');
+          const fallback = defaultAnswer(state, sc.lib, seat);
+          if (!fallback || fallback.t !== 'answer') throw new Error('no default for the prompt of seat ' + seat);
+          const prompt = state.pending.prompts.find((p) => p.id === fallback.prompt) as Prompt;
+          asked.push(prompt);
+          const answer = choose(prompt, t) ?? fallback.answer;
+          events.push(...d.act(seat, { t: 'answer', prompt: prompt.id, answer }).events);
+          continue;
+        }
+        if (state.zones.stack.length === 0 || state.turn.priority === null || state.stage !== 'playing') return events;
+        events.push(...d.pass(state.turn.priority).events);
+      }
+      throw new Error('settle: still busy after ' + max + ' actions');
+    },
+    /** Casts a card from hand (or wherever it may be cast from) and carries it to the end. */
+    cast(seat: Seat, name: string, choose?: Chooser): GameEvent[] {
+      const begun = d.act(seat, { t: 'cast', obj: sc.id(name), face: 'front' }).events;
+      return [...begun, ...t.settle(choose)];
+    },
+    /** Activates an ability and carries it to the end. */
+    activate(seat: Seat, name: string, ability: number, choose?: Chooser): GameEvent[] {
+      const begun = d.act(seat, { t: 'activate', obj: sc.id(name), ability }).events;
+      return [...begun, ...t.settle(choose)];
+    },
+    /** Casts without resolving: answers what casting asks, and stops with the spell on the stack. */
+    put(seat: Seat, name: string, choose: Chooser = () => undefined): ObjId {
+      d.act(seat, { t: 'cast', obj: sc.id(name), face: 'front' });
+      while (sc.state.pending && sc.state.casting) {
+        const fallback = defaultAnswer(sc.state, sc.lib, seat);
+        if (!fallback || fallback.t !== 'answer') throw new Error('no default while casting');
+        const prompt = sc.state.pending.prompts.find((p) => p.id === fallback.prompt) as Prompt;
+        d.act(seat, { t: 'answer', prompt: prompt.id, answer: choose(prompt, t) ?? fallback.answer });
+      }
+      const top = stackTop(sc.state);
+      if (!top) throw new Error(name + ' is not on the stack');
+      return top.id;
+    },
+    life: (seat: Seat): number => sc.state.players[seat]?.life ?? 0,
+    hand: (seat: Seat): ObjId[] => [...(sc.state.zones.hand[seat] ?? [])],
+    names: (ids: readonly ObjId[]): string[] => ids.map((id) => nameOfObj(sc, id)),
+  };
+  return t;
+}
+
+function nameOfObj(sc: PlayTable['sc'], id: ObjId): string {
+  const o = sc.state.objects[id];
+  return o ? printedName(sc.state, sc.lib, o) ?? '(ability)' : '(gone)';
+}
+
+/** Chooses these targets (by card name or player seat) for the targets prompt, in order of the requirements. */
+export function aimAt(...groups: (string | Seat)[][]): Chooser {
+  return (prompt, t) => {
+    if (prompt.body.k !== 'targets') return undefined;
+    return { k: 'targets', chosen: groups.map((g) => g.map((x) => (typeof x === 'number' ? { player: x } : { obj: t.sc.id(x) }))) };
+  };
+}
+
+/** Chooses objects by name in a chooseObjects prompt. */
+export function pick(...names: string[]): Chooser {
+  return (prompt, t) => {
+    if (prompt.body.k !== 'chooseObjects') return undefined;
+    const from = prompt.body.from;
+    const objs: ObjId[] = [];
+    for (const name of names) {
+      const id = from.find((x) => !objs.includes(x) && t.names([x])[0] === name);
+      if (id === undefined) throw new Error(name + ' is not offered: ' + t.names(from).join(', '));
+      objs.push(id);
+    }
+    return { k: 'chooseObjects', objs };
+  };
+}
+
+/** Says yes (or no) to every yes/no question. */
+export const say = (yes: boolean): Chooser => (prompt) => (prompt.body.k === 'yesNo' ? { k: 'yesNo', yes } : undefined);
+
+/** The first chooser that has an answer. */
+export const both = (...choosers: Chooser[]): Chooser => (prompt, t) => {
+  for (const c of choosers) {
+    const a = c(prompt, t);
+    if (a !== undefined) return a;
+  }
+  return undefined;
+};
