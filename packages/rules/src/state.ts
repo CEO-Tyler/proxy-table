@@ -470,6 +470,86 @@ export interface TurnState {
   extraTurns: Seat[];
   /** The player who took the first turn (CR 103.1). */
   startingPlayer: Seat;
+  /** What has happened this turn, for "if you cast a spell this turn" and the like; absent until something has. */
+  log?: TurnLog;
+}
+
+/**
+ * What has happened in one turn, kept by triggers.collect as it reads the events: enough for the
+ * conditions cards ask about ("if a creature died this turn", "your second spell each turn",
+ * "a creature dealt damage by ~ this turn"). Lists by seat are as long as the table.
+ */
+export interface TurnLog {
+  /** TurnState.number of the turn it describes. */
+  turn: number;
+  /** Spells cast by each seat (CR 601.2i), and those that were not creature spells. */
+  spells: number[];
+  noncreatureSpells: number[];
+  /** Life lost and gained by each seat (CR 119.3); paying life and damage are losses. */
+  lifeLost: number[];
+  lifeGained: number[];
+  /** Creatures of each seat that died (CR 700.4). */
+  creaturesDied: number[];
+  /** Creatures each seat attacked with (CR 508.1), and the attackers themselves. */
+  attackedWith: number[];
+  attacked: ObjId[];
+  /** For each object dealt damage this turn, the objects that dealt it (CR 120). */
+  damagedBy: Record<ObjId, ObjId[]>;
+}
+
+/** The log of the turn being played, started when asked for the first time in that turn. */
+export function turnLog(state: GameState): TurnLog {
+  const have = state.turn.log;
+  if (have && have.turn === state.turn.number) return have;
+  const zeros = (): number[] => Array.from({ length: state.seats }, () => 0);
+  const fresh: TurnLog = {
+    turn: state.turn.number, spells: zeros(), noncreatureSpells: zeros(), lifeLost: zeros(), lifeGained: zeros(),
+    creaturesDied: zeros(), attackedWith: zeros(), attacked: [], damagedBy: {},
+  };
+  state.turn.log = fresh;
+  return fresh;
+}
+
+/** The same without starting one: what conditions read. */
+export function readTurnLog(state: GameState): TurnLog | null {
+  const have = state.turn.log;
+  return have && have.turn === state.turn.number ? have : null;
+}
+
+/** How much of something happened this turn, for a seat or for everyone. */
+function happenedCount(state: GameState, what: import('./ir.js').Happening, seats: readonly Seat[]): number {
+  const log = readTurnLog(state);
+  if (!log) return 0;
+  const list = what === 'spell' ? log.spells : what === 'noncreatureSpell' ? log.noncreatureSpells : what === 'lifeLost' ? log.lifeLost
+    : what === 'lifeGained' ? log.lifeGained : what === 'creatureDied' ? log.creaturesDied : log.attackedWith;
+  let n = 0;
+  for (const s of seats) n += list[s] ?? 0;
+  return n;
+}
+
+/** What happened this turn, as a number: for one player, or the most among the opponents, or for all. */
+export function happened(state: GameState, what: import('./ir.js').Happening, who: 'you' | 'opponent' | 'anyone', you: Seat): number {
+  const all = Array.from({ length: state.seats }, (_, s) => s);
+  if (who === 'you') return happenedCount(state, what, [you]);
+  if (who === 'anyone') return happenedCount(state, what, all);
+  // "an opponent cast two or more spells": one of them did.
+  return Math.max(0, ...all.filter((s) => s !== you).map((s) => happenedCount(state, what, [s])));
+}
+
+/**
+ * Untaps a permanent, or removes a stun counter from it instead (CR 122.1d). True when it untapped.
+ * The caller reports the untap.
+ */
+export function untapOrUnstun(obj: GameObject): boolean {
+  if (!obj.status.tapped) return false;
+  const stun = obj.counters.stun ?? 0;
+  if (stun > 0) {
+    if (stun === 1) delete obj.counters.stun;
+    else obj.counters.stun = stun - 1;
+    return false;
+  }
+  obj.status.tapped = false;
+  return true;
 }
 
 // ---------------------------------------------------------------------------------------------

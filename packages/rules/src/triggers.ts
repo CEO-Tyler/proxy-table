@@ -24,6 +24,7 @@ import { dataSpan, minConfidence } from './ir.js';
 import type { CardLibrary } from './library.js';
 import type { TriggerOption } from './prompts.js';
 import type { Binding, Derived, GameState, ObjId, PendingTrigger, Seat, Target, TaskOf } from './state.js';
+import { happened, readTurnLog, turnLog } from './state.js';
 import {
   apnapOrder, countersOn, findObject, hasKeyword, hasSubtype, hasSupertype, hasType, isPlaying, makeMoveRequest, playerOf,
 } from './state.js';
@@ -97,6 +98,7 @@ function quantity(state: GameState, lib: CardLibrary, q: Quantity, ctx: Ctx): nu
     return n === null ? null : n * q.times;
   }
   if ('cards' in q) return q.of === 'you' ? state.zones[q.cards][ctx.controller]?.length ?? 0 : null;
+  if ('happened' in q) return happened(state, q.happened, q.who, ctx.controller);
   if ('countersOn' in q) {
     if (q.countersOn.t !== 'self' || ctx.source === null) return null;
     const src = findObject(state, ctx.source);
@@ -145,6 +147,14 @@ export function condition(state: GameState, lib: CardLibrary, c: ConditionIR, ct
       const { zone: _z, ...f } = c.filter;
       return matchesFilter(state, f, d, ctx);
     }
+    case 'happened': {
+      const n = happened(state, c.what, c.who, ctx.controller);
+      return c.n ? compare(n, c.n[0], c.n[1]) : n >= 1;
+    }
+    case 'attacked': {
+      if (c.what.t !== 'self' || ctx.source === null) return null;
+      return readTurnLog(state)?.attacked.includes(ctx.source) ?? false;
+    }
     case 'manual': return null;
   }
 }
@@ -179,7 +189,53 @@ interface Fact {
   bindings: Record<string, Binding>;
   /** For damage: the object it was dealt to. */
   victim?: Derived | null;
+  /** For a cast: which of that player's spells this turn it is (1 for the first). */
+  nth?: number;
+  /** For a death: the object's id on the battlefield, as the turn's log knows it. */
+  was?: ObjId;
 }
+
+/** Counts an event into the log of the turn (state.ts TurnLog). */
+function noteForTurn(state: GameState, e: GameEvent, find: (id: ObjId) => Derived | null): void {
+  const b = e.e;
+  const bump = (list: number[], seat: Seat, by = 1): void => { if (seat >= 0 && seat < list.length) list[seat] = (list[seat] ?? 0) + by; };
+  switch (b.k) {
+    case 'cast': {
+      const log = turnLog(state);
+      bump(log.spells, b.controller);
+      const d = find(b.obj);
+      if (d && !d.types.includes('creature')) bump(log.noncreatureSpells, b.controller);
+      return;
+    }
+    case 'life': {
+      if (b.cause === 'fix' || b.delta === 0) return;
+      const log = turnLog(state);
+      if (b.delta < 0) bump(log.lifeLost, b.seat, -b.delta);
+      else bump(log.lifeGained, b.seat, b.delta);
+      return;
+    }
+    case 'zone': {
+      if (b.from === 'battlefield' && b.to === 'graveyard' && b.lki.types.includes('creature')) bump(turnLog(state).creaturesDied, b.lki.controller);
+      return;
+    }
+    case 'attack': {
+      const log = turnLog(state);
+      const d = find(b.obj);
+      if (d) bump(log.attackedWith, d.controller);
+      if (!log.attacked.includes(b.obj)) log.attacked.push(b.obj);
+      return;
+    }
+    case 'damage': {
+      if (!('obj' in b.to)) return;
+      const log = turnLog(state);
+      const by = (log.damagedBy[b.to.obj] ??= []);
+      if (!by.includes(b.src)) by.push(b.src);
+      return;
+    }
+    default:
+  }
+}
+
 
 /** The facts of one event (one event can be several: a zone change to the graveyard is both "dies" and "leaves"). */
 function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
@@ -201,10 +257,10 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
         if (b.new !== null) it.it = { obj: b.new };
         const leave = { ...base, subject: b.lki, player: b.lki.controller, looksBack: true, bindings: it };
         out.push({ ...leave, ev: 'leaves' });
-        if (b.to === 'graveyard') out.push({ ...leave, ev: 'dies' });
+        if (b.to === 'graveyard') out.push({ ...leave, ev: 'dies', was: b.old });
       }
       if (b.cause === 'mill' && b.from === 'library' && b.to === 'graveyard') {
-        out.push({ ...base, ev: 'mills', subject: b.lki, player: b.seat, bindings: b.new === null ? {} : { it: { obj: b.new } } });
+        out.push({ ...base, ev: 'mills', subject: b.lki, player: b.seat, bindings: { player: { player: b.seat }, ...(b.new === null ? {} : { it: { obj: b.new } }) } });
       }
       return out;
     }
@@ -243,7 +299,7 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
     }
     case 'cast': {
       const subject = find(b.obj);
-      return [{ ...base, ev: 'cast', subject, player: b.controller, bindings: { it: { obj: b.obj } } }];
+      return [{ ...base, ev: 'cast', subject, player: b.controller, bindings: { it: { obj: b.obj }, player: { player: b.controller } } }];
     }
     case 'damage': {
       const out: Fact[] = [];
@@ -252,7 +308,9 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
       const amount: Binding = { n: b.n };
       const victim: Record<string, Binding> = 'player' in b.to ? { player: { player: b.to.player } } : { it: { obj: b.to.obj } };
       const target = 'obj' in b.to ? find(b.to.obj) : null;
-      if (src) out.push({ ...base, ev: 'dealsDamage', subject: src, player: toPlayer, combat: b.combat, bindings: { ...victim, source: { obj: b.src }, amount }, victim: target });
+      // "that creature" after damage to a player is the one that dealt it; after damage to a creature, the one dealt it.
+      const dealer: Record<string, Binding> = toPlayer !== null ? { it: { obj: b.src } } : {};
+      if (src) out.push({ ...base, ev: 'dealsDamage', subject: src, player: toPlayer, combat: b.combat, bindings: { ...dealer, ...victim, source: { obj: b.src }, amount }, victim: target });
       if (toPlayer !== null) out.push({ ...base, ev: 'dealtDamage', subject: null, player: toPlayer, combat: b.combat, bindings: { ...victim, source: { obj: b.src }, amount } });
       else if (target) out.push({ ...base, ev: 'dealtDamage', subject: target, player: target.controller, combat: b.combat, bindings: { ...victim, source: { obj: b.src }, amount } });
       return out;
@@ -291,6 +349,17 @@ export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ct
   }
   if (when.victim) {
     if (!fact.victim || !matchesFilter(state, when.victim, fact.victim, ctx)) return false;
+  }
+  if (when.nth !== undefined && fact.nth !== when.nth) return false;
+  if (when.damagedBy) {
+    // "a creature dealt damage by ~ this turn dies": the turn's log knows who damaged what.
+    let by: ObjId | null = ctx.source;
+    if (when.damagedBy === 'attached') {
+      const src = ctx.source !== null ? findObject(state, ctx.source) : undefined;
+      const to = src ? src.attachedTo : ctx.lki?.attachedTo ?? null;
+      by = to && 'obj' in to ? to.obj : null;
+    }
+    if (by === null || fact.was === undefined || !(readTurnLog(state)?.damagedBy[fact.was] ?? []).includes(by)) return false;
   }
   return true;
 }
@@ -361,7 +430,9 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
   };
 
   for (const e of events) {
+    noteForTurn(state, e, find);
     for (const fact of factsOf(e, find)) {
+      if (fact.ev === 'cast' && e.e.k === 'cast') fact.nth = readTurnLog(state)?.spells[e.e.controller] ?? 1;
       // Triggered abilities of objects (CR 603.2, 603.6, 603.10).
       for (const c of pool) {
         if (!saw(c, e, fact, runOf)) continue;

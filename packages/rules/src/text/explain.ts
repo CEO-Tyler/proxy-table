@@ -151,6 +151,10 @@ function quantityText(q: Quantity): string {
   if ('lifeOf' in q) return 'your life total';
   if ('countersOn' in q) return 'the number of ' + q.kind + ' counters on ' + (q.countersOn.t === 'self' ? '~' : 'it');
   if ('cards' in q) return 'the number of cards in your ' + q.cards;
+  if ('happened' in q) {
+    return q.happened === 'creatureDied' ? (q.who === 'you' ? 'the number of creatures you controlled that died this turn' : 'the number of creatures that died this turn')
+      : q.happened === 'lifeGained' ? 'the life you gained this turn' : q.happened === 'lifeLost' ? 'the life you lost this turn' : "the number of spells you've cast this turn";
+  }
   return 'X';
 }
 
@@ -295,6 +299,9 @@ function stepText(s: StepIR, next?: StepIR): { text: string; used: number } {
   return out;
 }
 
+/** An instruction that starts with what the player does ("draw ..."), not with who else does it ("that player discards ..."). */
+const IMPERATIVE = /^(?:add|attach|cast|choose|copy|counter|create|destroy|discard|draw|exile|flip|gain|goad|if|investigate|look|lose|mill|pay|play|proliferate|put|remove|return|reveal|sacrifice|scry|search|shuffle|surveil|tap|transform|untap|until|you)\b/;
+
 function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
   const one = (text: string): { text: string; used: number } => ({ text, used: 1 });
   switch (s.op) {
@@ -310,7 +317,9 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       const eq = equalTo(s.n);
       return one(who(s.who, 'draw', 'draws') + ' ' + (eq ? 'cards ' + eq : cardsText(s.n)));
     }
-    case 'discard': return one(who(s.who, 'discard', 'discards') + ' ' + cardsText(s.n));
+    case 'discard':
+      if (typeof s.n === 'object' && 'cards' in s.n && s.n.cards === 'hand') return one('discard your hand');
+      return one(who(s.who, 'discard', 'discards') + ' ' + cardsText(s.n));
     case 'mill': return one(who(s.who, 'mill', 'mills') + ' ' + cardsText(s.n));
     case 'scry': return one(who(s.who, 'scry', 'scries') + ' ' + amountText(s.n));
     case 'surveil': return one(who(s.who, 'surveil', 'surveils') + ' ' + amountText(s.n));
@@ -352,7 +361,7 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     case 'addMana': return one(addManaText(s));
     case 'attach': return one('attach ' + refText(s.what) + ' to ' + refText(s.to));
     case 'manual': return one(s.text);
-    case 'may': return one('you may ' + chainText(s.body.steps) + (s.ifYouDo ? '. If you do, ' + chainText(s.ifYouDo.steps) : '') + (s.whenYouDo ? '. When you do, ' + chainText(s.whenYouDo.steps) : ''));
+    case 'may': return one((IMPERATIVE.test(chainText(s.body.steps)) ? 'you may ' : 'you may have ') + chainText(s.body.steps) + (s.ifYouDo ? '. If you do, ' + chainText(s.ifYouDo.steps) : '') + (s.whenYouDo ? '. When you do, ' + chainText(s.whenYouDo.steps) : '') + (s.ifYouDont ? ". If you don't, " + chainText(s.ifYouDont.steps) : ''));
     case 'modal': return one(modalHead(s) + '\n' + s.modes.map((m, i) => '• ' + (s.costs ? (s.costs[i] ? costText(s.costs[i] as CostIR) : '{0}') + ' — ' : '') + cap(effectText(m)) + '.').join('\n'));
     case 'delayed': return one(chainText(s.body.steps));
     case 'playerSacrifices': return one(PLAYER_WORDS[s.who] + ' sacrifices ' + (s.n === 1 ? aFilter(s.filter) : amountText(s.n) + ' ' + filterText(s.filter, true)));
@@ -363,9 +372,12 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       return one(head + then + otherwise);
     }
     case 'dig': {
-      const top = 'look at the top ' + cardsText(s.n) + ' of your library';
-      const pick = (s.filter ? 'you may ' + (s.reveal ? 'reveal ' : 'take ') + aFilter(s.filter) + ' card from among them and put it' : 'put ' + (s.take === 1 ? 'one of them' : amountText(s.take) + ' of them'))
-        + (s.to === 'hand' ? ' into your hand' : ' onto the battlefield');
+      const top = (s.reveal ? 'reveal the top ' : 'look at the top ') + cardsText(s.n) + ' of your library';
+      const where = s.to === 'hand' ? ' into your hand' : ' onto the battlefield';
+      const pick = !s.filter ? 'put ' + (s.take === 1 ? 'one of them' : amountText(s.take) + ' of them') + where
+        : s.take !== 1 ? 'reveal any number of ' + filterText(s.filter).replace(/ ?card$/, '') + ' cards from among them and put them' + where
+        : s.reveal || s.revealTaken ? 'you may reveal ' + aFilter(s.filter) + ' card from among them and put it' + where
+        : 'you may put ' + aFilter(s.filter) + ' card from among them' + where;
       const rest = s.rest === 'bottom' ? 'the rest on the bottom of your library' : s.rest === 'graveyard' ? 'the rest into your graveyard' : 'the rest on top of your library';
       return one(top + ', ' + pick + ' and ' + rest);
     }
@@ -452,7 +464,9 @@ function triggerText(w: TriggerIR): string {
   const whoseP = w.whose === 'opponent' ? 'an opponent' : w.whose === 'each' ? 'a player' : 'you';
   switch (w.ev) {
     case 'enters': return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' enters';
-    case 'dies': return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' dies';
+    case 'dies':
+      if (w.damagedBy) return 'Whenever ' + subject + ' dealt damage by ' + (w.damagedBy === 'self' ? '~' : 'equipped creature') + ' this turn dies';
+      return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' dies';
     case 'leaves': return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' leaves the battlefield';
     case 'attacks': return 'Whenever ' + subject + (w.oneOrMore ? ' attack' : ' attacks') + (w.alone ? ' alone' : '');
     case 'blocks': return 'Whenever ' + subject + ' blocks';
@@ -466,6 +480,7 @@ function triggerText(w: TriggerIR): string {
     case 'tapped': return 'Whenever ' + subject + ' becomes tapped';
     case 'cast':
       if (f?.nameIsSelf) return 'When you cast ~';
+      if (w.nth !== undefined) return 'Whenever ' + whoseP + ' ' + (w.whose === 'your' ? 'cast your ' : 'casts their ') + (['first', 'second', 'third', 'fourth'][w.nth - 1] ?? 'first') + ' spell each turn';
       return 'Whenever ' + whoseP + ' ' + (w.whose === 'your' ? 'cast' : 'casts') + ' ' + (f ? article(filterText({ ...f, zone: 'stack' })) : 'a spell');
     case 'draws': return 'Whenever ' + whoseP + ' ' + (w.whose === 'your' ? 'draw' : 'draws') + ' a card';
     case 'gainsLife': return 'Whenever ' + whoseP + ' ' + (w.whose === 'your' ? 'gain' : 'gains') + ' life';
@@ -488,6 +503,20 @@ export function conditionText(c: ConditionIR): string {
       if (c.n) return head + c.n[1] + (c.n[0] === '<=' ? ' or fewer ' : ' or more ') + filterText(f, true);
       return head + aFilter(f);
     }
+    case 'happened': {
+      const spell = c.what === 'noncreatureSpell' ? 'noncreature spell' : 'spell';
+      const more = c.n ? c.n[1] + (c.n[0] === '<=' ? ' or fewer ' : ' or more ') : null;
+      switch (c.what) {
+        case 'spell': case 'noncreatureSpell':
+          return (c.who === 'opponent' ? 'an opponent cast ' : "you've cast ") + (more !== null ? more + spell + 's' : article(spell)) + ' this turn';
+        case 'lifeLost': return (c.who === 'opponent' ? 'an opponent' : 'you') + ' lost life this turn';
+        case 'lifeGained': return 'you gained ' + (more !== null ? more : '') + 'life this turn';
+        case 'creatureDied': return c.who === 'you' ? 'a creature you controlled died this turn' : 'a creature died this turn';
+        case 'attack': return c.who === 'anyone' ? 'a creature attacked this turn' : more !== null ? 'you attacked with ' + more + 'creatures this turn' : 'you attacked this turn';
+      }
+      return 'a condition';
+    }
+    case 'attacked': return '~ attacked this turn';
     case 'is': {
       const f = c.filter;
       const keys = Object.keys(f);
@@ -504,6 +533,9 @@ export function conditionText(c: ConditionIR): string {
       return subject + (has !== null ? ' has ' + has : ' is ' + is);
     }
     case 'not':
+      if (c.cond.c === 'happened' && c.cond.what === 'attack' && c.cond.who === 'anyone') return 'no creatures attacked this turn';
+      if (c.cond.c === 'happened' && (c.cond.what === 'spell' || c.cond.what === 'noncreatureSpell') && c.cond.who === 'you' && !c.cond.n) return "you haven't cast " + article(c.cond.what === 'spell' ? 'spell' : 'noncreature spell') + ' this turn';
+      if (c.cond.c === 'attacked') return "~ didn't attack this turn";
       if (c.cond.c === 'controls' && !c.cond.n) return 'you control no ' + filterText(c.cond.filter, true);
       if (c.cond.c === 'yourTurn') return "it's not your turn";
       return 'not ' + conditionText(c.cond);
@@ -649,6 +681,7 @@ export function explainAbility(a: AbilityIR): string {
       let out = cost + ': ' + effectText(a.effect);
       if (a.loyalty === undefined && a.timing === 'sorcery') out += ' Activate only as a sorcery.';
       if (a.loyalty === undefined && a.limit === 'oncePerTurn') out += ' Activate only once each turn.';
+      if (a.cond) out += ' Activate only if ' + conditionText(a.cond) + '.';
       return out;
     }
     case 'triggered': {

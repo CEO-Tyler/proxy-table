@@ -1,6 +1,6 @@
 // Conditions: an intervening "if" (CR 603.4), "as long as" (CR 611.3a) and "if ..., ..." inside an
 // effect (CR 608.2c).
-import type { Comparison, ConditionIR, ObjectFilter, Ref } from '../../ir.js';
+import type { Comparison, ConditionIR, Happening, ObjectFilter, Ref } from '../../ir.js';
 import type { P } from './kit.js';
 import { alt, lit, map, number, opt, seq, tok, word } from './kit.js';
 import { filterPhrase, sortFilter } from './filter.js';
@@ -70,6 +70,31 @@ const aOrN = alt(map(seq(atLeast, filterPhrase), ([n, f]) => ({ n, f: f.f })), m
 const controls = (filter: ObjectFilter, n: [Comparison, number] | undefined): ConditionIR => (n ? { c: 'controls', filter, n } : { c: 'controls', filter });
 const theirs = (f: ObjectFilter): ObjectFilter => sortFilter({ ...f, controller: 'opponent' });
 
+const ordinal: P<number> = alt(map(word('first'), () => 1), map(word('second'), () => 2), map(word('third'), () => 3), map(word('fourth'), () => 4));
+const youHave = alt(lit("you've"), lit('you have'), word('you'));
+const spellKind: P<'spell' | 'noncreatureSpell'> = alt(map(lit('noncreature (spell|spells)'), () => 'noncreatureSpell' as const), map(word('spell', 'spells'), () => 'spell' as const));
+const once = (what: Happening, who: 'you' | 'opponent' | 'anyone'): ConditionIR => ({ c: 'happened', what, who });
+
+/** What happened earlier this turn (state.ts TurnLog). */
+const thisTurn: P<ConditionIR> = alt<P<ConditionIR>[]>(
+  map(seq(youHave, word('cast'), word('a', 'an'), spellKind, lit('this turn')), ([, , , what]) => once(what, 'you')),
+  map(seq(youHave, word('cast'), atLeast, spellKind, lit('this turn')), ([, , n, what]) => ({ ...once(what, 'you'), n })),
+  map(seq(alt(lit("you haven't cast"), lit('you have not cast')), word('a', 'an'), spellKind, lit('this turn')), ([, , what]) => ({ c: 'not' as const, cond: once(what, 'you') })),
+  map(seq(lit('an opponent cast'), word('a', 'an'), spellKind, lit('this turn')), ([, , what]) => once(what, 'opponent')),
+  map(seq(lit('an opponent'), opt(word('has')), lit('lost life this turn')), () => once('lifeLost', 'opponent')),
+  map(seq(youHave, lit('lost life this turn')), () => once('lifeLost', 'you')),
+  map(seq(youHave, lit('gained life this turn')), () => once('lifeGained', 'you')),
+  map(seq(youHave, word('gained'), atLeast, lit('life this turn')), ([, , n]) => ({ ...once('lifeGained', 'you'), n })),
+  map(lit('a creature died this turn'), () => once('creatureDied', 'anyone')),
+  map(lit('a creature you (control|controlled) died this turn'), () => once('creatureDied', 'you')),
+  map(seq(youHave, word('attacked'), opt(lit('with a creature')), lit('this turn')), () => once('attack', 'you')),
+  map(seq(youHave, lit('attacked with'), atLeast, lit('creatures this turn')), ([, , n]) => ({ ...once('attack', 'you'), n })),
+  map(lit('no creatures attacked this turn'), () => ({ c: 'not' as const, cond: once('attack', 'anyone') })),
+  map(lit('~ attacked this turn'), () => ({ c: 'attacked' as const, what: SELF })),
+  map(alt(lit("~ didn't attack this turn"), lit('~ did not attack this turn')), () => ({ c: 'not' as const, cond: { c: 'attacked' as const, what: SELF } })),
+);
+export { ordinal };
+
 /** The condition itself, after "if" or "as long as". */
 export const condition: P<ConditionIR> = alt<P<ConditionIR>[]>(
   // "you control a Forest or an Island": either (CR 608.2c reads "or" as it is written).
@@ -93,6 +118,7 @@ export const condition: P<ConditionIR> = alt<P<ConditionIR>[]>(
   map(seq(lit('you have'), atLeast, alt(lit('cards in hand'), lit('cards in your hand'))), ([, n]) => ({ c: 'compare' as const, a: { cards: 'hand' as const, of: 'you' as const }, cmp: n[0], b: n[1] })),
   map(seq(lit('there are'), atLeast, lit('cards in your graveyard')), ([, n]) => ({ c: 'compare' as const, a: { cards: 'graveyard' as const, of: 'you' as const }, cmp: n[0], b: n[1] })),
   aboutSelf,
+  thisTurn,
 );
 
 /** A condition inside an effect, which may also speak of "it" (CR 608.2c). */

@@ -17,7 +17,7 @@ import type { AbilityIR, Comparison, ConditionIR, ObjectFilter, Quantity, Static
 import type { CardLibrary } from './library.js';
 import { faceOf, findDef, printedValues } from './library.js';
 import type { ContinuousEffect, CopiableValues, GameObject, GameState, ObjId, Seat } from './state.js';
-import { objectsIn } from './state.js';
+import { happened, objectsIn, readTurnLog } from './state.js';
 
 const cmp = (a: number, c: Comparison, b: number): boolean =>
   c === '<' ? a < b : c === '<=' ? a <= b : c === '=' ? a === b : c === '>=' ? a >= b : c === '>' ? a > b : a !== b;
@@ -74,6 +74,7 @@ function quantityPrinted(state: GameState, q: Quantity, all: readonly Printed[],
     return n === null ? null : n * q.times;
   }
   if ('cards' in q) return q.of === 'you' ? state.zones[q.cards][you]?.length ?? 0 : null;
+  if ('happened' in q) return happened(state, q.happened, q.who, you);
   return null;
 }
 
@@ -110,6 +111,11 @@ function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printe
       if (blocking !== undefined && (combat?.blockers.some((b) => b.id === source) ?? false) !== blocking) return false;
       return matchesPrinted(f, me, you, source);
     }
+    case 'happened': {
+      const n = happened(state, c.what, c.who, you);
+      return c.n ? cmp(n, c.n[0], c.n[1]) : n >= 1;
+    }
+    case 'attacked': return c.what.t === 'self' ? readTurnLog(state)?.attacked.includes(source) ?? false : null;
     case 'manual': return null;
   }
 }

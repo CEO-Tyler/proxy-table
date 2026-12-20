@@ -3,6 +3,8 @@
 // what the compiler read is explained and read again (the round trip).
 import { describe, expect, it } from 'vitest';
 import { chars } from '../characteristics.js';
+import { defaultAnswer, waitingOn } from '../engine.js';
+import type { Step } from '../state.js';
 import { aimAt, both, fight, playTable, readings, say, written, type Chooser, type PlayTable } from '../testing/play.js';
 import { basic, type CardSpec } from '../testing/scenario.js';
 import { compileText } from './compile.js';
@@ -34,6 +36,21 @@ const abilityOf = (t: PlayTable, name: string): number => chars(t.sc.state, t.sc
 const stats = (t: PlayTable, name: string): [number | null, number | null] => { const d = chars(t.sc.state, t.sc.lib, t.sc.id(name)); return [d.power, d.toughness]; };
 const counters = (t: PlayTable, name: string, kind = '+1/+1'): number => t.sc.find(name).counters[kind] ?? 0;
 const floating = (t: PlayTable, seat: number): number => t.sc.state.players[seat]?.pool.length ?? 0;
+/** Everyone takes the default (passes, mostly) until that step of a turn of that seat begins, with nothing waiting. */
+const passTo = (t: PlayTable, step: Step, active: number, choose: Chooser = () => undefined): void => {
+  for (let i = 0; i < 600; i++) {
+    const state = t.sc.state;
+    if (i > 0 && state.turn.step === step && state.turn.active === active && state.zones.stack.length === 0 && !state.pending && state.turn.priority !== null) return;
+    const waiting = waitingOn(state)[0];
+    if (!waiting || state.stage !== 'playing') throw new Error('passTo: nobody to wait for at ' + state.turn.step + ' of seat ' + state.turn.active + ', stage ' + state.stage);
+    const fallback = defaultAnswer(state, t.sc.lib, waiting.seat);
+    if (!fallback) throw new Error('passTo: no default');
+    if (fallback.t !== 'answer') { t.d.act(waiting.seat, fallback); continue; }
+    const prompt = state.pending?.prompts.find((p) => p.id === fallback.prompt);
+    t.d.act(waiting.seat, { t: 'answer', prompt: fallback.prompt, answer: (prompt && choose(prompt, t)) ?? fallback.answer });
+  }
+  throw new Error('passTo: ' + step + ' never came');
+};
 const modes = (...chosen: number[]): Chooser => (prompt) => (prompt.body.k === 'modes' ? { k: 'modes', modes: chosen } : undefined);
 
 describe('a card that misspells or lengthens its own name is still itself (CR 201.5)', () => {
@@ -258,5 +275,166 @@ describe('modes with an additional cost each, as an invented keyword explains th
   it('reads as one modal spell with a cost per mode', () => {
     expect(shout.extra).toHaveLength(1);
     expect(shout.extra[0]).toMatchObject({ kind: 'spell', effect: { steps: [{ op: 'modal', min: 1, max: 1, costs: [{ mana: [{ kind: 'generic', n: 1 }] }, { mana: [{ kind: 'generic', n: 3 }] }], freeIf: { c: 'controls' } }] } });
+  });
+});
+
+describe('what happened earlier this turn (the turn\'s log)', () => {
+  it('"Whenever a creature dealt damage by ~ this turn dies": only its victims', () => {
+    const fiend = card('Test Fiend', 'Creature — Vampire', '{2}{B}', 'Whenever a creature dealt damage by Test Fiend this turn dies, put a +1/+1 counter on Test Fiend.', '3/3');
+    const t = playTable({ battlefield: [[fiend], [bear, cub]], hands: [[bolt], []] });
+    t.cast(0, 'Test Bolt', aimAt(['Test Cub']));
+    expect(counters(t, 'Test Fiend')).toBe(0);
+    fight(t, [['Test Fiend', 1]], [['Test Bear', 'Test Fiend']]);
+    expect(t.sc.find('Test Bear').zone).toBe('graveyard');
+    expect(counters(t, 'Test Fiend')).toBe(1);
+  });
+
+  it('"Whenever you cast your second spell each turn": the second, not the first or third', () => {
+    const scribe = card('Test Scribe', 'Creature — Human', '{1}{U}', 'Whenever you cast your second spell each turn, draw a card.', '1/3');
+    const t = playTable({ battlefield: [[scribe], []], hands: [[bolt, again(bolt, 'Second Bolt'), again(bolt, 'Third Bolt')], []], libraries: [[bear, cub, ogre], []] });
+    t.cast(0, 'Test Bolt', aimAt([1]));
+    expect(t.hand(0)).toHaveLength(2);
+    t.cast(0, 'Second Bolt', aimAt([1]));
+    expect(t.hand(0)).toHaveLength(2);
+    t.cast(0, 'Third Bolt', aimAt([1]));
+    expect(t.hand(0)).toHaveLength(1);
+  });
+
+  it('"Whenever an opponent casts their first spell each turn"', () => {
+    const toll = card('Test Toll', 'Enchantment', '{1}{W}', 'Whenever an opponent casts their first spell each turn, you gain 2 life.');
+    const t = playTable({ battlefield: [[], [toll]], hands: [[bolt, again(bolt, 'Second Bolt')], []] });
+    t.cast(0, 'Test Bolt', aimAt([1]));
+    t.cast(0, 'Second Bolt', aimAt([1]));
+    expect(t.life(1)).toBe(40 - 6 + 2);
+  });
+
+  it('"Activate only once each turn and only if a creature you control died this turn"', () => {
+    const altar = card('Test Altar', 'Artifact', '{2}', '{1}: Draw a card. Activate only once each turn and only if a creature you control died this turn.');
+    const t = playTable({ battlefield: [[altar, cub], []], hands: [[bolt], []], libraries: [[bear, ogre], []] });
+    expect(t.d.refuse(0, { t: 'activate', obj: t.sc.id('Test Altar'), ability: 0 })).toBeTypeOf('string');
+    t.cast(0, 'Test Bolt', aimAt(['Test Cub']));
+    t.activate(0, 'Test Altar', 0);
+    expect(t.hand(0)).toHaveLength(1);
+    expect(t.d.refuse(0, { t: 'activate', obj: t.sc.id('Test Altar'), ability: 0 })).toBeTypeOf('string');
+  });
+
+  it('"... if an opponent lost life this turn" and "if you\'ve cast a noncreature spell this turn"', () => {
+    const stalker = card('Test Stalker', 'Creature — Rogue', '{1}{B}', 'When Test Stalker enters, put two +1/+1 counters on it if an opponent lost life this turn.', '1/1');
+    const calm = playTable({ hands: [[stalker], []] });
+    calm.cast(0, 'Test Stalker');
+    expect(counters(calm, 'Test Stalker')).toBe(0);
+    const hurt = playTable({ hands: [[stalker, bolt], []] });
+    hurt.cast(0, 'Test Bolt', aimAt([1]));
+    hurt.cast(0, 'Test Stalker');
+    expect(counters(hurt, 'Test Stalker')).toBe(2);
+    const mage = card('Test Mage', 'Creature — Wizard', '{1}{R}', "Whenever Test Mage attacks, it gets +2/+0 until end of turn if you've cast a noncreature spell this turn.", '1/1');
+    const quiet = playTable({ battlefield: [[mage], []], hands: [[bolt], []] });
+    fight(quiet, [['Test Mage', 1]]);
+    expect(quiet.life(1)).toBe(39);
+    const loud = playTable({ battlefield: [[mage], []], hands: [[bolt], []] });
+    loud.cast(0, 'Test Bolt', aimAt([1]));
+    fight(loud, [['Test Mage', 1]]);
+    expect(loud.life(1)).toBe(34);
+  });
+
+  it('"At the beginning of your end step, if ~ attacked this turn, ..."', () => {
+    const raider = card('Test Looter', 'Creature — Pirate', '{1}{R}', 'At the beginning of your end step, if Test Looter attacked this turn, create a Treasure token.', '2/1');
+    const home = playTable({ battlefield: [[raider], []] });
+    passTo(home, 'end', 0);
+    expect(tokens(home, 'Treasure')).toBe(0);
+    const away = playTable({ battlefield: [[raider], []] });
+    fight(away, [['Test Looter', 1]]);
+    passTo(away, 'end', 0);
+    expect(tokens(away, 'Treasure')).toBe(1);
+  });
+
+  it('"where X is the number of creatures that died this turn"', () => {
+    const dirge = card('Test Dirge', 'Sorcery', '{1}{B}', 'You gain X life, where X is the number of creatures that died this turn.');
+    const t = playTable({ hands: [[dirge, bolt], []], battlefield: [[], [cub]] });
+    t.cast(0, 'Test Bolt', aimAt(['Test Cub']));
+    t.cast(0, 'Test Dirge');
+    expect(t.life(0)).toBe(41);
+  });
+});
+
+describe('amounts and choices that follow from an event', () => {
+  it('"that player discards that many cards" and "put that many +1/+1 counters on that creature"', () => {
+    const maul = card('Test Mauler', 'Creature — Ogre', '{2}{B}', 'Whenever Test Mauler deals combat damage to a player, that player discards that many cards.', '2/2');
+    const chief = card('Test Warchief', 'Creature — Orc', '{2}{R}', 'Whenever another creature you control deals combat damage to a player, put that many +1/+1 counters on that creature.', '1/1');
+    const t = playTable({ battlefield: [[maul, chief], []], hands: [[], [bear, cub, relic]] });
+    fight(t, [['Test Mauler', 1]]);
+    expect(t.hand(1)).toHaveLength(1);
+    expect(counters(t, 'Test Mauler')).toBe(2);
+  });
+
+  it('"You may ... If you don\'t, ...": one or the other', () => {
+    const text = "Whenever Test Ferryman attacks, you may draw a card. If you don't, you gain 3 life.";
+    const ferry = card('Test Ferryman', 'Creature — Spirit', '{2}{U}', text, '2/2');
+    const yes = playTable({ battlefield: [[ferry], []], libraries: [[bear], []] });
+    fight(yes, [['Test Ferryman', 1]], [], say(true));
+    expect([yes.hand(0).length, yes.life(0)]).toStrictEqual([1, 40]);
+    const no = playTable({ battlefield: [[ferry], []], libraries: [[bear], []] });
+    fight(no, [['Test Ferryman', 1]], [], say(false));
+    expect([no.hand(0).length, no.life(0)]).toStrictEqual([0, 43]);
+  });
+
+  it('"You may have that player discard a card": you decide, they do it', () => {
+    const shove = card('Test Shove', 'Instant', '{1}{U}', "Return target creature to its owner's hand. You may have that player discard a card.");
+    const t = playTable({ hands: [[shove], [relic]], battlefield: [[], [bear]] });
+    t.cast(0, 'Test Shove', both(aimAt(['Test Bear']), say(true)));
+    expect(t.asked.filter((p) => p.body.k === 'yesNo').map((p) => p.seat)).toStrictEqual([0]);
+    expect(t.hand(1)).toHaveLength(1);
+  });
+
+  it('"Discard your hand, then draw three cards"', () => {
+    const wheel = card('Test Wheel', 'Sorcery', '{2}{R}', 'Discard your hand, then draw three cards.');
+    const t = playTable({ hands: [[wheel, bear, cub], []], libraries: [[ogre, relic, drake], []] });
+    t.cast(0, 'Test Wheel');
+    expect(t.names(t.hand(0)).sort()).toStrictEqual(['Test Drake', 'Test Ogre', 'Test Relic']);
+  });
+
+  it('"{2}: Sacrifice ~: ..." with two colons is one cost', () => {
+    const idol = card('Test Idol', 'Artifact', '{1}', '{2}: Sacrifice Test Idol: Test Idol deals 2 damage to any target.');
+    const t = playTable({ battlefield: [[idol], []] });
+    t.activate(0, 'Test Idol', 0, aimAt([1]));
+    expect([t.life(1), t.sc.find('Test Idol').zone, floating(t, 0)]).toStrictEqual([38, 'graveyard', 13]);
+  });
+});
+
+describe('looking at the top of a library (CR 701.16a)', () => {
+  it('"You may reveal a creature card from among them": only the card taken is shown to the others', () => {
+    const dowse = card('Test Dowse', 'Sorcery', '{1}{G}', 'Look at the top three cards of your library. You may reveal a creature card from among them and put it into your hand. Put the rest on the bottom of your library in a random order.');
+    const t = playTable({ hands: [[dowse], []], libraries: [[relic, bear, bolt], []], shuffle: false, draw: 0 });
+    const events = t.cast(0, 'Test Dowse', (p, tt) => (p.body.k === 'chooseObjects' ? { k: 'chooseObjects', objs: p.body.from.filter((id) => tt.names([id])[0] === 'Test Bear') } : undefined));
+    expect(t.names(t.hand(0))).toStrictEqual(['Test Bear']);
+    const shown = events.filter((ev) => ev.e.k === 'reveal' && ev.vis === 'public').flatMap((ev) => (ev.e.k === 'reveal' ? ev.e.objs : []));
+    expect(shown).toStrictEqual(t.hand(0));
+  });
+
+  it('"Reveal any number of Bear cards from among them and put them into your hand"', () => {
+    const muster = card('Test Muster', 'Sorcery', '{2}{G}', 'Look at the top four cards of your library. Reveal any number of Bear cards from among them and put them into your hand. Put the rest on the bottom of your library in any order.');
+    const t = playTable({ hands: [[muster], []], libraries: [[relic, bear, cub, bolt], []], shuffle: false, draw: 0 });
+    t.cast(0, 'Test Muster', (p) => (p.body.k === 'chooseObjects' ? { k: 'chooseObjects', objs: [...p.body.from] } : undefined));
+    expect(t.names(t.hand(0)).sort()).toStrictEqual(['Test Bear', 'Test Cub']);
+  });
+});
+
+describe('stun counters (CR 122.1d)', () => {
+  it('a stunned permanent loses a counter instead of untapping', () => {
+    const net = card('Test Net', 'Instant', '{U}', 'Tap target creature and put a stun counter on it.');
+    const deck = [cub, ogre, relic, drake];
+    const t = playTable({ hands: [[net], []], battlefield: [[], [bear]], libraries: [deck, deck.map((c, i) => again(c, 'Their Card ' + i))] });
+    t.cast(0, 'Test Net', aimAt(['Test Bear']));
+    expect([t.sc.find('Test Bear').status.tapped, counters(t, 'Test Bear', 'stun')]).toStrictEqual([true, 1]);
+    passTo(t, 'upkeep', 1);
+    expect([t.sc.find('Test Bear').status.tapped, counters(t, 'Test Bear', 'stun')]).toStrictEqual([true, 0]);
+    passTo(t, 'upkeep', 0);
+    passTo(t, 'upkeep', 1);
+    expect(t.sc.find('Test Bear').status.tapped).toBe(false);
+  });
+
+  it('"can\'t be blocked except by two or more creatures" is menace (CR 702.111b)', () => {
+    const sharks = card('Test Sharks', 'Sorcery', '{3}{U}', 'Create two 2/2 blue Shark creature tokens with "This creature can\'t be blocked except by two or more creatures."');
+    expect(sharks.extra[0]).toMatchObject({ effect: { steps: [{ op: 'token', spec: { abilities: [{ kind: 'keyword', kw: 'menace' }] } }] } });
   });
 });

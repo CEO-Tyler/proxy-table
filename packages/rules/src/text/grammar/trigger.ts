@@ -5,6 +5,7 @@ import type { Step } from '../../state.js';
 import type { P } from './kit.js';
 import { alt, lit, map, opt, seq, word } from './kit.js';
 import { filterPhrase, sortFilter } from './filter.js';
+import { ordinal } from './condition.js';
 
 const SELF: ObjectFilter = { nameIsSelf: true };
 
@@ -57,6 +58,9 @@ const objectEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
   map(seq(subject, word('transforms')), ([f]) => ({ ev: 'transforms' as const, filter: f })),
   map(seq(subject, word('enters'), theBattlefield, underYourControl), ([f, , , y]) => ({ ev: 'enters' as const, filter: withController(f, y) })),
   map(seq(subject, word('dies')), ([f]) => ({ ev: 'dies' as const, filter: f })),
+  // "a creature dealt damage by ~ this turn dies" (CR 603.10a looks back at the turn).
+  map(seq(word('a', 'an'), filterPhrase, lit('dealt damage by'), alt(map(lit('~'), () => 'self' as const), map(lit('(equipped|enchanted) creature'), () => 'attached' as const)), lit('this turn dies')),
+    ([, f, , by]) => (f.plural ? null : { ev: 'dies' as const, filter: sortFilter((({ zone: _z, ...rest }) => rest)(f.f)), damagedBy: by })),
   map(seq(subject, lit('is put into a graveyard from the battlefield')), ([f]) => ({ ev: 'dies' as const, filter: f })),
   map(seq(subject, lit('is put into your graveyard from the battlefield')), ([f]) => ({ ev: 'dies' as const, filter: f })),
   map(seq(subject, lit('leaves the battlefield')), ([f]) => ({ ev: 'leaves' as const, filter: f })),
@@ -94,6 +98,9 @@ const playerEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
     delete filter.zone;
     return Object.keys(filter).length === 0 ? { ev: 'cast' as const, whose: w } : { ev: 'cast' as const, filter: sortFilter(filter), whose: w };
   }),
+  // "you cast your second spell each turn", "an opponent casts their first spell each turn".
+  map(seq(whoseWord, word('cast', 'casts', 'play', 'plays'), word('your', 'their'), ordinal, word('spell'), alt(lit('each turn'), lit('in a turn'), lit('of a turn'), lit('of the turn'), lit('this turn'))),
+    ([w, , , nth]) => ({ ev: 'cast' as const, whose: w, nth })),
   map(seq(whoseWord, word('draw', 'draws'), lit('a card')), ([w]) => ({ ev: 'draws' as const, whose: w })),
   map(seq(whoseWord, word('gain', 'gains'), word('life')), ([w]) => ({ ev: 'gainsLife' as const, whose: w })),
 );

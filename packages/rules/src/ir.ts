@@ -137,7 +137,9 @@ export type StepIR =
    * Look at (reveal: show everyone) the top n cards of a library; put up to take of them (matching
    * filter, when given) into to, and the rest on the bottom, on top or into the graveyard (CR 701.20).
    */
-  | { op: 'dig'; who: PlayerRef; n: Quantity; take: Quantity; filter?: ObjectFilter; to: 'hand' | 'battlefield'; rest: 'bottom' | 'top' | 'graveyard'; reveal?: true }
+  | { op: 'dig'; who: PlayerRef; n: Quantity; take: Quantity; filter?: ObjectFilter; to: 'hand' | 'battlefield'; rest: 'bottom' | 'top' | 'graveyard'; reveal?: true;
+      /** Only the cards taken are revealed ("Look at ... You may reveal a creature card from among them"); reveal shows them all. */
+      revealTaken?: true }
   /** Exile the top n cards of a library; who may play them for the duration ("impulse draw"). */
   | { op: 'impulse'; who: PlayerRef; n: Quantity; dur: 'untilEOT' | 'untilYourNextTurn' }
   /** A rule change made by a resolving effect for a while (CR 611.2): "can't block this turn". */
@@ -164,7 +166,7 @@ export type StepIR =
    */
   | { op: 'modal'; min: number; max: number; modes: EffectIR[]; costs?: (CostIR | null)[]; freeIf?: ConditionIR }
   /** whenYouDo: a reflexive triggered ability (CR 603.12), put on the stack when the player did it. */
-  | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR; whenYouDo?: EffectIR }
+  | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR; whenYouDo?: EffectIR; ifYouDont?: EffectIR }
   | { op: 'delayed'; when: TriggerIR; body: EffectIR }                                    // CR 603.7
   | { op: 'attach'; what: Ref; to: Ref }                                                  // CR 701.3
   /** One step the compiler could not read inside an otherwise read ability: makes it 'partial'. */
@@ -238,11 +240,16 @@ export type Quantity =
   | { lifeOf: PlayerRef }
   | { countersOn: Ref; kind: string }
   | { bound: string }                                            // a numeric StackData binding
-  | { times: number; of: Quantity }                              // "2 damage for each ...": a product
+  | { times: number; of: Quantity }
+  /** How much of it happened this turn: "the number of creatures that died this turn", "the life you gained this turn". */
+  | { happened: Happening; who: 'you' | 'anyone' }                              // "2 damage for each ...": a product
   /** Cards in a player's zone: "the number of cards in your hand". */
   | { cards: 'hand' | 'graveyard' | 'library'; of: PlayerRef };
 
 /** A condition: an intervening "if" (CR 603.4) or "as long as" (CR 611.3a). */
+/** What the turn's log counts (state.ts TurnLog). */
+export type Happening = 'spell' | 'noncreatureSpell' | 'lifeLost' | 'lifeGained' | 'creatureDied' | 'attack';
+
 export type ConditionIR =
   | { c: 'controls'; filter: ObjectFilter; n?: [Comparison, number] }     // "if you control ..." (at least one when n is absent)
   | { c: 'compare'; a: Quantity; cmp: Comparison; b: Quantity }
@@ -251,6 +258,10 @@ export type ConditionIR =
   | { c: 'all' | 'any'; conds: ConditionIR[] }
   /** What a reference names fits a description: "if it's an Equipment", "if that creature has flying", "as long as ~ is tapped". */
   | { c: 'is'; what: Ref; filter: ObjectFilter }
+  /** Something happened earlier this turn: "if you cast a spell this turn", "if a creature died this turn". n defaults to one or more. */
+  | { c: 'happened'; what: Happening; who: 'you' | 'opponent' | 'anyone'; n?: [Comparison, number] }
+  /** "if ~ attacked this turn". */
+  | { c: 'attacked'; what: Ref }
   | { c: 'manual'; text: string };
 
 /**
@@ -271,6 +282,10 @@ export interface TriggerIR {
   alone?: true;
   /** Damage events: what was dealt the damage ("deals combat damage to a creature"). */
   victim?: ObjectFilter;
+  /** For a cast: only that player's nth spell of the turn ("your second spell each turn"). */
+  nth?: number;
+  /** For dies: only a creature dealt damage this turn by the source, or by what the source is attached to. */
+  damagedBy?: 'self' | 'attached';
   /** The event is about the permanent the source is attached to ("equipped creature", "enchanted creature"). */
   subject?: 'attached';
 }

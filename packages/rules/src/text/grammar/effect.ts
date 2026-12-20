@@ -38,8 +38,11 @@ const draw: P<Steps> = alt(
   map(seq(opt(who), word('draw', 'draws'), cards, equalTo), ([p, , , q]) => one({ op: 'draw', who: subjectOr(p), n: q })),
 );
 
-const simplePlayerCards = (verb: string[], op: 'discard' | 'mill'): P<Steps> =>
-  map(seq(opt(who), word(...verb), count, cards), ([p, , n]) => one({ op, who: subjectOr(p), n }));
+const simplePlayerCards = (verb: string[], op: 'discard' | 'mill'): P<Steps> => alt(
+  map(seq(opt(who), word(...verb), alt(count, thatMany), cards), ([p, , n]) => one({ op, who: subjectOr(p), n })),
+  // "discard your hand": every card in it.
+  ...(op === 'discard' ? [map(seq(opt(word('you')), word('discard'), lit('your hand')), () => one({ op, who: 'you', n: { cards: 'hand', of: 'you' } }))] : []),
+);
 
 const scry: P<Steps> = map(seq(opt(who), word('scry', 'scries', 'surveil', 'surveils'), amount), ([p, w, n]) =>
   one({ op: w.startsWith('scr') ? 'scry' : 'surveil', who: subjectOr(p), n }));
@@ -88,6 +91,7 @@ const create: P<Steps> = alt(
 const counterKind: P<string> = tok((tk) => (tk.k === 'pt' ? tk.p + '/' + tk.t : tk.k === 'word' && !['counter', 'counters', 'a', 'an'].includes(tk.w) && tk.n === undefined ? tk.w : null));
 
 const counters: P<Steps> = alt(
+  map(seq(word('put'), thatMany, counterKind, word('counter', 'counters'), word('on'), objectRef), ([, n, kind, , , on]) => one({ op: 'counters', kind, n, on })),
   map(seq(word('put'), count, counterKind, word('counter', 'counters'), word('on'), objectRef, opt(forEach)), ([, n, kind, , , on, each]) => {
     const q = withForEach(n, each);
     return q === null ? null : one({ op: 'counters', kind, n: q, on });
@@ -252,12 +256,12 @@ const impulse: P<Steps> = alt(
 
 const anyOrder = opt(alt(lit('in any order'), lit('in a random order')));
 const restWhere: P<'bottom' | 'top' | 'graveyard'> = alt(
-  map(seq(lit('on the bottom'), opt(lit('of your library')), anyOrder), () => 'bottom' as const),
+  map(seq(alt(lit('on the bottom'), lit('at the bottom')), opt(lit('of your library')), anyOrder), () => 'bottom' as const),
   map(seq(opt(word('back')), lit('on top of your library'), anyOrder), () => 'top' as const),
   map(lit('into your graveyard'), () => 'graveyard' as const),
 );
 const takeTo: P<'hand' | 'battlefield'> = alt(map(lit('into your hand'), () => 'hand' as const), map(lit('onto the battlefield'), () => 'battlefield' as const));
-const theRest = seq(breakWord, opt(word('put')), alt(lit('the rest'), lit('the other'), lit('the others')));
+const theRest = seq(breakWord, opt(word('put')), alt(lit('the rest'), lit('the other'), lit('the others')), opt(lit('of the cards')));
 const takeCount: P<Quantity> = alt(map(word('one', 'a', 'an'), () => 1 as Quantity), amount);
 
 /** "Look at the top three cards of your library. Put one of them into your hand and the rest on the bottom." */
@@ -265,7 +269,10 @@ const dig: P<Steps> = alt<P<Steps>[]>(
   map(seq(alt(lit('look at'), word('reveal')), topCards, breakWord, word('put'), takeCount, opt(lit('of them')), takeTo, theRest, restWhere),
     ([head, n, , , take, , to, , rest]) => one({ op: 'dig', who: 'you', n, take, to, rest, ...(head === 'reveal' ? { reveal: true as const } : {}) })),
   map(seq(alt(lit('look at'), word('reveal')), topCards, breakWord, lit('you may reveal'), word('a', 'an'), filterPhrase, lit('from among them'), opt(word('and')), word('put'), word('it'), takeTo, theRest, restWhere),
-    ([, n, , , , f, , , , , to, , rest]) => one({ op: 'dig', who: 'you', n, take: 1, filter: cardFilter(f.f), to, rest, reveal: true })),
+    ([head, n, , , , f, , , , , to, , rest]) => one({ op: 'dig', who: 'you', n, take: 1, filter: cardFilter(f.f), to, rest, ...(head === 'reveal' ? { reveal: true as const } : { revealTaken: true as const }) })),
+  // "Reveal any number of Soldier cards from among them and put them into your hand."
+  map(seq(lit('look at'), topCards, breakWord, opt(lit('you may')), lit('reveal any number of'), filterPhrase, lit('from among them'), opt(word('and')), word('put'), word('them'), takeTo, theRest, restWhere),
+    ([, n, , , , f, , , , , to, , rest]) => one({ op: 'dig', who: 'you', n, take: n, filter: cardFilter(f.f), to, rest, revealTaken: true })),
   map(seq(alt(lit('look at'), word('reveal')), topCards, breakWord, lit('you may put'), word('a', 'an'), filterPhrase, lit('from among them'), takeTo, theRest, restWhere),
     ([head, n, , , , f, , to, , rest]) => one({ op: 'dig', who: 'you', n, take: 1, filter: cardFilter(f.f), to, rest, ...(head === 'reveal' ? { reveal: true as const } : {}) })),
 );
@@ -304,6 +311,7 @@ export interface EffectRead {
 
 const sorceryOnly = alt(lit('activate only as a sorcery'), lit('activate this ability only any time you could cast a sorcery'), lit('activate only any time you could cast a sorcery'));
 const onceEachTurn = alt(lit('activate only once each turn'), lit('activate this ability only once each turn'), lit('this ability triggers only once each turn'), lit('this ability triggers only once per turn'));
+const onceAndIf: P<ConditionIR> = map(seq(alt(lit('activate only once each turn and only if'), lit('activate this ability only once each turn and only if')), condition), ([, cnd]) => cnd);
 const sorceryAndOnce = alt(lit('activate only as a sorcery and only once each turn'), lit('activate only once each turn and only as a sorcery'));
 const activateOnlyIf: P<ConditionIR> = alt(
   map(seq(alt(lit('activate only if'), lit('activate this ability only if')), condition), ([, cnd]) => cnd),
@@ -350,7 +358,8 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
       return steps;
     }
     // "you may ...": the rest of the sentence is what may be done (CR 603.5 for triggers).
-    const may = at(t, i, alt(lit('you may'), word('may')), c);
+    // "you may have target creature fight ...": you decide, the other does it.
+    const may = at(t, i, alt(lit('you may have'), lit('you may'), word('may')), c);
     if (may !== null) {
       steps.push({ op: 'may', who: 'you', body: { steps: chain(text, toks, may, to, c) } });
       return steps;
@@ -423,6 +432,8 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     const t = toks.slice(0, e);
     const whole = (p: P<unknown>): boolean => p(t, s, c)?.i === e;
     if (whole(sorceryAndOnce)) { out.sorcery = true; out.oncePerTurn = true; return; }
+    const onceIf = onceAndIf(t, s, c);
+    if (onceIf && onceIf.i === e && out.cond === undefined) { out.oncePerTurn = true; out.cond = onceIf.v; return; }
     if (whole(sorceryOnly)) { out.sorcery = true; return; }
     if (whole(onceEachTurn)) { out.oncePerTurn = true; return; }
     const onlyIf = activateOnlyIf(t, s, c);
@@ -445,7 +456,7 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     const did = at(t, s, ifTheyDo, c);
     if (did !== null && continues((l) => (l.op === 'pay' && !l.then ? { ...l, then: body(did) } : null))) return;
     const didNot = at(t, s, ifTheyDont, c);
-    if (didNot !== null && continues((l) => (l.op === 'pay' && !l.otherwise ? { ...l, otherwise: body(didNot) } : null))) return;
+    if (didNot !== null && continues((l) => (l.op === 'pay' && !l.otherwise ? { ...l, otherwise: body(didNot) } : l.op === 'may' && !l.ifYouDont ? { ...l, ifYouDont: body(didNot) } : null))) return;
     const reflexive = at(t, s, whenYouDo, c);
     if (reflexive !== null && continues((l) => (l.op === 'may' && !l.ifYouDo && !l.whenYouDo ? { ...l, whenYouDo: body(reflexive) } : l.op === 'pay' && !l.then ? { ...l, then: body(reflexive) } : null))) return;
     const else_ = at(t, s, otherwise, c);

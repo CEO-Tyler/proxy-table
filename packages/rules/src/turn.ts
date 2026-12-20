@@ -16,7 +16,7 @@ import { emptyPools } from './mana.js';
 import { givePriority } from './priority.js';
 import { performSBAs } from './sba.js';
 import type { EffectDuration, GameState, Seat, Step, TaskOf } from './state.js';
-import { findObject, isPlaying, makeCombat, makeMoveRequest, nextSeat, objectsIn, playerOf, STEPS, task, zoneList } from './state.js';
+import { findObject, isPlaying, makeCombat, makeMoveRequest, nextSeat, objectsIn, playerOf, STEPS, task, untapOrUnstun, zoneList } from './state.js';
 import { hasRule, maxHandSize, ruleBoard } from './rules.js';
 import { collect } from './triggers.js';
 import * as zones from './zones.js';
@@ -97,8 +97,9 @@ function untapAll(state: GameState, lib: CardLibrary, seat: Seat): void {
     // CR 502.3: "doesn't untap during its controller's untap step".
     const d = rb.byId.get(obj.id);
     if (d && hasRule(state, rb, 'doesntUntap', d)) continue;
-    obj.status.tapped = false;
-    emit(state, 'public', { k: 'untap', obj: obj.id });
+    // CR 122.1d: a stun counter is removed instead.
+    if (untapOrUnstun(obj)) emit(state, 'public', { k: 'untap', obj: obj.id });
+    else emit(state, 'public', { k: 'counters', on: { obj: obj.id }, kind: 'stun', delta: -1 });
   }
   // "... during its controller's next untap step": this was that step.
   const ids = new Set(mine.map((o) => o.id));

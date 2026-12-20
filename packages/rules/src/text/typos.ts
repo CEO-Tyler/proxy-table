@@ -30,6 +30,14 @@ export const TYPOS: readonly TypoRule[] = [
   w('artifcat', 'artifact'), w('controll', 'control'), w('dammage', 'damage'), w('beggining', 'beginning'),
   w('begining', 'beginning'), w('cannot', "can't"), w('can´t', "can't"), w('cant', "can't"), w('doesnt', "doesn't"),
   w('dont', "don't"), w('doeant', "doesn't"), w('its controllers', "its controller's"), w('whenver', 'whenever'), w('wheneve', 'whenever'), w('ypu', 'you'), w('controler', 'controller'),
+  w('an an additional cost', 'as an additional cost'), w('creautre', 'creature'), w('creatue', 'creature'), w('equiped', 'equipped'), w('abilites', 'abilities'),
+  w('under you control', 'under your control'), w("control's", 'controls'), w('cast and instant', 'cast an instant'),
+  w('put it into play', 'put it onto the battlefield', 'old wording'), w('put them into play', 'put them onto the battlefield', 'old wording'),
+  re('\\btop (two|three|four|five|six|seven|eight|nine|ten|\\d+) card of\\b', 'top $1 cards of', 'spelling'),
+  // "A: Sacrifice ~: effect": two colons for one cost (CR 602.1a).
+  re('^((?:\\{[^}]+\\}\\s*,?\\s*)+):\\s*((?:sacrifice|discard|pay|remove|exile) [^:.]{1,60}):', '$1, $2:', 'loose wording'),
+  // CR 702.111b: this is what menace means.
+  re("(?:~|this creature|this token) can't be blocked except by two or more creatures", 'menace', 'CR 702.111b'),
   // Old templating.
   w('converted mana cost', 'mana value', 'old wording'), w('enters the battlefield', 'enters', 'CR 2024 wording'),
   w('enter the battlefield', 'enter', 'CR 2024 wording'), w('comes into play', 'enters', 'old wording'),

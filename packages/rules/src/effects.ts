@@ -46,7 +46,7 @@ import type {
 } from './state.js';
 import {
   COLORS, apnapOrder, countersOn, findObject, getObject, hasKeyword, hasType, isPlaying, makeMoveRequest, objectsIn, opponentsOf,
-  stamp, zoneList,
+  happened, stamp, untapOrUnstun, zoneList,
 } from './state.js';
 import { condition } from './triggers.js';
 import * as zones from './zones.js';
@@ -254,7 +254,13 @@ function players(run: Run, who: PlayerRef, whoRef?: Ref): Seat[] {
     }
     case 'thatPlayer': {
       const b = run.st.bindings.player;
-      return b && 'player' in b ? alive([b.player]) : [];
+      if (b && 'player' in b) return alive([b.player]);
+      // No event named a player: the player an earlier instruction targeted (the compiler lets nothing else through).
+      for (let i = 0; i < run.st.targets.length; i++) {
+        const seats = legalTargets(run, i).flatMap((t) => ('player' in t ? [t.player] : []));
+        if (seats.length > 0) return seats;
+      }
+      return [];
     }
     case 'controllerOfIt': case 'ownerOfIt': {
       const id = run.memo.them.find((x) => findObject(state, x) !== undefined);
@@ -294,6 +300,7 @@ function quantity(run: Run, q: Quantity): number | null {
     const n = quantity(run, q.of);
     return n === null ? null : n * q.times;
   }
+  if ('happened' in q) return happened(run.state, q.happened, q.who, run.you);
   if ('cards' in q) {
     const seat = players(run, q.of)[0];
     return seat === undefined ? null : zoneList(run.state, q.cards, seat).length;
@@ -461,6 +468,8 @@ function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
         const o = getObject(state, id);
         const tapped = step.op === 'tap';
         if (o.zone !== 'battlefield' || o.status.tapped === tapped) continue;
+        // CR 122.1d: a stun counter is removed instead of untapping.
+        if (!tapped && !untapOrUnstun(o)) { emit(state, 'public', { k: 'counters', on: { obj: id }, kind: 'stun', delta: -1 }); continue; }
         o.status.tapped = tapped;
         emit(state, 'public', { k: step.op, obj: id });
       }
@@ -560,7 +569,7 @@ function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
         }));
       }
       const a = answers[0];
-      if (!a || a.k !== 'yesNo' || !a.yes) return 'next';
+      if (!a || a.k !== 'yesNo' || !a.yes) return step.ifYouDont ? [...step.ifYouDont.steps] : 'next';
       const after: QStep[] = [...step.body.steps, ...(step.ifYouDo?.steps ?? [])];
       if (step.whenYouDo) after.push({ op: '_reflexive', effect: step.whenYouDo, text: describe(step.whenYouDo) });
       return after;
@@ -987,20 +996,21 @@ function dig(run: Run, step: Extract<StepIR, { op: 'dig' }>, answers: Answer[] |
     const max = Math.min(take, from.length);
     // Without a quality to check, the cards must be taken (CR 608.2d); with one, taking is up to the player.
     const min = step.filter ? 0 : max;
-    if (max === 0) memo.scr = 1;
-    else {
-      return askFor(run, makePrompt(state, {
-        seat, title: 'looking at the top of their library', private: !step.reveal,
-        body: { k: 'chooseObjects', from, min, max, text: 'Choose ' + (min === max ? max : 'up to ' + max) + ' to put ' + (step.to === 'hand' ? 'into your hand' : 'onto the battlefield') + '.' },
-        default: { k: 'chooseObjects', objs: from.slice(0, min) },
-      }));
-    }
+    // Asked even when nothing can be taken: the player is looking at the cards (CR 701.16a).
+    const where = step.to === 'hand' ? 'into your hand' : 'onto the battlefield';
+    return askFor(run, makePrompt(state, {
+      seat, title: 'looking at the top of their library', private: !step.reveal,
+      body: { k: 'chooseObjects', from, min, max, text: max === 0 ? 'None of these cards can be put ' + where + '.' : 'Choose ' + (min === max ? max : 'up to ' + max) + ' to put ' + where + '.' },
+      default: { k: 'chooseObjects', objs: from.slice(0, min) },
+    }));
   }
   const from = fits();
   let chosen = [...new Set(chosenOf(answers, 0))].filter((id) => from.includes(id)).slice(0, take);
   if (!step.filter && chosen.length < Math.min(take, from.length)) chosen = [...chosen, ...from.filter((id) => !chosen.includes(id))].slice(0, Math.min(take, from.length));
   const rest = top.filter((id) => !chosen.includes(id));
   const moved = moveAll(run, chosen, step.to, 'effect', step.to === 'battlefield' ? { controller: seat } : {});
+  // "You may reveal a creature card from among them": only what was taken is shown (CR 701.16a).
+  if (step.revealTaken && step.to === 'hand') showTo(state, moved, 'all');
   if (step.rest === 'bottom') moveAll(run, rest, 'library', 'effect', { pos: 'bottom' });
   else if (step.rest === 'graveyard') moveAll(run, rest, 'graveyard', 'effect');
   memo.them = moved;
@@ -1138,7 +1148,7 @@ export function fullyAutomatic(steps: readonly StepIR[]): boolean {
   return steps.every((s) => {
     switch (s.op) {
       case 'manual': return false;
-      case 'may': return ok(s.body) && ok(s.ifYouDo) && ok(s.whenYouDo);
+      case 'may': return ok(s.body) && ok(s.ifYouDo) && ok(s.whenYouDo) && ok(s.ifYouDont);
       case 'modal': return s.modes.every((m) => ok(m));
       case 'delayed': return ok(s.body);
       case 'pay': case 'if': return ok(s.then) && ok(s.otherwise);
@@ -1163,7 +1173,7 @@ export function isAutomatic(a: import('./ir.js').AbilityIR): boolean {
   const stepsOk = (steps: readonly StepIR[]): boolean => fullyAutomatic(steps) && steps.every((s) => {
     if (s.op === 'grant') return nested(s.abilities);
     if (s.op === 'token') return nested(s.spec.abilities);
-    if (s.op === 'may') return stepsOk(s.body.steps) && stepsOk(s.ifYouDo?.steps ?? []) && stepsOk(s.whenYouDo?.steps ?? []);
+    if (s.op === 'may') return stepsOk(s.body.steps) && stepsOk(s.ifYouDo?.steps ?? []) && stepsOk(s.whenYouDo?.steps ?? []) && stepsOk(s.ifYouDont?.steps ?? []);
     if (s.op === 'modal') return s.modes.every((m) => stepsOk(m.steps));
     if (s.op === 'pay' || s.op === 'if') return (s.op === 'if' ? s.cond.c !== 'manual' : costOk(s.cost)) && stepsOk(s.then?.steps ?? []) && stepsOk(s.otherwise?.steps ?? []);
     if (s.op === 'delayed') return stepsOk(s.body.steps);

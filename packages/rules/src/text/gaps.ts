@@ -38,13 +38,6 @@ export const IR_GAPS: readonly IrGap[] = [
     compiledAs: 'partial: entersTapped is kept out and the whole line is a manual replacement',
   },
   {
-    id: 'activation-conditions',
-    what: 'Activation restrictions about what happened earlier in the turn or about a step: "Activate only if you attacked this turn", "only during combat" (CR 602.5). ConditionIR has no history.',
-    example: '{T}: Draw a card. Activate only if you attacked with a creature this turn.',
-    survey: 12,
-    compiledAs: 'partial: the restriction sentence is a manual step',
-  },
-  {
     id: 'trigger-limit',
     what: 'A trigger on the first, second or Nth event of a turn ("your first card each turn", "your second spell each turn", CR 603.2h). The sentence "This ability triggers only once each turn" is read.',
     example: 'Whenever you draw your first card each turn, scry 1.',

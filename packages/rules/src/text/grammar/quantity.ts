@@ -2,7 +2,7 @@
 // (CR 107.1, 107.3, 608.2h).
 import type { Quantity, Ref } from '../../ir.js';
 import type { P } from './kit.js';
-import { alt, lit, map, number, opt, seq, tok, word } from './kit.js';
+import { alt, lit, longest, map, number, opt, seq, tok, word } from './kit.js';
 import { filterPhrase } from './filter.js';
 
 /** A plain amount: a number, a number word, or X. */
@@ -36,12 +36,19 @@ const counterHolder: P<Ref> = alt<P<Ref>[]>(
 );
 
 /** A number worked out from the game: "the number of Soldiers you control", "its power", "your life total". */
-export const quantityPhrase: P<Quantity> = alt<P<Quantity>[]>(
+export const quantityPhrase: P<Quantity> = longest<P<Quantity>[]>(
   map(seq(lit('the number of'), counterKind, word('counter', 'counters'), word('on'), counterHolder), ([, kind, , , on]) => ({ countersOn: on, kind })),
   map(seq(lit('the number of cards in your'), word('hand', 'graveyard', 'library')), ([, z]) => ({ cards: z as 'hand' | 'graveyard' | 'library', of: 'you' as const })),
   map(seq(lit('the number of'), filterPhrase), ([, f]) => ({ count: f.f })),
   map(seq(statOwner, stat), ([of, s]) => ({ stat: s, of })),
   map(lit('your life total'), () => ({ lifeOf: 'you' as const })),
+  // What happened this turn (state.ts TurnLog).
+  map(lit('the number of creatures that died this turn'), () => ({ happened: 'creatureDied' as const, who: 'anyone' as const })),
+  map(lit('the number of creatures you controlled that died this turn'), () => ({ happened: 'creatureDied' as const, who: 'you' as const })),
+  map(seq(opt(lit('the amount of')), opt(word('the')), lit('life you gained this turn')), () => ({ happened: 'lifeGained' as const, who: 'you' as const })),
+  map(seq(opt(lit('the amount of')), opt(word('the')), lit('life you lost this turn')), () => ({ happened: 'lifeLost' as const, who: 'you' as const })),
+  map(lit("the number of spells you've cast this turn"), () => ({ happened: 'spell' as const, who: 'you' as const })),
+  map(lit('the number of spells you cast this turn'), () => ({ happened: 'spell' as const, who: 'you' as const })),
 );
 
 /** "equal to ~'s power", "equal to the number of Soldiers you control", "equal to your life total". */

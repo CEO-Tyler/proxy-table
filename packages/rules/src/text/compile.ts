@@ -24,6 +24,7 @@ import { alt, lit, many, map, opt, punct, seq, whole, word } from './grammar/kit
 import { cost as wholeCost, costPart, buildCost } from './grammar/cost.js';
 import { condition, ifCond } from './grammar/condition.js';
 import { effectBody } from './grammar/effect.js';
+import { effectText } from './explain.js';
 import type { KeywordRead } from './grammar/keyword.js';
 import { keywordRead } from './grammar/keyword.js';
 import { entersReplacement, entersTappedUnless, spellRule, staticAbility } from './grammar/static.js';
@@ -307,7 +308,54 @@ function hasTarget(e: EffectIR): boolean {
   return JSON.stringify(e).includes('"t":"target"');
 }
 
-function finish(body: AbilityBody, span: Span, extraWhy?: string): AbilityIR {
+/** Trigger events that say which player "that player" is (triggers.ts binds it). */
+const NAMES_A_PLAYER: readonly string[] = ['cast', 'draws', 'gainsLife', 'step', 'mills'];
+
+/**
+ * "That player" must be somebody: the player of the trigger event, or a player an earlier
+ * instruction targeted. After "return ... to its owner's hand" it is that owner. Anything else is
+ * not guessed: the instruction is left to the players.
+ */
+function settleThatPlayer(body: AbilityBody): AbilityBody {
+  if (body.kind !== 'spell' && body.kind !== 'activated' && body.kind !== 'triggered') return body;
+  if (!JSON.stringify(body.effect).includes('"thatPlayer"')) return body;
+  if (body.kind === 'triggered') {
+    const w = body.when;
+    if (NAMES_A_PLAYER.includes(w.ev) || (w.ev === 'dealsDamage' && !w.victim && w.whose !== undefined)) return body;
+  }
+  // "Whenever a creature an opponent controls dies, that player ...": that opponent, its controller.
+  const theirs = body.kind === 'triggered' && body.when.filter?.controller === 'opponent' && !body.when.oneOrMore;
+  const st: { named: boolean; prev?: StepIR } = { named: false };
+  const eff = (e: EffectIR | undefined): EffectIR | undefined => (e === undefined ? undefined : { steps: fix(e.steps) });
+  const fix = (steps: readonly StepIR[]): StepIR[] => steps.map((s): StepIR => {
+    let out: StepIR = s;
+    switch (s.op) {
+      case 'may': out = { ...s, body: eff(s.body) as EffectIR, ...(s.ifYouDo ? { ifYouDo: eff(s.ifYouDo) as EffectIR } : {}), ...(s.whenYouDo ? { whenYouDo: eff(s.whenYouDo) as EffectIR } : {}), ...(s.ifYouDont ? { ifYouDont: eff(s.ifYouDont) as EffectIR } : {}) }; break;
+      case 'if': case 'pay':
+        if (s.op === 'pay' && s.who === 'thatPlayer' && !st.named) { out = { op: 'manual', text: cap(effectText({ steps: [s] })) }; break; }
+        out = { ...s, ...(s.then ? { then: eff(s.then) as EffectIR } : {}), ...(s.otherwise ? { otherwise: eff(s.otherwise) as EffectIR } : {}) } as StepIR; break;
+      case 'modal': out = { ...s, modes: s.modes.map((m) => eff(m) as EffectIR) }; break;
+      case 'delayed': out = { ...s, body: eff(s.body) as EffectIR }; break;
+      default: {
+        const own = JSON.stringify(s);
+        if (!st.named && own.includes('"thatPlayer"')) {
+          const plain = 'who' in s && s.who === 'thatPlayer' && !own.includes('"controller":"thatPlayer"');
+          if (plain && st.prev?.op === 'returnToHand') out = { ...s, who: 'ownerOfIt' } as StepIR;
+          else if (plain && theirs && st.prev === undefined) out = { ...s, who: 'controllerOfIt' } as StepIR;
+          else out = { op: 'manual', text: cap(effectText({ steps: [s] })) };
+        }
+        if ('who' in s && (s.who === 'targetPlayer' || s.who === 'targetOpponent')) st.named = true;
+      }
+    }
+    st.prev = out;
+    return out;
+  });
+  return { ...body, effect: { steps: fix(body.effect.steps) } } as AbilityBody;
+}
+const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+function finish(unsettled: AbilityBody, span: Span, extraWhy?: string): AbilityIR {
+  const body = settleThatPlayer(unsettled);
   const numbered = numberTargets(body);
   const draft = { ...numbered, conf: 'understood', span } as AbilityIR;
   const conf = confidenceOf(draft);
