@@ -1,0 +1,57 @@
+// "Add ..." clauses of mana abilities (CR 106, 605). The forms are those packages/shared
+// manaSources.ts reads: "{G}", "{R} or {G}", "{W}, {U}, or {B}", "{C}{C}", "one mana of any color",
+// "two mana of any one color", "one mana of any color in your commander's color identity", plus an
+// amount ("{G} for each Elf you control") and a spending restriction.
+import type { ManaChoice } from '@proxytable/shared';
+import type { ObjectFilter, Quantity, SpendRestrictionIR, StepIR } from '../../ir.js';
+import type { P } from './kit.js';
+import { alt, lit, many, map, number, opt, punct, seq, tok, word } from './kit.js';
+import { filterPhrase } from './filter.js';
+import { equalTo, forEach } from './quantity.js';
+
+type Mana = ManaChoice[number];
+
+/** One symbol of an Add clause: {W}..{G}, {C}, or {N} read as N colorless (as manaSources does). */
+const addSymbol: P<Mana[]> = tok((tk) => {
+  if (tk.k !== 'sym') return null;
+  if (['W', 'U', 'B', 'R', 'G', 'C'].includes(tk.s)) return [tk.s as Mana];
+  if (/^\d{1,2}$/.test(tk.s)) {
+    const n = Number(tk.s);
+    return n >= 1 && n <= 20 ? Array.from({ length: n }, (): Mana => 'C') : null;
+  }
+  return null;
+});
+
+const group: P<ManaChoice> = map(many(addSymbol, undefined, 1), (gs) => gs.flat());
+const orSep = alt(seq(punct(','), word('or')), seq(punct(','), word('and/or')), word('or'), punct(','), punct('/'));
+
+/** "{R}{W}, {W}{U}, or {U}{R}": choices of what one activation makes. */
+const choiceList: P<ManaChoice[]> = map(seq(opt(word('one', 'a', 'an')), many(group, orSep, 1), opt(word('mana'))), ([, cs]) => cs);
+
+type AddBody = { choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity };
+
+const colorWord = alt(word('color'), word('colour'));
+const anyColor: P<AddBody> = alt<P<AddBody>[]>(
+  map(seq(opt(word('one', 'a')), lit('mana of any'), colorWord, lit("in your commander's color identity")), () => ({ choices: 'commanderIdentity' as const, n: 1 })),
+  map(seq(opt(word('one', 'a')), lit('mana of any'), colorWord, lit("in your commander's colour identity")), () => ({ choices: 'commanderIdentity' as const, n: 1 })),
+  map(seq(number, lit('mana of any one'), colorWord), ([n]) => ({ choices: 'anyColor' as const, n })),
+  map(seq(opt(word('one', 'a')), lit('mana of any'), colorWord), () => ({ choices: 'anyColor' as const, n: 1 })),
+  map(seq(lit('one mana of any one'), colorWord), () => ({ choices: 'anyColor' as const, n: 1 })),
+);
+
+const amountOf: P<AddBody> = map(seq(lit('an amount of'), group, opt(word('mana')), equalTo), ([, g, , q]) => ({ choices: [g], n: q }));
+
+export const restriction: P<SpendRestrictionIR> = alt<P<SpendRestrictionIR>[]>(
+  map(seq(lit('spend this mana only to cast'), filterPhrase), ([, f]) => {
+    const filter: ObjectFilter = { ...f.f };
+    if (filter.zone === 'stack') delete filter.zone;
+    return Object.keys(filter).length === 0 ? { k: 'spells' as const } : { k: 'spells' as const, filter };
+  }),
+  map(lit('spend this mana only to activate abilities'), () => ({ k: 'abilities' as const })),
+);
+
+/** The whole clause: "add {G} or {U}", with "for each" and a restriction sentence after it. */
+export const addMana: P<StepIR> = map(
+  seq(word('add'), alt<P<AddBody>[]>(anyColor, amountOf, map(seq(choiceList, opt(forEach)), ([choices, each]) => ({ choices, n: each ?? 1 })))),
+  ([, body]): StepIR => ({ op: 'addMana', choices: body.choices, n: body.n }),
+);

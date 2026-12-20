@@ -1,0 +1,202 @@
+// Object filters: "nontoken creature an opponent controls", "another target Soldier you control",
+// "instant or sorcery spell", "creature card from your graveyard" (CR 109, 115.1, 205).
+//
+// A filter phrase is [another|other] adjectives nouns suffixes. The determiner in front ("a",
+// "target", "each", "two") belongs to the caller. A phrase the ObjectFilter cannot say exactly
+// (two card types at once, "artifact creature"; alternatives across fields, "creature or Vehicle")
+// is refused rather than read loosely.
+import type { Color } from '@proxytable/shared';
+import type { Comparison, KeywordId, ObjectFilter } from '../../ir.js';
+import type { CardType, Supertype, ZoneName } from '../../state.js';
+import type { P } from './kit.js';
+import { alt, lit, many, map, number, opt, punct, seq, tok, word } from './kit.js';
+import { CARD_TYPES, COLOR_WORDS, SUPERTYPES, keywordName, singular, subtypeWord } from './vocab.js';
+
+type Adj =
+  | { tapped: boolean } | { attacking: true } | { blocking: true } | { token: boolean } | { supertype: Supertype }
+  | { color: Color } | { colorless: true } | { nonType: CardType } | { nonSuper: Supertype } | { nonColor: Color }
+  | { nonSub: string };
+
+const adjective: P<Adj> = tok((tk) => {
+  if (tk.k !== 'word') return null;
+  const w = tk.w;
+  if (w === 'tapped') return { tapped: true };
+  if (w === 'untapped') return { tapped: false };
+  if (w === 'attacking') return { attacking: true };
+  if (w === 'blocking') return { blocking: true };
+  if (w === 'nontoken') return { token: false };
+  if ((SUPERTYPES as readonly string[]).includes(w)) return { supertype: w as Supertype };
+  const color = COLOR_WORDS[w];
+  if (color) return { color };
+  if (w === 'colorless') return { colorless: true };
+  const non = /^non-?([a-z]+)$/.exec(w);
+  if (non) {
+    const rest = non[1] as string;
+    if (CARD_TYPES.includes(rest as CardType)) return { nonType: rest as CardType };
+    if ((SUPERTYPES as readonly string[]).includes(rest)) return { nonSuper: rest as Supertype };
+    const c = COLOR_WORDS[rest];
+    if (c) return { nonColor: c };
+    if (/^non-[A-Z]/.test(tk.raw)) return { nonSub: rest.charAt(0).toUpperCase() + rest.slice(1) };
+  }
+  return null;
+});
+
+/** One noun: a card type, a subtype, "permanent", "spell", "card", with "token"/"card"/"spell" after. */
+interface Noun { types: CardType[]; subtypes: string[]; zone?: ZoneName; token?: true; plural: boolean }
+
+const typeWord: P<{ type: CardType; plural: boolean }> = tok((tk) => {
+  if (tk.k !== 'word') return null;
+  const { w, plural } = singular(tk.w);
+  return CARD_TYPES.includes(w as CardType) ? { type: w as CardType, plural } : null;
+});
+
+const kindWord: P<{ kind: 'permanent' | 'spell' | 'card' | 'token'; plural: boolean }> = tok((tk) => {
+  if (tk.k !== 'word') return null;
+  const { w, plural } = singular(tk.w);
+  return w === 'permanent' || w === 'spell' || w === 'card' || w === 'token' ? { kind: w, plural } : null;
+});
+
+/** A noun: subtypes, at most one card type, then permanent/spell/card/token words. */
+const noun: P<Noun> = (t, i, c) => {
+  const subs = many(subtypeWord(c.ownSubtypes))(t, i, c) as { v: { subtype: string; plural: boolean }[]; i: number };
+  let at = subs.i;
+  const out: Noun = { types: [], subtypes: subs.v.map((s) => s.subtype), plural: subs.v.some((s) => s.plural) };
+  const ty = typeWord(t, at, c);
+  if (ty) { out.types.push(ty.v.type); out.plural ||= ty.v.plural; at = ty.i; }
+  // A second card type is "artifact creature": both at once, which a filter cannot say.
+  if (typeWord(t, at, c)) return null;
+  for (;;) {
+    const k = kindWord(t, at, c);
+    if (!k) break;
+    out.plural ||= k.v.plural;
+    if (k.v.kind === 'token') out.token = true;
+    else if (k.v.kind === 'spell') out.zone = 'stack';
+    else if (k.v.kind === 'permanent') out.zone = 'battlefield';
+    at = k.i;
+  }
+  if (at === i) return null;
+  // Two subtypes in a row ("Human Soldier") mean both; the filter's list means either.
+  if (out.subtypes.length > 1) return null;
+  return { v: out, i: at };
+};
+
+/** "or", commas, and "and" between plurals ("artifacts and enchantments you control" is their union). */
+const orJoin = alt(seq(punct(','), word('or')), seq(punct(','), word('and/or')), seq(punct(','), word('and')), word('or'), word('and/or'), word('and'), punct(','));
+
+/** Nouns joined by "or" and commas: alternatives within one field only. */
+const nounGroup: P<Noun> = map(many(noun, orJoin, 1), (input) => {
+  let ns = input;
+  if (ns.length === 1) return ns[0] as Noun;
+  // "instant or sorcery spell", "artifact or creature card": the last noun's kind is everyone's.
+  const lastNoun = ns[ns.length - 1] as Noun;
+  if (ns.slice(0, -1).every((n) => n.zone === undefined && n.token === undefined)) {
+    ns = ns.map((n) => ({ ...n, ...(lastNoun.zone ? { zone: lastNoun.zone } : {}), ...(lastNoun.token ? { token: true as const } : {}) }));
+  }
+  const first = ns[0] as Noun;
+  const sameShape = ns.every((n) => n.types.length === first.types.length && n.subtypes.length === first.subtypes.length
+    && n.zone === first.zone && n.token === first.token);
+  if (!sameShape) return null;
+  if (first.types.length === 1 && first.subtypes.length === 0) {
+    return { ...first, types: ns.map((n) => n.types[0] as CardType), plural: ns.some((n) => n.plural) };
+  }
+  if (first.subtypes.length === 1 && first.types.length === 0) {
+    return { ...first, subtypes: ns.map((n) => n.subtypes[0] as string), plural: ns.some((n) => n.plural) };
+  }
+  return null;
+});
+
+const cmp: P<Comparison> = alt(
+  map(lit('or greater'), () => '>=' as const), map(lit('or more'), () => '>=' as const),
+  map(lit('or less'), () => '<=' as const), map(lit('or fewer'), () => '<=' as const),
+);
+
+type Suffix = Partial<ObjectFilter>;
+const statSuffix = (name: 'power' | 'toughness' | 'manaValue', words: string): P<Suffix> =>
+  alt(
+    map(seq(lit('with ' + words), number, cmp), ([, n, c]): Suffix => ({ [name]: [c, n] as [Comparison, number] })),
+    map(seq(lit('with ' + words), number), ([, n]): Suffix => ({ [name]: ['=', n] as [Comparison, number] })),
+  );
+
+const suffix: P<Suffix> = alt<P<Suffix>[]>(
+  map(lit('you control'), () => ({ controller: 'you' as const })),
+  map(lit("you don't control"), () => ({ controller: 'opponent' as const })),
+  map(lit('you do not control'), () => ({ controller: 'opponent' as const })),
+  map(lit('(an|each) opponent controls'), () => ({ controller: 'opponent' as const })),
+  map(lit('your opponents control'), () => ({ controller: 'opponent' as const })),
+  map(lit('opponents control'), () => ({ controller: 'opponent' as const })),
+  statSuffix('power', 'power'), statSuffix('toughness', 'toughness'), statSuffix('manaValue', 'mana value'),
+  map(seq(word('with'), keywordName), ([, kw]) => ({ keyword: kw as KeywordId })),
+  map(lit('(in|from) your graveyard'), () => ({ zone: 'graveyard' as const, controller: 'you' as const })),
+  map(lit('(in|from) a graveyard'), () => ({ zone: 'graveyard' as const })),
+  map(lit('(in|from) your hand'), () => ({ zone: 'hand' as const, controller: 'you' as const })),
+  map(lit('on the battlefield'), () => ({ zone: 'battlefield' as const })),
+  map(lit('other than ~'), () => ({ other: true as const })),
+);
+
+function addNot(f: ObjectFilter, part: ObjectFilter): ObjectFilter | null {
+  const prev = f.not ?? {};
+  const next: ObjectFilter = { ...prev };
+  for (const [key, value] of Object.entries(part) as [keyof ObjectFilter, unknown][]) {
+    const old = prev[key];
+    if (old === undefined) (next as Record<string, unknown>)[key] = value;
+    else if (Array.isArray(old) && Array.isArray(value)) (next as Record<string, unknown>)[key] = [...old, ...value];
+    else return null;
+  }
+  // not means "matches none of these"; two fields inside it would mean "not both".
+  if (Object.keys(next).length > 1) return null;
+  return { ...f, not: next };
+}
+
+/** The whole phrase. The value also says whether its noun was plural. */
+export const filterPhrase: P<{ f: ObjectFilter; plural: boolean }> = (t, i, c) => {
+  const lead = opt(alt(map(word('another'), () => 'another'), map(word('other'), () => 'other')))(t, i, c) as { v: string | undefined; i: number };
+  const adjs = many(adjective)(t, lead.i, c) as { v: Adj[]; i: number };
+  const nouns = nounGroup(t, adjs.i, c);
+  if (!nouns) return null;
+  const sufs = many(suffix)(t, nouns.i, c) as { v: Suffix[]; i: number };
+  let f: ObjectFilter = {};
+  if (lead.v !== undefined) f.other = true;
+  for (const a of adjs.v) {
+    let next: ObjectFilter | null = f;
+    if ('tapped' in a) next = { ...f, tapped: a.tapped };
+    else if ('attacking' in a) next = { ...f, attacking: true };
+    else if ('blocking' in a) next = { ...f, blocking: true };
+    else if ('token' in a) next = { ...f, token: a.token };
+    else if ('supertype' in a) next = { ...f, supertypes: [...(f.supertypes ?? []), a.supertype] };
+    else if ('color' in a) next = { ...f, colors: [...(f.colors ?? []), a.color] };
+    else if ('colorless' in a) next = { ...f, colorless: true };
+    else if ('nonType' in a) next = addNot(f, { types: [a.nonType] });
+    else if ('nonSuper' in a) next = addNot(f, { supertypes: [a.nonSuper] });
+    else if ('nonColor' in a) next = addNot(f, { colors: [a.nonColor] });
+    else if ('nonSub' in a) next = addNot(f, { subtypes: [a.nonSub] });
+    if (next === null) return null;
+    f = next;
+  }
+  // Two supertypes or colours side by side mean both, but the lists mean either.
+  if ((f.supertypes?.length ?? 0) > 1 || (f.colors?.length ?? 0) > 1) return null;
+  const n = nouns.v;
+  if (n.types.length > 0) f.types = n.types;
+  if (n.subtypes.length > 0) f.subtypes = n.subtypes;
+  if (n.token) {
+    if (f.token === false) return null;
+    f.token = true;
+  }
+  if (n.zone) f.zone = n.zone;
+  for (const s of sufs.v) {
+    for (const [key, value] of Object.entries(s)) {
+      const old = (f as Record<string, unknown>)[key];
+      if (old !== undefined && JSON.stringify(old) !== JSON.stringify(value) && key !== 'zone') return null;
+      (f as Record<string, unknown>)[key] = value;
+    }
+  }
+  return { v: { f: sortFilter(f), plural: n.plural }, i: sufs.i };
+};
+
+/** Fields in one fixed order, so equal filters are equal JSON. */
+export function sortFilter(f: ObjectFilter): ObjectFilter {
+  const order: (keyof ObjectFilter)[] = ['types', 'subtypes', 'supertypes', 'colors', 'colorless', 'not', 'controller', 'tapped',
+    'other', 'token', 'attacking', 'blocking', 'commander', 'keyword', 'power', 'toughness', 'manaValue', 'zone', 'nameIsSelf', 'name'];
+  const out: Record<string, unknown> = {};
+  for (const key of order) if (f[key] !== undefined) out[key] = key === 'not' ? sortFilter(f.not as ObjectFilter) : f[key];
+  return out as ObjectFilter;
+}
