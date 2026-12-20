@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Pure Commander rules engine for Proxy Table: state, turn structure, stack, combat, card-text reading. No Node or DOM APIs.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/testing/scenario.ts"
   },
   "dependencies": {
     "@proxytable/shared": "*"

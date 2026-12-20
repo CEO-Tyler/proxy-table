@@ -1,0 +1,46 @@
+// Public entry point of @proxytable/rules: a pure Commander rules engine (docs/RULES-ENGINE.md).
+//
+// The server (and the browser demo) uses only what this file exports:
+//
+//   const lib = makeLibrary(defs);                       // card data, immutable, outside the state
+//   let state = newGame(lib, setup, seedFrom(numbers));  // plain JSON from here on
+//   const r = apply(state, lib, seat, action, state.v);  // never changes the state passed in
+//   if (r.ok) state = r.state; else show(r.reason, r.fix);
+//   send(seat, viewFor(state, lib, seat));               // the only way information leaves
+//
+// The functions are placeholders until Stage 1 is built: each throws "not implemented" from the
+// stub module named here, and starts working when that module's owner (items A-F of
+// docs/RULES-ENGINE.md section 6) fills it in. Nothing in this file needs to change for that.
+
+// Types, state helpers and data builders (item 1a, the contract).
+export * from './state.js';
+export * from './ir.js';
+export * from './library.js';
+export * from './events.js';
+export * from './prompts.js';
+export * from './actions.js';
+export * from './clone.js';
+export * from './rng.js';
+export * from './typeLine.js';
+export type * from './contracts.js';
+
+/**
+ * newGame(lib, setup, seed): a new game ready for its first decision (CR 103).
+ * apply(state, lib, seat, action, v): one action applied to a copy; a Refusal says why not.
+ * legalActions(state, lib, seat): what a seat can do now.
+ * defaultAnswer(state, lib, seat): the action that moves the game on for a seat it waits for.
+ * waitingOn(state): who the game is waiting for.
+ * All five are implemented in engine.ts by Stage 1 item B.
+ */
+export { apply, defaultAnswer, legalActions, newGame, waitingOn } from './engine.js';
+
+/** viewFor(state, lib, seat): everything a seat may see. Implemented in view.ts by Stage 1 item A. */
+export { viewFor } from './view.js';
+
+/** describeEvent(state, lib, event, names): a public log line. Implemented in log.ts by Stage 1 item A. */
+export { describe as describeEvent } from './log.js';
+
+/** The keyword table (CR 702). keywords.ts, Stage 1 item D. */
+export { KEYWORDS, keywordByName } from './keywords.js';
+
+// compileCard (docs section 1.1) joins these exports in Stage 2, from text/compile.ts.

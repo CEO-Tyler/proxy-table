@@ -54,6 +54,10 @@ decisions still open are in [docs/RULES-ENGINE.md](docs/RULES-ENGINE.md).
 
 - `packages/shared`: pure logic (Cockatrice XML, mana costs and sources, affordability, decks,
   picture paths, protocol types). `fixtures/` holds invented sets and decks for tests.
+- `packages/rules`: the rules engine being built (pure, no Node or DOM). So far the contract:
+  state and ability types, card library, prompts, actions, seeded generator, the test DSL in
+  `src/testing/scenario.ts`, and `src/contracts.ts`, which says what each module still to be
+  written must export. The modules themselves are stubs that throw "not implemented".
 - `packages/server`: authoritative WebSocket server.
   - `src/game.ts` routes messages; the rules are in `src/game/` (view, cards, seats, library, moves,
     lobby, turns, undo). `game/view.ts` decides what each seat may see.
