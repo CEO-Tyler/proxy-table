@@ -112,6 +112,22 @@ describe('server timers', () => {
     expect(again.view.started).toBe(false);
   });
 
+  it('caps the lobby and one-seat lifetimes at roomTtlMs', async () => {
+    const { server, clock } = await bootClocked({ roomTtlMs: MIN }); // the defaults are 2 and 5 minutes
+    const lobby = await seated(server, 'LOBB', 'Ann');
+    const solo = await seated(server, 'SOLO', 'Di');
+    solo.send(deck('DELTA'));
+    solo.send({ t: 'start' });
+    await solo.until(() => solo.view.started, 'the solo start');
+    lobby.ws.close();
+    solo.ws.close();
+    await eventually(() => server.stats().emptyRooms === 2, 'both rooms to be empty');
+    clock.advance(MIN - 1);
+    expect(server.roomCount()).toBe(2);
+    clock.advance(1);
+    expect(server.roomCount()).toBe(0);
+  });
+
   it('close() leaves no timer behind, disconnects clients (1001), frees the port and may be called twice', async () => {
     const { server, clock } = await bootClocked({ pingIntervalMs: 30_000 });
     await connect(server); // never joins: its join timer is running
