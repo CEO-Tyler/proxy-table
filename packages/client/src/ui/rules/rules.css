@@ -103,6 +103,7 @@
 .r-out { opacity: 0.55; }
 .r-flash.opp { animation: r-flash 0.8s ease-out 2; }
 .r-pstat { margin-left: 6px; font-size: 11px; color: var(--good); font-weight: 700; }
+.r-pstat.out { color: var(--bad); }
 
 /* ---- fix window ---- */
 .fix-panel { position: fixed; z-index: 55; top: 70px; right: calc(var(--side-w) + 16px); width: 380px; max-height: calc(100vh - 100px); }

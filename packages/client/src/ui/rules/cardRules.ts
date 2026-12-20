@@ -86,14 +86,23 @@ export function rulesClasses(rules: RulesController, card: CardView): Record<str
   };
 }
 
+/** An engine keyword id in words: "firstStrike" is "first strike". */
+export function keywordWords(id: string): string {
+  return id.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+}
+
 /** A tooltip with what the engine reads on the card. */
 export function rulesTitle(rules: RulesController, card: CardView): string | null {
   const obj = rules.object(card.iid);
   if (!obj?.rules) return null;
   const r = obj.rules;
   const lines = [r.name];
-  if ((r.keywords ?? []).length > 0) lines.push(r.keywords.join(', '));
-  for (const a of r.abilities ?? []) lines.push((a.conf === 'understood' ? '' : a.conf === 'partial' ? '[partly read] ' : '[by hand] ') + a.text);
+  if ((r.keywords ?? []).length > 0) lines.push(r.keywords.map(keywordWords).join(', '));
+  for (const a of r.abilities ?? []) {
+    const line = (a.conf === 'understood' ? '' : a.conf === 'partial' ? '[partly read] ' : '[by hand] ') + a.text;
+    // A line with several keywords is one ability each, all with the same words: show it once.
+    if (lines.at(-1) !== line) lines.push(line);
+  }
   const hints = rules.hintsFor(card.iid);
   if (hints.length > 0) lines.push('Click: ' + hints.map(hintLabel).join(' / '));
   return lines.join('\n');

@@ -2,8 +2,14 @@
 import type { Card } from '@proxytable/shared';
 import { describe, expect, it } from 'vitest';
 import { fakeRulesLink, obj, objRules, seatView } from '../../testing/rulesKit.js';
-import { ptShown } from './cardRules.js';
+import { keywordWords, ptShown } from './cardRules.js';
 import { RulesController } from './controller.js';
+
+describe('a card\'s tooltip', () => {
+  it('names keywords in words', () => {
+    expect(['firstStrike', 'doubleStrike', 'flying'].map(keywordWords)).toEqual(['first strike', 'double strike', 'flying']);
+  });
+});
 
 describe('the P/T badge', () => {
   it('shows only numbers that differ from the printed ones', () => {

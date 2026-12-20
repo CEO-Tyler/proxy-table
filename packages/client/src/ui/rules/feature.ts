@@ -187,7 +187,7 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
       const head = p.seat === ui.view.seat ? el.querySelector('.me-panel') : el.querySelector('.opp-head');
       if (head) {
         for (let old = head.querySelector('.r-pstat'); old; old = head.querySelector('.r-pstat')) old.remove();
-        if (bits.length > 0) head.append(h('span.r-pstat', null, bits.join(' · ')));
+        if (bits.length > 0) head.append(h('span.r-pstat', { class: rp && rp.status !== 'playing' ? 'out' : '' }, bits.join(' · ')));
       }
     }
   };

@@ -21,6 +21,7 @@ export class RulesBar {
   private readonly stopPassing: HTMLButtonElement;
   private readonly undo: HTMLButtonElement;
   private readonly fix: HTMLButtonElement;
+  private readonly concede: HTMLButtonElement;
   /** Buttons a spectator cannot use. */
   private readonly playersOnly: HTMLButtonElement[] = [];
 
@@ -51,6 +52,13 @@ export class RulesBar {
       return b;
     };
     const die = (sides: number) => (): void => this.ui().send({ t: 'die', sides });
+    this.concede = h('button.btn.ghost.small', {
+      type: 'button',
+      title: 'Leave this game (you lose)',
+      onclick: () => {
+        if (window.confirm('Concede this game? You lose and the others play on.')) void rules().act({ t: 'concede' });
+      },
+    }, 'Concede');
     const tools = h(
       'div.tools',
       null,
@@ -60,9 +68,7 @@ export class RulesBar {
       tool('Stops…', 'When the game stops to let you act', () => openSettings()),
       this.undo,
       this.fix,
-      tool('Concede', 'Leave this game (you lose)', () => {
-        if (window.confirm('Concede this game? You lose and the others play on.')) void rules().act({ t: 'concede' });
-      }),
+      this.concede,
       tool('d6', 'Roll a six-sided die', die(6)),
       tool('d20', 'Roll a twenty-sided die', die(20)),
       tool('Coin', 'Flip a coin', die(2)),
@@ -127,5 +133,7 @@ export class RulesBar {
     this.undo.hidden = !rules.undoable;
     this.fix.disabled = rules.spectator;
     for (const b of this.playersOnly) b.disabled = rules.spectator;
+    // Once the game is over there is nothing to concede.
+    this.concede.disabled = rules.spectator || view.result !== null;
   }
 }
