@@ -1,5 +1,7 @@
 // Test support: in-memory stand-ins for File System Access handles and small Cockatrice XML builders.
 // Not imported by app code.
+import { parseCardDatabase } from '@proxytable/shared';
+import type { FileParser } from '../data/workerParser.js';
 import type { DirHandleLike, EntryHandle, FileHandleLike } from '../fs/cockatriceFolder.js';
 
 /** A fake file. Mutate `lastModified` or `content` to simulate the file changing on disk. */
@@ -89,4 +91,18 @@ export function codXml(name: string, lines: [string, number, string, string][]):
     )
     .join('\n');
   return `<?xml version="1.0"?><cockatrice_deck version="1"><deckname>${name}</deckname><zone name="main">\n${cards}\n</zone></cockatrice_deck>`;
+}
+
+/** A card-file parser that runs inline and lists the paths it was asked to parse. */
+export function recordingParser(): FileParser & { parsed: string[] } {
+  const parsed: string[] = [];
+  return {
+    parsed,
+    async parse(file, path, onProgress) {
+      parsed.push(path);
+      onProgress?.(1);
+      return parseCardDatabase(await file.text());
+    },
+    close() {},
+  };
 }

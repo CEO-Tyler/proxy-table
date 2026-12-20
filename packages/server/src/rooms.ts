@@ -1,7 +1,9 @@
 // Room registry: one Game per 4-letter code, the live connection of each seat, and the clocks that
 // free an abandoned lobby seat and delete a room nobody has been connected to for a while. No
 // sockets here: a Peer is anything that can be sent a ServerMsg.
+import { createHash } from 'node:crypto';
 import type { ServerMsg } from '@proxytable/shared';
+import { realTimers, type TimerId, type Timers } from './clock.js';
 import type { Game } from './game.js';
 import { LobbyGrace } from './lobbyGrace.js';
 import { PlaymatBudget, RoomPlaymats } from './playmats.js';
@@ -16,7 +18,11 @@ export interface Peer {
 export class Room {
   /** seat -> its live connection. A seat with no entry is disconnected. */
   private readonly peers = new Map<number, Peer>();
-  idleTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A digest of the state each connection was sent last, so an unchanged view is not sent again. */
+  private readonly sentState = new WeakMap<Peer, string>();
+  idleTimer: TimerId | undefined;
+  /** When the last connection left (set by RoomRegistry.release). */
+  emptySince = 0;
 
   /** Frees disconnected seats while no game is running. */
   private readonly grace: LobbyGrace;
@@ -28,11 +34,16 @@ export class Room {
     readonly game: Game,
     seatGraceMs: number,
     playmatBudget = new PlaymatBudget(),
+    timers: Timers = realTimers,
   ) {
     this.playmats = new RoomPlaymats(playmatBudget, this.peers);
-    this.grace = new LobbyGrace(seatGraceMs, (seatKey) => {
-      if (this.free(game.seatOfKey(seatKey))) this.broadcast();
-    });
+    this.grace = new LobbyGrace(
+      seatGraceMs,
+      (seatKey) => {
+        if (this.free(game.seatOfKey(seatKey))) this.broadcast();
+      },
+      timers,
+    );
   }
 
   get connected(): number {
@@ -42,6 +53,11 @@ export class Room {
   /** The game has been started. */
   get started(): boolean {
     return this.game.started;
+  }
+
+  /** Seats taken, connected or not. */
+  get seats(): number {
+    return this.game.seatStatus().length;
   }
 
   /** The seat this connection holds, or -1. Ask each time: seats move when one is freed. */
@@ -62,9 +78,9 @@ export class Room {
     return true;
   }
 
-  /** Stops the seat countdowns, for a room that is going away. */
+  /** Stops the seat countdowns for good, for a room that is going away. */
   dispose(): void {
-    this.grace.clear();
+    this.grace.dispose();
     this.playmats.clear();
   }
 
@@ -93,8 +109,20 @@ export class Room {
     for (const [seat, peer] of this.peers) {
       if (peer === skip) continue;
       for (const msg of this.game.takeMessages(seat)) peer.send(msg);
-      peer.send({ t: 'state', view: this.game.viewFor(seat) });
+      this.sendState(seat, peer);
     }
+  }
+
+  /**
+   * Sends the seat's view unless this connection already has exactly that view. So a refused or
+   * no-op message costs nobody a full update: the sender gets its error, everyone else nothing.
+   */
+  sendState(seat: number, peer: Peer): void {
+    const msg: ServerMsg = { t: 'state', view: this.game.viewFor(seat) };
+    const digest = createHash('sha256').update(JSON.stringify(msg)).digest('base64');
+    if (this.sentState.get(peer) === digest) return;
+    this.sentState.set(peer, digest);
+    peer.send(msg);
   }
 }
 
@@ -103,12 +131,21 @@ export interface RegistryOptions {
   ttlMs: number;
   /** The same for a room that never started (a lobby): much shorter, since nothing is lost. */
   unstartedTtlMs: number;
+  /**
+   * The same for a started game with one seat: a solo game, or one opened only to hold a room.
+   * Default ttlMs.
+   */
+  soloTtlMs?: number;
+  /** Clock for telling which empty game has been empty longest. Default Date.now. */
+  now?: () => number;
   maxRooms: number;
   /** How long a disconnected seat is held in a room with no game running. */
   seatGraceMs: number;
   makeGame: () => Game;
   /** Shared by every room; default: one of the default size per room. */
   playmatBudget?: PlaymatBudget;
+  /** Default: the real timers. */
+  timers?: Timers;
 }
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -116,8 +153,11 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 export class RoomRegistry {
   private readonly rooms = new Map<string, Room>();
   private disposed = false;
+  private readonly timers: Timers;
 
-  constructor(private readonly opts: RegistryOptions) {}
+  constructor(private readonly opts: RegistryOptions) {
+    this.timers = opts.timers ?? realTimers;
+  }
 
   get size(): number {
     return this.rooms.size;
@@ -135,12 +175,12 @@ export class RoomRegistry {
   }
 
   /**
-   * A fresh room under this code. At the room limit it first evicts the oldest (by creation) room
-   * that is empty and unstarted; null when there is no such room to make space with.
+   * A fresh room under this code. At the room limit it first evicts one room that nobody is
+   * connected to (see evictOne); null when every room has someone connected.
    */
   create(code: string): Room | null {
-    if (this.rooms.size >= this.opts.maxRooms && !this.evictOldestEmptyLobby()) return null;
-    const room = new Room(code, this.opts.makeGame(), this.opts.seatGraceMs, this.opts.playmatBudget);
+    if (this.rooms.size >= this.opts.maxRooms && !this.evictOne()) return null;
+    const room = new Room(code, this.opts.makeGame(), this.opts.seatGraceMs, this.opts.playmatBudget, this.timers);
     this.rooms.set(code, room);
     return room;
   }
@@ -160,13 +200,15 @@ export class RoomRegistry {
   /** A connection left. If nobody is connected any more, the room starts its countdown. */
   release(room: Room): void {
     if (this.disposed || room.connected > 0) return;
+    // Nobody is left to see the pictures; whoever comes back sends their own again.
+    room.playmats.clear();
     this.cancelIdle(room);
-    const ttlMs = room.started ? this.opts.ttlMs : this.opts.unstartedTtlMs;
-    room.idleTimer = setTimeout(() => {
+    room.emptySince = (this.opts.now ?? Date.now)();
+    const ttlMs = !room.started ? this.opts.unstartedTtlMs : room.seats <= 1 ? (this.opts.soloTtlMs ?? this.opts.ttlMs) : this.opts.ttlMs;
+    room.idleTimer = this.timers.setTimeout(() => {
       room.idleTimer = undefined;
       if (room.connected === 0 && this.rooms.get(room.code) === room) this.discard(room);
     }, Math.min(ttlMs, MAX_TIMER_MS));
-    room.idleTimer.unref();
   }
 
   /** Stops every countdown (server shutdown). */
@@ -178,19 +220,34 @@ export class RoomRegistry {
     }
   }
 
-  private evictOldestEmptyLobby(): boolean {
+  /**
+   * Makes space at the limit with a room nobody is connected to: the oldest empty lobby (by
+   * creation), else an empty one-seat game, else any empty game; of games, the one empty longest.
+   * False when every room has someone connected.
+   */
+  private evictOne(): boolean {
+    let victim: Room | undefined;
+    let victimRank = Infinity;
     // A Map iterates in insertion order, which is creation order.
     for (const room of this.rooms.values()) {
-      if (room.connected === 0 && !room.started) {
-        this.discard(room);
-        return true;
+      if (room.connected > 0) continue;
+      const rank = !room.started ? 0 : room.seats <= 1 ? 1 : 2;
+      if (rank === 0) {
+        victim = room;
+        break;
+      }
+      if (rank < victimRank || (rank === victimRank && room.emptySince < victim!.emptySince)) {
+        victim = room;
+        victimRank = rank;
       }
     }
-    return false;
+    if (!victim) return false;
+    this.discard(victim);
+    return true;
   }
 
   private cancelIdle(room: Room): void {
-    if (room.idleTimer) clearTimeout(room.idleTimer);
+    this.timers.clearTimeout(room.idleTimer);
     room.idleTimer = undefined;
   }
 }

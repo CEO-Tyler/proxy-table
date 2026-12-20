@@ -1,205 +1,183 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { WebSocket } from 'ws';
-import { PLAYMAT_LIMITS, type Playmat, type ServerMsg } from '@proxytable/shared';
+// Playmats: sent to the other players only, never inside a state, within size, rate and memory limits.
+import { describe, expect, it } from 'vitest';
+import { PLAYMAT_LIMITS, type Playmat } from '@proxytable/shared';
 import { pngUrl } from '../../shared/src/playmatSamples.js';
-import { Game } from './game.js';
 import { PlaymatBudget } from './playmats.js';
-import { RoomRegistry } from './rooms.js';
-import { startServer, type RunningServer, type ServerOptions } from './server.js';
-
-const servers: RunningServer[] = [];
-const sockets: WebSocket[] = [];
-
-afterEach(async () => {
-  for (const ws of sockets.splice(0)) ws.terminate();
-  await Promise.all(servers.splice(0).map((s) => s.close()));
-});
-
-type Mat = Extract<ServerMsg, { t: 'playmat' }>;
-
-async function boot(opts: Partial<ServerOptions> = {}): Promise<RunningServer> {
-  const server = await startServer({ port: 0, host: '127.0.0.1', ...opts });
-  servers.push(server);
-  return server;
-}
-
-/** Joins a room; `mats` collects the playmat messages, `errors` the error texts. */
-async function join(server: RunningServer, name: string, room = 'ABCD', seatKey?: string) {
-  const ws = new WebSocket(`ws://127.0.0.1:${server.port}`);
-  sockets.push(ws);
-  const got: ServerMsg[] = [];
-  ws.on('message', (data) => got.push(JSON.parse(data.toString()) as ServerMsg));
-  ws.on('error', () => {});
-  await new Promise((resolve) => ws.once('open', resolve));
-  const client = {
-    ws,
-    got,
-    get mats(): Mat[] {
-      return got.filter((m): m is Mat => m.t === 'playmat');
-    },
-    get errors(): string[] {
-      return got.flatMap((m) => (m.t === 'error' ? [m.text] : []));
-    },
-    get seatKey(): string {
-      return got.flatMap((m) => (m.t === 'seat' ? [m.seatKey] : []))[0]!;
-    },
-    send: (m: unknown) => ws.send(JSON.stringify(m)),
-    mat: (mat: unknown, hideOthers = false) => ws.send(JSON.stringify({ t: 'playmat', mat, hideOthers })),
-    /** Resolves once everything sent so far has been handled and answered. */
-    async sync(): Promise<void> {
-      const text = `sync-${Math.random()}`;
-      ws.send(JSON.stringify({ t: 'chat', text }));
-      await until(() => got.some((m) => m.t === 'log' && m.text.endsWith(text)), 'chat echo');
-    },
-  };
-  client.send({ t: 'join', room, name, ...(seatKey ? { seatKey } : {}) });
-  await until(() => got.some((m) => m.t === 'state'), 'join');
-  return client;
-}
-
-async function until(cond: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 3000;
-  while (!cond()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
+import { boot, eventually, peer, registry, seated, type TestClient } from './testkit.js';
 
 const preset: Playmat = { kind: 'preset', id: 'ember', fit: 'cover' };
 const picture = (total = 64): Playmat => ({ kind: 'image', data: pngUrl(100, 100, total), fit: 'contain' });
+const PICTURE = (picture(1000) as { data: string }).data.length;
+/** `hideOthers: false` also asks for everyone else's mats. */
+const mat = (c: TestClient, m: unknown, hideOthers = false) => c.send({ t: 'playmat', mat: m, hideOthers });
+const mats = (c: TestClient) => c.of('playmat');
 
 describe('playmats over websockets', () => {
   it('sends a change to the others only, and never inside a state', async () => {
     const server = await boot();
-    const a = await join(server, 'Ann');
-    const b = await join(server, 'Bob');
-    a.mat(null);
-    b.mat(null);
+    const a = await seated(server, 'ABCD', 'Ann');
+    const b = await seated(server, 'ABCD', 'Bob');
+    mat(a, null);
+    mat(b, null);
     await b.sync();
     const big = picture(PLAYMAT_LIMITS.maxImageBytes); // far above the 64 KiB of other messages
-    a.mat(big);
-    await until(() => b.mats.length === 1, 'the mat');
-    expect(b.mats[0]).toEqual({ t: 'playmat', seat: 0, mat: big });
+    mat(a, big);
+    await b.until(() => mats(b).length === 1, 'the mat');
+    expect(mats(b)).toEqual([{ t: 'playmat', seat: 0, mat: big }]);
     await a.sync();
     await b.sync();
-    expect(a.mats).toEqual([]);
-    expect(a.errors).toEqual([]);
-    for (const m of [...a.got, ...b.got]) if (m.t === 'state') expect(JSON.stringify(m)).not.toContain('data:image');
+    expect(mats(a)).toEqual([]);
+    expect(a.errorsSince()).toEqual([]);
+    for (const c of [a, b]) for (const m of c.of('state')) expect(JSON.stringify(m)).not.toContain('data:image');
   });
 
   it('gives late joiners and returning players every mat', async () => {
     const server = await boot();
-    const a = await join(server, 'Ann');
-    a.mat(preset);
+    const a = await seated(server, 'ABCD', 'Ann');
+    mat(a, preset);
     await a.sync();
-    const b = await join(server, 'Bob');
-    b.mat(null);
-    await until(() => b.mats.length === 1, 'the mat already there');
+    const b = await seated(server, 'ABCD', 'Bob');
+    mat(b, null);
+    await b.until(() => mats(b).length === 1, 'the mat already there');
     b.ws.close();
-    await until(() => b.ws.readyState === WebSocket.CLOSED, 'close');
-    const back = await join(server, 'Bob', 'ABCD', b.seatKey);
-    back.mat(null);
-    await until(() => back.mats.length === 1, 'the mat again');
-    expect(back.mats[0]).toEqual({ t: 'playmat', seat: 0, mat: preset });
+    await b.closed();
+    const back = await seated(server, 'ABCD', 'Bob', b.seatKey);
+    mat(back, null);
+    await back.until(() => mats(back).length === 1, 'the mat again');
+    expect(mats(back)).toEqual([{ t: 'playmat', seat: 0, mat: preset }]);
   });
 
   it('keeps mats from a player who hides them, and sends them all when asked again', async () => {
     const server = await boot();
-    const a = await join(server, 'Ann');
-    const b = await join(server, 'Bob');
-    b.mat(null, true);
-    a.mat(preset);
+    const a = await seated(server, 'ABCD', 'Ann');
+    const b = await seated(server, 'ABCD', 'Bob');
+    mat(b, null, true);
+    mat(a, preset);
     await a.sync();
     await b.sync();
-    expect(b.mats).toEqual([]);
+    expect(mats(b)).toEqual([]);
     b.send({ t: 'playmat', hideOthers: false });
-    await until(() => b.mats.length === 1, 'the mat');
+    await b.until(() => mats(b).length === 1, 'the mat');
   });
 
   it('moves mats down with their seats in a lobby', async () => {
     const server = await boot();
-    const a = await join(server, 'Ann');
-    const b = await join(server, 'Bob');
-    const c = await join(server, 'Cat');
-    b.mat(preset);
-    c.mat(null);
+    const a = await seated(server, 'ABCD', 'Ann');
+    const b = await seated(server, 'ABCD', 'Bob');
+    const c = await seated(server, 'ABCD', 'Cat');
+    mat(b, preset);
+    mat(c, null);
     await c.sync();
     a.send({ t: 'leave' });
-    await until(() => c.mats.some((m) => m.removed === true), 'the removal');
-    expect(c.mats.at(-1)).toEqual({ t: 'playmat', seat: 0, mat: null, removed: true });
-    const d = await join(server, 'Dan');
-    d.mat(null);
-    await until(() => d.mats.length === 1, 'the moved mat');
-    expect(d.mats[0]).toEqual({ t: 'playmat', seat: 0, mat: preset });
+    await c.until(() => mats(c).some((m) => m.removed === true), 'the removal');
+    expect(mats(c).at(-1)).toEqual({ t: 'playmat', seat: 0, mat: null, removed: true });
+    const d = await seated(server, 'ABCD', 'Dan');
+    mat(d, null);
+    await d.until(() => mats(d).length === 1, 'the moved mat');
+    expect(mats(d)).toEqual([{ t: 'playmat', seat: 0, mat: preset }]);
   });
 
-  it('refuses bad mats and keeps the good one', async () => {
+  it('refuses bad mats, and messages over the limit, and keeps the good one', async () => {
     const server = await boot();
-    const a = await join(server, 'Ann');
-    const b = await join(server, 'Bob');
-    b.mat(null);
-    a.mat(preset);
-    await until(() => b.mats.length === 1, 'the mat');
-    a.mat({ kind: 'image', data: 'data:image/png;base64,AAAA', fit: 'cover' });
-    a.mat({ kind: 'preset', id: 'url(x)', fit: 'cover' });
+    const a = await seated(server, 'ABCD', 'Ann');
+    const b = await seated(server, 'ABCD', 'Bob');
+    mat(b, null);
+    mat(a, preset);
+    await b.until(() => mats(b).length === 1, 'the mat');
+    mat(a, { kind: 'image', data: 'data:image/png;base64,AAAA', fit: 'cover' });
+    mat(a, { kind: 'preset', id: 'url(x)', fit: 'cover' });
     a.send({ t: 'playmat', mat: null });
-    await until(() => a.errors.length === 3, 'three refusals');
+    await a.until(() => a.errorsSince().length === 3, 'three refusals');
     await b.sync();
-    expect(b.mats).toHaveLength(1);
-  });
+    expect(mats(b)).toHaveLength(1);
 
-  it('allows the larger size for playmat messages only', async () => {
-    const server = await boot();
-    const a = await join(server, 'Ann');
+    // The larger size is for playmat messages only, and has its own limit.
     const filler = 'x'.repeat(70_000);
     a.send({ t: 'chat', text: filler });
     a.ws.send(`{"t":"playmat","hideOthers":false,"t":"chat","text":"${filler}"}`);
     a.ws.send(`{"t":"playmat","hideOthers":false,"mat":"${'x'.repeat(PLAYMAT_LIMITS.maxMessageBytes)}"}`);
-    await until(() => a.errors.length === 3, 'three refusals');
-    for (const error of a.errors) expect(error).toMatch(/too large/i);
+    await a.until(() => a.errorsSince().length === 6, 'three more refusals');
+    expect(a.errorsSince().slice(3)).toEqual(Array(3).fill(expect.stringMatching(/too large/i)));
   });
 
   it('limits how often one socket may change its mat', async () => {
     let time = 0;
-    const server = await boot({ now: () => time });
-    const a = await join(server, 'Ann');
-    for (let i = 0; i < 9; i += 1) a.mat(preset);
-    await until(() => a.errors.length === 1, 'the limit');
-    expect(a.errors[0]).toMatch(/playmat/i);
+    const a = await seated(await boot({ now: () => time }), 'ABCD', 'Ann');
+    for (let i = 0; i < 9; i += 1) mat(a, preset);
+    await a.until(() => a.errorsSince().length === 1, 'the limit');
+    expect(a.errorsSince()).toEqual([expect.stringMatching(/playmat/i)]);
     time += 2000;
-    a.mat(null);
+    mat(a, null);
     await a.sync();
-    expect(a.errors).toHaveLength(1);
+    expect(a.errorsSince()).toHaveLength(1);
   });
 
-  it('bounds the picture memory of all rooms together', async () => {
-    const size = (picture(1000) as { data: string }).data.length;
-    const server = await boot({ maxPlaymatBytes: size + 10 });
-    const a = await join(server, 'Ann', 'AAAA');
-    const b = await join(server, 'Bob', 'BBBB');
-    a.mat(picture(1000));
+  it('gives each room only its share of the picture memory', async () => {
+    const server = await boot({ maxPlaymatBytesPerRoom: PICTURE + 10 });
+    const a = await seated(server, 'AAAA', 'Ann');
+    const b = await seated(server, 'AAAA', 'Bob');
+    const c = await seated(server, 'CCCC', 'Cat');
+    mat(a, picture(1000));
     await a.sync();
-    b.mat(picture(1000));
-    await until(() => b.errors.length === 1, 'no room');
-    expect(b.errors[0]).toMatch(/no room/);
-    b.mat(preset);
-    a.mat(null);
+    mat(b, picture(1000));
+    await b.until(() => b.errorsSince().length === 1, 'no room in this room');
+    expect(b.errorsSince()).toEqual([expect.stringMatching(/this room/i)]);
+    mat(c, picture(1000)); // another room has its own share
+    await c.sync();
+    expect(c.errorsSince()).toEqual([]);
+    mat(a, preset); // Ann's picture gives its share back
     await a.sync();
-    b.mat(picture(1000));
+    mat(b, picture(1000));
     await b.sync();
-    expect(b.errors).toHaveLength(1);
+    expect(b.errorsSince()).toHaveLength(1);
+  });
+
+  it('bounds the picture memory of all rooms together, and holds none for a room nobody is in', async () => {
+    const server = await boot({ maxPlaymatBytes: PICTURE + 10 });
+    const a = await seated(server, 'AAAA', 'Ann');
+    const b = await seated(server, 'BBBB', 'Bob');
+    mat(a, picture(1000));
+    await a.sync();
+    mat(b, picture(1000));
+    await b.until(() => b.errorsSince().length === 1, 'no room');
+    expect(b.errorsSince()).toEqual([expect.stringMatching(/no room/)]);
+    mat(b, preset);
+    mat(a, null);
+    await a.sync();
+    mat(b, picture(1000));
+    await b.sync();
+    expect(b.errorsSince()).toHaveLength(1);
+
+    // Bob's room empties: its picture is freed, and he sends his own again on return.
+    b.ws.close();
+    await eventually(() => server.stats().emptyRooms === 1, 'the room to be empty');
+    const c = await seated(server, 'CCCC', 'Cat');
+    mat(c, picture(1000));
+    await c.sync();
+    expect(c.errorsSince()).toEqual([]);
   });
 });
 
 describe('playmat memory', () => {
-  it('is returned when a room is dropped', () => {
-    const budget = new PlaymatBudget();
-    const registry = new RoomRegistry({ ttlMs: 1000, unstartedTtlMs: 1000, maxRooms: 5, seatGraceMs: 1000, playmatBudget: budget, makeGame: () => new Game({ rng: () => 0.5 }) });
-    const room = registry.create('ABCD')!;
-    const peer = { send: () => {}, playmat: { wants: false, bucket: { take: () => true } } };
-    room.playmats.receive(0, peer as never, { hideOthers: false, mat: picture() });
-    expect(budget.used).toBeGreaterThan(0);
-    registry.discard(room);
-    expect(budget.used).toBe(0);
+  it('is returned when the last connection leaves a room, and when a room is dropped', () => {
+    const playmatBudget = new PlaymatBudget();
+    const { reg } = registry({ playmatBudget });
+    const holder = Object.assign(peer(), { playmat: { wants: false, bucket: { take: () => true } } });
+    const send = (room: ReturnType<typeof reg.create>) => room!.playmats.receive(0, holder as never, { hideOthers: false, mat: picture() });
+
+    const left = reg.create('AAAA')!;
+    left.game.join('Ann');
+    left.attach(0, holder);
+    send(left);
+    expect(playmatBudget.used).toBeGreaterThan(0);
+    left.detach(0, holder);
+    reg.release(left);
+    expect(playmatBudget.used).toBe(0);
+
+    const dropped = reg.create('BBBB')!;
+    send(dropped);
+    expect(playmatBudget.used).toBeGreaterThan(0);
+    reg.discard(dropped);
+    expect(playmatBudget.used).toBe(0);
   });
 });

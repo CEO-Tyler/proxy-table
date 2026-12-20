@@ -3,3 +3,6 @@ dist/
 release/
 .superpowers/
 *.log
+.claude/worktrees/
+# Wizards of the Coast's rules text: a local reference only, never committed.
+MagicCompRules*.txt

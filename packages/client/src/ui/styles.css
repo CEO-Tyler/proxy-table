@@ -73,7 +73,12 @@ aside.side {
   background: var(--panel);
   border-left: 1px solid var(--line);
 }
-.brand { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: 700; }
+.brand { display: flex; align-items: center; gap: 4px 8px; font-weight: 700; min-width: 0; }
+.brand > * { flex: none; }
+/* In a narrow side panel the PT mark stands for the name, so Settings and Leave stay on this line. */
+aside.side { container-type: inline-size; }
+@container (max-width: 400px) { .brand-name { display: none; } }
+.brand > .brand-name, .brand > .room-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brand-mark { background: var(--accent); color: var(--accent-ink); border-radius: 5px; padding: 2px 6px; font-size: 12px; }
 .room-title { margin-left: auto; font-weight: 400; color: var(--muted); }
 
@@ -106,8 +111,9 @@ aside.side {
 .opp-piles .card { align-self: center; }
 .opp-pile { background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; font-size: 11px; cursor: pointer; }
 .opp-pile:hover { border-color: var(--accent); }
-.opp-revealed { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-top: 1px dashed var(--accent); overflow-x: auto; flex: none; }
-.reveal-label { color: var(--accent); font-weight: 600; }
+/* Revealed cards stand beside the battlefield, not below it, so they take width, never height. */
+.opp-revealed { flex: 0 1 auto; max-width: 40%; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start; gap: 4px; padding: 4px 6px; border-left: 1px dashed var(--accent); overflow-y: auto; }
+.reveal-label { flex: 1 0 100%; font-size: 11px; line-height: 14px; color: var(--accent); font-weight: 600; }
 .opp-revealed .card.small { --card-w: 44px; --card-h: 61px; }
 
 /* ---- battlefields ---- */
@@ -156,6 +162,8 @@ section.me { display: flex; flex-direction: column; min-height: 0; padding-top: 
 .card.small { --card-w: 56px; --card-h: 78px; }
 .card.mine { cursor: grab; }
 .card.dragging { opacity: 0.45; }
+/* The copy that trails the pointer while a card is dragged by hand (Shift held at the press). */
+.card.drag-ghost { position: fixed; z-index: 200; margin: 0; pointer-events: none; opacity: 0.85; transform: none; box-shadow: 0 8px 24px #000a; }
 .card.tapped { transform: rotate(90deg); margin: 0 calc((var(--card-h) - var(--card-w)) / 2); }
 .card.tapped .card-art, .card.tapped .card-back { filter: brightness(0.75); }
 .card.token { outline: 1px dashed var(--muted); outline-offset: 1px; }
@@ -171,7 +179,8 @@ section.me { display: flex; flex-direction: column; min-height: 0; padding-top: 
 .badge.why.ok { color: var(--good); }
 /* No room on a small card: the tooltip and the side panel carry the reason. */
 .card.small .badge.why { display: none; }
-.badge.tax { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+/* Hangs off the bottom edge so it hides as little of the card as it can. */
+.badge.tax { position: absolute; right: 2px; bottom: -9px; background: var(--accent); color: var(--accent-ink); font-weight: 700; box-shadow: 0 1px 3px #000a; }
 .badge.counter { background: #2f5d46; font-weight: 700; }
 .badge.tok { color: var(--muted); }
 .missing-tag { position: absolute; left: 0; right: 0; bottom: 26%; background: var(--bad); color: #fff; text-align: center; font-size: clamp(8px, 9cqw, 12px); line-height: 1.2; }

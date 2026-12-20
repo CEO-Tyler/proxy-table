@@ -23,6 +23,8 @@ Tyler and friends play Magic: The Gathering with homemade proxy cards (sets "Tyl
 - Setup takes more than a minute of clicking once the folder is chosen.
 
 ## Constraints and facts found (read from Tyler's machine)
+
+_Note, 2026-12-20: these facts date from the first reading of the data. `Tyler.xml` now has 330 cards, not 287. The image code looks in both `pics\CUSTOM\<Set>\` and the nested `pics\CUSTOM\<Set>\<Set>\`, so either layout works whatever Caelan's folder holds today. Tests no longer depend on these numbers. The approved design below is otherwise unchanged._
 - Data root: `C:\Users\tlert\AppData\Local\Cockatrice\Cockatrice\` (path is in `settings\paths.ini`).
 - `customsets\Tyler.xml` (287 cards), `Luke.xml` (280), `Caelan.xml` (55): Cockatrice card database v4 XML. Per card: name, text, `type`, `maintype`, `manacost` (e.g. `1WU`, or `{B/R}{B/R}`, `1{P}{P}{P}{P}{P}`, `{X}`), `cmc`, `colors`, `coloridentity`, `pt`, `loyalty`, rarity, set number.
 - Layouts: normal (all of Tyler/Caelan), transform (30 in Luke), meld (2 in Luke). Back faces and token makers use `<related attach="transform">Name</related>` or `<related>Name</related>`. Tokens have `<token>1</token>`.

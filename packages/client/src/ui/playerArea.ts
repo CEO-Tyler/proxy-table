@@ -134,7 +134,7 @@ export class OpponentArea {
       button: h('button.opp-pile', { type: 'button', onclick: () => this.ui().openPile(this.seat, zone) }),
     });
     this.pileButtons = [button('graveyard', 'Graveyard'), button('exile', 'Exile'), button('command', 'Command')];
-    this.element = h('section.opp', null, this.head, h('div.opp-body', null, h('div.bf.small', null, this.others, this.lands), this.piles), this.revealed);
+    this.element = h('section.opp', null, this.head, h('div.opp-body', null, h('div.bf.small', null, this.others, this.lands), this.revealed, this.piles));
   }
 
   render(p: PlayerSummary): void {

@@ -142,12 +142,12 @@ numbers of cards.
   listed.
 - Pick your deck. If it has a commander zone, the commander is filled in. Otherwise choose one from the
   list, or play without. You can have up to 4.
-- Side boards and token lists are not used. A deck can hold 400 cards.
+- Side boards and token lists are not used. A deck can hold up to 400 cards. A commander that is also in the deck list is counted once.
 - Cards missing from your card database are named there, and show as placeholders.
 
 ## Join a room and start
 
-1. Type your name. Pick one nobody else in the room uses: it is how you get your seat back.
+1. Type your name. No two players in a room can have the same name, and the name is how you get your seat back. If you join before the start under the name of a player who is disconnected, you take that seat. If that player is connected, you are told to pick another name.
 2. One person presses **New code** and tells the others the 4 letters. Everyone else types them.
 3. Pick your deck and press **Join**. (You can also join first and pick the deck in the waiting room.)
 4. In the waiting room anyone can change the **game settings**, and everyone sees them:
@@ -161,9 +161,14 @@ numbers of cards.
 
 If something goes wrong:
 
-- A dropped connection reconnects by itself.
+- A dropped connection reconnects by itself. So does the table after your computer sleeps or the
+  network comes back.
 - Reloading the page brings you back to your seat. On an `http://` address you choose the folder again
-  first.
+  first. If you type a different name when you come back, your seat takes the new name (unless another
+  player in the room already has it).
+- If a room refuses you (it is full, or the name is taken), you go back to the join form with the reason.
+- If the host restarted the program, the old game is gone. You are put in a new waiting room with the
+  same code and a note saying so.
 - After the start, if you closed the tab or the browser crashed, open the address again, type the
   **same name** and the **room code**, and press **Join**. You don't need your deck. The log tells everyone that your seat was
   rejoined from a new browser. Anyone who knows the room code and your name could do this while you are
@@ -174,8 +179,10 @@ If something goes wrong:
   60 seconds is freed. So if you dropped out before the start, just join again as usual (if the room
   says it is full, wait a minute). After the start your seat is kept: press **Leave**, then join the same room code
   with the same name to return.
-- If the player whose turn it is has disconnected, anyone can press **Pass turn** for them.
-- A started game that everyone has disconnected from is kept for 30 minutes.
+- If the player whose turn it is has disconnected, anyone can press **Pass turn** for them. The log says it
+  was done for a disconnected player.
+- A started game that everyone has disconnected from is kept for 30 minutes. If only one player was ever
+  in it, it is kept for 5 minutes. If the host is full of rooms, a room nobody is in can be removed sooner.
 - To play another game, everyone leaves and joins a new room code.
 
 ## Playing
@@ -191,15 +198,25 @@ If something goes wrong:
 - **Everything else:** right-click your card. Move it anywhere (including the top or bottom of your
   library), turn it face down, transform it, add counters, make its tokens, reveal it.
 - **Library:** click it to draw, look at the top cards (scry), mill, search or shuffle. Dragging a card
-  onto the library puts it on top; hold **Shift** to put it on the bottom.
-- **Graveyard and exile:** click to look through them. Opponents' piles have buttons on their area.
+  onto the library puts it on top; hold **Shift**, before you start dragging or during the drag, to put it
+  on the bottom.
+- **Graveyard and exile:** click to look through them. Opponents' piles have buttons on their area, and they stay usable while a pile is open. **Esc** closes
+  the pile viewer, the look or search panel and the token picker.
 - **Life and counters:** the **−** and **+** buttons (hold Shift for 5). **+ Counter** has poison, energy,
   experience and commander damage.
-- **Commander:** it waits in the **Command** box. Each time it leaves that box, 2 is added to its tax. You
+- **Commander:** it waits in the **Command** box. Each time it leaves that box, 2 is added to its tax. The tax shows as a badge hanging below the commander. You
   can correct the tax by right-clicking it while it is in the box.
-- **Also:** **Token…** (type two letters to search), **d6**, **d20**, **Coin**, **Reveal hand**, and chat.
-- **Undo** takes back your last action, only while nobody else has done anything since. The start, a
-  shuffle and a mulligan can't be undone.
+- **Also:** **Token…** (type two letters to search), **d6**, **d20**, **Coin** (the log says heads or tails),
+  **Reveal hand**, and chat.
+- **Reveal:** a revealed card stays revealed to everyone when it is drawn or put back, until you press
+  **Hide** or shuffle. The banner that says what you are revealing has **Hide**, which ends the reveal for
+  everyone, and **✕**, which only closes the banner for you. An opponent's revealed cards sit beside their
+  battlefield.
+- **Log:** long lists of revealed or milled cards end with "and N more". If you pass the turn for a
+  disconnected player, the log says so.
+- **Undo** takes back your last action, only while nobody else has done anything since. It can't undo the
+  start, a shuffle, a mulligan, a draw, looking at or searching your library, a mill, a reveal, or a pass
+  or phase change that drew you a card. Those would take back something another player has already seen, or roll the dice again.
 - Point at any card to see it large, with its text.
 
 ## What can I cast?
@@ -209,7 +226,7 @@ Cards in your hand (and your commander) are marked using your **untapped** cards
 | Look | Meaning |
 | --- | --- |
 | Green glow | You can cast it now |
-| Yellow glow | Check it yourself: the app can't read this card, or one of your mana cards |
+| Yellow glow | Check it yourself: the app can't read this card, it has no mana cost listed, or the app can't read one of your mana cards |
 | Dimmed, with a note | Not enough mana, or a color is missing |
 
 It is only a hint and never blocks you. It includes commander tax, and a two-part card glows if either
@@ -226,29 +243,35 @@ identity"). The **Mana** panel at the side lists those on your battlefield.
 2. Pick the colors one tap can make, and how many (×1 to ×5), then press **Save**. Or press **Any
    color** or **No mana**: those save at once.
 
-You can do this for any of your cards on the battlefield, also one the app reads wrongly. The setting is
+A land or rock with a second mana ability the app can't read still counts for the part it can read, but cards that look short glow yellow rather than dimmed, and it is listed in the Mana panel so you can set it. You can do this for any of your cards on the battlefield, also one the app reads wrongly. The setting is
 remembered for that card name, in your browser. **Export** saves all your settings to a file and **Import** loads one, so one
 person can set them up and share the file.
 
 One tap makes that many mana of **one** of the colors you picked. It can't say "one blue **and** one black"
 (the Signets): pick both colors with ×1.
 
-These need setting today (checked on 19 December 2026):
+These need setting today (checked on 20 December 2026, with a commander chosen):
 
-- **Tyler's set:** 5g Tower, All Star Arena, Arcane Signet (Ring of Aquila), Championship Champagne, Ring
-  of Sol Rings, The NBA Finals Ring Card
-- **Luke's set:** Apocrypha, Command Tower, Jarl Balgruuf the Greater, Nordic Barrow, Red Mountain, Skaal
-  VIllage, Skyrim Map, Soul Cairn, Sovngarde, Windhelm
+- **Tyler's set** (330 cards): All Star Arena, Championship Champagne, Ring of Sol Rings, The NBA Finals
+  Ring Card
+- **Luke's set:** Apocrypha, Jarl Balgruuf the Greater, Nordic Barrow, Red Mountain, Skaal VIllage,
+  Skyrim Map, Soul Cairn, Sovngarde, Windhelm
 - **Token:** Soul Gem
-- **Real cards in the Reality Fracture Jace deck:** Arcane Signet, Azorius Signet, Command Tower, Dimir
-  Signet, Exotic Orchard, Fellwar Stone, Izzet Signet, Path of Ancestry, Rakdos Signet, Reflecting Pool
+- **Real cards in the Reality Fracture Jace deck:** Azorius Signet, Dimir Signet, Exotic Orchard, Fellwar
+  Stone, Izzet Signet, Rakdos Signet, Reflecting Pool
+
+With a commander chosen, 5g Tower, Command Tower, Arcane Signet (also the Ring of Aquila) and Path of
+Ancestry work by themselves: they make the colors of your commander. Without a commander they need
+setting too.
 
 ## Table extras
 
 The gear button (**Settings**) holds sound volumes and your own sound files, card magnification,
 **Reset layout**, and your playmat. Drag the borders between panels to resize them. Opponents' hands
 show as card backs, and on your turn **Attack** tells an opponent you are attacking them.
-Command Tower and similar cards count your commander's colours.
+Command Tower and similar cards count your commander's colours. A token you send to exile plays the exile
+sound. Your playmat picture is held by the host only while someone in the room is connected: your browser
+sends it again each time you join. Each room may hold about 1.4 MB of playmat pictures.
 
 ## Known issues
 
@@ -256,34 +279,34 @@ Command Tower and similar cards count your commander's colours.
 
 - A Treasure, or anything else you sacrifice for mana, counts every time it is untapped. After using it,
   move it off the battlefield yourself.
-- If a card has a second mana ability that costs extra, only the simple one is counted.
-- A card that is not a land and has no mana cost glows green.
-- "X up to" a number does not count cards the app can't read.
+- If a card has a second mana ability the app can't read, only the part it can read is counted. Cards
+  you seem unable to cast then glow yellow, not dimmed.
+- When some mana source can't be read, a card with X in its cost says "X of at least N": the real
+  limit may be higher.
 - A cost written `{P}` is treated as any one mana (colorless too), or 2 life. That is a guess; tell
-  Tyler if it is wrong. A few rare real-card symbols just glow yellow.
+  Tyler if it is wrong. A few unusual cost symbols just glow yellow.
 - Face-down cards never count as mana.
 
 **The table**
 
-- A picture that fails to load stays as plain text until you reload the page.
+- A picture that fails to load shows as plain text and is asked for again after about 10 seconds (then
+  after longer waits). A card that is missing from your card database gets no picture lookup at all.
 - Token pictures are a best guess; some tokens show as plain text.
-- The "You are revealing" banner can cover part of the table. Press **Hide**.
+- When an opponent's token leaves the battlefield you hear the "destroyed" sound, even if it was
+  exiled: the game log does not say where it went.
 
 **Connection**
 
-- A chat message sent while disconnected is lost.
-- After your computer sleeps, the table may look frozen for a while. Reload the page.
-- If the host restarts the program, all games are gone. You may land in an empty waiting room with no
-  explanation.
-- Reloading and typing a different name keeps the old one.
-- Two players can have the same name. If both are disconnected and have lost their tabs, neither can
-  get back by name.
+- If the host restarts the program, all games are gone. You are told so and land in a new, empty waiting
+  room.
+- A chat message that could not be sent because you were disconnected stays in the box, with an error.
 
 **Your folder**
 
 - After updating cards, a custom set or pictures in Cockatrice, reload the page. On an `http://` address
   (or with **Choose folder another way**) you also choose the folder again, because the app sees your
-  files as they were when you chose it.
+  files as they were when you chose it: a folder chosen that way is a snapshot, and the folder screen
+  says so. A deck that was saved or changed after you chose the folder shows "cannot be read any more".
 - Custom pictures must be in a sub-folder of `pics\CUSTOM`; loose files there are not found.
 - Only the folder you choose is read. If you moved your decks or pictures elsewhere in Cockatrice's
   settings, they are not found.
@@ -302,13 +325,14 @@ The program has been checked by automated tests and on one computer. These have 
 - Playing over the internet (Tailscale, Cloudflare or port forwarding).
 - Trying drag and drop with a mouse, and smaller screen sizes.
 - Closing the tab mid-game and reopening it with Ctrl+Shift+T.
+- Putting a computer to sleep and waking it, to see the table reconnect by itself (tested by machine only).
 
 ## For whoever builds the program
 
 On Windows, with Node 25.5 or newer (built and checked with 26.15.1), in the project folder:
 
 ```
-npm.cmd install
+npm.cmd ci
 npm.cmd run package
 ```
 
@@ -325,13 +349,17 @@ whole number, except `HOST`; a wrong number stops the program with a message.
 | --- | --- | --- |
 | `PORT` | Port to listen on | 8787 |
 | `HOST` | The one network address to listen on; `127.0.0.1` means this computer only | every address |
-| `MAX_ROOMS` | Rooms open at once | 500 |
-| `ROOM_TTL_MS` | How long a started game with nobody connected is kept, in milliseconds | 1800000 (30 minutes) |
+| `MAX_ROOMS` | Rooms open at once. When full, a room nobody is connected to is removed to make space | 500 |
+| `ROOM_TTL_MS` | How long a started game with nobody connected is kept, in milliseconds. A game that only ever had one player is kept 5 minutes, or this long if that is shorter | 1800000 (30 minutes) |
 | `MAX_SOCKETS_PER_ADDRESS` | Connections at once from one address | 20 |
 | `MAX_ROOM_CREATES_PER_MINUTE` | New rooms one address may make per minute | 10 |
 
 `STATIC_DIR` (a folder) serves the web client from that folder instead of the built-in one. The window
-says so if that folder has no `index.html`.
+says so if that folder has no `index.html`. Files whose names start with a dot, and links that lead out of
+that folder, are not served.
+
+Two limits have no setting here yet: the 5 minutes for a one-player game, and how much of the 64 MB
+allowance for playmat pictures one room may use (about 1.4 MB).
 
 An unexpected error is written in the window and the program keeps running, so games are not lost. If a
 game then misbehaves, close the window and start again.

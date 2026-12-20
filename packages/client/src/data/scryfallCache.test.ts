@@ -79,27 +79,13 @@ describe('createScryfallCache', () => {
     expect(fetchImage).toHaveBeenCalledTimes(1);
   });
 
-  it('hands back the plain URL when the request fails, so an <img> can still try, and retries later', async () => {
-    const { storage } = fakeCacheStorage();
-    const fetchImage = vi
-      .fn<() => Promise<Response>>()
-      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
-      .mockResolvedValueOnce(imageResponse());
-    const { cache } = setup({ cacheStorage: storage, fetchImage });
+  it.each([
+    ['the request fails', () => vi.fn<() => Promise<Response>>().mockRejectedValueOnce(new TypeError('Failed to fetch'))],
+    ['the server errors or rate limits', () => vi.fn<() => Promise<Response>>().mockResolvedValueOnce(imageResponse('', 429))],
+  ])('hands back the plain URL when %s, so an <img> can still try, and retries later', async (_name, failing) => {
+    const fetchImage = failing().mockResolvedValueOnce(imageResponse());
+    const { cache } = setup({ cacheStorage: fakeCacheStorage().storage, fetchImage });
     expect(await cache.resolve(URL_A)).toBe(URL_A);
-    expect(await cache.resolve(URL_A)).toBe('blob:scry/0');
-  });
-
-  it('hands back the plain URL on a server error or rate limit', async () => {
-    const { storage } = fakeCacheStorage();
-    const fetchImage = vi.fn(async () => imageResponse('', 429));
-    const { cache } = setup({ cacheStorage: storage, fetchImage });
-    expect(await cache.resolve(URL_A)).toBe(URL_A);
-  });
-
-  it('still works without Cache Storage', async () => {
-    const fetchImage = vi.fn(async () => imageResponse());
-    const { cache } = setup({ cacheStorage: null, fetchImage });
     expect(await cache.resolve(URL_A)).toBe('blob:scry/0');
   });
 
@@ -115,7 +101,9 @@ describe('createScryfallCache', () => {
         sleeps.push(ms);
       },
     });
-    await Promise.all([cache.resolve(URL_A), cache.resolve(URL_B), cache.resolve(`${URL_A}&face=back`)]);
+    // Without Cache Storage it still works.
+    const urls = await Promise.all([cache.resolve(URL_A), cache.resolve(URL_B), cache.resolve(`${URL_A}&face=back`)]);
+    expect(urls).toEqual(['blob:scry/0', 'blob:scry/1', 'blob:scry/2']);
     // Same instant: the second request waits one gap, the third two.
     expect(sleeps).toEqual([100, 200]);
 

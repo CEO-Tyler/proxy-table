@@ -16,17 +16,12 @@ import {
 const COCKATRICE: FakeTree = { 'cards.xml': '<x/>', customsets: {}, decks: {}, pics: { CUSTOM: { Tyler: {} } } };
 
 describe('directory helpers', () => {
-  it('lists a directory by exact name and finds entries case-insensitively', async () => {
-    const dir = fakeDir({ 'Sol Ring  .jpg': 'x', Tyler: {} });
-    const listing = await listDirectory(dir);
-    expect([...listing.keys()].sort()).toEqual(['Sol Ring  .jpg', 'Tyler']);
+  it('lists by exact name and finds entries case-insensitively, preferring an exact-case match', async () => {
+    const listing = await listDirectory(fakeDir({ 'Sol Ring  .jpg': 'x', Tyler: {}, a: 'lower', A: 'upper' }));
+    expect([...listing.keys()].sort()).toEqual(['A', 'Sol Ring  .jpg', 'Tyler', 'a']);
     expect(findEntry(listing, 'tyler')?.kind).toBe('directory');
     expect(findEntry(listing, 'Sol Ring  .jpg')?.kind).toBe('file');
     expect(findEntry(listing, 'Sol Ring.jpg')).toBeUndefined();
-  });
-
-  it('prefers an exact-case match over a case-insensitive one', async () => {
-    const listing = await listDirectory(fakeDir({ a: 'lower', A: 'upper' }));
     expect(findEntry(listing, 'A')?.name).toBe('A');
     expect(findEntry(listing, 'a')?.name).toBe('a');
   });
@@ -40,14 +35,10 @@ describe('directory helpers', () => {
 });
 
 describe('resolveCockatriceRoot', () => {
-  it('accepts a Cockatrice data folder as is', async () => {
+  it('accepts a Cockatrice data folder as is, or descends into a child named Cockatrice', async () => {
     const dir = fakeDir(COCKATRICE);
     expect(await resolveCockatriceRoot(dir)).toBe(dir);
-  });
-
-  it('descends into a child folder named Cockatrice', async () => {
-    const dir = fakeDir({ Cockatrice: COCKATRICE, 'other.log': 'x' });
-    expect((await resolveCockatriceRoot(dir)).name).toBe('Cockatrice');
+    expect((await resolveCockatriceRoot(fakeDir({ Cockatrice: COCKATRICE, 'other.log': 'x' }))).name).toBe('Cockatrice');
   });
 
   it('rejects any other folder', async () => {
@@ -56,44 +47,31 @@ describe('resolveCockatriceRoot', () => {
 });
 
 describe('pickCockatriceFolder and reopenCockatriceFolder', () => {
-  function permissionHandle(initial: PermissionState, afterRequest: PermissionState = 'granted') {
-    const handle = Object.assign(fakeDir(COCKATRICE, 'Cockatrice'), {
+  const permissionHandle = (initial: PermissionState, afterRequest: PermissionState = 'granted') =>
+    Object.assign(fakeDir(COCKATRICE, 'Cockatrice'), {
       queryPermission: vi.fn(async () => initial),
       requestPermission: vi.fn(async () => afterRequest),
     });
-    return handle;
-  }
 
-  it('remembers the picked folder so a later visit can reopen it', async () => {
+  it('opens the picker in read mode with a stable id, and remembers the folder for a later visit', async () => {
     const store = createMemoryStore();
-    const handle = permissionHandle('granted');
-    const picked = await pickCockatriceFolder({
-      store,
-      showDirectoryPicker: async () => asRealHandle(handle),
-    });
-    expect(picked).toBe(asRealHandle(handle));
-    expect(await reopenCockatriceFolder({ store })).toBe(asRealHandle(handle));
-  });
-
-  it('opens the picker in read mode with a stable id', async () => {
-    const showDirectoryPicker = vi.fn(async () => asRealHandle(permissionHandle('granted')));
-    await pickCockatriceFolder({ store: createMemoryStore(), showDirectoryPicker });
+    const handle = asRealHandle(permissionHandle('granted'));
+    const showDirectoryPicker = vi.fn(async () => handle);
+    expect(await pickCockatriceFolder({ store, showDirectoryPicker })).toBe(handle);
     expect(showDirectoryPicker).toHaveBeenCalledWith({ id: 'cockatrice', mode: 'read' });
+    expect(await reopenCockatriceFolder({ store })).toBe(handle);
   });
 
   it('refuses, and does not remember, a folder that is not Cockatrice data', async () => {
     const store = createMemoryStore();
-    await expect(
-      pickCockatriceFolder({ store, showDirectoryPicker: async () => asRealHandle(fakeDir({ 'a.txt': 'x' })) }),
-    ).rejects.toBeInstanceOf(NotCockatriceFolderError);
+    const showDirectoryPicker = async () => asRealHandle(fakeDir({ 'a.txt': 'x' }));
+    await expect(pickCockatriceFolder({ store, showDirectoryPicker })).rejects.toBeInstanceOf(NotCockatriceFolderError);
     expect(await reopenCockatriceFolder({ store })).toBeNull();
   });
 
   it('lets a cancelled picker reject untouched', async () => {
     const cancelled = new DOMException('The user aborted a request.', 'AbortError');
-    await expect(
-      pickCockatriceFolder({ store: createMemoryStore(), showDirectoryPicker: async () => Promise.reject(cancelled) }),
-    ).rejects.toBe(cancelled);
+    await expect(pickCockatriceFolder({ store: createMemoryStore(), showDirectoryPicker: () => Promise.reject(cancelled) })).rejects.toBe(cancelled);
   });
 
   it('returns null when nothing was remembered', async () => {
@@ -107,8 +85,7 @@ describe('pickCockatriceFolder and reopenCockatriceFolder', () => {
     expect(await reopenCockatriceFolder({ store })).toBe(asRealHandle(handle));
     expect(handle.requestPermission).toHaveBeenCalledWith({ mode: 'read' });
 
-    const refused = permissionHandle('prompt', 'denied');
-    await store.set('cockatrice-folder', refused);
+    await store.set('cockatrice-folder', permissionHandle('prompt', 'denied'));
     expect(await reopenCockatriceFolder({ store })).toBeNull();
   });
 

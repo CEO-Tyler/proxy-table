@@ -2,7 +2,7 @@
 // that has started on it.
 import { describe, expect, it } from 'vitest';
 import { asElement, FakeElement } from '../testing/fakeDom.js';
-import { setChildren } from './dom.js';
+import { isAssignable, setChildren } from './dom.js';
 
 function row(...names: string[]) {
   const parent = new FakeElement('div');
@@ -38,5 +38,24 @@ describe('setChildren', () => {
     r.set('c', 'a', 'b');
     expect(r.shown()).toEqual(['c', 'a', 'b']);
     expect([r.removals('a'), r.removals('b')]).toEqual([0, 0]);
+  });
+});
+
+describe('isAssignable', () => {
+  it('tells settable DOM properties from read-only ones such as an input list', () => {
+    class Base {
+      get list(): null {
+        return null;
+      }
+      set title(_: string) {}
+      get title(): string {
+        return '';
+      }
+    }
+    class Input extends Base {
+      value = '';
+    }
+    const el = new Input();
+    expect(['value', 'title', 'list', 'no-such-property'].map((p) => isAssignable(el, p))).toEqual([true, true, false, false]);
   });
 });

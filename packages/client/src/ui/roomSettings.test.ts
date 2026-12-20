@@ -1,16 +1,12 @@
 // The waiting room's game settings: what they show, and what a player's change sends.
-import { DEFAULT_SETTINGS, type GameSettings, type PlayerView } from '@proxytable/shared';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { asFake, fakeGlobals, type FakeElement } from '../testing/fakeDom.js';
+import { DEFAULT_SETTINGS, type GameSettings } from '@proxytable/shared';
+import { describe, expect, it } from 'vitest';
+import { asFake, type FakeElement } from '../testing/fakeDom.js';
+import { lobbyView, useFakeDom } from '../testing/tableKit.js';
 import { createRoomSettings } from './roomSettings.js';
 import { createWaitingRoom } from './waitingRoom.js';
 
-beforeEach(() => {
-  for (const [name, value] of Object.entries(fakeGlobals())) vi.stubGlobal(name, value);
-});
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
+useFakeDom();
 
 const lifeSelect = (root: FakeElement): FakeElement => root.find('starting life choice', (el) => el.tagName === 'select' && el.className.includes('start-life'));
 const box = (root: FakeElement, label: string): FakeElement =>
@@ -21,29 +17,26 @@ const UNTAP = 'Untap automatically at the start of a turn';
 const DRAW = 'Draw automatically in the draw step';
 const SKIP = 'The first player skips the first draw';
 
-describe('game settings controls', () => {
-  it('show the values in force', () => {
-    const panel = createRoomSettings(() => {});
-    const root = asFake(panel.element);
-    panel.update({ startingLife: 30, autoUntap: true, autoDraw: false, skipFirstDraw: false }, true);
-    expect(lifeSelect(root).value).toBe('30');
-    expect(offered(root)).toEqual(['20', '30', '40']);
-    expect([box(root, UNTAP).checked, box(root, DRAW).checked, box(root, SKIP).checked]).toEqual([true, false, false]);
-  });
+/** The controls, with the changes they send. */
+function controls() {
+  const sent: Partial<GameSettings>[] = [];
+  const panel = createRoomSettings((change) => sent.push(change));
+  return { sent, panel, root: asFake(panel.element) };
+}
 
-  it('also show a starting life that is not one of the usual three', () => {
-    const panel = createRoomSettings(() => {});
+describe('game settings controls', () => {
+  it('show the values in force, with an unusual starting life added to the usual three', () => {
+    const { panel, root } = controls();
+    panel.update({ startingLife: 30, autoUntap: true, autoDraw: false, skipFirstDraw: false }, true);
+    expect([lifeSelect(root).value, offered(root)]).toEqual(['30', ['20', '30', '40']]);
+    expect([UNTAP, DRAW, SKIP].map((l) => box(root, l).checked)).toEqual([true, false, false]);
     panel.update({ ...DEFAULT_SETTINGS, startingLife: 25 }, true);
-    expect(offered(asFake(panel.element))).toEqual(['20', '25', '30', '40']);
-    expect(lifeSelect(asFake(panel.element)).value).toBe('25');
+    expect([lifeSelect(root).value, offered(root)]).toEqual(['25', ['20', '25', '30', '40']]);
   });
 
   it('send just what the player changed', () => {
-    const sent: Partial<GameSettings>[] = [];
-    const panel = createRoomSettings((change) => sent.push(change));
-    const root = asFake(panel.element);
+    const { panel, root, sent } = controls();
     panel.update(DEFAULT_SETTINGS, true);
-
     lifeSelect(root).value = '20';
     lifeSelect(root).dispatch('change');
     for (const label of [UNTAP, DRAW, SKIP]) {
@@ -54,8 +47,7 @@ describe('game settings controls', () => {
   });
 
   it('are greyed out while there is no connection', () => {
-    const panel = createRoomSettings(() => {});
-    const root = asFake(panel.element);
+    const { panel, root } = controls();
     panel.update(DEFAULT_SETTINGS, false);
     expect([lifeSelect(root), box(root, UNTAP), box(root, DRAW), box(root, SKIP)].map((c) => c.disabled)).toEqual([true, true, true, true]);
     panel.update(DEFAULT_SETTINGS, true);
@@ -64,18 +56,6 @@ describe('game settings controls', () => {
 });
 
 describe('the waiting room', () => {
-  const view = (settings: GameSettings): PlayerView => ({
-    seat: 0,
-    started: false,
-    turn: null,
-    players: [{ seat: 0, name: 'Ann', connected: true, life: 40, counters: {}, handCount: 0, libraryCount: 0, zones: { battlefield: [], graveyard: [], exile: [], command: [] }, hasDeck: true, mulligans: 0, owedBottom: 0 }],
-    hand: [],
-    looking: [],
-    revealed: [],
-    log: [],
-    settings,
-  });
-
   it('shows everyone the current settings and passes changes on', () => {
     const sent: Partial<GameSettings>[] = [];
     const room = createWaitingRoom({
@@ -89,11 +69,10 @@ describe('the waiting room', () => {
       onLeave: () => {},
     });
     const root = asFake(room.element);
-    room.update(view(DEFAULT_SETTINGS), true);
+    room.update(lobbyView(DEFAULT_SETTINGS, true), true);
     expect(lifeSelect(root).value).toBe('40');
-    room.update(view({ ...DEFAULT_SETTINGS, startingLife: 20 }), true);
+    room.update(lobbyView({ ...DEFAULT_SETTINGS, startingLife: 20 }, true), true);
     expect(lifeSelect(root).value).toBe('20');
-
     box(root, DRAW).checked = false;
     box(root, DRAW).dispatch('change');
     expect(sent).toEqual([{ autoDraw: false }]);

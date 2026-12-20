@@ -89,6 +89,7 @@ class Table {
       images: this.images,
       send: (msg) => {
         self.overlays.noteSent(msg);
+        for (const feature of self.features ?? []) feature.sent?.(msg);
         self.ctx.send(msg);
       },
       card: (slot: Slot, card: CardView, zone: Zone, opts?: { small?: boolean }) => self.cards.get(slot, card, zone, opts),
@@ -170,6 +171,8 @@ class Table {
 
   destroy(): void {
     this.unsubscribe();
+    this.overlays.destroy();
+    this.sources.destroy();
     for (const feature of this.features) feature.destroy?.();
     closeMenu();
     this.root.replaceChildren();

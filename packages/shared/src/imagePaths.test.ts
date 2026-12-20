@@ -1,82 +1,101 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseCardDatabase } from './cockatriceXml.js';
 import { customImageCandidates, imageFileName } from './imagePaths.js';
+import { COCKATRICE_DIR, realData } from './testkit.js';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 
 describe('imageFileName', () => {
-  it('replaces every character Windows forbids in file names with _', () => {
-    expect(imageFileName('Buzzer Beater: Final Possession')).toBe('Buzzer Beater_ Final Possession');
-    expect(imageFileName('a<b>c:d"e/f\\g|h?i*j')).toBe('a_b_c_d_e_f_g_h_i_j');
-  });
-
-  it('leaves already-sanitized and ordinary names alone', () => {
-    expect(imageFileName('Buzzer Beater_ Final Possession')).toBe('Buzzer Beater_ Final Possession');
-    expect(imageFileName("Azura's Star")).toBe("Azura's Star");
-    expect(imageFileName('Ajay Mitchell_ The Rising Star')).toBe('Ajay Mitchell_ The Rising Star');
+  it.each([
+    ['Buzzer Beater: Final Possession', 'Buzzer Beater_ Final Possession'], // every character Windows forbids becomes _
+    ['a<b>c:d"e/f\\g|h?i*j', 'a_b_c_d_e_f_g_h_i_j'],
+    ['Buzzer Beater_ Final Possession', 'Buzzer Beater_ Final Possession'], // already sanitized
+    ["Azura's Star", "Azura's Star"],
+  ])('%s -> %s', (name, file) => {
+    expect(imageFileName(name)).toBe(file);
   });
 });
 
 describe('customImageCandidates', () => {
-  it('tries the flat folder first, with the sanitized file name', () => {
-    const candidates = customImageCandidates('Buzzer Beater: Final Possession', 'Tyler');
-    expect(candidates[0]).toBe('Tyler/Buzzer Beater_ Final Possession.jpg');
-  });
-
-  it('lists the formats in order jpg, png, jpeg, webp, flat form then nested form', () => {
-    expect(customImageCandidates('Buzzer Beater: Final Possession', 'Tyler')).toEqual([
-      'Tyler/Buzzer Beater_ Final Possession.jpg',
-      'Tyler/Buzzer Beater_ Final Possession.png',
-      'Tyler/Buzzer Beater_ Final Possession.jpeg',
-      'Tyler/Buzzer Beater_ Final Possession.webp',
-      'Tyler/Tyler/Buzzer Beater_ Final Possession.jpg',
-      'Tyler/Tyler/Buzzer Beater_ Final Possession.png',
-      'Tyler/Tyler/Buzzer Beater_ Final Possession.jpeg',
-      'Tyler/Tyler/Buzzer Beater_ Final Possession.webp',
-    ]);
-  });
-
-  it("includes the nested png path used by Caelan's art", () => {
-    const candidates = customImageCandidates('Aela the Huntress', 'Caelan');
-    expect(candidates).toContain('Caelan/Caelan/Aela the Huntress.png');
-    expect(candidates).toContain('Caelan/Aela the Huntress.png');
-  });
-
-  it('keeps a name that is already sanitized on disk the same', () => {
-    expect(customImageCandidates('Buzzer Beater_ Final Possession', 'Tyler')).toEqual(
-      customImageCandidates('Buzzer Beater: Final Possession', 'Tyler'),
-    );
+  it('lists jpg, png, jpeg, webp, flat folder first then nested, with the sanitized name', () => {
+    const base = 'Buzzer Beater_ Final Possession';
+    const exts = ['jpg', 'png', 'jpeg', 'webp'];
+    const expected = [...exts.map((e) => `Alpha/${base}.${e}`), ...exts.map((e) => `Alpha/Alpha/${base}.${e}`)];
+    expect(customImageCandidates('Buzzer Beater: Final Possession', 'Alpha')).toEqual(expected);
+    expect(customImageCandidates(base, 'Alpha')).toEqual(expected); // a name already sanitized on disk is the same
   });
 
   it('keeps trailing spaces in the name, as the art files on disk have them', () => {
-    expect(customImageCandidates('Sol Ring  ', 'Tyler')[0]).toBe('Tyler/Sol Ring  .jpg');
+    expect(customImageCandidates('Sol Ring  ', 'Alpha')[0]).toBe('Alpha/Sol Ring  .jpg');
+  });
+
+  it('tries the literal apostrophe first, then the _ form, with nothing else reordered', () => {
+    const plain = customImageCandidates('Giants Camp', 'Alpha');
+    expect(plain).toHaveLength(8);
+    const candidates = customImageCandidates("Giant's Camp", 'Alpha');
+    expect(candidates.slice(0, 8)).toEqual(plain.map((p) => p.replace('Giants Camp', "Giant's Camp")));
+    expect(candidates.slice(8)).toEqual(plain.map((p) => p.replace('Giants Camp', 'Giant_s Camp')));
   });
 
   it('cannot escape the set folder through the card name or set name', () => {
-    for (const path of customImageCandidates('../../etc/passwd', '..\\Evil')) {
-      expect(path.split('/').every((part) => part !== '..')).toBe(true);
-      expect(path).not.toContain('\\');
+    const cases: [string, string][] = [['..', 'Alpha'], ['.', 'Alpha'], ['...', 'Alpha'], ['../../etc/passwd', '..\\Evil']];
+    for (const [name, set] of cases) {
+      for (const path of customImageCandidates(name, set)) {
+        expect(path.split('/').every((part) => part !== '..' && part !== '.'), path).toBe(true);
+        expect(path).not.toContain('\\');
+      }
     }
+    expect(imageFileName('..')).not.toBe('..');
   });
 });
 
-const cockatriceDir = process.env.COCKATRICE_DIR;
+/** Every picture file under pics/CUSTOM, one folder deep and two deep, as lowercase "a/b.jpg" paths. */
+function listCustomPictures(customPics: string): { paths: Set<string>; files: string[] } {
+  const paths = new Set<string>();
+  const files: string[] = [];
+  const walk = (rel: string, depth: number): void => {
+    for (const entry of readdirSync(join(customPics, ...rel.split('/').filter(Boolean)), { withFileTypes: true })) {
+      const next = rel === '' ? entry.name : `${rel}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (depth < 2) walk(next, depth + 1);
+      } else if (/\.(?:jpg|png|jpeg|webp)$/i.test(entry.name)) {
+        paths.add(next.toLowerCase());
+        files.push(entry.name);
+      }
+    }
+  };
+  walk('', 0);
+  return { paths, files };
+}
 
-describe.skipIf(!cockatriceDir)('customImageCandidates: real Cockatrice art (COCKATRICE_DIR)', () => {
-  const dir = cockatriceDir ?? '';
-  const customPics = join(dir, 'pics', 'CUSTOM');
+/** A name with the case and every punctuation difference removed, to spot a picture that is "the same name". */
+const looseKey = (name: string): string => name.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
 
-  for (const set of ['Tyler', 'Luke', 'Caelan']) {
-    it(`finds an image on disk for every ${set} card`, () => {
-      const cards = parseCardDatabase(readFileSync(join(dir, 'customsets', `${set}.xml`), 'utf8'));
-      const missing = cards
-        .filter((card) => !customImageCandidates(card.name, set).some((rel) => existsSync(join(customPics, ...rel.split('/')))))
-        .map((card) => card.name);
-      expect(missing).toEqual([]);
-    });
-  }
+describe.skipIf(!COCKATRICE_DIR)('customImageCandidates: real Cockatrice art (COCKATRICE_DIR)', () => {
+  it('finds the picture for every custom card that has one, however its name is spelled on disk', (ctx) => {
+    const customPics = realData.path('pics', 'CUSTOM');
+    const folders = realData.has('pics', 'CUSTOM') ? readdirSync(customPics, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name) : [];
+    const cards = realData.customCards();
+    if (cards.length === 0 || folders.length === 0) return ctx.skip();
+    const { paths, files } = listCustomPictures(customPics);
+    const byLooseName = new Map<string, string[]>();
+    for (const file of files) {
+      const key = looseKey(file.replace(/\.[^.]+$/, ''));
+      byLooseName.set(key, [...(byLooseName.get(key) ?? []), file]);
+    }
+    // Like the app: a card's picture may be in any custom folder, not only the one named like its set.
+    const hasPicture = (name: string): boolean => folders.some((folder) => customImageCandidates(name, folder).some((rel) => paths.has(rel.toLowerCase())));
 
-  it('has the custom pics folder layout the candidates assume', () => {
-    expect(readdirSync(customPics).sort()).toEqual(['Caelan', 'Luke', 'Tyler']);
+    const missing: string[] = [];
+    const overlooked: string[] = [];
+    let found = 0;
+    for (const { card } of cards) {
+      if (hasPicture(card.name)) found++;
+      else if (byLooseName.has(looseKey(card.name))) overlooked.push(`${card.name} (file: ${byLooseName.get(looseKey(card.name))?.join(', ')})`);
+      else missing.push(card.name);
+    }
+    expect(overlooked, 'a picture file exists under a spelling customImageCandidates does not try').toEqual([]);
+    expect(found).toBeGreaterThan(0);
+    // A card with no picture file is the player's data, not a bug (the app shows a text face): report it only.
+    if (missing.length > 0) console.warn(`${missing.length} custom card(s) have no picture file in pics/CUSTOM: ${missing.join('; ')}`);
   });
 });

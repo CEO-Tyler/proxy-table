@@ -1,7 +1,7 @@
 // Serves the built web client over HTTP from the same port as the websocket: from a folder on disk,
 // or from files held in memory (the ones built into ProxyTable.exe).
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
@@ -48,11 +48,14 @@ function plain(res: ServerResponse, status: number, extra: Record<string, string
   res.end(`${STATUS_TEXT[status] ?? 'Error'}\n`);
 }
 
+/** A name starting with a dot (.env, .git) is never served: the web client has none. */
+const isDotName = (segment: string): boolean => segment.startsWith('.');
+
 /**
  * The path segments a request target names, or an HTTP status when the target is refused: 400 for
- * undecodable or suspicious characters, 403 for any attempt to climb out.
+ * undecodable or suspicious characters, 403 for any attempt to climb out, 404 for a dot-file.
  */
-function parseTarget(requestTarget: string): string[] | 400 | 403 {
+function parseTarget(requestTarget: string): string[] | 400 | 403 | 404 {
   const cut = requestTarget.search(/[?#]/);
   const rawPath = cut < 0 ? requestTarget : requestTarget.slice(0, cut);
   let decoded: string;
@@ -65,6 +68,7 @@ function parseTarget(requestTarget: string): string[] | 400 | 403 {
   if (!decoded.startsWith('/') || /[\0\\:]/.test(decoded)) return 400;
   const segments = decoded.split('/').filter((s) => s !== '' && s !== '.');
   if (segments.some((s) => /^\.{2,}$/.test(s))) return 403;
+  if (segments.some(isDotName)) return 404;
   return segments;
 }
 
@@ -72,7 +76,7 @@ function parseTarget(requestTarget: string): string[] | 400 | 403 {
 const hasExtension = (segments: readonly string[]): boolean => path.extname(segments.at(-1) ?? '') !== '';
 
 /** Maps a request target onto a path under `root`, or an HTTP status when it is refused. */
-export function locate(root: string, requestTarget: string): { file: string; hasExt: boolean } | 400 | 403 {
+export function locate(root: string, requestTarget: string): { file: string; hasExt: boolean } | 400 | 403 | 404 {
   const segments = parseTarget(requestTarget);
   if (typeof segments === 'number') return segments;
   const file = path.join(root, ...segments);
@@ -97,10 +101,16 @@ function writeFileHead(res: ServerResponse, name: string, size: number, hashed: 
   });
 }
 
-async function fileInfo(file: string) {
+/**
+ * The file's details when it may be served: a regular file whose real location, after any
+ * symbolic links, is still inside `root` and is no dot-file there. Null otherwise.
+ */
+async function servable(root: string, file: string) {
   try {
-    const info = await stat(file);
-    return info.isFile() ? info : null;
+    const [info, realRoot, realFile] = await Promise.all([stat(file), realpath(root), realpath(file)]);
+    const inside = path.relative(realRoot, realFile);
+    if (!info.isFile() || inside === '' || path.isAbsolute(inside) || inside.split(path.sep).some(isDotName)) return null;
+    return info;
   } catch {
     return null;
   }
@@ -117,11 +127,11 @@ export function createStaticHandler(staticDir: string): Handler {
     if (typeof target === 'number') return plain(res, target);
 
     let file = target.file;
-    let info = await fileInfo(file);
+    let info = await servable(root, file);
     if (!info) {
       if (target.hasExt) return plain(res, 404); // a missing asset must not come back as HTML
       file = path.join(root, 'index.html'); // client-side route: let the app handle it
-      info = await fileInfo(file);
+      info = await servable(root, file);
       if (!info) return plain(res, 404);
     }
     writeFileHead(res, file, info.size, file.startsWith(assets));

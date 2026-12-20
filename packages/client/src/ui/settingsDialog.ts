@@ -18,6 +18,10 @@ export function registerSettingsSection(section: SettingsSection): void {
   sections.set(section.id, section);
 }
 
+export function isSettingsOpen(): boolean {
+  return close !== null;
+}
+
 export function closeSettings(): void {
   close?.();
 }

@@ -39,7 +39,8 @@ export function loadFromFolder(root: HTMLElement, options: { rejoining?: string 
           'p.muted',
           null,
           `${canPick ? 'If the browser will not open that folder, use "Choose folder another way". ' : ''}` +
-            'The browser may call this an "upload", but your files stay on your computer: nothing is sent to the server.',
+            'The browser may call this an "upload", but your files stay on your computer: nothing is sent to the server.' +
+            ' Chosen this way, the page keeps a copy of the folder\'s file list, so after you add or change a deck, reload this page and choose the folder again.',
         ),
         input,
         status,

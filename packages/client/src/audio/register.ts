@@ -1,4 +1,5 @@
 // Hooks the sounds into the table, the server messages and the Settings window.
+import type { Zone } from '@proxytable/shared';
 import { onServerMessage } from '../net/serverBus.js';
 import { registerSettingsSection } from '../ui/settingsDialog.js';
 import { registerTableFeature } from '../ui/tableFeatures.js';
@@ -25,8 +26,13 @@ unlockOnGesture();
 
 registerSettingsSection({ id: 'audio', title: 'Sound', order: 10, render: (body) => renderAudioSettings(body, audio()) });
 
+/** How long a note of where the viewer sent a token stays good: the server answers within moments. */
+const MOVE_NOTE_MS = 10_000;
+
 registerTableFeature((_parts, ui) => {
   let lastAttack = -Infinity;
+  // Where the viewer sent their own tokens: a token that is gone says nothing of where it went.
+  const tokenMoves = new Map<string, { to: Zone; at: number }>();
   const off = onServerMessage((m) => {
     if (m.t !== 'cue' || m.cue !== 'attack' || m.to !== ui.view.seat) return;
     const now = performance.now();
@@ -35,8 +41,22 @@ registerTableFeature((_parts, ui) => {
     audio().play(['attacked']);
   });
   return {
+    sent(msg) {
+      if (msg.t !== 'move' || msg.to === 'battlefield') return;
+      const me = ui.view.players.find((p) => p.seat === ui.view.seat);
+      if (me?.zones.battlefield.some((c) => c.iid === msg.iid && c.token)) tokenMoves.set(msg.iid, { to: msg.to, at: performance.now() });
+    },
     update(view, previous) {
-      audio().play(coalesce(diffEvents(previous, view, { index: ui.index, overrides: ui.overrides })));
+      const now = performance.now();
+      const moves = new Map<string, Zone>();
+      for (const [iid, note] of tokenMoves) {
+        if (now - note.at > MOVE_NOTE_MS) tokenMoves.delete(iid);
+        else moves.set(iid, note.to);
+      }
+      audio().play(coalesce(diffEvents(previous, view, { index: ui.index, overrides: ui.overrides, tokenMoves: moves })));
+      // A note is used up once its token has left the battlefield.
+      const onBattlefield = new Set(view.players.flatMap((p) => p.zones.battlefield.map((c) => c.iid)));
+      for (const iid of tokenMoves.keys()) if (!onBattlefield.has(iid)) tokenMoves.delete(iid);
     },
     destroy: off,
   };

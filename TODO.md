@@ -1,0 +1,57 @@
+# To do
+
+Open work as of 2026-12-20. Remove an item when it is done; the history is in git.
+
+## Server
+
+1. Behind Tailscale Funnel every visitor reaches the server from 127.0.0.1, so everyone on the public
+   link shares the 20-socket and 10-rooms-a-minute limits. Add `TRUST_LOOPBACK_PROXY`, an opt-in
+   that trusts `X-Forwarded-For` when the connection comes from loopback (tailscale sets it in
+   `ipn/ipnlocal/serve.go`, `addProxyForwardedHeaders`). Check it with a real Funnel.
+2. `soloRoomTtlMs` (5 minutes) and `maxPlaymatBytesPerRoom` (about 1.4 MB) have no environment
+   setting. Add them to `config.ts` and to the Host settings table in docs/PLAYING.md.
+3. `applyMessage` could report whether anything changed, so the server need not hash every view.
+4. Transforming to the original face by its ref leaves the card marked as transformed
+   (`transform.ts`).
+5. Someone with the link can still fill the 64 MB playmat allowance with dozens of open rooms.
+6. The server log does not say where a token went, so an opponent's exiled token plays the
+   "destroyed" sound.
+
+## Client
+
+1. At 1366x768 with four players the "You are revealing" banner covers opponents' names and Attack
+   buttons until closed (`ui/styles.css`, `.reveal-banner`).
+2. At 1366x768 the "tax N" badge is cut off in your own Command box (`.badge.tax`).
+3. The look panel overlaps an opponent's pile buttons in the two-player layout.
+4. After a refused action the log can stop following new lines until scrolled down (`ui/chat.ts`).
+5. The "tokens.xml was not found" warning shows on every join screen: show it once, less loudly.
+6. The demo (`?demo`) imports server source.
+
+## Card data
+
+1. Seven cost symbols from joke sets do not parse; those cards glow yellow.
+2. Cards whose mana the app can't read need "Set what this taps for…" (list in docs/PLAYING.md).
+
+## Needs a person
+
+Decisions for Tyler:
+- May a player act on an opponent's public cards (tap, take control)? The server refuses today,
+  which the design's "never say no" rule forbids.
+- Pass turn: the design says anyone may pass with the active player's confirmation; the code lets
+  only the active player pass (anyone, if that player is disconnected).
+- What a bare `{P}` cost means. Today: any one mana, or 2 life.
+- Whether name + room code should stay enough to take back a disconnected seat (it shows that hand).
+- Whether uploaded playmats break the "no art on the server" rule.
+- Whether the client should be hostable apart from the server.
+- A licence. Without one the code is all rights reserved.
+
+Data:
+- The real-data tests have only run against stand-in decks and without `tokens.xml`. Run them once
+  against a full Cockatrice folder.
+- Mickey Mouse Ring has no picture. Konahrik the Warlord 1 and 2 pictures look swapped.
+- Tyler's Treasure, Food and Athlete tokens aren't linked from the cards that make them.
+
+Hands-on:
+- A real playtest with three or four people; sounds by ear; touch; Chrome's own folder window on
+  Windows; building and running `ProxyTable.exe`; play over the Tailscale link; reconnect after a
+  real sleep.

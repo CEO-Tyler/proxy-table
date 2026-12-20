@@ -4,6 +4,7 @@
 import http from 'node:http';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { PLAYMAT_LIMITS, type ClientMsg, type ServerMsg } from '@proxytable/shared';
+import { realTimers, type TimerId, type Timers } from './clock.js';
 import { Game } from './game.js';
 import { PlaymatBudget, PlaymatSocket } from './playmats.js';
 import { SlidingWindowLimit, TokenBucket } from './rateLimit.js';
@@ -23,11 +24,17 @@ export interface ServerOptions {
   roomTtlMs?: number;
   /** How long a lobby that never started survives once empty (capped at roomTtlMs). Default 2 minutes. */
   unstartedRoomTtlMs?: number;
+  /**
+   * How long a started game with only one seat survives once empty (capped at roomTtlMs), so that
+   * rooms opened and abandoned alone do not pile up. Default 5 minutes.
+   */
+  soloRoomTtlMs?: number;
   /** How long a disconnected seat is held before the game starts. Default 60 s. */
   seatGraceMs?: number;
   /**
-   * Most rooms open at once. Default 500. At the limit a new room evicts the oldest empty lobby; it
-   * is refused only when every room is occupied or has a game in progress.
+   * Most rooms open at once. Default 500. At the limit a new room evicts a room nobody is connected
+   * to: the oldest empty lobby, else the one-seat game, else the game, that has been empty longest.
+   * It is refused only when every room has someone connected.
    */
   maxRooms?: number;
   /** A socket that has not joined a room this long after connecting is closed (4000). 0 turns it off. Default 10 s. */
@@ -42,10 +49,17 @@ export interface ServerOptions {
   maxRoomCreatesPerMinute?: number;
   /** Clock for the rate limits and strike forgiveness (milliseconds); tests inject a fake. Default Date.now. */
   now?: () => number;
+  /**
+   * Timers for the join timeout, pings, seat grace and room lifetimes; tests inject a ManualClock
+   * (with its `now`) so nothing depends on how busy the machine is. Default: the real ones.
+   */
+  timers?: Timers;
   /** Largest accepted message in bytes (`playmat` has its own, larger limit). Default 64 KiB. */
   maxMessageBytes?: number;
   /** Most playmat picture text held for all rooms together. Default 64 MiB. */
   maxPlaymatBytes?: number;
+  /** Most playmat picture text one room may hold. Default: four of the largest pictures (about 1.4 MB). */
+  maxPlaymatBytesPerRoom?: number;
   /** Per-socket limit: `burst` messages at once, refilled at `perSecond`. Default 30/s, burst 60. */
   rateLimit?: { perSecond?: number; burst?: number };
   /** Recent bad or over-limit messages tolerated per socket before it is closed (1008). Default 20. */
@@ -146,8 +160,8 @@ class Conn implements Peer {
   strikes = 0;
   lastStrikeAt = 0;
 
-  /** Fires if the socket has not joined a room in time; cleared by the join or the close. */
-  joinTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Fires if the socket has not joined a room in time; cleared by the join or the close, restarted by a refused join. */
+  joinTimer: TimerId | undefined;
 
   constructor(
     readonly ws: WebSocket,
@@ -184,14 +198,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const burst = opts.rateLimit?.burst ?? perSecond * 2;
   const pingIntervalMs = opts.pingIntervalMs ?? 30_000;
   const rng = opts.rng ?? secureRandom;
+  const timers = opts.timers ?? realTimers;
 
   const registry = new RoomRegistry({
     ttlMs: roomTtlMs,
     unstartedTtlMs: Math.min(opts.unstartedRoomTtlMs ?? 2 * 60_000, roomTtlMs),
+    soloTtlMs: Math.min(opts.soloRoomTtlMs ?? 5 * 60_000, roomTtlMs),
+    now,
     maxRooms: opts.maxRooms ?? 500,
     seatGraceMs: opts.seatGraceMs ?? 60_000,
     makeGame: () => new Game({ rng }),
-    playmatBudget: new PlaymatBudget(opts.maxPlaymatBytes),
+    playmatBudget: new PlaymatBudget(opts.maxPlaymatBytes, opts.maxPlaymatBytesPerRoom),
+    timers,
   });
   const roomCreates = new SlidingWindowLimit(opts.maxRoomCreatesPerMinute ?? 10, 60_000, now);
   const socketsByAddress = new Map<string, number>();
@@ -244,7 +262,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const room = conn.room;
     if (!room) {
       if (type !== 'join') return abuse(conn, 'Join a room first.');
-      return join(conn, msg as Record<string, unknown>);
+      join(conn, msg as Record<string, unknown>);
+      // Refused: the old countdown is spent; a fresh one gives the player time to try another room.
+      if (!conn.room) armJoinTimer(conn);
+      return;
     }
     if (type === 'leave') return leave(conn, room);
     if (type === 'playmat') {
@@ -253,6 +274,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return;
     }
     // From here Game validates every field itself; it refuses (and reports) rather than throws.
+    // A refusal queues an error for the sender only, and broadcast sends a view only where it changed.
     room.game.applyMessage(room.seatOf(conn), msg as ClientMsg);
     room.broadcast();
   }
@@ -297,19 +319,30 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     // A seat key that is already connected means a refresh or a second tab: the newest one wins.
     room.attach(joined.seat, conn)?.evict();
     conn.room = room;
-    clearTimeout(conn.joinTimer);
+    timers.clearTimeout(conn.joinTimer);
     registry.activate(room);
 
     // The joiner gets its key and a full state; the join log line is already in that state's log.
     room.game.takeMessages(joined.seat);
     conn.send({ t: 'seat', seatKey: joined.seatKey, seat: joined.seat });
-    conn.send({ t: 'state', view: room.game.viewFor(joined.seat) });
+    room.sendState(joined.seat, conn);
     room.broadcast(conn);
+  }
+
+  /** (Re)starts the countdown for a socket that has not joined a room yet. */
+  function armJoinTimer(conn: Conn): void {
+    timers.clearTimeout(conn.joinTimer);
+    conn.joinTimer = undefined;
+    if (joinTimeoutMs <= 0) return;
+    conn.joinTimer = timers.setTimeout(() => {
+      conn.send({ t: 'error', text: 'You must join a room right after connecting.' });
+      closeSocket(conn.ws, CLOSE_JOIN_TIMEOUT, 'Join timeout');
+    }, joinTimeoutMs);
   }
 
   function onClose(conn: Conn): void {
     conns.delete(conn);
-    clearTimeout(conn.joinTimer);
+    timers.clearTimeout(conn.joinTimer);
     const open = (socketsByAddress.get(conn.address) ?? 1) - 1;
     if (open > 0) socketsByAddress.set(conn.address, open);
     else socketsByAddress.delete(conn.address);
@@ -336,13 +369,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     socketsByAddress.set(address, open + 1);
     const conn = new Conn(ws, new TokenBucket(perSecond, burst, now), address, new PlaymatSocket(now));
     conns.add(conn);
-    if (joinTimeoutMs > 0) {
-      conn.joinTimer = setTimeout(() => {
-        conn.send({ t: 'error', text: 'You must join a room right after connecting.' });
-        closeSocket(ws, CLOSE_JOIN_TIMEOUT, 'Join timeout');
-      }, joinTimeoutMs);
-      conn.joinTimer.unref();
-    }
+    armJoinTimer(conn);
     ws.on('pong', () => {
       conn.alive = true;
     });
@@ -372,7 +399,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // Half-open sockets (a laptop lid closed, wifi gone) never send a close frame; pings find them.
   const pinger =
     pingIntervalMs > 0
-      ? setInterval(() => {
+      ? timers.setInterval(() => {
           for (const conn of conns) {
             if (!conn.alive) {
               conn.ws.terminate();
@@ -383,11 +410,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
         }, pingIntervalMs)
       : undefined;
-  pinger?.unref();
 
   let closing: Promise<void> | undefined;
   async function shutdown(): Promise<void> {
-    if (pinger) clearInterval(pinger);
+    timers.clearInterval(pinger);
     registry.dispose();
     for (const ws of wss.clients) ws.close(1001, 'Server shutting down');
     const force = setTimeout(() => {

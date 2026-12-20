@@ -3,7 +3,7 @@
 import { LIMITS, type CardRef } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
 import { h, setChildren } from './dom.js';
-import { commanderChoices, selectDeck, settleDeck, type DeckSelection } from './lobbyModel.js';
+import { commanderChoices, deckProblem, selectDeck, settleDeck, type DeckSelection } from './lobbyModel.js';
 
 const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 /** How many missing card names are spelled out. */
@@ -92,7 +92,7 @@ export class DeckPicker {
       try {
         attempt = await selectDeck(this.index, file, commanders);
       } catch (error) {
-        attempt = error instanceof Error ? error : new Error(String(error));
+        attempt = new Error(deckProblem(error));
       }
       if (load !== this.loads) return;
     }

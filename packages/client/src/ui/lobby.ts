@@ -3,6 +3,7 @@
 import type { CardIndex } from '../data/cardIndex.js';
 import { connect, serverUrl } from '../net/connection.js';
 import { createRoomClient, type RoomClient } from '../net/roomClient.js';
+import { noteSend } from '../net/serverBus.js';
 import { browserStrings, createSeatStore, type SavedSession } from '../net/seatStore.js';
 import { h } from './dom.js';
 import { createJoinForm, type JoinRequest } from './joinForm.js';
@@ -110,7 +111,7 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
         index,
         overrides,
         root,
-        send: (m) => void client?.send(m),
+        send: (m) => void (client ? client.send(m) : noteSend(false)),
         title: `Room ${room}`,
         onLeave: () => {
           if (window.confirm('Leave this game? Your seat is kept: join the same room with the same name to return.')) leave();
@@ -121,6 +122,7 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
     // Still before the start.
     if (!waiting) showWaitingRoom(room);
     waiting!.update(view, status.state === 'joined');
+    if (client.notice !== null) waiting!.showNotice(client.notice);
   }
 
   function join(room: string, name: string, selection: DeckSelection | null): void {

@@ -1,194 +1,108 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { type CostSymbol, parseManaCost } from './manaCost.js';
 import { parseCardDatabase } from './cockatriceXml.js';
-import { parseManaCost, type CostSymbol } from './manaCost.js';
+import { COCKATRICE_DIR, realData } from './testkit.js';
 
 const generic = (n: number): CostSymbol => ({ kind: 'generic', n });
 const color = (c: 'W' | 'U' | 'B' | 'R' | 'G'): CostSymbol => ({ kind: 'color', c });
+const hybrid = (...options: (string | number)[]): CostSymbol => ({ kind: 'hybrid', options }) as CostSymbol;
+const phy = (...options: (string | number)[]): CostSymbol => ({ kind: 'phyrexian', options }) as CostSymbol;
+const C: CostSymbol = { kind: 'colorless' };
+const X: CostSymbol = { kind: 'x' };
+const SNOW: CostSymbol = { kind: 'snow' };
 
-describe('parseManaCost: bare notation', () => {
-  it('reads "1WU" as generic 1, W, U', () => {
-    expect(parseManaCost('1WU')).toEqual([generic(1), color('W'), color('U')]);
-  });
-
-  it('reads "8U" as generic 8, U', () => {
-    expect(parseManaCost('8U')).toEqual([generic(8), color('U')]);
-  });
-
-  it('groups digits into one multi-digit generic: "10" is 10, not 1 and 0', () => {
-    expect(parseManaCost('10')).toEqual([generic(10)]);
-    expect(parseManaCost('12BBBBB')).toEqual([generic(12), color('B'), color('B'), color('B'), color('B'), color('B')]);
-    expect(parseManaCost('16')).toEqual([generic(16)]);
-  });
-
-  it('reads a bare C as colorless and a bare X as x', () => {
-    expect(parseManaCost('5CCCC')).toEqual([generic(5), ...Array(4).fill({ kind: 'colorless' })]);
-    expect(parseManaCost('XBGU')).toEqual([{ kind: 'x' }, color('B'), color('G'), color('U')]);
-  });
-
-  it('reads every color letter', () => {
-    expect(parseManaCost('WUBRG')).toEqual([color('W'), color('U'), color('B'), color('R'), color('G')]);
-  });
-});
-
-describe('parseManaCost: braced notation', () => {
-  it('reads "{B/R}{B/R}" as two hybrids', () => {
-    expect(parseManaCost('{B/R}{B/R}')).toEqual([
-      { kind: 'hybrid', options: ['B', 'R'] },
-      { kind: 'hybrid', options: ['B', 'R'] },
-    ]);
-  });
-
-  it('reads "{2/W}" as a hybrid of generic 2 or white', () => {
-    expect(parseManaCost('{2/W}')).toEqual([{ kind: 'hybrid', options: [2, 'W'] }]);
-  });
-
-  it('reads colorless as an option of a hybrid', () => {
-    expect(parseManaCost('{C/W}')).toEqual([{ kind: 'hybrid', options: ['C', 'W'] }]);
-  });
-
-  it('reads braced single symbols', () => {
-    expect(parseManaCost('{W}{U}{B}{R}{G}{C}')).toEqual([
-      color('W'),
-      color('U'),
-      color('B'),
-      color('R'),
-      color('G'),
-      { kind: 'colorless' },
-    ]);
-  });
-
-  it('reads braced generic, including multi-digit', () => {
-    expect(parseManaCost('{3}{W}')).toEqual([generic(3), color('W')]);
-    expect(parseManaCost('{12}')).toEqual([generic(12)]);
-  });
-
-  it('reads "{S}" as snow', () => {
-    expect(parseManaCost('2{S}{S}')).toEqual([generic(2), { kind: 'snow' }, { kind: 'snow' }]);
-  });
-
-  it('reads "{X}{X}R" as two x and R', () => {
-    expect(parseManaCost('{X}{X}R')).toEqual([{ kind: 'x' }, { kind: 'x' }, color('R')]);
-  });
-
-  it('reads a colored Phyrexian "{W/P}" with its color', () => {
-    expect(parseManaCost('{W/P}')).toEqual([{ kind: 'phyrexian', c: 'W' }]);
-    expect(parseManaCost('{P/G}')).toEqual([{ kind: 'phyrexian', c: 'G' }]);
-  });
-});
-
-describe('parseManaCost: mixed bare and braced notation', () => {
-  it('reads "1WU{U/B}" as generic 1, W, U, hybrid U/B', () => {
-    expect(parseManaCost('1WU{U/B}')).toEqual([
-      generic(1),
-      color('W'),
-      color('U'),
-      { kind: 'hybrid', options: ['U', 'B'] },
-    ]);
-  });
-
-  it('reads "1{P}{P}{P}{P}{P}" as generic 1 plus five bare Phyrexian symbols (any color or 2 life)', () => {
-    const phyrexian: CostSymbol = { kind: 'phyrexian' };
-    expect(parseManaCost('1{P}{P}{P}{P}{P}')).toEqual([generic(1), phyrexian, phyrexian, phyrexian, phyrexian, phyrexian]);
-    // The bare Phyrexian symbol carries no color at all, not even an undefined one.
-    const [, first] = parseManaCost('1{P}') ?? [];
-    expect(first).toStrictEqual({ kind: 'phyrexian' });
+describe('parseManaCost: reads', () => {
+  it.each<[string, string, CostSymbol[]]>([
+    ['bare: generic and colors', '1WU', [generic(1), color('W'), color('U')]],
+    ['bare: every color letter', 'WUBRG', [color('W'), color('U'), color('B'), color('R'), color('G')]],
+    ['bare: digits group into one generic', '12BBBBB', [generic(12), ...Array(5).fill(color('B'))]],
+    ['bare: "10" is ten, not 1 and 0', '10', [generic(10)]],
+    ['bare: C and X', '5CCCC', [generic(5), C, C, C, C]],
+    ['bare: X first', 'XBGU', [X, color('B'), color('G'), color('U')]],
+    ['braced: two hybrids', '{B/R}{B/R}', [hybrid('B', 'R'), hybrid('B', 'R')]],
+    ['braced: generic hybrid', '{2/W}', [hybrid(2, 'W')]],
+    ['braced: colorless hybrid', '{C/W}', [hybrid('C', 'W')]],
+    ['braced: single symbols', '{W}{U}{B}{R}{G}{C}', [color('W'), color('U'), color('B'), color('R'), color('G'), C]],
+    ['braced: multi-digit generic', '{12}', [generic(12)]],
+    ['braced: snow', '2{S}{S}', [generic(2), SNOW, SNOW]],
+    ['braced: two X', '{X}{X}R', [X, X, color('R')]],
+    ['mixed: bare then braced hybrid', '1WU{U/B}', [generic(1), color('W'), color('U'), hybrid('U', 'B')]],
+    ['mixed: a braced group splits digits', '1{2}', [generic(1), generic(2)]],
+    ['Phyrexian: colored', '{W/P}', [{ kind: 'phyrexian', c: 'W' }]],
+    ['Phyrexian: colored, P first', '{P/G}', [{ kind: 'phyrexian', c: 'G' }]],
+    ['Phyrexian: two colors', '{G/W/P}', [phy('G', 'W')]],
+    ['Phyrexian: P first', '{P/G/W}', [phy('G', 'W')]],
+    ['Phyrexian: generic', '{2/P}', [phy(2)]],
+    ['Phyrexian: colorless', '{C/P}', [phy('C')]],
+    ['Phyrexian: other colors', '{R/G/P}', [phy('R', 'G')]],
+    ['Phyrexian between bare letters', '1G{G/W/P}W', [generic(1), color('G'), phy('G', 'W'), color('W')]],
+    ['Phyrexian: bare symbols carry no color', '1{P}{P}', [generic(1), { kind: 'phyrexian' }, { kind: 'phyrexian' }]],
+    ['slashes without braces: Phyrexian colorless', '8C/PC/P', [generic(8), phy('C'), phy('C')]],
+    ['slashes without braces: colorless hybrids', 'C/WC/UC/BC/RC/G', ['W', 'U', 'B', 'R', 'G'].map((c) => hybrid('C', c))],
+    ['slashes without braces: generic hybrids', '2/W2/W', [hybrid(2, 'W'), hybrid(2, 'W')]],
+    ['slashes without braces: before a bare letter', 'G/W/PW', [phy('G', 'W'), color('W')]],
+    ['empty', '', []],
+    ['{0}', '{0}', []],
+    ['bare 0', '0', []],
+    ['a zero generic inside a cost', '{0}{W}', [color('W')]],
+    ['whitespace only', '  ', []],
+    ['surrounding whitespace', ' 1W\n', [generic(1), color('W')]],
+  ])('%s: %s', (_label, text, symbols) => {
+    expect(parseManaCost(text)).toStrictEqual(symbols);
   });
 
   it('gives the same symbols whether a cost is written bare or braced', () => {
-    expect(parseManaCost('1WU')).toEqual(parseManaCost('{1}{W}{U}'));
-    expect(parseManaCost('8U')).toEqual(parseManaCost('{8}{U}'));
-    expect(parseManaCost('XBGU')).toEqual(parseManaCost('{X}{B}{G}{U}'));
-    expect(parseManaCost('5W{W/U}')).toEqual(parseManaCost('{5}{W}{W/U}'));
-  });
-
-  it('keeps generic parts apart when a braced group separates digits', () => {
-    expect(parseManaCost('1{2}')).toEqual([generic(1), generic(2)]);
+    for (const [bare, braced] of [['1WU', '{1}{W}{U}'], ['8U', '{8}{U}'], ['XBGU', '{X}{B}{G}{U}'], ['5W{W/U}', '{5}{W}{W/U}']]) {
+      expect(parseManaCost(bare as string), bare).toEqual(parseManaCost(braced as string));
+    }
   });
 });
 
-describe('parseManaCost: empty and free costs', () => {
-  it('reads "" as an empty cost', () => {
-    expect(parseManaCost('')).toEqual([]);
-  });
-
-  it('reads "{0}" and a bare "0" as an empty cost', () => {
-    expect(parseManaCost('{0}')).toEqual([]);
-    expect(parseManaCost('0')).toEqual([]);
-  });
-
-  it('drops a zero generic inside a longer cost', () => {
-    expect(parseManaCost('{0}{W}')).toEqual([color('W')]);
-  });
-
-  it('treats surrounding whitespace as an empty or trimmed cost', () => {
-    expect(parseManaCost('  ')).toEqual([]);
-    expect(parseManaCost(' 1W\n')).toEqual([generic(1), color('W')]);
-  });
-});
-
-describe('parseManaCost: unrecognized input', () => {
-  it('returns null for "{ZZZ}"', () => {
-    expect(parseManaCost('{ZZZ}')).toBeNull();
-  });
-
-  it('returns null when only one token among valid ones is unrecognized', () => {
-    expect(parseManaCost('1W{ZZZ}')).toBeNull();
-    expect(parseManaCost('1WQ')).toBeNull();
-    expect(parseManaCost('Q1W')).toBeNull();
-  });
-
-  it('returns null for malformed braces', () => {
-    for (const bad of ['{', '}', '{W', 'W}', '{}', '{{W}}', '{W}}', '{ }', '{/}', '{W/}', '{/W}', '{W//U}']) {
-      expect(parseManaCost(bad), bad).toBeNull();
-    }
-  });
-
-  it('returns null for slash notation outside braces and for stray punctuation', () => {
-    for (const bad of ['W/U', '1 W', '1-W', '1,W', '1.5', '-1', '1W!']) {
-      expect(parseManaCost(bad), bad).toBeNull();
-    }
-  });
-
-  it('returns null for lowercase symbols and for symbols the type cannot hold', () => {
-    for (const bad of ['1w', '{w}', '{x}', '{Y}', '{Z}', '{C/P}', '{W/U/P}', '{P/P}', '{E}', '{T}', '{Q}']) {
-      expect(parseManaCost(bad), bad).toBeNull();
-    }
-  });
-
-  it('returns null rather than a wrong number for an unsafe integer', () => {
-    expect(parseManaCost('99999999999999999999')).toBeNull();
+describe('parseManaCost: refuses', () => {
+  it.each([
+    '{ZZZ}', '1W{ZZZ}', '1WQ', 'Q1W', '4Z', '2L', 'HW', // unknown letters
+    '{', '}', '{W', 'W}', '{}', '{{W}}', '{W}}', '{ }', '{/}', '{W/}', '{/W}', '{W//U}', 'C/', '/W', 'W//U', 'W/Z', '{W/Z/P}', // malformed
+    'W/', '1 W', '1-W', '1,W', '1.5', '-1', '1W!', // stray punctuation
+    '1w', '{w}', '{x}', '{Y}', '{Z}', '{P/P}', '{W/U/P/P}', '{P/X}', '{P/}', '{W/U/}', '{E}', '{T}', '{Q}', // symbols the type cannot hold
+    '99999999999999999999', // an unsafe integer must not become a wrong number
+  ])('returns null for %j', (bad) => {
+    expect(parseManaCost(bad)).toBeNull();
   });
 
   it('never throws, whatever it is given', () => {
-    for (const weird of ['\u0000', '{'.repeat(1000), '}'.repeat(1000), '{W/'.repeat(500), '１２', 'é', '\u{1F600}', '{\n}']) {
+    for (const weird of ['\x00', '{'.repeat(1000), '}'.repeat(1000), '{W/'.repeat(500), '１２', 'é', String.fromCodePoint(0x1f600), '{\n}']) {
       expect(() => parseManaCost(weird), weird.slice(0, 10)).not.toThrow();
     }
   });
 });
 
-const cockatriceDir = process.env.COCKATRICE_DIR;
+describe.skipIf(!COCKATRICE_DIR)('parseManaCost: real Cockatrice data (COCKATRICE_DIR)', () => {
+  /** Every cost written on a card; a split or double-faced card writes one per half. */
+  const costsOf = (manaCost: string): string[] => manaCost.split(' // ').filter((half) => half.trim() !== '');
 
-describe.skipIf(!cockatriceDir)('parseManaCost: real Cockatrice custom sets (COCKATRICE_DIR)', () => {
-  const dir = cockatriceDir ?? '';
-
-  for (const set of ['Tyler', 'Luke', 'Caelan']) {
-    it(`parses every non-empty ${set} manaCost`, () => {
-      const cards = parseCardDatabase(readFileSync(join(dir, 'customsets', `${set}.xml`), 'utf8'));
-      const unparsed = cards
-        .filter((card) => card.manaCost !== '' && parseManaCost(card.manaCost) === null)
-        .map((card) => `${card.name}: ${card.manaCost}`);
-      expect(unparsed).toEqual([]);
-    });
-  }
-
-  it('finds mana costs to parse in the custom sets', () => {
-    let nonEmpty = 0;
-    for (const set of ['Tyler', 'Luke', 'Caelan']) {
-      const cards = parseCardDatabase(readFileSync(join(dir, 'customsets', `${set}.xml`), 'utf8'));
-      nonEmpty += cards.filter((card) => card.manaCost !== '').length;
-    }
-    expect(nonEmpty).toBeGreaterThan(0);
+  it('parses every non-empty custom-set manaCost', (ctx) => {
+    const cards = realData.customCards();
+    if (cards.length === 0) return ctx.skip();
+    expect(cards.filter(({ card }) => card.manaCost !== '').length).toBeGreaterThan(0);
+    const unparsed = cards
+      .filter(({ card }) => costsOf(card.manaCost).some((half) => parseManaCost(half) === null))
+      .map(({ file, card }) => `${file}: ${card.name}: ${card.manaCost}`);
+    expect(unparsed).toEqual([]);
   });
+
+  it('parses nearly every real-card cost, and lists the rest', (ctx) => {
+    if (!realData.has('cards.xml')) return ctx.skip();
+    const unparsed = new Map<string, string>();
+    let total = 0;
+    for (const card of parseCardDatabase(realData.read('cards.xml'))) {
+      for (const half of costsOf(card.manaCost)) {
+        total++;
+        if (parseManaCost(half) === null && !unparsed.has(half)) unparsed.set(half, card.name);
+      }
+    }
+    // What is left is joke-set symbols and the like: those cards show "check manually".
+    if (unparsed.size > 0) console.warn(`${unparsed.size} real-card cost form(s) do not parse: ${[...unparsed].map(([cost, name]) => `${cost} (${name})`).join('; ')}`);
+    expect(total).toBeGreaterThan(0);
+    expect(unparsed.size / total).toBeLessThan(0.001);
+  }, 120_000);
 });

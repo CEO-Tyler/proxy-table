@@ -3,7 +3,7 @@
 // own battlefield card that turns it over on the table, elsewhere it only changes this panel.
 import type { Card, CardRef, CardView, Zone } from '@proxytable/shared';
 import { cardArt, cardBack } from './cardFace.js';
-import { h, manaCostEl } from './dom.js';
+import { h, manaCostEl, setChildren, setText } from './dom.js';
 import type { Ui } from './uiTypes.js';
 import { flipRef, flipTarget, lookup, transformChoice } from './viewModel.js';
 
@@ -12,11 +12,25 @@ export class ZoomPanel {
   private shown: { iid: string; flipped: boolean } | null = null;
   private last: { card: CardView; zone: Zone } | null = null;
   private lastReason: string | undefined;
+  /** The buttons live as long as the panel: a redraw that rebuilt them could swallow a click on them. */
+  private readonly turnOverButton = h('button.btn.small.transform', { type: 'button', title: 'Turn this card over on the table, for everyone' });
+  private readonly flipButton = h('button.btn.small', { type: 'button' });
+  private change: ReturnType<typeof transformChoice>;
+  private readonly art = h('div.zoom-art');
+  private readonly info = h('div.zoom-info');
   /** The shown card was gone at the last refresh; draw it again if it comes back. */
   private stale = false;
 
   constructor(private readonly ui: () => Ui) {
     this.element = h('section.zoom', null, h('div.zoom-empty', null, 'Point at a card to see it here.'));
+    this.turnOverButton.addEventListener('click', () => {
+      const card = this.last?.card;
+      if (card && this.change) this.ui().send({ t: 'transform', iid: card.iid, ref: this.change.ref });
+    });
+    this.flipButton.addEventListener('click', () => {
+      if (this.shown) this.shown.flipped = !this.shown.flipped;
+      this.draw();
+    });
   }
 
   show(card: CardView, zone: Zone): void {
@@ -54,7 +68,10 @@ export class ZoomPanel {
     const { card, zone } = last;
     const base = lookup(ui.index, card);
     if (card.ref === null) {
-      this.element.replaceChildren(h('div.zoom-art', null, cardBack()), h('div.zoom-info', null, h('h3', null, 'Face-down card'), h('p.muted', null, 'Its owner knows what it is.')));
+      this.change = undefined;
+      setChildren(this.art, [cardBack()]);
+      setChildren(this.info, [h('h3', null, 'Face-down card'), h('p.muted', null, 'Its owner knows what it is.')]);
+      setChildren(this.element, [this.art, this.info]);
       return;
     }
     const change = card.owner === ui.view.seat && zone === 'battlefield' ? transformChoice(card, ui.index) : undefined;
@@ -68,45 +85,28 @@ export class ZoomPanel {
     const counters = Object.entries(card.counters).filter(([, n]) => n !== 0);
     const stats = data?.pt ?? (data?.loyalty ? `Loyalty ${data.loyalty}` : '');
 
-    const turnOver = change
-      ? h(
-          'button.btn.small.transform',
-          { type: 'button', title: 'Turn this card over on the table, for everyone', onclick: () => ui.send({ t: 'transform', iid: card.iid, ref: change.ref }) },
-          change.ref ? `Transform: ${change.ref.name}` : 'Transform back',
-        )
-      : null;
-    const flip = other
-      ? h(
-          'button.btn.small',
-          {
-            type: 'button',
-            title: base?.layout === 'meld' ? 'Show the melded card' : 'Show the other face',
-            onclick: () => {
-              if (this.shown) this.shown.flipped = !this.shown.flipped;
-              this.draw();
-            },
-          },
-          flipped ? `Front: ${base?.name ?? card.ref.name}` : base?.layout === 'meld' ? `Meld: ${other}` : `Flip: ${other}`,
-        )
-      : null;
+    this.change = change;
+    if (change) setText(this.turnOverButton, change.ref ? `Transform: ${change.ref.name}` : 'Transform back');
+    if (other) {
+      this.flipButton.title = base?.layout === 'meld' ? 'Show the melded card' : 'Show the other face';
+      setText(this.flipButton, flipped ? `Front: ${base?.name ?? card.ref.name}` : base?.layout === 'meld' ? `Meld: ${other}` : `Flip: ${other}`);
+    }
+    const action = change ? this.turnOverButton : other ? this.flipButton : null;
 
-    this.element.replaceChildren(
-      h('div.zoom-art', null, cardArt(ref, data, ui.images)),
-      h(
-        'div.zoom-info',
-        null,
-        h('div.zoom-title', null, h('h3', null, data?.name ?? ref.name), data?.manaCost ? manaCostEl(data.manaCost) : null),
-        h('div.zoom-type', null, data?.typeLine ?? 'Not in your card database'),
-        data?.text ? h('div.zoom-text', null, data.text) : null,
-        stats ? h('div.zoom-stats', null, stats) : null,
-        card.faceDown ? h('div.zoom-note', null, 'Face-down: others see only the back.') : null,
-        card.tapped ? h('div.zoom-note', null, 'Tapped') : null,
-        counters.length > 0 ? h('div.zoom-note', null, counters.map(([k, n]) => `${k}: ${n}`).join(' · ')) : null,
-        info ? h(`div.zoom-verdict.${info.verdict.status}`, null, info.reason) : null,
-        zone === 'hand' && info ? h('div.zoom-hint', null, 'Summoning sickness is ignored for mana. Cost changes from rules text are not counted.') : null,
-        turnOver ?? flip,
-      ),
-    );
+    setChildren(this.art, [cardArt(ref, data, ui.images)]);
+    setChildren(this.info, [
+      h('div.zoom-title', null, h('h3', null, data?.name ?? ref.name), data?.manaCost ? manaCostEl(data.manaCost) : null),
+      h('div.zoom-type', null, data?.typeLine ?? 'Not in your card database'),
+      ...(data?.text ? [h('div.zoom-text', null, data.text)] : []),
+      ...(stats ? [h('div.zoom-stats', null, stats)] : []),
+      ...(card.faceDown ? [h('div.zoom-note', null, 'Face-down: others see only the back.')] : []),
+      ...(card.tapped ? [h('div.zoom-note', null, 'Tapped')] : []),
+      ...(counters.length > 0 ? [h('div.zoom-note', null, counters.map(([k, n]) => `${k}: ${n}`).join(' · '))] : []),
+      ...(info ? [h(`div.zoom-verdict.${info.verdict.status}`, null, info.reason)] : []),
+      ...(zone === 'hand' && info ? [h('div.zoom-hint', null, 'Summoning sickness is ignored for mana. Cost changes from rules text are not counted.')] : []),
+      ...(action ? [action] : []),
+    ]);
+    setChildren(this.element, [this.art, this.info]);
   }
 }
 

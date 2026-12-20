@@ -1,0 +1,94 @@
+// Everything one game holds, and the small reads every part of it uses. The Game class (game.ts)
+// keeps one of these; the modules beside this file are functions that take it first.
+import type { CardRef, GameSettings, ServerMsg, TurnInfo, Zone } from '@proxytable/shared';
+import { settingsFor, type ChosenSettings } from '../settings.js';
+
+export interface CardState {
+  iid: string;
+  ref: CardRef;
+  /** The original face while another is showing (see transform.ts). */
+  front?: CardRef;
+  owner: number;
+  tapped: boolean;
+  faceDown: boolean;
+  counters: Record<string, number>;
+  pos?: { x: number; y: number };
+  token: boolean;
+  commander: boolean;
+}
+
+export interface PlayerState {
+  deck: { cards: CardRef[]; commanders: CardRef[] } | null;
+  life: number;
+  counters: Record<string, number>;
+  zones: Record<Zone, CardState[]>;
+  mulligans: number;
+  owedBottom: number;
+  /** iids of library cards the owner is looking at (a set; the view orders them top first). */
+  looking: string[];
+  /** iids of hand or library cards the owner has revealed to everyone. */
+  revealed: string[];
+}
+
+/** Everything an undo restores. Seats (names, keys, connection) and the log live outside it. */
+export interface TableState {
+  started: boolean;
+  turn: TurnInfo | null;
+  /** The active player's Draw step has been passed this turn (drawn or skipped). */
+  drewThisTurn: boolean;
+  players: PlayerState[];
+}
+
+export interface SeatInfo {
+  name: string;
+  seatKey: string;
+  connected: boolean;
+}
+
+export interface GameState {
+  /** Uniform [0, 1) source for shuffles, dice and first-player choice. */
+  readonly rng: () => number;
+  /** Changed in the lobby by `settings` messages; outside the table, so undo leaves it alone. */
+  chosen: ChosenSettings;
+  readonly newSeatKey: () => string;
+  table: TableState;
+  readonly seats: SeatInfo[];
+  readonly logLines: string[];
+  readonly outbox: Map<number, ServerMsg[]>;
+  undoSlot: { seat: number; table: TableState } | null;
+  /** Every iid handed out, so none is ever reused. */
+  readonly issued: Set<string>;
+  /** The message being applied has shown someone cards they could not see before. */
+  showedHidden: boolean;
+}
+
+export class Refused extends Error {}
+
+/** Applies one message from a seat; true when the table changed (an undoable action). */
+export type Handler = (g: GameState, seat: number, m: Record<string, unknown>) => boolean;
+
+export function emptyZones(): Record<Zone, CardState[]> {
+  return { library: [], hand: [], battlefield: [], graveyard: [], exile: [], command: [] };
+}
+
+/** The settings in force; an unchosen first-draw skip follows the number of seats. */
+export function settings(g: GameState): GameSettings {
+  return settingsFor(g.chosen, g.seats.length);
+}
+
+export function player(g: GameState, seat: number): PlayerState {
+  const p = g.table.players[seat];
+  if (!p) throw new Refused('No such seat.');
+  return p;
+}
+
+export function currentTurn(g: GameState): TurnInfo {
+  if (!g.table.turn) throw new Refused('The game has not started yet.');
+  return g.table.turn;
+}
+
+export function randomInt(g: GameState, n: number): number {
+  const r = g.rng();
+  const x = Number.isFinite(r) ? Math.floor(r * n) : 0;
+  return Math.min(n - 1, Math.max(0, x));
+}

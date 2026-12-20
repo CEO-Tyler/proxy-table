@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { colorIdentityOf } from './colorIdentity.js';
 import { parseManaSource } from './manaSources.js';
+import { card as makeCard } from './testkit.js';
 import type { Card } from './types.js';
 
-const card = (over: Partial<Card>): Card => ({
-  name: 'X', text: '', typeLine: 'Artifact', mainType: 'Artifact', manaCost: '', cmc: 0, colors: [], colorIdentity: [],
-  layout: 'normal', side: 'front', isToken: false, related: [], printings: [], ...over,
-});
+const card = (over: Partial<Card>): Card => makeCard({ name: 'X', typeLine: 'Artifact', mainType: 'Artifact', ...over });
 const tower = card({ name: 'Command Tower', typeLine: 'Land', text: "{T}: Add one mana of any color in your commander's color identity." });
 
 describe('commander color identity', () => {
