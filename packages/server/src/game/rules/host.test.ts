@@ -1,0 +1,184 @@
+// The rules host inside a room, without sockets: settings, card data and its limits, seats leaving
+// the lobby, manual messages, the timers on a manual clock, closing, and that card text never
+// reaches a log. The socket-level behaviour is in server.rules.test.ts.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RULES_LIMITS } from '@proxytable/shared';
+import { act, drop, sit } from '../../testkit.js';
+import { newGame } from '../testkit.js';
+import { rulesCard } from './cards.js';
+import { lastView, rulesCards, rulesDeck, rulesGame, rulesRegistry, type RulesMsg } from './testkit.js';
+
+const msgsOf = (got: unknown[]) => got as RulesMsg[];
+const errorsOf = (got: unknown[]) => msgsOf(got).flatMap((m) => ((m as { t: string }).t === 'error' ? [(m as unknown as { text: string }).text] : []));
+
+describe('rules room settings', () => {
+  it('shows the mode and the timers only in a rules room, and takes the timers only there', () => {
+    const manual = newGame();
+    manual.join('Ann');
+    manual.takeMessages(0);
+    expect(manual.viewFor(0).settings).toEqual({ startingLife: 40, autoUntap: true, autoDraw: true, skipFirstDraw: true });
+    manual.applyMessage(0, { t: 'settings', absentSeconds: 5 } as never);
+    expect(manual.takeMessages(0)).toEqual([{ t: 'error', text: 'Malformed settings.' }]);
+
+    const game = rulesGame();
+    game.join('Ann');
+    expect(game.viewFor(0).settings).toMatchObject({ mode: 'rules', absentSeconds: 60, turnTimerSeconds: 0 });
+    game.applyMessage(0, { t: 'settings', absentSeconds: 0, turnTimerSeconds: 90 } as never);
+    expect(game.viewFor(0).settings).toMatchObject({ absentSeconds: 0, turnTimerSeconds: 90 });
+    expect(game.viewFor(0).log.at(-1)).toBe('Ann changed the settings: no answers for away players, turn timer 90 s');
+    game.applyMessage(0, { t: 'settings', turnTimerSeconds: RULES_LIMITS.maxTimerSeconds + 1 } as never);
+    expect(game.takeAllMessages(0).at(-1)).toEqual({ t: 'error', text: 'Malformed settings.' });
+  });
+});
+
+describe('rules card data', () => {
+  it('copies only the known fields of a card', () => {
+    const c = rulesCard({ name: 'Owl', typeLine: 'Creature — Bird', text: 'Flying\r\nVigilance', picture: 'data:image/png;base64,AAAA', colors: ['u', 'x'] });
+    expect(c).toEqual({ name: 'Owl', text: 'Flying\nVigilance', typeLine: 'Creature — Bird', mainType: '', manaCost: '', colors: ['U'], colorIdentity: [], layout: 'normal', side: 'front', isToken: false, related: [] });
+    expect(rulesCard({ name: 'Owl' })).toBeNull();
+    expect(rulesCard({ name: ' ', typeLine: 'Land' })).toBeNull();
+    expect(rulesCard({ name: 'Owl', typeLine: 'Land', related: ['A', 7] })).toBeNull();
+  });
+
+  it('holds each seat to its total size across chunks', () => {
+    const game = rulesGame();
+    game.join('Ann');
+    const chunk = (from: number) =>
+      Array.from({ length: 50 }, (_, i) => ({ name: 'Big ' + (from + i), typeLine: 'Sorcery', text: 'x'.repeat(RULES_LIMITS.maxCardText - 100) }));
+    for (let i = 0; i < 2; i++) game.applyMessage(0, { t: 'rulesCards', cards: chunk(i * 50) } as never);
+    expect(game.takeAllMessages(0).filter((m) => m.t === 'error')).toEqual([]);
+    game.applyMessage(0, { t: 'rulesCards', cards: chunk(100) } as never);
+    game.applyMessage(0, { t: 'rulesCards', cards: chunk(150) } as never);
+    expect(game.takeAllMessages(0).filter((m) => m.t === 'error').map((m) => (m as { text: string }).text)).toEqual(
+      Array(2).fill('Too much card data: at most 600 cards and 512 KiB per player.'),
+    );
+    // reset starts over.
+    game.applyMessage(0, { t: 'rulesCards', cards: chunk(0), reset: true } as never);
+    expect(game.takeAllMessages(0).filter((m) => m.t === 'error')).toEqual([]);
+  });
+
+  it('forgets the deck when its card data is reset, and keeps each seat\'s data when a lobby seat leaves', () => {
+    const game = rulesGame();
+    for (const n of ['Ann', 'Bob', 'Cat']) game.join(n);
+    for (let s = 0; s < 3; s++) {
+      game.applyMessage(s, { t: 'rulesCards', cards: rulesCards('S' + s), reset: true } as never);
+      game.applyMessage(s, rulesDeck('S' + s));
+    }
+    game.applyMessage(2, { t: 'rulesCards', cards: rulesCards('S2').slice(0, 5), reset: true } as never);
+    expect(game.viewFor(0).players.map((p) => p.hasDeck)).toEqual([true, true, false]);
+    game.applyMessage(2, rulesDeck('S2'));
+    expect(game.takeAllMessages(2).at(-1)).toMatchObject({ t: 'error', text: expect.stringMatching(/^No card data for 35 cards/) });
+
+    expect(game.removeSeat(0)).toBe(true);
+    const report = game.standing(0).find((m) => m.t === 'rulesReport');
+    expect(report?.t === 'rulesReport' && report.cards.every((c) => c.name.startsWith('S1'))).toBe(true);
+    const summary = game.standing(null)[0];
+    expect(summary).toMatchObject({ t: 'rulesSummary', seats: [{ seat: 0, name: 'Bob', hasDeck: true, cards: 40 }, { seat: 1, name: 'Cat', hasDeck: false, cards: 0 }] });
+  });
+
+  it('refuses the manual table\'s messages once a rules game is running', () => {
+    const game = rulesGame();
+    for (const n of ['Ann', 'Bob']) game.join(n);
+    for (let s = 0; s < 2; s++) {
+      game.applyMessage(s, { t: 'rulesCards', cards: rulesCards('S' + s), reset: true } as never);
+      game.applyMessage(s, rulesDeck('S' + s));
+    }
+    game.applyMessage(0, { t: 'start' });
+    game.takeAllMessages(0);
+    for (const m of [{ t: 'draw', n: 1 }, { t: 'passTurn' }, { t: 'rulesCards', cards: [] }, { t: 'deck', cards: [], commanders: [] }, { t: 'rulesOverrides', file: null }]) {
+      game.applyMessage(0, m as never);
+    }
+    expect(game.takeAllMessages(0).map((m) => (m.t === 'error' ? m.text : m.t === 'rulesOverridesResult' ? m.messages[0] : m.t))).toEqual([
+      'This room is played with the rules engine: change the table by hand with a fix.',
+      'This room is played with the rules engine: change the table by hand with a fix.',
+      'Card data can only be sent before the game starts.',
+      'Decks can only be changed in the lobby.',
+      'The card-reading file can only be set before the game starts.',
+    ]);
+  });
+});
+
+describe('the rules room on a manual clock', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('answers for an away seat, at once once it has been away long enough, and only while someone is here', () => {
+    const { reg, clock } = rulesRegistry(5);
+    const room = reg.create('AWAY', 'rules')!;
+    const [ann, bob] = [sit(room, 'Ann'), sit(room, 'Bob')];
+    act(room, ann, { t: 'settings', absentSeconds: 10 } as never);
+    for (const [s, p] of [ann, bob].entries()) {
+      act(room, p, { t: 'rulesCards', cards: rulesCards('S' + s), reset: true } as never);
+      act(room, p, rulesDeck('S' + s));
+    }
+    act(room, ann, { t: 'start' });
+    // The first seat asked goes away; the other stays and keeps passing.
+    const away = lastView(ann.got)!.waiting[0]!.seat;
+    const [gone, here] = away === 0 ? [ann, bob] : [bob, ann];
+    const v0 = lastView(here.got)!.v;
+    drop(room, gone);
+    clock.advance(9_999);
+    expect(lastView(here.got)!.v).toBe(v0);
+    // Ten seconds on, the game answers for the away seat whenever it waits on it.
+    clock.advance(1);
+    let answered = lastView(here.got)!.v - v0;
+    expect(answered).toBeGreaterThan(0);
+    for (let i = 0; i < 40; i++) {
+      const view = lastView(here.got)!;
+      if (view.waiting[0]?.seat !== 1 - away) break;
+      const action = view.myPrompt ? { t: 'answer', prompt: view.myPrompt.id, answer: view.myPrompt.default } : { t: 'pass' };
+      act(room, here, { t: 'rules', action, v: view.v } as never);
+      clock.advance(0);
+    }
+    answered = room.game.viewFor(1 - away).log.filter((l) => l.startsWith(['Ann', 'Bob'][away] + ' is away: the game gave their default answer')).length;
+    expect(answered).toBeGreaterThan(3);
+
+    // Nobody here: nothing is answered for anyone.
+    drop(room, here);
+    const view = lastView(here.got)!;
+    const v1 = view.v;
+    clock.advance(60 * 60_000);
+    expect(lastView(room.game.standing(0))!.v).toBe(v1);
+    expect(clock.pending).toBe(0); // no countdown is left waiting either
+  });
+
+  it('drops the card data, the library and the game when the room closes', () => {
+    const { reg } = rulesRegistry(5);
+    const room = reg.create('SHUT', 'rules')!;
+    const [ann, bob] = [sit(room, 'Ann'), sit(room, 'Bob')];
+    for (const [s, p] of [ann, bob].entries()) {
+      act(room, p, { t: 'rulesCards', cards: rulesCards('S' + s), reset: true } as never);
+      act(room, p, rulesDeck('S' + s));
+    }
+    act(room, ann, { t: 'start' });
+    const host = (room.game as unknown as { g: { rules: { game: unknown; seats: unknown[] } } }).g.rules;
+    expect(host.game).not.toBeNull();
+    reg.discard(room);
+    expect(host.game).toBeNull();
+    expect(host.seats).toEqual([]);
+  });
+
+  it('never puts card text in a log line or on the console', () => {
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((k) => vi.spyOn(console, k));
+    const { reg } = rulesRegistry(9);
+    const room = reg.create('QUIET', 'rules') ?? reg.create('QUIE', 'rules')!;
+    const [ann, bob] = [sit(room, 'Ann'), sit(room, 'Bob')];
+    for (const [s, p] of [ann, bob].entries()) {
+      act(room, p, { t: 'rulesCards', cards: rulesCards('S' + s), reset: true } as never);
+      act(room, p, rulesDeck('S' + s));
+    }
+    act(room, ann, { t: 'rulesOverrides', file: { version: 1, cards: { S0U000: { lines: { '1': { as: 'Zorble harder.' } } } } } });
+    act(room, ann, { t: 'start' });
+    for (let i = 0; i < 120; i++) {
+      const view = lastView(ann.got)!;
+      const seat = view.waiting[0]?.seat ?? 0;
+      const p = [ann, bob][seat]!;
+      const own = lastView(p.got)!;
+      const action = own.myPrompt ? { t: 'answer', prompt: own.myPrompt.id, answer: own.myPrompt.default } : { t: 'pass' };
+      act(room, p, { t: 'rules', action, v: own.v } as never);
+    }
+    const log = room.game.viewFor(0).log.join('\n');
+    expect(log).not.toMatch(/Zorble|Trample|Flying|Vigilance/);
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    expect(errorsOf(ann.got)).toEqual([]);
+  });
+});

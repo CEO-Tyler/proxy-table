@@ -1,0 +1,400 @@
+// The rules engine in a room (docs/RULES-ENGINE.md section 6, Stage 3): the card data each seat
+// sends, the engine's game once it starts, undo, the away and leave rules, and what each seat is
+// sent. The only game information that leaves is viewFor(state, lib, seat) and the events whose
+// visibility includes the seat, with the public log lines describeEvent gives.
+//
+// Card text stays in memory here for the room's lifetime: it is never written anywhere or logged.
+import type { CardRef, RulesCard, RulesCardReport, RulesSeatSummary, RulesServerMsg } from '@proxytable/shared';
+import { LIMITS, RULES_LIMITS, RULES_PROTOCOL_VERSION } from '@proxytable/shared';
+import {
+  apply,
+  defaultAnswer,
+  defKey,
+  describeEvent,
+  makeLibrary,
+  newGame,
+  seedFrom,
+  validateOverrides,
+  viewFor,
+  visibleTo,
+  waitingOn,
+  type Action,
+  type ApplyResult,
+  type CardDef,
+  type CardLibrary,
+  type DefKey,
+  type GameEvent,
+  type GameState as EngineState,
+  type OverrideFile,
+  type Seat,
+  type SeatView,
+} from '@proxytable/rules';
+import * as v from '../../validate.js';
+import { libraryOf } from '../lobby.js';
+import type { RulesHost, RulesWaiting } from '../rulesApi.js';
+import { appendLog, log, name, send } from '../seats.js';
+import { player, Refused, type GameState } from '../state.js';
+import { cardBytes, deckReport, nameKey, readSeat, rulesCard, type SeatRead } from './cards.js';
+
+/** One seat's card data before the start, and the reading of it. */
+interface SeatCards {
+  cards: Map<string, RulesCard>;
+  /** null: read again when next needed (the cards or the override file changed). */
+  read: SeatRead | null;
+  /** The compile report on the seat's deck, as it is sent; null without a deck. */
+  report: ReportMsg | null;
+}
+
+/** A started game. Dropped when the room closes. */
+interface Running {
+  lib: CardLibrary;
+  state: EngineState;
+  /** The state before the last action, for its seat to undo (one step, as the manual table). */
+  undo: { seat: Seat; state: EngineState } | null;
+}
+
+type ViewMsg = Extract<RulesServerMsg<SeatView>, { t: 'rulesView' }>;
+type ReportMsg = Extract<RulesServerMsg, { t: 'rulesReport' }>;
+
+/** Defaults the timers may give in a row with nobody acting; then they wait for a player. */
+const MAX_AUTOMATIC_IN_A_ROW = 200;
+const MAX_REPORTED_PROBLEMS = 20;
+
+/**
+ * The events with every id of an object now in a hand or library that the seat may not look at
+ * replaced by null. A public event can name such an object (a fix that reveals a card to one
+ * player, a card returned from a graveyard to a hand under its new id), and its id would let the
+ * other players follow that card through the hidden zone. The log lines are built from the whole
+ * events and only ever name what everyone may see.
+ */
+export function redact(events: GameEvent[], state: EngineState, seat: Seat | null): GameEvent[] {
+  if (events.length === 0) return events;
+  const hidden = new Set<string>();
+  for (const obj of Object.values(state.objects)) {
+    if (obj.zone !== 'hand' && obj.zone !== 'library') continue;
+    const shown = obj.revealedTo === 'all' || (seat !== null && obj.revealedTo.includes(seat));
+    if (!shown && !(obj.zone === 'hand' && obj.owner === seat)) hidden.add(obj.id);
+  }
+  const json = JSON.stringify(events);
+  if (![...hidden].some((id) => json.includes(id))) return events;
+  return JSON.parse(json, (_key, value: unknown) => (typeof value === 'string' && hidden.has(value) ? null : value)) as GameEvent[];
+}
+
+const emptySeat = (): SeatCards => ({ cards: new Map(), read: null, report: null });
+
+export class RulesRoom implements RulesHost {
+  private seats: SeatCards[] = [];
+  private overrideFile: OverrideFile | null = null;
+  private game: Running | null = null;
+  private spectatorOut: RulesServerMsg[] = [];
+  private automaticInARow = 0;
+  /** Views of the current state, by viewer (-1 for a spectator), built at most once per state. */
+  private views = new Map<number, ViewMsg>();
+  private viewsOf: EngineState | null = null;
+
+  constructor(private readonly g: GameState) {}
+
+  // ---- lobby -----------------------------------------------------------------------------------
+
+  private seat(seat: number): SeatCards {
+    let s = this.seats[seat];
+    if (!s) {
+      s = emptySeat();
+      this.seats[seat] = s;
+    }
+    return s;
+  }
+
+  cards(seat: number, m: Record<string, unknown>): void {
+    if (this.g.table.started) throw new Refused('Card data can only be sent before the game starts.');
+    if (!Array.isArray(m.cards) || (m.reset !== undefined && typeof m.reset !== 'boolean')) throw new Refused('Malformed card data.');
+    const parsed: RulesCard[] = [];
+    for (const [i, raw] of m.cards.entries()) {
+      const card = rulesCard(raw);
+      if (!card) throw new Refused('Card data entry ' + (i + 1) + ' is malformed.');
+      parsed.push(card);
+    }
+    const s = this.seat(seat);
+    const next = m.reset === true ? new Map<string, RulesCard>() : new Map(s.cards);
+    for (const card of parsed) next.set(nameKey(card.name), card);
+    if (next.size > RULES_LIMITS.maxCardsPerSeat || cardBytes(next.values()) > RULES_LIMITS.maxCardBytesPerSeat) {
+      throw new Refused('Too much card data: at most ' + RULES_LIMITS.maxCardsPerSeat + ' cards and ' + RULES_LIMITS.maxCardBytesPerSeat / 1024 + ' KiB per player.');
+    }
+    s.cards = next;
+    s.read = null;
+    const p = player(this.g, seat);
+    if (m.reset === true && p.deck) {
+      // New card data starts over: the deck is chosen again once its cards are there.
+      p.deck = null;
+      s.report = null;
+    } else if (p.deck) {
+      this.deckChanged(seat);
+    }
+  }
+
+  private readOf(seat: number): SeatRead {
+    const s = this.seat(seat);
+    s.read ??= readSeat(seat, s.cards, this.overrideFile);
+    return s.read;
+  }
+
+  checkDeck(seat: number, m: Record<string, unknown>): void {
+    if (this.g.table.started) return; // the lobby's own check refuses it
+    const cards = v.cardRefs(m.cards, LIMITS.maxDeckSize);
+    const commanders = v.cardRefs(m.commanders, LIMITS.maxCommanders);
+    if (!cards || !commanders) return;
+    const read = this.readOf(seat);
+    const missing = [...new Set([...commanders, ...cards].filter((r) => !read.defs.has(defKey(seat, r.name))).map((r) => r.name.trim()))];
+    if (missing.length > 0) {
+      throw new Refused('No card data for ' + missing.length + ' card' + (missing.length === 1 ? '' : 's') + ' of this deck (' + missing.slice(0, 3).join(', ') + (missing.length > 3 ? ', ...' : '') + '). Send its cards first.');
+    }
+  }
+
+  deckChanged(seat: number): void {
+    const deck = player(this.g, seat).deck;
+    if (!deck) {
+      this.seat(seat).report = null;
+      return;
+    }
+    const cards: RulesCardReport[] = deckReport(seat, this.readOf(seat), deck);
+    const count = (r: string): number => cards.filter((c) => !c.token && c.reading === r).length;
+    this.seat(seat).report = { t: 'rulesReport', cards, full: count('full'), partly: count('partly'), none: count('none') };
+  }
+
+  overrides(seat: number, m: Record<string, unknown>): void {
+    const answer = (ok: boolean, messages: string[]): void => send(this.g, seat, { t: 'rulesOverridesResult', ok, messages: messages.slice(0, MAX_REPORTED_PROBLEMS) });
+    if (seat !== 0) return answer(false, ['Only the host (the first seat) can set the card-reading file.']);
+    if (this.g.table.started) return answer(false, ['The card-reading file can only be set before the game starts.']);
+    if (!Object.hasOwn(m, 'file')) return answer(false, ['Malformed message: file is missing.']);
+    let file: OverrideFile | null = null;
+    let warnings: string[] = [];
+    if (m.file !== null) {
+      if (JSON.stringify(m.file).length > RULES_LIMITS.maxOverrideBytes) return answer(false, ['The file is larger than ' + RULES_LIMITS.maxOverrideBytes + ' bytes.']);
+      const checked = validateOverrides(m.file);
+      if (!checked.ok) return answer(false, checked.errors);
+      file = checked.value;
+      warnings = checked.warnings;
+    }
+    this.overrideFile = file;
+    this.seats.forEach((s, i) => {
+      s.read = null;
+      if (s.report) this.deckChanged(i);
+    });
+    const counts = this.overrideCounts();
+    log(this.g, counts
+      ? name(this.g, seat) + ' set the card-reading file (' + counts.cards + ' cards, ' + counts.keywords + ' keywords, ' + counts.typos + ' typos)'
+      : name(this.g, seat) + ' removed the card-reading file');
+    answer(true, warnings);
+  }
+
+  private overrideCounts(): { cards: number; keywords: number; typos: number } | null {
+    const f = this.overrideFile;
+    if (!f) return null;
+    return { cards: Object.keys(f.cards ?? {}).length, keywords: Object.keys(f.keywords ?? {}).length, typos: Object.keys(f.typos ?? {}).length };
+  }
+
+  removeSeat(seat: number): void {
+    this.seats.splice(seat, 1);
+    // A seat's DefKeys carry its number, so later seats are read again under their new one.
+    for (const s of this.seats) if (s) s.read = null;
+    this.seats.forEach((s, i) => {
+      if (s?.report) this.deckChanged(i);
+    });
+  }
+
+  // ---- the game --------------------------------------------------------------------------------
+
+  start(): void {
+    const g = this.g;
+    if (g.table.started) throw new Refused('The game has already started.');
+    if (g.seats.length < 2) throw new Refused('A rules game needs 2 to 4 players.');
+    const waiting = g.seats.filter((_, i) => !g.table.players[i]?.deck).map((s) => s.name);
+    if (waiting.length) throw new Refused('Waiting for decks from: ' + waiting.join(', '));
+    const defs: CardDef[] = [];
+    const decks = g.seats.map((_, seat) => {
+      const read = this.readOf(seat);
+      defs.push(...read.defs.values());
+      const deck = player(g, seat).deck!;
+      const key = (r: CardRef): DefKey => defKey(seat, r.name);
+      const setup = { commanders: deck.commanders.map(key), cards: libraryOf(deck).map(key) };
+      if ([...setup.commanders, ...setup.cards].some((k) => !read.defs.has(k))) throw new Refused(name(g, seat) + ' must choose their deck again: its card data changed.');
+      return setup;
+    });
+    const lib = makeLibrary(defs);
+    // The engine is seeded once, from the server's randomness; it is deterministic from then on.
+    const seed = seedFrom(Array.from({ length: 4 }, () => Math.floor(g.rng() * 2 ** 32)));
+    const s = g.chosen;
+    let state: EngineState;
+    try {
+      state = newGame(lib, { decks, settings: { startingLife: s.startingLife, skipFirstDraw: s.skipFirstDraw ?? g.seats.length <= 2 }, startingPlayer: null }, seed);
+    } catch {
+      throw new Refused('The rules engine could not set up this game.');
+    }
+    g.table.started = true;
+    g.table.turn = null;
+    g.undoSlot = null;
+    this.game = { lib, state, undo: null };
+    this.automaticInARow = 0;
+    log(g, 'The game starts with the rules engine. ' + name(g, viewFor(state, lib, null).turn.active) + ' goes first.');
+  }
+
+  act(seat: number, m: Record<string, unknown>): void {
+    const game = this.running();
+    const refuse = (reason: string, extra: Partial<Extract<RulesServerMsg, { t: 'rulesRefused' }>> = {}): void =>
+      send(this.g, seat, { t: 'rulesRefused', reason, v: game.state.v, ...extra });
+    if (typeof m.v !== 'number' || !Number.isInteger(m.v)) return refuse('An action must carry the v of the view it was chosen from.');
+    if (!v.isObject(m.action) || typeof m.action.t !== 'string') return refuse('That is not an action.');
+    if (m.v !== game.state.v) {
+      return refuse('The table changed before that arrived. This is how it is now.', { stale: true, view: viewFor(game.state, game.lib, seat) });
+    }
+    const action = m.action as unknown as Action;
+    const r = apply(game.state, game.lib, seat, action, m.v);
+    if (!r.ok) return refuse(r.reason, r.fix ? { fix: { t: 'fix', op: r.fix } satisfies Action } : {});
+    // Leaving is for good; anything that showed a hidden card or was random is final (CR 701.24).
+    this.commit(r, r.final || action.t === 'concede' ? null : seat);
+    this.automaticInARow = 0;
+  }
+
+  undo(seat: number): void {
+    const game = this.game;
+    if (!game) throw new Refused('Nothing to undo before the game starts.');
+    if (!game.undo || game.undo.seat !== seat) {
+      throw new Refused("Nothing to undo: only your own last action can be undone, until another player acts or a card is drawn, shuffled or revealed.");
+    }
+    // The table goes back, but its version keeps counting up, so a click made on the undone
+    // table is stale rather than applied to the one that replaces it.
+    game.state = { ...game.undo.state, v: game.state.v + 1 };
+    game.undo = null;
+    log(this.g, name(this.g, seat) + ' undoes their last action');
+    const msg: RulesServerMsg = { t: 'rulesUndone', seat, v: game.state.v };
+    this.g.seats.forEach((_, i) => send(this.g, i, msg));
+    this.spectatorOut.push(msg);
+  }
+
+  actFor(seat: number, m: Record<string, unknown>): void {
+    this.running();
+    const target = m.seat;
+    if (!v.intIn(target, 0, this.g.seats.length - 1) || target === seat) throw new Refused('Name another player\'s seat.');
+    if (this.g.seats[target]?.connected) throw new Refused('You can only answer for a player who is disconnected.');
+    if (!this.answerFor(target, name(this.g, seat) + ' answered for ' + name(this.g, target) + ', who is away')) {
+      throw new Refused('The game is not waiting for ' + name(this.g, target) + '.');
+    }
+  }
+
+  timeout(seat: number, version: number, present: boolean): boolean {
+    if (!this.game || this.game.state.v !== version) return false;
+    const done = this.answerFor(seat, present ? name(this.g, seat) + ' ran out of time' : name(this.g, seat) + ' is away');
+    if (done) this.automaticInARow += 1;
+    return done;
+  }
+
+  /** Applies the seat's default answer (engine.defaultAnswer); false when there is none to give. */
+  private answerFor(seat: number, why: string): boolean {
+    const game = this.game;
+    if (!game) return false;
+    const action = defaultAnswer(game.state, game.lib, seat);
+    if (!action) return false;
+    const what = waitingOn(game.state).find((w) => w.seat === seat)?.what ?? 'has priority';
+    const r = apply(game.state, game.lib, seat, action, game.state.v);
+    if (!r.ok) return false;
+    log(this.g, why + ': the game gave their default answer (' + what + ').');
+    this.commit(r, null);
+    return true;
+  }
+
+  leave(seat: number): boolean {
+    const game = this.game;
+    if (!game) return false;
+    const r = apply(game.state, game.lib, seat, { t: 'concede' }, game.state.v);
+    if (!r.ok) return false;
+    log(this.g, name(this.g, seat) + ' left the game and conceded.');
+    this.commit(r, null);
+    return true;
+  }
+
+  private running(): Running {
+    if (!this.game) throw new Refused('The game has not started yet.');
+    return this.game;
+  }
+
+  /**
+   * Keeps an accepted action's state, and sends each seat the events it may know of with the
+   * public log lines. undoBy: the seat that may undo it, or null when it cannot be undone.
+   */
+  private commit(r: Extract<ApplyResult, { ok: true }>, undoBy: Seat | null): void {
+    const game = this.game!;
+    game.undo = undoBy === null ? null : { seat: undoBy, state: game.state };
+    game.state = r.state;
+    const names = this.g.seats.map((s) => s.name);
+    const lines: string[] = [];
+    for (const event of r.events) {
+      const line = describeEvent(game.state, game.lib, event, names);
+      if (line !== null) lines.push(appendLog(this.g, line));
+    }
+    this.g.seats.forEach((_, seat) => {
+      const events = redact(r.events.filter((e) => visibleTo(e, seat)), game.state, seat);
+      if (events.length > 0 || lines.length > 0) send(this.g, seat, { t: 'rulesEvents', events, lines });
+    });
+    const events = redact(r.events.filter((e) => visibleTo(e, null)), game.state, null);
+    if (events.length > 0 || lines.length > 0) this.spectatorOut.push({ t: 'rulesEvents', events, lines });
+  }
+
+  // ---- what the room sends -----------------------------------------------------------------------
+
+  standing(seat: number | null): RulesServerMsg[] {
+    const out: RulesServerMsg[] = [this.summary()];
+    const own = seat === null ? null : this.seats[seat]?.report;
+    if (own) out.push(own);
+    if (this.game) out.push(this.viewMsg(seat));
+    return out;
+  }
+
+  private viewMsg(seat: number | null): ViewMsg {
+    const game = this.game!;
+    if (this.viewsOf !== game.state) {
+      this.views.clear();
+      this.viewsOf = game.state;
+    }
+    const k = seat ?? -1;
+    let msg = this.views.get(k);
+    if (!msg) {
+      msg = { t: 'rulesView', view: viewFor(game.state, game.lib, seat), v: game.state.v };
+      this.views.set(k, msg);
+    }
+    return msg;
+  }
+
+  private summary(): RulesServerMsg {
+    const seats: RulesSeatSummary[] = this.g.seats.map((info, seat) => {
+      const report = this.seats[seat]?.report;
+      const counts = report ? { full: report.full, partly: report.partly, none: report.none } : { full: 0, partly: 0, none: 0 };
+      return { seat, name: info.name, hasDeck: this.g.table.players[seat]?.deck != null, cards: counts.full + counts.partly + counts.none, ...counts };
+    });
+    return { t: 'rulesSummary', protocol: RULES_PROTOCOL_VERSION, seats, overrides: this.overrideCounts() };
+  }
+
+  takeSpectatorMessages(): RulesServerMsg[] {
+    const out = this.spectatorOut;
+    this.spectatorOut = [];
+    return out;
+  }
+
+  waiting(): RulesWaiting | null {
+    const game = this.game;
+    if (!game || game.state.stage === 'over' || this.automaticInARow >= MAX_AUTOMATIC_IN_A_ROW) return null;
+    const absentMs = (this.g.chosen.absentSeconds ?? 0) * 1000;
+    const turnMs = (this.g.chosen.turnTimerSeconds ?? 0) * 1000;
+    if (absentMs === 0 && turnMs === 0) return null;
+    const seats = [...new Set(waitingOn(game.state).map((w) => w.seat))].filter((s) => defaultAnswer(game.state, game.lib, s) !== null);
+    return seats.length > 0 ? { v: game.state.v, seats, absentMs, turnMs } : null;
+  }
+
+  close(): void {
+    this.game = null;
+    this.seats = [];
+    this.overrideFile = null;
+    this.spectatorOut = [];
+    this.views.clear();
+    this.viewsOf = null;
+  }
+}

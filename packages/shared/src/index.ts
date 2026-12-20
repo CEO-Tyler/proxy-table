@@ -24,6 +24,20 @@ export type {
   Zone,
 } from './protocol.js';
 export { DEFAULT_SETTINGS, LIMITS, PHASES, PUBLIC_ZONES, ZONES } from './protocol.js';
+export type {
+  AbilityConfidence,
+  AnyClientMsg,
+  AnyServerMsg,
+  DeckRefs,
+  Reading,
+  RoomMode,
+  RulesCard,
+  RulesCardReport,
+  RulesClientMsg,
+  RulesSeatSummary,
+  RulesServerMsg,
+} from './rulesProtocol.js';
+export { RULES_LIMITS, RULES_PROTOCOL_VERSION } from './rulesProtocol.js';
 export { colorIdentityOf } from './colorIdentity.js';
 export type { Playmat, PlaymatFit, PlaymatPreset } from './playmat.js';
 export { isPlaymatImage, parsePlaymat, PLAYMAT_LIMITS, PLAYMAT_PRESETS } from './playmat.js';

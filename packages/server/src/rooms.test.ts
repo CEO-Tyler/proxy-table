@@ -1,7 +1,7 @@
 // RoomRegistry and Room without sockets: idle clocks, the room limit, broadcasts, and the countdown
 // that frees a lobby seat nobody is on. Fake connections, on a ManualClock.
 import { describe, expect, it, vi } from 'vitest';
-import type { CardRef, ServerMsg } from '@proxytable/shared';
+import type { AnyServerMsg, CardRef } from '@proxytable/shared';
 import { act, drop, MIN, namedDeck, peer, registry, sit } from './testkit.js';
 import type { Peer, Room, RoomRegistry } from './rooms.js';
 
@@ -27,7 +27,7 @@ function start(room: Room): void {
   if (!room.started) throw new Error('the game did not start');
 }
 
-const states = (got: ServerMsg[]) => got.filter((m) => m.t === 'state').length;
+const states = (got: AnyServerMsg[]) => got.filter((m) => m.t === 'state').length;
 const roster = (room: Room) => room.game.viewFor(0).players.map((p) => [p.seat, p.name, p.hasDeck]);
 
 describe('RoomRegistry idle clocks', () => {

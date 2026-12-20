@@ -1,0 +1,138 @@
+// Wire protocol for rooms played with the rules engine ('rules' mode). Additive to protocol.ts: a
+// manual-mode client never sends these messages and the server never sends them to a manual room.
+// docs/RULES-ENGINE.md section 6, Stage 3, describes every message and the order they come in.
+//
+// The engine's own data (its per-seat view, actions, prompts and events) is passed through as plain
+// JSON. This package cannot import @proxytable/rules (the engine depends on it), so those types are
+// parameters with an opaque default: a client instantiates them with the engine's SeatView,
+// Action, GameEvent and OverrideFile types.
+import type { CardRef, ClientMsg, ServerMsg } from './protocol.js';
+
+/** Bumped only for a change an existing rules client could not read. */
+export const RULES_PROTOCOL_VERSION = 1;
+
+/** How a room plays: the manual table, or the rules engine. Chosen when the room is created. */
+export type RoomMode = 'manual' | 'rules';
+
+/**
+ * The rules data of one card face, as the deck's owner sends it (the engine's WireCard): a
+ * Cockatrice card without art or printings. `related` names the owner's token cards this card makes;
+ * `transform` names its other face, which is sent as its own entry with side 'back'.
+ */
+export interface RulesCard {
+  name: string;
+  text: string;
+  typeLine: string;
+  mainType: string;
+  manaCost: string;
+  colors: string[];
+  colorIdentity: string[];
+  pt?: string;
+  loyalty?: string;
+  layout: string;
+  side: 'front' | 'back';
+  isToken: boolean;
+  related: string[];
+  transform?: string;
+}
+
+/** Bounds the server enforces on rules-mode input, besides the 64 KiB message limit. */
+export const RULES_LIMITS = {
+  /** Card entries one seat may upload (a 400-card deck's distinct cards, back faces and tokens). */
+  maxCardsPerSeat: 600,
+  /** Characters of rules text on one card face. */
+  maxCardText: 4000,
+  /** Total size of one seat's card data, as JSON. */
+  maxCardBytesPerSeat: 512 * 1024,
+  /** Size of the room's override file, as JSON. */
+  maxOverrideBytes: 60_000,
+  /** Most spectators watching one room. */
+  maxSpectators: 8,
+  /** Most seconds for the away timeout and the turn timer. */
+  maxTimerSeconds: 3600,
+} as const;
+
+/** How fully the engine reads a card: every ability, some of them, or none of them. */
+export type Reading = 'full' | 'partly' | 'none';
+/** The engine's confidence in one ability. */
+export type AbilityConfidence = 'understood' | 'partial' | 'none';
+
+export interface RulesCardReport {
+  name: string;
+  /** full: every ability understood (a card without text too); none: nothing read; partly: the rest. */
+  reading: Reading;
+  token: boolean;
+  /** One row per ability, back face last: its words on the card, its confidence and the engine's reading in English. */
+  abilities: { text: string; conf: AbilityConfidence; reads: string | null }[];
+  /** What the compiler noticed (flavour text left out, a typo fixed). */
+  notes: string[];
+  /** Data problems: an unreadable mana cost, a type line with no card type. */
+  warnings: string[];
+}
+
+export interface RulesSeatSummary {
+  seat: number;
+  name: string;
+  hasDeck: boolean;
+  /** Distinct cards in the deck (commanders included) and how each is read. */
+  cards: number;
+  full: number;
+  partly: number;
+  none: number;
+}
+
+/** Client to server, rules rooms only. `Action` is the engine's Action; `Overrides` its OverrideFile. */
+export type RulesClientMsg<Action = unknown, Overrides = unknown> =
+  /**
+   * Card data for your own deck, in chunks that each fit a message. reset: forget what you sent
+   * before (and your deck) first. Lobby only. Send it before `deck`: a `deck` naming a card
+   * without data is refused.
+   */
+  | { t: 'rulesCards'; cards: RulesCard[]; reset?: boolean }
+  /** The room's override file (packages/rules overrides.ts), or null to drop it. Seat 0 only, lobby only. */
+  | { t: 'rulesOverrides'; file: Overrides | null }
+  /** One engine action. v: the `v` of the last rulesView you got. */
+  | { t: 'rules'; action: Action; v: number }
+  /** Give the default answer now for a disconnected seat the game is waiting on. */
+  | { t: 'rulesActFor'; seat: number };
+
+/**
+ * Server to client, rules rooms only. `View` is the engine's SeatView, `Event` its GameEvent,
+ * `Action` its Action.
+ */
+export type RulesServerMsg<View = unknown, Event = unknown, Action = unknown> =
+  /** You are watching the room (a join with spectate: true); no seat key. */
+  | { t: 'spectator' }
+  /** The table, as you may see it. Sent after every accepted action, on join and reconnect. */
+  | { t: 'rulesView'; view: View; v: number }
+  /** What the last action did that you may know of, oldest first, and its public log lines. */
+  | { t: 'rulesEvents'; events: Event[]; lines: string[] }
+  /**
+   * Your action was not applied. fix: the action that does it anyway ("Do it anyway"); send it as
+   * { t: 'rules', action: fix, v }. stale: your v was old; view is the table as it is now.
+   */
+  | { t: 'rulesRefused'; reason: string; v: number; fix?: Action; stale?: true; view?: View }
+  /** A seat undid its last action: the next rulesView replaces everything; event seqs after v may repeat. */
+  | { t: 'rulesUndone'; seat: number; v: number }
+  /** How the engine reads each card of your own deck (only ever sent to the deck's owner). */
+  | { t: 'rulesReport'; cards: RulesCardReport[]; full: number; partly: number; none: number }
+  /** Every seat's deck in numbers, and the room's override file, for everyone in the room. */
+  | {
+      t: 'rulesSummary';
+      protocol: typeof RULES_PROTOCOL_VERSION;
+      seats: RulesSeatSummary[];
+      overrides: { cards: number; keywords: number; typos: number } | null;
+    }
+  /** The answer to rulesOverrides: accepted (with warnings) or rejected (with the errors). */
+  | { t: 'rulesOverridesResult'; ok: boolean; messages: string[] };
+
+/** Every message a client may send, either mode. */
+export type AnyClientMsg = ClientMsg | RulesClientMsg;
+/** Every message a server may send, either mode. */
+export type AnyServerMsg = ServerMsg | RulesServerMsg;
+
+/** A deck as the manual `deck` message carries it; rules rooms use the same message. */
+export interface DeckRefs {
+  cards: CardRef[];
+  commanders: CardRef[];
+}

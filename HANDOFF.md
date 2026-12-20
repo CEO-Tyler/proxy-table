@@ -50,9 +50,10 @@ Commander-only rules engine that also reads card text is being built in stages a
 `packages/rules`, with the manual table kept as a room setting. Stage 1 is done: the engine core
 plays whole Commander games in tests (turns, priority, the stack, mana and payment, combat with
 keywords, state-based actions, commander rules, mulligans, leaving, the fix tool, per-seat views),
-with abilities given as data and anything with an effect resolved by hand. Nothing uses it yet: it
-does not read card text (Stage 2) and the server and client do not know it (Stage 3). What it does,
-what it does not, its public API and where the next stages start are in section 6 of
+with abilities given as data and anything with an effect resolved by hand. The card-text compiler
+(Stage 2) is exported from it. Stage 3a is built: the server hosts the engine in a room created with `mode: 'rules'` and speaks the
+rules-room protocol; the client does not know it yet (Stage 3b-3e). What it does, what it does not,
+its public API, the protocol as built and where the next stages start are in section 6 of
 [docs/RULES-ENGINE.md](docs/RULES-ENGINE.md). Its random-game tests run small by default;
 `RULES_PROPERTY_RUNS=300 npm test` is the long run. Its golden replay is
 `packages/rules/src/__snapshots__/golden.txt`: change it only on purpose.
@@ -60,7 +61,8 @@ what it does not, its public API and where the next stages start are in section 
 ## Map
 
 - `packages/shared`: pure logic (Cockatrice XML, mana costs and sources, affordability, decks,
-  picture paths, protocol types). `fixtures/` holds invented sets and decks for tests.
+  picture paths, protocol types; `rulesProtocol.ts` is the rules-room protocol). `fixtures/` holds
+  invented sets and decks for tests.
 - `packages/rules`: the rules engine (pure, no Node or DOM, plain JSON state). `src/index.ts` is
   the public API (`newGame`, `apply`, `viewFor`, `legalActions`, `defaultAnswer`, `waitingOn`);
   `src/contracts.ts` says what each module exports and lists the decisions made when they were put
@@ -70,6 +72,14 @@ what it does not, its public API and where the next stages start are in section 
 - `packages/server`: authoritative WebSocket server.
   - `src/game.ts` routes messages; the rules are in `src/game/` (view, cards, seats, library, moves,
     lobby, turns, undo). `game/view.ts` decides what each seat may see.
+  - Rules rooms: `game/rulesApi.ts` is what `game.ts` asks of the engine's host, which the server
+    injects, so the demo never imports the engine; `game/rules/host.ts` holds each room's card data,
+    library and game, undo, leaving and what each seat is sent (only `viewFor` and the events it may
+    see); `game/rules/cards.ts` checks card data and reads it (`compileCard` + `makeDef`, keyed by
+    owner) for the compile report; `rulesClock.ts` answers for away players. `rooms.ts` sends the
+    standing rules messages and holds spectators. Tests: `server.rules.test.ts`,
+    `game/rules/host.test.ts`, `game/rulesGolden.test.ts` (snapshot `__snapshots__/rulesGolden.txt`,
+    change it only on purpose) and `game/rulesHiddenInfo.test.ts`.
   - `src/server.ts`, `rooms.ts`, `playmats.ts`, `rateLimit.ts`: transport, rooms and limits.
   - `src/clock.ts`: injectable timers (`realTimers`, `ManualClock`).
 - `packages/client`: Vite, plain DOM, no framework. `data/` reads the folder, `net/` is the

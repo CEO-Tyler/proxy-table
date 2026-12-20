@@ -1,6 +1,6 @@
 // The room's settings: what a player may choose in the lobby, and the one default that depends on how
 // many are seated. Pure, because game.ts also runs in the browser demo.
-import { DEFAULT_SETTINGS, type GameSettings } from '@proxytable/shared';
+import { DEFAULT_SETTINGS, RULES_LIMITS, type GameSettings } from '@proxytable/shared';
 import * as v from './validate.js';
 
 /** What has been chosen. `skipFirstDraw` stays unset until someone picks it. */
@@ -8,6 +8,11 @@ export type ChosenSettings = Omit<GameSettings, 'skipFirstDraw'> & { skipFirstDr
 
 const validLife = (x: unknown): x is number => v.intIn(x, 1, 1000);
 const FLAGS = ['autoUntap', 'autoDraw', 'skipFirstDraw'] as const;
+/** Rules rooms only: seconds, 0 for off. */
+const TIMERS = ['absentSeconds', 'turnTimerSeconds'] as const;
+const validSeconds = (x: unknown): x is number => v.intIn(x, 0, RULES_LIMITS.maxTimerSeconds);
+/** A disconnected player gets a minute to come back before the game answers for them. */
+export const DEFAULT_ABSENT_SECONDS = 60;
 
 /** The choices a game starts with; anything missing or out of range keeps the default. */
 export function initialSettings(given: Partial<GameSettings> = {}): ChosenSettings {
@@ -18,6 +23,12 @@ export function initialSettings(given: Partial<GameSettings> = {}): ChosenSettin
     autoDraw: s.autoDraw === true,
   };
   if (given.skipFirstDraw !== undefined) chosen.skipFirstDraw = given.skipFirstDraw === true;
+  // Only a rules room has these, so a manual room's settings (and views) are exactly as they were.
+  if (given.mode === 'rules') {
+    chosen.mode = 'rules';
+    chosen.absentSeconds = validSeconds(given.absentSeconds) ? given.absentSeconds : DEFAULT_ABSENT_SECONDS;
+    chosen.turnTimerSeconds = validSeconds(given.turnTimerSeconds) ? given.turnTimerSeconds : 0;
+  }
   return chosen;
 }
 
@@ -27,8 +38,10 @@ export function settingsFor(chosen: ChosenSettings, players: number): GameSettin
 }
 
 /** How one value reads in the log. */
-function describe(key: keyof GameSettings, value: number | boolean): string {
+function describe(key: keyof GameSettings, value: number | boolean | string | undefined): string {
   if (key === 'startingLife') return `starting life ${value}`;
+  if (key === 'absentSeconds') return value ? `answers for an away player after ${value} s` : 'no answers for away players';
+  if (key === 'turnTimerSeconds') return value ? `turn timer ${value} s` : 'turn timer off';
   if (key === 'skipFirstDraw') return value ? 'first player skips the first draw' : 'first player draws on the first turn';
   return `automatic ${key === 'autoUntap' ? 'untap' : 'draw'} ${value ? 'on' : 'off'}`;
 }
@@ -56,10 +69,18 @@ export function changeSettings(
     next[key] = value;
     named += 1;
   }
+  const timers = chosen.mode === 'rules' ? TIMERS : [];
+  for (const key of timers) {
+    const value = message[key];
+    if (value === undefined) continue;
+    if (!validSeconds(value)) return null;
+    next[key] = value;
+    named += 1;
+  }
   if (named === 0) return null;
 
   const before = settingsFor(chosen, players);
   const after = settingsFor(next, players);
-  const changed = (['startingLife', ...FLAGS] as const).filter((key) => before[key] !== after[key]);
+  const changed = (['startingLife', ...FLAGS, ...timers] as const).filter((key) => before[key] !== after[key]);
   return { chosen: next, notes: changed.map((key) => describe(key, after[key])) };
 }
