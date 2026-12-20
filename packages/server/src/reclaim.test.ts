@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CardRef, ServerMsg } from '@proxytable/shared';
 import { Game } from './game.js';
+import { seatToReclaim } from './reclaim.js';
 
 const ref = (name: string): CardRef => ({ name, set: 'TST', num: '1' });
 
@@ -83,28 +84,72 @@ describe('rejoining a started game by name', () => {
     expect(game.viewFor(0).players[1]!.connected).toBe(false);
   });
 
-  it('refuses a name that two disconnected seats share', () => {
-    const { game, keys } = started('Sam', 'sam', 'Ann');
-    game.disconnect(0);
-    game.disconnect(1);
-    expect(refusal(game.join('Sam'))).toMatch(/Two disconnected players are called "Sam"/);
-    expect([game.seatOfKey(keys[0]!), game.seatOfKey(keys[1]!)]).toEqual([0, 1]);
+  it('refuses a name that two disconnected seats share (seats from before names had to differ)', () => {
+    const seats = [
+      { name: 'Sam', connected: false },
+      { name: 'sam', connected: false },
+      { name: 'Ann', connected: true },
+    ];
+    expect(seatToReclaim(seats, 'Sam')).toEqual({ error: expect.stringMatching(/Two disconnected players are called "Sam"/) });
     // One of them coming back by key settles it.
-    game.join('Sam', keys[0]);
-    expect(game.join('Sam')).toMatchObject({ seat: 1 });
+    seats[0]!.connected = true;
+    expect(seatToReclaim(seats, 'Sam')).toBe(1);
   });
+});
 
-  it('takes the disconnected one of two seats with the same name', () => {
-    const { game } = started('Sam', 'Sam');
-    game.disconnect(1);
-    expect(game.join('Sam')).toMatchObject({ seat: 1 });
-  });
-
-  it('is only for a started game: in the lobby a new join is a new seat', () => {
+describe('names at one table', () => {
+  function lobby(...names: string[]): Game {
     let n = 0;
-    const game = new Game({ rng: () => 0, newSeatKey: () => `key-${++n}` });
-    game.join('Ann');
-    game.disconnect(0);
-    expect(game.join('Ann')).toEqual({ seat: 1, seatKey: 'key-2' });
+    const game = new Game({ rng: () => 0.4, newSeatKey: () => `key-${++n}` });
+    for (const name of names) if ('error' in game.join(name)) throw new Error(name);
+    return game;
+  }
+  const names = (game: Game): string[] => game.viewFor(0).players.map((p) => p.name);
+
+  it('refuses a second player with a seated name, whatever the case and spacing', () => {
+    const game = lobby('Ann', 'Bob');
+    expect(refusal(game.join('  aNN '))).toBe('Someone called "Ann" is already at this table. Join with a different name.');
+    expect(names(game)).toEqual(['Ann', 'Bob']);
+    expect(game.join('Anne')).toMatchObject({ seat: 2 });
+  });
+
+  it('gives a disconnected lobby seat back to a join under its name', () => {
+    const game = lobby('Ann', 'Bob');
+    game.disconnect(1);
+    expect(game.join('bob')).toEqual({ seat: 1, seatKey: 'key-3' });
+    expect(names(game)).toEqual(['Ann', 'Bob']);
+    expect(game.viewFor(0).players[1]!.connected).toBe(true);
+  });
+
+  it('a player who gives no name gets a "Player N" nobody else has', () => {
+    const game = lobby('', '');
+    expect(names(game)).toEqual(['Player 1', 'Player 2']);
+    game.removeSeat(0);
+    expect(game.join('')).toMatchObject({ seat: 1 });
+    expect(names(game)).toEqual(['Player 2', 'Player 1']);
+  });
+
+  it('a rejoin with the seat key takes the new name, in the lobby and in a game', () => {
+    const game = lobby('Ann', 'Bob');
+    game.disconnect(1);
+    expect(game.join(' Robert ', 'key-2')).toEqual({ seat: 1, seatKey: 'key-2' });
+    expect(names(game)).toEqual(['Ann', 'Robert']);
+    expect(game.viewFor(0).log.at(-1)).toBe('Bob reconnected as Robert');
+
+    const { game: playing, keys } = started('Ann', 'Bob');
+    expect(playing.join('Bobby', keys[1])).toEqual({ seat: 1, seatKey: keys[1] });
+    expect(playing.viewFor(0).players[1]!.name).toBe('Bobby');
+    // Only a change of case is still a new name for the same seat.
+    playing.join('BOBBY', keys[1]);
+    expect(playing.viewFor(0).players[1]!.name).toBe('BOBBY');
+  });
+
+  it('a rejoin with the seat key keeps the old name when the new one is taken or empty', () => {
+    const game = lobby('Ann', 'Bob');
+    for (const name of ['ann ', '', 'x'.repeat(33)]) {
+      expect(game.join(name, 'key-2')).toEqual({ seat: 1, seatKey: 'key-2' });
+      expect(names(game)).toEqual(['Ann', 'Bob']);
+      expect(game.viewFor(0).log.at(-1)).toBe('Bob reconnected');
+    }
   });
 });
