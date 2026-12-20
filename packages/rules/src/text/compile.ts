@@ -735,8 +735,14 @@ export function compileFace(printed: Card, file?: OverrideFile | null, opts: Com
   for (const l of lines) f.notes.push(...l.notes);
   if (flavour.length > 0) f.notes.push('flavour text on line ' + flavour.join(', ') + ' left out');
   const abilities: AbilityIR[] = [];
+  const rewritten = new Set<number>();
   for (const p of pieces) {
     const lo = over?.lines?.[String(p.line)];
+    // A line the override rewrites is read once, however many abilities the printed line held.
+    if (lo) {
+      if (rewritten.has(p.line)) continue;
+      rewritten.add(p.line);
+    }
     try {
       abilities.push(...compilePiece(p, f, lo));
     } catch (e) {
