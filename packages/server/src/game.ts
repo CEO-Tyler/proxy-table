@@ -13,10 +13,11 @@ import * as v from './validate.js';
 import { lobbyHandlers } from './game/lobby.js';
 import { moveHandlers } from './game/moves.js';
 import { turnHandlers } from './game/turns.js';
+import { FINAL, undoHandlers } from './game/undo.js';
 import { libraryHandlers } from './game/library.js';
 import { disconnect, error, join, log, name, removeSeat, takeMessages, type JoinResult } from './game/seats.js';
 import { viewFor } from './game/view.js';
-import { randomInt, Refused, settings, type GameState } from './game/state.js';
+import { randomInt, Refused, type GameState } from './game/state.js';
 
 export type { JoinResult } from './game/seats.js';
 
@@ -27,13 +28,6 @@ export interface GameOptions {
   /** Seat key generator; defaults to crypto.randomUUID(). Tests inject a deterministic one. */
   newSeatKey?: () => string;
 }
-
-/**
- * Actions nothing can be undone past: undoing them would roll the dice again, or take back cards
- * a player has already seen. Any action that shows hidden cards to anyone (a draw, a look, a mill,
- * a reveal, a pass or phase change that draws) is final in the same way: see `showedHidden`.
- */
-const FINAL = new Set(['start', 'mulligan', 'shuffle']);
 
 export class Game {
   /** Everything the game holds (game/state.ts); the modules under game/ act on it. */
@@ -128,8 +122,7 @@ export class Game {
         return false;
       }
       case 'undo':
-        this.undo(seat);
-        return false;
+        return undoHandlers.undo(this.g, seat);
       case 'join':
         throw new Refused('Already seated.');
       case 'deck':
@@ -190,18 +183,6 @@ export class Game {
   // ---- cards -------------------------------------------------------------------------------
 
   // ---- undo --------------------------------------------------------------------------------
-
-  /** One step: the seat's own last action, only while no other seat has acted since. */
-  private undo(seat: number): void {
-    if (!this.g.undoSlot || this.g.undoSlot.seat !== seat) {
-      throw new Refused("Nothing to undo: draws, looks, mills, reveals, shuffles, mulligans and the start are final, and so is anything before another player's action.");
-    }
-    this.g.table = this.g.undoSlot.table;
-    this.g.undoSlot = null;
-    // In the lobby the snapshot may be older than the settings; life always shows the current ones.
-    if (!this.g.table.started) for (const p of this.g.table.players) p.life = settings(this.g).startingLife;
-    log(this.g, `${name(this.g, seat)} undoes their last action`);
-  }
 
   // ---- views -------------------------------------------------------------------------------
 
