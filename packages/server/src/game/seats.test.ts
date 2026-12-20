@@ -76,6 +76,81 @@ describe('lobby and seats', () => {
   });
 });
 
+describe('freeing a seat before the game', () => {
+  const roster = (game: Game) => game.viewFor(0).players.map((p) => [p.seat, p.name, p.hasDeck]);
+  function table(...names: string[]): { game: Game; keys: string[] } {
+    const game = newGame();
+    return { game, keys: names.map((name) => joined(game, name).seatKey) };
+  }
+
+  it('moves the seats after a middle seat down, each keeping its key and deck', () => {
+    const { game, keys } = table('Ann', 'Bob', 'Cat');
+    game.applyMessage(0, deckFor(0));
+    game.applyMessage(2, deckFor(2));
+    expect(game.removeSeat(1)).toBe(true);
+    expect(roster(game)).toEqual([
+      [0, 'Ann', true],
+      [1, 'Cat', true],
+    ]);
+    expect([game.seatOfKey(keys[2]!), game.seatOfKey(keys[1]!)]).toEqual([1, -1]);
+    expect(game.join('Cat', keys[2])).toEqual({ seat: 1, seatKey: keys[2] });
+    expect(joined(game, 'Dee').seat).toBe(2);
+    expect(game.viewFor(0).log).toContain('Bob left');
+  });
+
+  it('deals and takes turns among those left, shows nobody another hand, and then keeps every seat', () => {
+    const { game } = table('Ann', 'Bob', 'Cat');
+    for (const seat of [0, 1, 2]) game.applyMessage(seat, deckFor(seat));
+    game.removeSeat(1);
+    game.applyMessage(1, { t: 'start' });
+    const [ann, cat] = [game.viewFor(0), game.viewFor(1)];
+    expect([ann.started, ann.players.length, ann.hand.length]).toEqual([true, 2, 7]);
+    expect(ann.hand.every((c) => c.owner === 0 && c.ref!.name.startsWith('P0-'))).toBe(true);
+    expect(cat.hand.every((c) => c.owner === 1 && c.ref!.name.startsWith('P2-'))).toBe(true);
+    expect(ann.players[1]!.zones.command[0]).toMatchObject({ owner: 1, ref: { name: 'P2-Commander' } });
+    expect(JSON.stringify(ann)).not.toContain('P2-Card-');
+    expect(JSON.stringify(cat)).not.toContain('P0-Card-');
+    expect(JSON.stringify([ann, cat])).not.toContain('P1-Card-');
+
+    const first = ann.turn!.activeSeat;
+    game.applyMessage(first, { t: 'passTurn' });
+    expect(game.viewFor(0).turn!.activeSeat).toBe(1 - first);
+    game.applyMessage(1 - first, { t: 'passTurn' });
+    expect(game.viewFor(0).turn!.activeSeat).toBe(first);
+    expect(game.removeSeat(1)).toBe(false);
+    expect(game.viewFor(0).players).toHaveLength(2);
+  });
+
+  it('can empty the room completely, and the next player starts it afresh', () => {
+    const { game, keys } = table('Ann', 'Bob');
+    game.applyMessage(0, deckFor(0));
+    expect([game.removeSeat(0), game.removeSeat(0), game.removeSeat(0)]).toEqual([true, true, false]);
+    expect(game.viewFor(-1).players).toEqual([]);
+    const back = game.join('Ann', keys[0]); // the old key is unknown now: a new player
+    expect(back).toMatchObject({ seat: 0, seatKey: expect.not.stringMatching(keys[0]!) });
+    expect(roster(game)).toEqual([[0, 'Ann', false]]);
+  });
+
+  it('takes queued messages along to the new seat number, and cannot be undone', () => {
+    const { game } = table('Ann', 'Bob', 'Cat');
+    game.applyMessage(0, deckFor(0));
+    drain(game, 2);
+    game.applyMessage(2, { t: 'draw', n: 1 }); // refused: an error waits for Cat
+    game.removeSeat(1);
+    expect(drain(game, 1)).toEqual([
+      { t: 'error', text: 'The game has not started yet.' },
+      { t: 'log', text: 'Bob left' },
+    ]);
+    drain(game, 0);
+    game.applyMessage(0, { t: 'undo' });
+    expect(errors(game, 0)).toEqual([expect.stringMatching(/nothing to undo/i)]);
+    expect(roster(game)).toEqual([
+      [0, 'Ann', true],
+      [1, 'Cat', false],
+    ]);
+  });
+});
+
 describe('log size', () => {
   /** A started two-player game whose 120 card names are each 150 characters long. */
   function longNames(): Game {
