@@ -51,14 +51,23 @@ export interface PlayerOptions {
   eager: number;
   /** How often a prompt gets a random answer instead of its default. */
   wild: number;
+  /**
+   * Every creature that can attack does, and every creature that can block blocks: combat is then
+   * a matter of having creatures, not of the dice (the property test's combat check).
+   */
+  brawl?: boolean;
 }
 
 export const CALM: PlayerOptions = { fixes: 0, eager: 0.75, wild: 0.5 };
 export const MEDDLING: PlayerOptions = { fixes: 0.08, eager: 0.75, wild: 0.5 };
+/** Plays what it can and fights with everything, every combat. */
+export const BRAWLER: PlayerOptions = { fixes: 0, eager: 0.9, wild: 0.5, brawl: true };
 
 /** A random answer to a prompt, legal or not: the engine must refuse what is not. */
-export function randomAnswer(p: Prompt, dice: Dice): Answer {
+export function randomAnswer(p: Prompt, dice: Dice, brawl = false): Answer {
   const b = p.body;
+  if (brawl && b.k === 'attackers') return { k: 'attackers', attacks: b.options.flatMap((o) => (o.targets[0] ? [{ id: o.id, target: o.targets[0] }] : [])) };
+  if (brawl && b.k === 'blockers') return { k: 'blockers', blocks: b.options.flatMap((o) => (o.canBlock[0] ? [{ id: o.id, attackers: [o.canBlock[0]] }] : [])) };
   switch (b.k) {
     case 'mulligan': return { k: 'mulligan', keep: !dice.chance(0.2) };
     case 'bottom': return { k: 'bottom', objs: dice.shuffle(b.from).slice(0, b.n) };
@@ -159,7 +168,8 @@ export function randomMove(t: Table, dice: Dice, opts: PlayerOptions): Move | nu
   const p = openPrompts(t.state, seat)[0];
   if (p) {
     if (p.body.k === 'pay' && dice.chance(0.08)) return { seat, action: { t: 'cancel' }, kind: 'other' };
-    if (dice.chance(opts.wild)) return { seat, action: { t: 'answer', prompt: p.id, answer: randomAnswer(p, dice) }, kind: 'answer' };
+    const fights = opts.brawl === true && (p.body.k === 'attackers' || p.body.k === 'blockers');
+    if (fights || dice.chance(opts.wild)) return { seat, action: { t: 'answer', prompt: p.id, answer: randomAnswer(p, dice, opts.brawl === true) }, kind: 'answer' };
   } else if (dice.chance(opts.eager)) {
     const hints = legalActions(t.state, t.lib, seat).filter((h) => h.action.t !== 'pass');
     // Lands and spells before mana abilities, most of the time: games should develop.

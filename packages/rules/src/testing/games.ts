@@ -13,6 +13,7 @@ import { eventsFor, viewFor } from '../view.js';
 import type { Table } from './harness.js';
 import { Dice, randomMove } from './player.js';
 import type { PlayerOptions } from './player.js';
+import type { CardSpec } from './scenario.js';
 import { newTable, playDecks, SECRET_NAME, secretDecks } from './table.js';
 
 export interface Step { seat: Seat; action: Action; ok: boolean }
@@ -22,6 +23,8 @@ export interface Game {
   seed: number;
   players: number;
   secret: boolean;
+  /** The decks the game started from: a replay starts from the same. */
+  decks: CardSpec[][];
   table: Table;
   /** Every action tried, accepted or not, in order. */
   steps: Step[];
@@ -48,6 +51,8 @@ export interface PlayOptions {
   secret: boolean;
   /** Scan the raw events of apply for hidden ids instead of what eventsFor gives a seat: shows that the scan can fail. */
   rawEvents?: boolean;
+  /** The decks to play instead of the stock ones for this kind of game (one list per seat; sets players). */
+  decks?: CardSpec[][];
   /** A clock in ms, to time each apply; the package itself has none. */
   now?: () => number;
 }
@@ -73,13 +78,14 @@ export function decksFor(players: number, secret: boolean) {
 /** Plays one random game, checking after every action. A broken property is recorded, not thrown. */
 export function play(o: PlayOptions): Game {
   const { seed, secret } = o;
-  const players = o.players ?? 2 + (seed % 3);
-  const table = newTable(decksFor(players, secret), seed);
+  const players = o.decks?.length ?? o.players ?? 2 + (seed % 3);
+  const decks = o.decks ?? decksFor(players, secret);
+  const table = newTable(decks, seed);
   const { lib } = table;
   const dice = new Dice(seed, 104729);
   const now = o.now ?? ((): number => 0);
   const g: Game = {
-    seed, players, secret, table, steps: [], hashes: [], events: [],
+    seed, players, secret, decks, table, steps: [], hashes: [], events: [],
     broken: { invariants: [], defaults: [], control: [], offered: [], seqs: [], hidden: [] },
     kinds: { default: 0, answer: 0, hint: 0, fix: 0, other: 0, refused: 0, fixRefused: 0 }, slowest: 0,
   };

@@ -164,6 +164,12 @@ export const TEXT_CARDS: readonly (readonly [name: string, type: string, cost: s
   ['Gambler', 'Creature — Human', '{1}{P}', '1/1', '{1}: Flip a coin. If you win the flip, you gain 3 life. If you lose the flip, you lose 1 life.'],
   ['Digger', 'Creature — Dwarf', '{1}{P}', '1/1', 'Whenever you mill one or more land cards, you gain 2 life.\n{1}: Mill three cards.'],
   ['Battery', 'Artifact', '{1}', '', "{T}: Add {P}. You don't lose this mana until end of turn."],
+  // Choices made as an effect resolves, and quoted abilities, which choose their own targets when they are used.
+  ['Jab', 'Sorcery', '{P}', '', 'Choose an opponent. That player discards a card.'],
+  ['Verdict', 'Sorcery', '{1}{P}', '', 'Target opponent chooses a creature they control. Destroy it.'],
+  ['Drill', 'Sorcery', '{1}{P}', '', 'Create a 1/4 white Wall creature token with "Whenever this creature attacks, tap target creature."'],
+  ['Lesson', 'Instant', '{P}', '', 'Target creature gains "{T}: This creature deals 1 damage to any target." until end of turn.'],
+  ['Leash', 'Enchantment — Aura', '{P}', '', 'Enchant creature\nEnchanted creature has "{1}: Tap target creature."'],
 ];
 
 /** The text cards of a seat, compiled; names carry the colour word and the seat as the stock deck's do. */
@@ -190,6 +196,27 @@ export function playDeck(seat: Seat): CardSpec[] {
     ...Array.from({ length: Math.round(TEXT_CARDS.length / 2) }, guard),
     ...textCards(seat),
   ];
+}
+
+/**
+ * A deck for the one check that needs combat for certain (properties.node.test.ts): a commander,
+ * 16 basic lands and 24 creatures with no abilities that cost one or two mana. Nothing in it can
+ * stop an attack or a block, and it does not grow with TEXT_CARDS: keep it that plain.
+ */
+export function combatDeck(seat: Seat): CardSpec[] {
+  const c = COLORS[seat % COLORS.length] as (typeof COLORS)[number];
+  const p = '{' + c.pip + '}';
+  const n = (name: string): string => c.word + ' ' + name + ' ' + seat;
+  return [
+    commander(n('Chief'), '{2}' + p, 3, 3),
+    ...Array.from({ length: 16 }, () => basic(c.land)),
+    ...Array.from({ length: 12 }, () => creature(n('Pup'), p, 1, 1)),
+    ...Array.from({ length: 12 }, () => creature(n('Bear'), '{1}' + p, 2, 2)),
+  ];
+}
+
+export function combatDecks(players: number): CardSpec[][] {
+  return Array.from({ length: players }, (_, seat) => combatDeck(seat));
 }
 
 export function playDecks(players: number): CardSpec[][] {
