@@ -189,8 +189,10 @@ function objectsOf(run: Run, ref: Ref): ObjId[] {
       return id !== null && findObject(state, id) ? [id] : [];
     }
     case 'each': {
-      const zone = ref.filter.zone ?? 'battlefield';
-      return allChars(state, lib, zone).filter((d) => matchesObjectFilter(state, ref.filter, d, run.you, run.self)).map((d) => d.id);
+      const seen = spokenOf(run, ref.filter);
+      if (seen === null) return [];
+      const zone = seen.filter.zone ?? 'battlefield';
+      return allChars(state, lib, zone).filter((d) => (seen.seat === undefined || d.controller === seen.seat) && matchesObjectFilter(state, seen.filter, d, run.you, run.self)).map((d) => d.id);
     }
     case 'enchanted': case 'equipped': {
       const src = run.self !== null ? findObject(state, run.self) : undefined;
@@ -199,6 +201,18 @@ function objectsOf(run: Run, ref: Ref): ObjId[] {
     }
     case 'player': return [];
   }
+}
+
+/**
+ * A filter about "defending player" or "that player" with that player worked out: the filter
+ * without the word and the seat it means, or null when nobody is meant right now.
+ */
+function spokenOf(run: Run, f: ObjectFilter): { filter: ObjectFilter; seat?: Seat } | null {
+  if (f.controller !== 'defendingPlayer' && f.controller !== 'thatPlayer') return { filter: f };
+  const seat = players(run, f.controller)[0];
+  if (seat === undefined) return null;
+  const { controller: _c, ...rest } = f;
+  return { filter: rest, seat };
 }
 
 /** The players a reference names: a player target, a bound player, a PlayerRef. */
@@ -271,8 +285,18 @@ function quantity(run: Run, q: Quantity): number | null {
   if (typeof q === 'number') return q;
   if ('x' in q) return run.st.x ?? 0;
   if ('count' in q) {
-    const zone = q.count.zone ?? 'battlefield';
-    return allChars(run.state, run.lib, zone).filter((d) => matchesObjectFilter(run.state, q.count, d, run.you, run.self)).length;
+    const seen = spokenOf(run, q.count);
+    if (seen === null) return null;
+    const zone = seen.filter.zone ?? 'battlefield';
+    return allChars(run.state, run.lib, zone).filter((d) => (seen.seat === undefined || d.controller === seen.seat) && matchesObjectFilter(run.state, seen.filter, d, run.you, run.self)).length;
+  }
+  if ('times' in q) {
+    const n = quantity(run, q.of);
+    return n === null ? null : n * q.times;
+  }
+  if ('cards' in q) {
+    const seat = players(run, q.of)[0];
+    return seat === undefined ? null : zoneList(run.state, q.cards, seat).length;
   }
   if ('stat' in q) {
     const d = derivedOf(run, q.of);
@@ -617,7 +641,32 @@ function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
 }
 
 function holdsNow(run: Run, cond: ConditionIR): boolean | null {
-  return condition(run.state, run.lib, cond, { controller: run.you, source: run.self, lki: run.st.sourceLki });
+  switch (cond.c) {
+    case 'is': {
+      // What the instruction speaks of, as it is now or last was (CR 608.2h); nothing there, nothing true.
+      const d = derivedOf(run, cond.what);
+      if (!d) return false;
+      const { zone: _z, ...f } = cond.filter;
+      return matchBody(run.state, f, d, run.you, run.self);
+    }
+    case 'not': {
+      const v = holdsNow(run, cond.cond);
+      return v === null ? null : !v;
+    }
+    case 'all': case 'any': {
+      const vs = cond.conds.map((x) => holdsNow(run, x));
+      if (cond.c === 'all') return vs.includes(false) ? false : vs.includes(null) ? null : true;
+      return vs.includes(true) ? true : vs.includes(null) ? null : false;
+    }
+    case 'compare': {
+      const a = quantity(run, cond.a);
+      const b = quantity(run, cond.b);
+      if (a === null || b === null) return null;
+      return { '<': a < b, '<=': a <= b, '=': a === b, '>=': a >= b, '>': a > b, '!=': a !== b }[cond.cmp];
+    }
+    default:
+      return condition(run.state, run.lib, cond, { controller: run.you, source: run.self, lki: run.st.sourceLki });
+  }
 }
 
 /** A few words for a prompt about a group of instructions. */

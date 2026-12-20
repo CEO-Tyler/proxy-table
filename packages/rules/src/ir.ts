@@ -157,7 +157,12 @@ export type StepIR =
   | { op: 'shuffle'; who: PlayerRef }                                                     // CR 701.24
   | { op: 'move'; what: Ref; to: ZoneName; pos?: 'top' | 'bottom'; tapped?: true; transformed?: true; under?: 'you' | 'owner'; counters?: { kind: string; n: number } }   // any other zone change
   | { op: 'addMana'; choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; restriction?: SpendRestrictionIR }   // CR 106
-  | { op: 'modal'; min: number; max: number; modes: EffectIR[] }                          // CR 700.2
+  /**
+   * CR 700.2. costs: an additional cost for each mode ("• {1} — Draw a card."), paid as the spell
+   * is cast for the modes chosen (CR 601.2b, 601.2f); null is a mode with none. freeIf: the mode
+   * costs are not paid while this holds as the spell is cast.
+   */
+  | { op: 'modal'; min: number; max: number; modes: EffectIR[]; costs?: (CostIR | null)[]; freeIf?: ConditionIR }
   /** whenYouDo: a reflexive triggered ability (CR 603.12), put on the stack when the player did it. */
   | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR; whenYouDo?: EffectIR }
   | { op: 'delayed'; when: TriggerIR; body: EffectIR }                                    // CR 603.7
@@ -200,7 +205,12 @@ export interface ObjectFilter {
   colors?: Color[];
   colorless?: true;
   not?: ObjectFilter;
-  controller?: 'you' | 'opponent' | 'any';
+  /**
+   * defendingPlayer and thatPlayer: the player the resolving spell or ability speaks of ("target
+   * creature defending player controls", "... that player controls"). They can only be told on
+   * the stack; anywhere else such a filter matches nothing.
+   */
+  controller?: 'you' | 'opponent' | 'any' | 'defendingPlayer' | 'thatPlayer';
   tapped?: boolean;
   /** "another": not the source itself. */
   other?: true;
@@ -227,7 +237,10 @@ export type Quantity =
   | { stat: 'power' | 'toughness' | 'manaValue'; of: Ref }
   | { lifeOf: PlayerRef }
   | { countersOn: Ref; kind: string }
-  | { bound: string };                                           // a numeric StackData binding
+  | { bound: string }                                            // a numeric StackData binding
+  | { times: number; of: Quantity }                              // "2 damage for each ...": a product
+  /** Cards in a player's zone: "the number of cards in your hand". */
+  | { cards: 'hand' | 'graveyard' | 'library'; of: PlayerRef };
 
 /** A condition: an intervening "if" (CR 603.4) or "as long as" (CR 611.3a). */
 export type ConditionIR =
@@ -236,6 +249,8 @@ export type ConditionIR =
   | { c: 'yourTurn' }
   | { c: 'not'; cond: ConditionIR }
   | { c: 'all' | 'any'; conds: ConditionIR[] }
+  /** What a reference names fits a description: "if it's an Equipment", "if that creature has flying", "as long as ~ is tapped". */
+  | { c: 'is'; what: Ref; filter: ObjectFilter }
   | { c: 'manual'; text: string };
 
 /**
@@ -254,6 +269,8 @@ export interface TriggerIR {
   oneOrMore?: true;
   /** "attacks alone": no other creature was declared as an attacker with it (CR 506.5). */
   alone?: true;
+  /** Damage events: what was dealt the damage ("deals combat damage to a creature"). */
+  victim?: ObjectFilter;
   /** The event is about the permanent the source is attached to ("equipped creature", "enchanted creature"). */
   subject?: 'attached';
 }

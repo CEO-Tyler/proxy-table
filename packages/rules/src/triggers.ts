@@ -61,6 +61,8 @@ export function matchesFilter(state: GameState, f: ObjectFilter, d: Derived, ctx
   if (f.colorless && d.colors.length > 0) return false;
   if (f.controller === 'you' && d.controller !== ctx.controller) return false;
   if (f.controller === 'opponent' && d.controller === ctx.controller) return false;
+  // Only a spell or ability on the stack knows who "defending player" and "that player" are.
+  if (f.controller === 'defendingPlayer' || f.controller === 'thatPlayer') return false;
   if (f.tapped !== undefined && d.tapped !== f.tapped) return false;
   if (f.other && d.id === ctx.source) return false;
   if (f.nameIsSelf && d.id !== ctx.source) return false;
@@ -90,6 +92,11 @@ function quantity(state: GameState, lib: CardLibrary, q: Quantity, ctx: Ctx): nu
   if (typeof q === 'number') return q;
   if ('count' in q) return battlefieldMatching(state, lib, q.count, ctx);
   if ('lifeOf' in q) return q.lifeOf === 'you' ? playerOf(state, ctx.controller).life : null;
+  if ('times' in q) {
+    const n = quantity(state, lib, q.of, ctx);
+    return n === null ? null : n * q.times;
+  }
+  if ('cards' in q) return q.of === 'you' ? state.zones[q.cards][ctx.controller]?.length ?? 0 : null;
   if ('countersOn' in q) {
     if (q.countersOn.t !== 'self' || ctx.source === null) return null;
     const src = findObject(state, ctx.source);
@@ -130,6 +137,14 @@ export function condition(state: GameState, lib: CardLibrary, c: ConditionIR, ct
       if (c.c === 'all') return vs.includes(false) ? false : vs.includes(null) ? null : true;
       return vs.includes(true) ? true : vs.includes(null) ? null : false;
     }
+    case 'is': {
+      // Only the source itself can be judged without a resolving spell or ability (effects.ts does the rest).
+      if (c.what.t !== 'self' || ctx.source === null) return null;
+      const d = findObject(state, ctx.source) ? characteristics.chars(state, lib, ctx.source) : ctx.lki ?? null;
+      if (!d) return false;
+      const { zone: _z, ...f } = c.filter;
+      return matchesFilter(state, f, d, ctx);
+    }
     case 'manual': return null;
   }
 }
@@ -162,6 +177,8 @@ interface Fact {
   /** How many times it triggers (CR 603.2c): once per card drawn. */
   times: number;
   bindings: Record<string, Binding>;
+  /** For damage: the object it was dealt to. */
+  victim?: Derived | null;
 }
 
 /** The facts of one event (one event can be several: a zone change to the graveyard is both "dies" and "leaves"). */
@@ -234,8 +251,8 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
       const toPlayer = 'player' in b.to ? b.to.player : null;
       const amount: Binding = { n: b.n };
       const victim: Record<string, Binding> = 'player' in b.to ? { player: { player: b.to.player } } : { it: { obj: b.to.obj } };
-      if (src) out.push({ ...base, ev: 'dealsDamage', subject: src, player: toPlayer, combat: b.combat, bindings: { ...victim, source: { obj: b.src }, amount } });
       const target = 'obj' in b.to ? find(b.to.obj) : null;
+      if (src) out.push({ ...base, ev: 'dealsDamage', subject: src, player: toPlayer, combat: b.combat, bindings: { ...victim, source: { obj: b.src }, amount }, victim: target });
       if (toPlayer !== null) out.push({ ...base, ev: 'dealtDamage', subject: null, player: toPlayer, combat: b.combat, bindings: { ...victim, source: { obj: b.src }, amount } });
       else if (target) out.push({ ...base, ev: 'dealtDamage', subject: target, player: target.controller, combat: b.combat, bindings: { ...victim, source: { obj: b.src }, amount } });
       return out;
@@ -271,6 +288,9 @@ export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ct
   }
   if (when.filter) {
     if (!fact.subject || !matchesFilter(state, when.filter, fact.subject, ctx)) return false;
+  }
+  if (when.victim) {
+    if (!fact.victim || !matchesFilter(state, when.victim, fact.victim, ctx)) return false;
   }
   return true;
 }

@@ -66,6 +66,8 @@ export const objectRef: P<Ref> = alt<P<Ref>[]>(
   map(lit('enchanted (creature|permanent|land|artifact|planeswalker)'), () => ({ t: 'enchanted' as const })),
   map(lit('equipped creature'), () => ({ t: 'equipped' as const })),
   target,
+  // "each of up to three target creatures": every one of the targets (CR 115.1).
+  map(seq(lit('each of'), target), ([, r]) => r),
   eachRef,
   itRef,
   bareEach,

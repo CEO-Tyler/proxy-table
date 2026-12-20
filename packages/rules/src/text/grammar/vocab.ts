@@ -85,6 +85,8 @@ export function subtypeWord(ownSubtypes: readonly string[]): P<{ subtype: string
   return tok((tk: Token) => {
     if (tk.k !== 'word' || tk.n !== undefined) return null;
     const { w, plural } = singular(tk.w);
+    // Equipment, Aura and Vehicle are rules words and subtypes both (CR 205.3g, 205.3h).
+    if (w === 'equipment' || w === 'aura' || w === 'vehicle') return { subtype: titleCase(w), plural };
     if (RULES_WORDS.has(tk.w) || RULES_WORDS.has(w)) return null;
     if (CARD_TYPES.includes(w as CardType) || (SUPERTYPES as readonly string[]).includes(w)) return null;
     const capital = /^[A-Z]/.test(tk.raw);

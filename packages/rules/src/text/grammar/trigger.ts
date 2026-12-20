@@ -63,6 +63,12 @@ const objectEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
   map(seq(subject, word('attacks')), ([f]) => ({ ev: 'attacks' as const, filter: f })),
   map(seq(subject, word('blocks')), ([f]) => ({ ev: 'blocks' as const, filter: f })),
   map(seq(subject, lit('deals combat damage to a player')), ([f]) => ({ ev: 'dealsDamage' as const, filter: f, whose: 'each' as const, combat: true as const })),
+  // "deals (combat) damage to a creature": what was dealt the damage.
+  map(seq(subject, lit('deals'), opt(word('combat')), lit('damage to'), word('a', 'an'), filterPhrase), ([f, , combat, , , v]) => {
+    if (v.plural) return null;
+    const { zone: _z, ...victim } = v.f;
+    return { ev: 'dealsDamage' as const, filter: f, ...(combat ? { combat: true as const } : {}), victim: sortFilter(victim) };
+  }),
   map(seq(subject, lit('deals combat damage to an opponent')), ([f]) => ({ ev: 'dealsDamage' as const, filter: f, whose: 'opponent' as const, combat: true as const })),
   map(seq(subject, lit('deals combat damage')), ([f]) => ({ ev: 'dealsDamage' as const, filter: f, combat: true as const })),
   map(seq(subject, lit('deals damage to a player')), ([f]) => ({ ev: 'dealsDamage' as const, filter: f, whose: 'each' as const })),

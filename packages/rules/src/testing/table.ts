@@ -131,6 +131,16 @@ export const TEXT_CARDS: readonly (readonly [name: string, type: string, cost: s
   ['Weight', 'Enchantment — Aura', '{P}', '', 'Enchant creature\nEnchanted creature gets -2/-1.'],
   ['Banner', 'Enchantment', '{1}{P}', '', 'Creatures you control have haste.\nWhenever you attack, you gain 1 life.'],
   ['Glade', 'Land', '', '', '~ enters tapped unless you control two or more other lands.\n{T}: Add {P}.'],
+  // Stage 6: counted amounts, conditions inside effects, whose things, modes with costs.
+  ['Bloom', 'Sorcery', '{2}{P}', '', 'Create X 1/1 green Saproling creature tokens, where X is the number of lands you control.'],
+  ['Wither', 'Instant', '{1}{P}', '', 'Target creature gets -X/-X until end of turn, where X is the number of creatures you control.'],
+  ['Rally', 'Sorcery', '{1}{P}', '', 'Put a +1/+1 counter on each creature you control. Then, if you control three or more creatures, draw a card.'],
+  ['Arrow', 'Instant', '{P}', '', '~ deals 1 damage to target creature. If that creature has flying, destroy it.'],
+  ['Swap', 'Instant', '{P}', '', 'Exile target artifact. Its controller creates a 1/1 white Citizen creature token.'],
+  ['Shout', 'Sorcery', '{P}', '', 'Choose one and pay the additional cost. If you control a Bird, cast it without paying the additional cost.\n• {1} — Draw a card.\n• {2} — ~ deals 2 damage to any target.'],
+  ['Lasher', 'Creature — Snake', '{1}{P}', '2/2', 'Whenever ~ attacks, tap target creature defending player controls.'],
+  ['Biter', 'Creature — Wolf', '{1}{P}', '2/3', 'Whenever ~ attacks or blocks, it gets +1/+0 until end of turn.\nWhenever ~ deals combat damage to a creature, put a +1/+1 counter on ~.'],
+  ['Marsh', 'Land', '', '', '~ enters tapped unless you control a Forest or an Island.\n{T}: Add {P}.'],
 ];
 
 /** The text cards of a seat, compiled; names carry the colour word and the seat as the stock deck's do. */

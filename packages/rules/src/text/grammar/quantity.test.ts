@@ -24,9 +24,10 @@ describe('quantities (CR 107)', () => {
     expect(parseWith(thatMany, 'that much')).toStrictEqual({ bound: 'amount' });
   });
 
-  it('only a plain 1 takes a "for each" (the IR has no product)', () => {
+  it('an amount with a "for each" is the count, or a product of it', () => {
     expect(withForEach(1, { count: {} })).toStrictEqual({ count: {} });
-    expect(withForEach(2, { count: {} })).toBeNull();
+    expect(withForEach(2, { count: {} })).toStrictEqual({ times: 2, of: { count: {} } });
+    expect(withForEach({ x: true }, { count: {} })).toBeNull();
     expect(withForEach(2, undefined)).toBe(2);
   });
 });

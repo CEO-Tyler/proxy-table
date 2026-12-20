@@ -120,21 +120,6 @@ export const IR_GAPS: readonly IrGap[] = [
     compiledAs: 'partial or unread',
   },
   {
-    id: 'where-x',
-    spell: true,
-    what: 'X defined in a later clause ("where X is ...") and amounts multiplied by a count other than one ("two damage for each ..."): Quantity has no product and no forward definition.',
-    example: 'Create X 1/1 green Saproling creature tokens, where X is the number of lands you control.',
-    survey: 18,
-    compiledAs: 'partial: the definition is a manual step',
-  },
-  {
-    id: 'defending-player-filter',
-    what: 'A filter on what the defending player controls ("creatures defending player controls"): ObjectFilter.controller is you, opponent or any.',
-    example: "Whenever ~ attacks, tap target creature defending player controls.",
-    survey: 8,
-    compiledAs: 'none (an unread target)',
-  },
-  {
     id: 'mana-that-lasts',
     what: 'Mana that does not empty between steps (CR 106.4): AddMana has no persistence flag.',
     example: "{T}: Add {R}. You don't lose this mana as steps and phases end.",
