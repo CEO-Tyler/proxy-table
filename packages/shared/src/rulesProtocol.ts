@@ -68,6 +68,13 @@ export interface RulesCardReport {
   notes: string[];
   /** Data problems: an unreadable mana cost, a type line with no card type. */
   warnings: string[];
+  /**
+   * true: the game carries out every ability of this card by itself (the engine's isAutomatic holds
+   * for each; a card without abilities counts). false: understood or not, some part is resolved by
+   * hand. Optional so an older server's report still fits; 'full' with automatic false is "understood,
+   * but you resolve part of it by hand".
+   */
+  automatic?: boolean;
 }
 
 export interface RulesSeatSummary {
@@ -79,6 +86,8 @@ export interface RulesSeatSummary {
   full: number;
   partly: number;
   none: number;
+  /** Deck-building warnings (Commander) for this seat's deck; 0 without a deck. Optional for older servers. */
+  warnings?: number;
 }
 
 /** Client to server, rules rooms only. `Action` is the engine's Action; `Overrides` its OverrideFile. */
@@ -115,7 +124,15 @@ export type RulesServerMsg<View = unknown, Event = unknown, Action = unknown> =
   /** A seat undid its last action: the next rulesView replaces everything; event seqs after v may repeat. */
   | { t: 'rulesUndone'; seat: number; v: number }
   /** How the engine reads each card of your own deck (only ever sent to the deck's owner). */
-  | { t: 'rulesReport'; cards: RulesCardReport[]; full: number; partly: number; none: number }
+  | {
+      t: 'rulesReport';
+      cards: RulesCardReport[];
+      full: number;
+      partly: number;
+      none: number;
+      /** Commander deck-building warnings (engine checkDeck), in English. Never blocks the start. */
+      warnings?: string[];
+    }
   /** Every seat's deck in numbers, and the room's override file, for everyone in the room. */
   | {
       t: 'rulesSummary';
