@@ -68,8 +68,10 @@ folder window.
 
 - `packages/shared`: pure logic (Cockatrice XML, mana, affordability, decks, protocol types).
 - `packages/server`: authoritative WebSocket server. It holds hidden information; never send a
-  client what its player may not see. `src/game.ts` is large and is being split into modules under `packages/server/src` by another
-  piece of work; look at the directory, not at this file's old layout. The server takes injectable
+  client what its player may not see. `src/game.ts` routes messages; the rules live in `src/game/`
+  (view, cards, seats, library, moves, lobby, turns, undo). `game/golden.test.ts` replays a scripted
+  game against a saved snapshot and `game/hiddenInfo.test.ts` checks that no seat is shown a hidden
+  card: keep both passing. The server takes injectable
   timers (`src/clock.ts`: `realTimers`, `ManualClock`) so timing tests do not depend on the machine.
 - `packages/client`: Vite, plain DOM, no framework. New table features register through
   `ui/features.ts`, `ui/tableFeatures.ts` and `ui/settingsDialog.ts`.

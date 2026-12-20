@@ -1,7 +1,7 @@
 # To do
 
 What is still open. Made 2026-12-20 from a full check of `main` (fdec381), updated the same day after the
-first fix round (branch `fix/todo-round-1`, edf4aa8). Items fixed in that round were removed; see
+first fix round (branch `fix/todo-round-1`). Items fixed in that round were removed; see
 "Done in this round".
 
 ## What was checked
@@ -14,8 +14,7 @@ first fix round (branch `fix/todo-round-1`, edf4aa8). Items fixed in that round 
   0.2 s the second time. Custom and Scryfall pictures, transform, meld, tokens and castable highlights
   work.
 - 9 real-data tests failed on that check because they named the group's own sets, decks and counts. They
-  now read whatever `COCKATRICE_DIR` holds (see "Done in this round"); they were not run again when this
-  file was updated.
+  now read whatever `COCKATRICE_DIR` holds and pass on the local copy (928 pass, 1 skipped).
 - Not checked: sound by ear, touch, real Chrome folder window, Windows, the exe, play over a network.
 
 ## Done in this round
@@ -45,15 +44,10 @@ first fix round (branch `fix/todo-round-1`, edf4aa8). Items fixed in that round 
   Leave stays on the header line; the reveal banner has a local close button; Mana panel and zoom
   buttons are no longer rebuilt on each update; Shift before or during the drag bottoms a card; a token
   you exile plays the exile sound.
+- **B, game.ts split:** `game.ts` now routes messages and the rules live in `packages/server/src/game/`;
+  a golden replay test and a hidden-information property test guard it; `game.test.ts` split to match.
 - **G, docs:** PLAYING.md, UI-ENHANCEMENTS.md, START-HERE.html, HANDOFF.md, README.md, DECISIONS.md and
   design.md brought up to date; `npm ci` instead of `npm install`; two toolbar tooltips corrected.
-
-## B. Split game.ts — in progress
-
-Another piece of work is splitting `packages/server/src/game.ts` into modules. Check the directory
-before adding to it. Wanted with it: a seeded golden replay test (about 200 messages, every view
-recorded) that stays unchanged through the split, and splitting `game.test.ts` the same way, dropping
-its duplicated attack block.
 
 ## C. Server transport
 
