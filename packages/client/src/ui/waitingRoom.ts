@@ -31,6 +31,8 @@ export interface WaitingRoom {
   /** `view` null: not seated yet. `connected` false greys out Start. */
   update(view: PlayerView | null, connected: boolean): void;
   showError(text: string): void;
+  /** A line that stays (not an error), such as "The host restarted…". */
+  showNotice(text: string): void;
 }
 
 export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
@@ -40,6 +42,7 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
   const startText = h('p.start-text');
   const start = h('button.btn.accent', { type: 'button', onclick: () => options.onStart() }, 'Start game');
   const errors = h('div.errors');
+  const notice = h('p.warn-text.room-notice', { hidden: true });
   const recent = h('div.recent');
   const held = h('p.warn-text', { hidden: true });
   const picker = new DeckPicker(index, (selection, byPlayer) => {
@@ -67,6 +70,7 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
     h('div.room-code-big', null, room),
     h('p.share', null, shareHint(page, room)),
     joining,
+    notice,
     seated,
     errors,
     h('p.start-actions', null, h('button.btn', { type: 'button', onclick: () => options.onLeave() }, 'Leave room'), settingsButton()),
@@ -74,11 +78,14 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
   void (deck ? picker.show(deck) : picker.open());
 
   let shownLog = '';
+  let seatedNow = false;
   return {
     element,
     update(view, connected) {
-      joining.hidden = view !== null;
+      // A refusal shown while still waiting to be seated replaces "Joining room…" instead of sitting beside it.
+      joining.hidden = view !== null || errors.childNodes.length > 0;
       seated.hidden = view === null;
+      seatedNow = view !== null;
       if (!view) return;
       setChildren(
         seats,
@@ -104,10 +111,18 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
         recent.replaceChildren(...lines.map((line) => h('div.log-line', null, line)));
       }
     },
+    showNotice(text) {
+      notice.hidden = false;
+      setText(notice, text);
+    },
     showError(text) {
       const line = h('p.form-error', { role: 'alert' }, text);
       errors.append(line);
-      setTimeout(() => line.remove(), ERROR_MS);
+      joining.hidden = true;
+      setTimeout(() => {
+        line.remove();
+        joining.hidden = seatedNow || errors.childNodes.length > 0;
+      }, ERROR_MS);
     },
   };
 }
