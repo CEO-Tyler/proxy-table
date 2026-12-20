@@ -1,0 +1,21 @@
+// The engine's facts on cards: the P/T badge is shown only when it says something the card does not.
+import type { Card } from '@proxytable/shared';
+import { describe, expect, it } from 'vitest';
+import { fakeRulesLink, obj, objRules, seatView } from '../../testing/rulesKit.js';
+import { ptShown } from './cardRules.js';
+import { RulesController } from './controller.js';
+
+describe('the P/T badge', () => {
+  it('shows only numbers that differ from the printed ones', () => {
+    const printed: Record<string, string> = { 'Dawn Recruit': '2/2', 'Copper Warden': '1/3' };
+    const battlefield = [
+      obj('a', 'Dawn Recruit', { rules: objRules('Dawn Recruit', { pt: [2, 2], basePt: [2, 2] }) }),
+      obj('b', 'Dawn Recruit', { rules: objRules('Dawn Recruit', { pt: [3, 3], basePt: [2, 2] }) }),
+      obj('c', 'Amber Idol', { rules: objRules('Amber Idol', { pt: [4, 4], basePt: [4, 4] }) }),
+      obj('d', 'Copper Warden', { rules: objRules('Copper Warden', { pt: [1, 3], basePt: [1, 3] }) }),
+    ];
+    const f = fakeRulesLink(seatView({ battlefield }));
+    const rules = new RulesController(f.link, { card: (name) => (printed[name] ? ({ pt: printed[name] } as Card) : ({} as Card)) });
+    expect(battlefield.map((o) => ptShown(rules, o))).toEqual([false, true, true, false]);
+  });
+});

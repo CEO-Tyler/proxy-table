@@ -29,6 +29,22 @@ export function hintLabel(hint: ActionHint): string {
 
 const isCreature = (o: ObjectView): boolean => o.rules?.types.includes('creature') === true;
 
+/** The P/T printed on the card, from the viewer's card database ("2/3"), or null. */
+function printedPt(rules: RulesController, obj: ObjectView): string | null {
+  const name = obj.def?.name;
+  return (name ? rules.cardData(name)?.pt?.replace(/\s+/g, '') : undefined) || null;
+}
+
+/**
+ * Whether the game's P/T badge says anything the card does not: it is shown only when the numbers
+ * differ from what is printed (counters, pumps, anthems, a creature that is not printed as one).
+ */
+export function ptShown(rules: RulesController, obj: ObjectView): boolean {
+  const pt = obj.rules?.pt;
+  if (!pt) return false;
+  return printedPt(rules, obj) !== pt[0] + '/' + pt[1];
+}
+
 /** The engine's facts about a card as small labels. */
 export function rulesBadges(rules: RulesController, card: CardView, zone: Zone): HTMLElement[] {
   const obj = rules.object(card.iid);
@@ -37,9 +53,9 @@ export function rulesBadges(rules: RulesController, card: CardView, zone: Zone):
   const names = rules.names;
   const out: HTMLElement[] = [];
   if (zone === 'battlefield') {
-    if (r.pt && isCreature(obj)) {
+    if (r.pt && isCreature(obj) && !obj.faceDown && ptShown(rules, obj)) {
       const changed = r.basePt !== null && (r.basePt[0] !== r.pt[0] || r.basePt[1] !== r.pt[1]);
-      out.push(h('span.badge.r-pt', { class: changed ? 'changed' : '', title: 'Power/toughness as the game counts it' }, r.pt[0] + '/' + r.pt[1]));
+      out.push(h('span.badge.r-pt', { class: changed ? 'changed' : '', title: 'Power/toughness as the game counts it (the card says ' + (printedPt(rules, obj) ?? 'none') + ')' }, r.pt[0] + '/' + r.pt[1]));
     }
     if (r.loyalty !== null && r.types.includes('planeswalker')) out.push(h('span.badge.r-loyalty', { title: 'Loyalty' }, '◆' + (obj.counters.loyalty ?? r.loyalty)));
     if (r.damage > 0) out.push(h('span.badge.r-damage', { title: 'Damage marked this turn' }, r.damage + ' dmg'));

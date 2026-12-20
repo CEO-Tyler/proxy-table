@@ -2,7 +2,7 @@
 // refusals ("Do it anyway"), undo, "pass until", answering for an away player, and the prompt
 // being answered. No DOM: the rules features draw from it (docs/RULES-ENGINE.md section 6, Stage 3,
 // "What the client does with a view").
-import type { ClientMsg, PlayerView } from '@proxytable/shared';
+import type { Card, ClientMsg, PlayerView } from '@proxytable/shared';
 import type { Action, ActionHint, Answer, FixOp, GameEvent, ObjectView, SeatView, StopPrefs, Target } from '@proxytable/rules';
 import type { ClientOut, RulesIn } from '../../net/rulesTypes.js';
 import type { RulesRoomState } from '../../net/roomClient.js';
@@ -39,6 +39,24 @@ export function isFinalEvent(e: GameEvent): boolean {
   const k = e.e.k;
   if (k === 'draw' || k === 'shuffle' || k === 'reveal' || k === 'mulligan') return true;
   return k === 'zone' && (e.e as { from: string }).from === 'library';
+}
+
+/**
+ * A sound for a rules event that the table's own sounds (worked out from the change between two
+ * views) cannot hear: the engine gives a card a new id when it changes zones, so a creature dying
+ * or being exiled, and an instant or sorcery being cast, look like nothing to them.
+ */
+export function soundFor(e: GameEvent): 'destroyed' | 'exiled' | 'instant' | 'sorcery' | null {
+  const b = e.e as { k: string; from?: string; to?: string; lki?: { types?: string[] } | null };
+  if (b.k !== 'zone') return null;
+  if (b.from === 'battlefield' && b.to === 'graveyard') return 'destroyed';
+  if (b.from === 'battlefield' && b.to === 'exile') return 'exiled';
+  if (b.to === 'stack' && b.from !== 'stack') {
+    const types = b.lki?.types ?? [];
+    if (types.includes('instant')) return 'instant';
+    if (types.includes('sorcery')) return 'sorcery';
+  }
+  return null;
 }
 
 /** The objects and players an event touches, for the table to flash. */
@@ -157,6 +175,11 @@ export class RulesController {
     return this.names.objects.get(id);
   }
 
+  /** The viewer's card database entry for a card name, when the controller was given the database. */
+  cardData(name: string): Card | undefined {
+    return this.translateContext.card?.(name);
+  }
+
   /** The legal actions for one object (play, cast, abilities, mana). */
   hintsFor(id: string): ActionHint[] {
     const hints = (this.view?.myActions ?? []).filter((h) => h.obj === id && h.action.t !== 'pass' && h.action.t !== 'cancel');
@@ -172,7 +195,7 @@ export class RulesController {
     const a = h.action;
     if ((a.t !== 'cast' && a.t !== 'playLand') || a.face !== 'back' || h.obj === null) return false;
     const name = this.object(h.obj)?.def?.name;
-    const layout = name ? this.translateContext.card?.(name)?.layout : undefined;
+    const layout = name ? this.cardData(name)?.layout : undefined;
     return layout === 'transform' || layout === 'meld';
   }
 
@@ -416,6 +439,8 @@ export class RulesController {
         const op = b.op as Extract<FixOp, { op: 'commanderCasts' }>;
         this.castsFromCommand.set(op.card, op.set);
       }
+      const sound = soundFor(e);
+      if (sound) this.onSound?.([sound]);
       if (b.k === 'attack' && this.seat !== null && (b.target as Target | null) && 'player' in (b.target as Target) && (b.target as { player: number }).player === this.seat) {
         this.onSound?.(['attacked']);
       }

@@ -63,6 +63,19 @@ describe('the rules controller', () => {
     expect(fakeRules(seatView({ hand, myActions })).controller.hintsFor('h1')).toHaveLength(2);
   });
 
+  it('plays a sound for a creature dying or exiled and for an instant or sorcery cast', () => {
+    const f = fakeRules(seatView());
+    const played: string[][] = [];
+    f.controller.onSound = (s) => played.push(s);
+    const zone = (from: string, to: string, types: string[]) => ({ k: 'zone', from, to, old: 'x', new: 'y', card: null, seat: 1, cause: 'destroy', lki: { types }, batch: 1 });
+    f.receive({
+      t: 'rulesEvents',
+      events: [ev(1, zone('battlefield', 'graveyard', ['creature'])), ev(2, zone('battlefield', 'exile', ['artifact'])), ev(3, zone('hand', 'stack', ['instant'])), ev(4, zone('hand', 'stack', ['creature'])), ev(5, zone('library', 'hand', []))],
+      lines: [],
+    });
+    expect(played).toEqual([['destroyed'], ['exiled'], ['instant']]);
+  });
+
   it('believes the server about undo when the view says', () => {
     const f = fakeRules(seatView({ v: 4 }));
     // Someone else acted, but the server says this seat may undo (it passed and that resolved a spell).
