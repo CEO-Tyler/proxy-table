@@ -34,20 +34,26 @@ Five things in the repo conflict with the decisions already made. Each one needs
 - Pure TypeScript. Its only dependency is `@proxytable/shared` (for `manaCost`, `colorIdentity` and the `Card` type).
 - No `crypto`, `structuredClone`, `Map`/`Set` in state, timers, or DOM. All state is plain JSON.
 - It is deterministic: the PRNG state lives inside `GameState`, and the server seeds it once from its injected `rng`.
-- It is set up like `packages/shared`: an `exports` entry pointing at `./src/index.ts`, and a tsconfig extending `tsconfig.base.json`. `scripts/typecheck.mjs` and the root vitest run must include it.
+- It is set up like `packages/shared`: an `exports` entry pointing at `./src/index.ts`, and a tsconfig extending `tsconfig.base.json`. `scripts/typecheck.mjs` and the root vitest run include it.
+- Unlike `packages/shared`, its tsconfig gives the sources **no host types** (`"lib": ["ES2022"]`, `"types": []`), so using `console`, `process`, `structuredClone` or the DOM is a compile error. `src/host.d.ts` declares the one host function (`atob`) that the imported `@proxytable/shared` sources need. A test that needs Node is named `*.node.test.ts` and is checked by `tsconfig.test.json`; `purity.node.test.ts` scans the sources for forbidden imports and APIs.
+- Every engine function takes `(state, lib, ...)` and mutates the draft state it is given; `apply` clones once. "No value" in state is `null`, never a missing key, so equal states always hash the same.
 
 ### 1.1 Module list
 
 | File (under `packages/rules/src/`) | Responsibility | CR |
 |---|---|---|
-| `index.ts` | Public API: `newGame`, `apply`, `viewFor`, `legalActions`, `defaultAnswer`, `waitingOn`, `compileCard` | — |
+| `index.ts` | Public API, re-exported from the modules that implement it: `newGame`, `apply`, `legalActions`, `defaultAnswer`, `waitingOn` (`engine.ts`), `viewFor` (`view.ts`), `describeEvent` (`log.ts`), plus every type and data builder; `compileCard` joins in Stage 2 | — |
+| `engine.ts` | `newGame`, `apply` (clone, validate, dispatch, advance), `legalActions`, `defaultAnswer`, `waitingOn` | 117.1 |
+| `contracts.ts` | The functions each Stage 1 module must export, as interfaces with their guarantees; which module runs each task kind (`TASK_OWNER`) and checks each prompt kind (`PROMPT_OWNER`); `SeatView` | — |
+| `agenda.ts` | The task and prompt protocol every module uses: `pushTask`, `makePrompt`, `ask`, `openPrompts`, `recordAnswer`, `takeAnswers` | 101.4 |
+| `answers.ts` | `validateAnswer`: the checks a prompt body allows by itself, then the asking module's `checkAnswer` | 101.4, 601.2 |
 | `state.ts` | All state types (§1.2), `invariants()` checker | 109, 110, 400 |
 | `clone.ts` | Deep clone for plain data; asserts JSON-only in tests | — |
-| `rng.ts` | PRNG held in state (`{s0..s3}`), `int(n)`, Fisher-Yates shuffle; random object ids (carries over the `nextIid` rationale from `game/cards.ts`) | 701.24, 103.3 |
-| `library.ts` | Immutable per-game `CardLibrary` of `CardDef`s and compiled abilities, kept **outside** `GameState` so it is never cloned | 108, 200-209 |
+| `rng.ts` | xoshiro128** held in state (`{s0..s3}`), `seedFrom`, `nextInt(state, n)`, Fisher-Yates `shuffle`; random ids `newObjId`, `newCardKey`, `newId` (carries over the `nextIid` rationale from `game/cards.ts`) | 701.24, 103.3 |
+| `library.ts` | Immutable (frozen) per-game `CardLibrary` of `CardDef`s and compiled abilities, kept **outside** `GameState` so it is never cloned. `DefKey` is `<owner seat>/<lower-case name>`: each player brings their own definitions. `makeDef` parses a `WireCard`; `printedValues` gives an object's copiable values before layers | 108, 200-209, 707.2 |
 | `typeLine.ts` | Parses `typeLine`/`mainType`/`pt`/`loyalty` into supertypes, types and subtypes ("Legendary Creature — Bird Witch", "Basic Land — Mountain") | 205, 208, 209 |
 | `zones.ts` | `moveObject()`: new object on every zone change, LKI capture, hidden-zone id refresh, library top/bottom, tokens ceasing to exist | 400-408, 400.7, 111.8 |
-| `characteristics.ts` | `chars(state, lib, id)`: copiable values plus layers; memoised by `state.v` | 109.3, 613 |
+| `characteristics.ts` | `chars(state, lib, id)`: copiable values, intrinsic basic-land mana abilities, then layers. Any cache must be unobservable: the draft changes many times within one action while `state.v` stays the same, so `v` alone is not a cache key | 109.3, 613, 305.6 |
 | `layers.ts` | Layers 1-7d pipeline, timestamps, CDAs first in each layer, dependency hook | 613.1-613.8 |
 | `continuous.ts` | Effect registry, durations, expiry at step/turn boundaries; statics produced from permanents | 604, 611, 500.4-500.5, 514.2 |
 | `replacement.ts` | Event-application funnel, replacement and prevention, 616.1 ordering prompt, 614.5 once-only (except 903.9b) | 614, 615, 616 |
@@ -65,8 +71,8 @@ Five things in the repo conflict with the decisions already made. Each one needs
 | `triggers.ts` | Matches events to triggers, intervening "if", APNAP ordering prompt, delayed triggers | 603 |
 | `effects/*.ts` | One executor per IR op (`damage.ts`, `zone.ts`, `draw.ts`, `tokens.ts`, `counters.ts`, `life.ts`, `control.ts`, `search.ts`, …) | 610, 701, 120-122 |
 | `targets.ts` | Target requirements, legal candidates, hexproof/shroud/protection checks | 115, 702.11, 702.16, 702.18 |
-| `prompts.ts` | `Prompt` union, answer validation, `defaultAnswer`, APNAP groups | 101.4, 601.2 |
-| `actions.ts` | `Action` union, version check, dispatch | 117.1 |
+| `prompts.ts` | `Prompt`, `PromptBody`, `PromptGroup`, `Answer` types (one answer shape per prompt kind) and `isAnswerShape`, the structural check. Legality is `answers.ts` | 101.4, 601.2 |
+| `actions.ts` | `Action` and `FixOp` unions, types only (the version check and dispatch are in `engine.ts`) | 117.1 |
 | `commander.ts` | Setup, tax, 903.9b replacement, 704.6d SBA, commander damage, legality warnings, partner | 903, 702.124 |
 | `multiplayer.ts` | Conceding, losing, leaving (800.4a-k), game end and draw | 104, 800, 806 |
 | `mulligan.ts` | Declarations in turn order, simultaneous mulligans, free first mulligan in multiplayer, London bottom | 103.5, 103.5c |
@@ -79,6 +85,21 @@ Five things in the repo conflict with the decisions already made. Each one needs
 | `testing/` | `scenario()` DSL, invented card builders, seeded games, invariant asserts, random legal-action player | — |
 
 ### 1.2 Core data model (sketches)
+
+The real types are in `packages/rules/src/state.ts`, `events.ts`, `prompts.ts` and `actions.ts`, and they win where they differ from the sketches below. What changed when the sketches became code:
+- **No optional fields in state.** Every `x?: T` below is `x: T | null` (or an empty list or record), so a state never has the "missing or undefined?" trap and equal states hash the same.
+- **Top is last.** The top of a library, a graveyard and the stack is the last array element.
+- **`GameObject.zone`** names the object's zone (checked against `zones` by `invariants()`), so `zoneOf` is a lookup. Hand, library and graveyard are always the owner's (CR 400.3). `usedAbilities` records once-per-turn activations.
+- **`StackData`** has no `controller` (it is `GameObject.controller`), and carries a copy of the ability's IR (`ability`, with `abilityIndex` and `text`) instead of `abilityRef`: granted, intrinsic and token abilities have no def index, and CR 113.7a wants the ability independent of its source. `complete` is false until 601.2i.
+- **`Target`** (`{ obj } | { player }`) replaces the mixed `Seat | ObjId` and `TargetChoice`/`Candidate` spellings everywhere.
+- **`GameState`** adds `settings` (`RulesSettings`), `stage` (`'mulligan' | 'playing' | 'over'`) and `casting` (the cancel checkpoint of CR 734.1, a whole earlier state, never nested).
+- **`PlayerState`** adds `maxHandSize` and `lastTurn` (for summoning sickness, CR 302.6); `StopPrefs` holds the per-step stops, "pass until" and the commander auto-answer.
+- **`TurnState`** adds `tbaDone`, `extraTurns` and `startingPlayer`; `CombatState` adds `attackersDeclared` and `blockersDeclared`.
+- **`ReplacementEffect`** is `event`, `match` (`EventFilter`) and `apply` (`ReplacementOutcome`); `ReplacementIR` in `ir.ts` has the same three. Effects, replacements and delayed triggers carry a duration and the turn they began.
+- **`Task`** (the agenda) is a tagged union: `mulligan`, `beginGame`, `turnBasedAction`, `declareAttackers`, `declareBlockers`, `combatDamage`, `cleanup`, `endStep`, `cast` (one per 601.2 sub-step), `pay`, `resolveTop`, `putTriggers`, `sbaChoice`, `move`, `loopStopped`, and `custom` for later stages. Every task has a `stage` counter and a JSON `memo` private to its module.
+- **`PromptGroup`** has no `task` index: while prompts are waiting, the task on top of the agenda is the one that takes the answers (`agenda.ts`).
+- **Prompt bodies:** `choosePlayer`, `chooseColor`, `chooseNumber` and `chooseType` are four typed bodies; `orderTriggers` lists pending-trigger ids with their text; `assignDamage` lists recipients with the lethal amount of each; `mulligan` and `bottom` carry the hand size and the cards.
+- **Events** add `created`, `fizzled`, `mana`, `attach`, `control`, `priority`, `pass`, `landPlayed`, `mulligan`, `gameOver` and `loop`; a `zone` event also carries the owner's seat and the cause of the move.
 
 ```ts
 type Seat = number;            // 0..3
@@ -251,9 +272,9 @@ type PromptBody =
 ### 2.1 Apply and advance
 
 ```ts
-apply(lib: CardLibrary, state: GameState, seat: Seat, a: Action, v: number):
+apply(state: GameState, lib: CardLibrary, seat: Seat, a: Action, v: number):
   | { ok: true; state: GameState; events: GameEvent[]; final: boolean }
-  | { ok: false; reason: string; fix?: FixOp }      // fix = the "Do it anyway" equivalent
+  | { ok: false; reason: string; fix: FixOp | null }   // fix = the "Do it anyway" equivalent
 ```
 
 1. If `v !== state.v`, refuse ("the table changed").
@@ -263,9 +284,11 @@ apply(lib: CardLibrary, state: GameState, seat: Seat, a: Action, v: number):
    - anyone, for `fix`, `concede` and `setStops`;
    - mana abilities follow 605.3a.
 3. Mutate `draft`, then call `advance(draft)` and return. Any exception throws `draft` away; this is the same pattern as `Game.applyMessage`.
-4. `final` is true when the action drew, shuffled, revealed, looked, used the RNG or showed a hidden card. It plays the role of `showedHidden` and `FINAL` in `game/undo.ts`.
+4. `final` is true when the action drew, shuffled, revealed, looked, mulliganed or showed a hidden card. It plays the role of `showedHidden` and `FINAL` in `game/undo.ts`. It is decided from the events, not from the generator's state: new object ids and prompt ids use the generator on almost every action.
 
 `advance` is the only driver. Continuations are **data** (`agenda: Task[]`), never closures, so state stays JSON. Undo, golden replays and the "JSON round trip" property all depend on this.
+
+A task that needs a decision calls `ask(state, prompts, continuation)` (`agenda.ts`): the continuation task goes on the agenda and `state.pending` is set. When every answer is in, `advance` pops the continuation, which calls `takeAnswers(state)`. `contracts.ts` `TASK_OWNER` says which module's `runTask` handles each task kind. One consequence: `zones.moveObject` can return `deferred` when a commander's owner must first choose (903.9b); the move then completes from a `move` task.
 
 ```
 advance(s):
@@ -637,15 +660,15 @@ Every stage ends with `npm test` and `npm run typecheck` green, and the manual g
 **What runs at the end:** turn structure, priority and stack, casting creatures and empty instants and sorceries (resolved by hand), land drops, mana pool and auto-pay, combat with the 12 data keywords across several defenders, SBAs, commander tax, replacement and damage, mulligans, concede and elimination, fix, per-seat view. There is no UI yet.
 
 **Work items:**
-- **1a. Contract (one agent, S, first):** `state.ts`, `ir.ts`, `prompts.ts` types, `actions.ts` types, `events.ts`, `clone.ts`, `rng.ts`, package scaffolding, `testing/scenario.ts`.
-- **Then in parallel, in separate files:**
+- **1a. Contract (one agent, S, first; done):** `state.ts`, `ir.ts`, `library.ts`, `prompts.ts` types, `actions.ts` types, `events.ts`, `clone.ts`, `rng.ts`, `typeLine.ts`, `agenda.ts`, `contracts.ts`, `index.ts`, package scaffolding, `testing/scenario.ts`. It also left **a stub file for every module below**, whose functions have the contract's signatures and throw "not implemented", so every import resolves from day one and a test can mock a neighbour that is not written yet.
+- **Then in parallel, each replacing the bodies of its own stub files** (names and signatures are fixed by `contracts.ts`; `contracts.test.ts` checks them):
   - **A:** `zones.ts`, `view.ts`, `log.ts`, `fix.ts`, plus the hidden-information property test.
-  - **B:** `turn.ts`, `priority.ts`, `stack.ts`, `casting.ts`.
+  - **B:** `engine.ts`, `turn.ts`, `priority.ts`, `stack.ts`, `casting.ts`.
   - **C:** `mana.ts`, `costs.ts`, `payment.ts`, plus the "mana paid equals cost" property.
-  - **D:** `combat.ts`, `keywords.ts`.
-  - **E:** `sba.ts`, `commander.ts`, `mulligan.ts`, `multiplayer.ts`, `typeLine.ts`.
-  - **F:** a `layers.ts` skeleton (only layer 6 keyword grants and 7c counters) and `characteristics.ts`.
-- `triggers.ts` with built-in rule triggers only. `index.ts` is owned by B.
+  - **D:** `combat.ts`, `keywords.ts` (the keyword table is already there).
+  - **E:** `sba.ts`, `commander.ts`, `mulligan.ts`, `multiplayer.ts`, `triggers.ts` (built-in rule triggers only).
+  - **F:** a `layers.ts` skeleton (only layer 6 keyword grants and 7c counters), `characteristics.ts` and `answers.ts`.
+- `index.ts` re-exports the public API from `engine.ts`, `view.ts` and `log.ts`; nobody needs to edit it.
 
 **Tests:**
 - Table-driven units per module, using CR examples where they exist (for example 510.1c assignment, 704.5q counters).

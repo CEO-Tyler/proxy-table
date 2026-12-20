@@ -1,0 +1,342 @@
+// The ability IR: what the engine understands a card's rules text to say (CR 113).
+//
+// Stage 1 gets IR only as data (CardDef "extra" abilities and test builders); the text compiler
+// that produces it from card text is Stage 2. IR is plain JSON and is never mutated after it is
+// built, so unlike state types it uses optional fields: an absent field means "not said".
+//
+// Confidence travels with every ability: the engine only acts by itself on what it understood
+// (docs/RULES-ENGINE.md sections 2.6 and 3.1).
+import type { Color, CostSymbol, ManaChoice } from '@proxytable/shared';
+import type { DefKey } from './library.js';
+import type { CardType, Layer, Modification, Step, Supertype, ZoneName } from './state.js';
+
+/** understood: resolves by itself. partial: the controller confirms the reading first. none: by hand. */
+export type Confidence = 'understood' | 'partial' | 'none';
+
+/** The lower of two confidences; an ability is as trustworthy as its least understood node. */
+export function minConfidence(a: Confidence, b: Confidence): Confidence {
+  if (a === 'none' || b === 'none') return 'none';
+  return a === 'partial' || b === 'partial' ? 'partial' : 'understood';
+}
+
+/** What the compiler made of one card. */
+export interface CompiledCard { def: DefKey; compilerVersion: number; faces: CompiledFace[]; notes: string[] }
+export interface CompiledFace { abilities: AbilityIR[]; summary: Confidence }
+
+/** Where in the card text an ability was read from; text is the original wording, for display. */
+export interface Span { line: number; from: number; to: number; text: string }
+
+// ---------------------------------------------------------------------------------------------
+// Keywords (CR 702), by the stage that implements them (docs section 3.4)
+// ---------------------------------------------------------------------------------------------
+
+/** Supplied as data in Stage 1; enforced by combat.ts, sba.ts and casting.ts. */
+export const STAGE1_KEYWORDS = [
+  'flying', 'reach', 'haste', 'vigilance', 'firstStrike', 'doubleStrike', 'deathtouch', 'lifelink',
+  'trample', 'menace', 'defender', 'indestructible',
+] as const;
+/** Stage 4. ward takes cost; protection takes filter; equip and crew take cost or n; partnerWith takes arg. */
+export const STAGE4_KEYWORDS = [
+  'hexproof', 'shroud', 'ward', 'protection', 'flash', 'equip', 'enchant', 'partner', 'partnerWith',
+  'prowess', 'undying', 'persist', 'crew', 'cascade',
+] as const;
+export const KEYWORD_IDS: readonly KeywordId[] = [...STAGE1_KEYWORDS, ...STAGE4_KEYWORDS];
+export type Stage1Keyword = (typeof STAGE1_KEYWORDS)[number];
+export type Stage4Keyword = (typeof STAGE4_KEYWORDS)[number];
+export type KeywordId = Stage1Keyword | Stage4Keyword;
+
+// ---------------------------------------------------------------------------------------------
+// Abilities
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * One ability of a card face (CR 113.3). conf is the confidence of the whole ability; why says,
+ * for a person, what was not understood.
+ */
+export type AbilityIR = { conf: Confidence; span: Span; why?: string } & (
+  /** A keyword ability (CR 702): "Flying", "Ward {2}" (cost), "Equip {3}" (cost), "Crew 2" (n), "Protection from red" (filter), "Partner with X" (arg). */
+  | { kind: 'keyword'; kw: KeywordId; n?: number; cost?: CostIR; filter?: ObjectFilter; arg?: string }
+  /** The body of an instant or sorcery (CR 113.3a). */
+  | { kind: 'spell'; effect: EffectIR }
+  /**
+   * "Cost: Effect" (CR 113.3b, 602). mana: a mana ability (CR 605.1a), resolved without the
+   * stack. loyalty: the loyalty cost of a planeswalker ability (CR 606), which is also sorcery
+   * timing and once per turn. zone: where it can be activated from; the battlefield when absent.
+   */
+  | { kind: 'activated'; cost: CostIR; effect: EffectIR; mana: boolean; loyalty?: number;
+      timing: 'instant' | 'sorcery'; limit?: 'oncePerTurn'; zone?: ZoneName }
+  /** "When / Whenever / At" (CR 113.3c, 603). ifCond is an intervening "if" (CR 603.4). */
+  | { kind: 'triggered'; when: TriggerIR; ifCond?: ConditionIR; optional: boolean; effect: EffectIR }
+  /** A static ability (CR 113.3d, 604). zone: where it works; the battlefield when absent. */
+  | { kind: 'static'; mods: StaticIR[]; cond?: ConditionIR; zone?: ZoneName }
+  /** A static ability that makes a replacement effect: enters tapped, with counters, "instead" (CR 614). */
+  | { kind: 'replacement'; rep: ReplacementIR }
+  /** A deck-building rule the card carries (CR 903.3, 702.124, 100.2a). */
+  | { kind: 'deckRule'; rule: 'partner' | 'partnerWith' | 'anyNumber' | 'canBeCommander'; arg?: string }
+  /** Text the engine could not read; conf is always 'none'. */
+  | { kind: 'unread'; text: string }
+);
+export type AbilityKind = AbilityIR['kind'];
+export type AbilityOf<K extends AbilityKind> = Extract<AbilityIR, { kind: K }>;
+
+// ---------------------------------------------------------------------------------------------
+// Costs (CR 118)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * A cost. mana uses the shared CostSymbol list ({X} included, CR 107.3); tap and untap are the
+ * {T} and {Q} symbols (CR 107.5, 107.6); parts are everything else, paid in any order (CR 601.2h).
+ */
+export interface CostIR { mana?: CostSymbol[]; tap?: true; untap?: true; parts: CostPart[] }
+export type CostPart =
+  | { k: 'sacrifice' | 'discard' | 'exile' | 'returnToHand' | 'tapOther'; what: Selection; n: Quantity }
+  | { k: 'life'; n: Quantity }
+  | { k: 'removeCounters'; kind: string; n: Quantity }
+  /** A cost the compiler could not read: the ability is at best 'partial' and is paid by hand. */
+  | { k: 'unread'; text: string };
+/** What a cost part is paid with: this very object, or the payer's choice among matching objects. */
+export type Selection = { t: 'self' } | { t: 'choose'; filter: ObjectFilter };
+
+/** The cost with nothing in it (CR 118.5 is a cost of {0}, which is mana: []; this is "no cost"). */
+export const NO_COST: CostIR = { parts: [] };
+
+// ---------------------------------------------------------------------------------------------
+// Effects (CR 608.2, 610, 701)
+// ---------------------------------------------------------------------------------------------
+
+/** The instructions of a spell or ability, carried out in order (CR 608.2c). */
+export interface EffectIR { steps: StepIR[] }
+
+export type StepIR =
+  | { op: 'damage'; n: Quantity; to: Ref; from?: Ref }                                   // CR 120
+  | { op: 'destroy' | 'exile' | 'tap' | 'untap' | 'sacrifice' | 'returnToHand' | 'counter'; what: Ref }   // CR 701
+  | { op: 'draw' | 'discard' | 'mill' | 'scry' | 'surveil'; who: PlayerRef; n: Quantity }
+  | { op: 'gainLife' | 'loseLife'; who: PlayerRef; n: Quantity }                          // CR 119
+  | { op: 'counters'; kind: string; n: Quantity; on: Ref; remove?: true }                 // CR 122
+  | { op: 'token'; spec: TokenSpec; n: Quantity; under?: PlayerRef; tapped?: true; attacking?: true }   // CR 111
+  | { op: 'pump'; what: Ref; p: Quantity; t: Quantity; dur: Duration }
+  | { op: 'grant'; what: Ref; abilities: AbilityIR[]; dur: Duration }
+  | { op: 'control'; what: Ref; dur: Duration }
+  | { op: 'fight'; a: Ref; b: Ref }                                                       // CR 701.14
+  | { op: 'goad'; what: Ref }                                                             // CR 701.15
+  | { op: 'search'; who: PlayerRef; filter: ObjectFilter; to: ZoneName; n: Quantity; reveal?: true; tapped?: true }   // CR 701.23
+  | { op: 'shuffle'; who: PlayerRef }                                                     // CR 701.24
+  | { op: 'move'; what: Ref; to: ZoneName; pos?: 'top' | 'bottom'; tapped?: true }        // any other zone change
+  | { op: 'addMana'; choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; restriction?: SpendRestrictionIR }   // CR 106
+  | { op: 'modal'; min: number; max: number; modes: EffectIR[] }                          // CR 700.2
+  | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR }
+  | { op: 'delayed'; when: TriggerIR; body: EffectIR }                                    // CR 603.7
+  | { op: 'attach'; what: Ref; to: Ref }                                                  // CR 701.3
+  /** One step the compiler could not read inside an otherwise read ability: makes it 'partial'. */
+  | { op: 'manual'; text: string };
+export type StepOp = StepIR['op'];
+
+/** Which object or player an instruction acts on. */
+export type Ref =
+  | { t: 'self' }                              // the source of the ability ("~")
+  | { t: 'target'; i: number; req: TargetReq } // the i-th target requirement of the ability
+  | { t: 'it' }                                // what the previous instruction or the trigger event was about
+  | { t: 'bound'; name: string }               // a StackData binding by name
+  | { t: 'each'; filter: ObjectFilter }        // every object that matches when the instruction runs
+  | { t: 'enchanted' | 'equipped' }            // what the source is attached to
+  | { t: 'player'; p: PlayerRef };
+
+export type PlayerRef = 'you' | 'eachOpponent' | 'eachPlayer' | 'targetPlayer' | 'defendingPlayer' | 'controllerOfIt' | 'ownerOfIt';
+
+export type Comparison = '<' | '<=' | '=' | '>=' | '>' | '!=';
+
+/**
+ * A description of objects ("nontoken creature an opponent controls"). Every field given must
+ * hold. Lists inside one field are alternatives (types: ['artifact', 'creature'] is "artifact or
+ * creature"); not excludes whatever its filter matches. controller is relative to the
+ * controller of the ability. zone defaults to the battlefield.
+ */
+export interface ObjectFilter {
+  types?: CardType[];
+  subtypes?: string[];
+  supertypes?: Supertype[];
+  colors?: Color[];
+  colorless?: true;
+  not?: ObjectFilter;
+  controller?: 'you' | 'opponent' | 'any';
+  tapped?: boolean;
+  /** "another": not the source itself. */
+  other?: true;
+  token?: boolean;
+  attacking?: boolean;
+  blocking?: boolean;
+  commander?: boolean;
+  keyword?: KeywordId;
+  power?: [Comparison, number];
+  toughness?: [Comparison, number];
+  manaValue?: [Comparison, number];
+  zone?: ZoneName;
+  /** Only the source itself. */
+  nameIsSelf?: true;
+  /** An exact card name. */
+  name?: string;
+}
+
+/** A number an instruction uses, fixed when the instruction runs (CR 608.2h) unless it sits in a static ability. */
+export type Quantity =
+  | number
+  | { x: true }                                                  // the announced X (CR 107.3)
+  | { count: ObjectFilter }                                      // "for each ..."
+  | { stat: 'power' | 'toughness' | 'manaValue'; of: Ref }
+  | { lifeOf: PlayerRef }
+  | { countersOn: Ref; kind: string }
+  | { bound: string };                                           // a numeric StackData binding
+
+/** A condition: an intervening "if" (CR 603.4) or "as long as" (CR 611.3a). */
+export type ConditionIR =
+  | { c: 'controls'; filter: ObjectFilter; n?: [Comparison, number] }     // "if you control ..." (at least one when n is absent)
+  | { c: 'compare'; a: Quantity; cmp: Comparison; b: Quantity }
+  | { c: 'yourTurn' }
+  | { c: 'not'; cond: ConditionIR }
+  | { c: 'all' | 'any'; conds: ConditionIR[] }
+  | { c: 'manual'; text: string };
+
+/**
+ * What a triggered ability watches for (CR 603.2). filter describes the object the event is
+ * about (nameIsSelf for "when ~ ..."); whose narrows by the player concerned; step and whose
+ * together give "at the beginning of your upkeep"; combat restricts damage events to combat damage.
+ */
+export interface TriggerIR {
+  ev: 'enters' | 'dies' | 'leaves' | 'attacks' | 'blocks' | 'dealsDamage' | 'dealtDamage' | 'cast' | 'step'
+    | 'becomesTarget' | 'draws' | 'gainsLife' | 'mills' | 'tapped';
+  filter?: ObjectFilter;
+  step?: Step;
+  whose?: 'your' | 'each' | 'opponent';
+  combat?: true;
+}
+
+/** What a static ability does: a characteristic change in one layer (CR 613.1), or a rule change (CR 613.11). */
+export type StaticIR =
+  | { layer: Layer; affected: { filter: ObjectFilter } | Ref; modify: Modification }
+  | { rule: RuleModIR };
+
+/**
+ * Rule-changing effects (CR 613.11): they change what players and objects may do, not what
+ * objects are. affected is relative to the source.
+ */
+export type RuleModIR =
+  | { k: 'cantAttack' | 'cantBlock' | 'cantBeBlocked' | 'mustAttack' | 'mustBlock' | 'doesntUntap'; affected: { filter: ObjectFilter } | Ref }
+  | { k: 'cantBeBlockedBy'; affected: { filter: ObjectFilter } | Ref; by: ObjectFilter }
+  | { k: 'extraLandDrops'; who: PlayerRef; n: number }                                  // CR 305.2
+  | { k: 'costChange'; spells: ObjectFilter; who: PlayerRef; delta: CostSymbol[]; reduce: boolean }   // CR 601.2f
+  | { k: 'maxHandSize'; who: PlayerRef; n: number | null }                              // CR 402.2; null is no maximum
+  | { k: 'castFrom'; zone: ZoneName; cards: ObjectFilter; who: PlayerRef }
+  | { k: 'manual'; text: string };
+
+/** What mana may be spent on (CR 106.6); manual is shown to the player and not enforced. */
+export type SpendRestrictionIR =
+  | { k: 'spells'; filter?: ObjectFilter }
+  | { k: 'abilities'; filter?: ObjectFilter }
+  | { k: 'spellsOrAbilities'; filter: ObjectFilter }
+  | { k: 'manual'; text: string };
+
+// ---------------------------------------------------------------------------------------------
+// Replacement effects (CR 614, 615)
+// ---------------------------------------------------------------------------------------------
+
+/** The kinds of event a replacement effect can watch. */
+export type ReplacedEvent = 'zoneChange' | 'damage' | 'enter' | 'draw' | 'counters' | 'token' | 'life' | 'skip';
+
+/** Which events of that kind it applies to. Every field given must hold. */
+export interface EventFilter {
+  /** The object moved, damaged, entering or getting counters; 'self' is the source. */
+  what?: ObjectFilter | 'self';
+  from?: ZoneName[];
+  to?: ZoneName[];
+  /** The player drawing, gaining or losing life, or being damaged. */
+  player?: PlayerRef;
+  combat?: boolean;
+  /** Only this physical card: the commander rule (CR 903.9b). */
+  card?: string;
+}
+
+/** What happens instead. */
+export type ReplacementOutcome =
+  | { k: 'entersTapped' }
+  | { k: 'entersWithCounters'; kind: string; n: Quantity }
+  | { k: 'moveInstead'; to: ZoneName }                 // "exile it instead", commander to the command zone
+  | { k: 'prevent'; n: Quantity | 'all' }              // CR 615
+  | { k: 'change'; by: Quantity; times?: number }      // "that much plus 1", "twice that many"
+  | { k: 'skip' }                                      // CR 614.10
+  | { k: 'manual'; text: string };
+
+export interface ReplacementIR { event: ReplacedEvent; match: EventFilter; apply: ReplacementOutcome; optional?: true }
+
+// ---------------------------------------------------------------------------------------------
+// Targets, tokens, durations
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * One "target ..." phrase (CR 115.1). what: objects (filtered), players, or either ("any
+ * target", CR 115.4, with filter narrowing the objects). min and max count the targets ("up to
+ * two" is 0..2). Never guessed: a phrase the compiler cannot read makes the whole ability 'none'.
+ */
+export interface TargetReq {
+  what: 'object' | 'player' | 'any';
+  filter?: ObjectFilter;
+  players?: 'any' | 'opponent' | 'you';
+  min: number;
+  max: number;
+  /** The phrase as written, for the prompt. */
+  text: string;
+}
+
+/** A token as card text describes it (CR 111.4); zones.createToken gets a TokenDef made from it. */
+export interface TokenSpec {
+  /** Defaults to the subtypes plus "Token" (CR 111.4). */
+  name?: string;
+  colors: Color[];
+  supertypes: Supertype[];
+  types: CardType[];
+  subtypes: string[];
+  power?: Quantity;
+  toughness?: Quantity;
+  abilities: AbilityIR[];
+  /** A predefined token (CR 111.10), by name: "Treasure", "Food", "Clue". */
+  predefined?: string;
+  /** A related token of the owner's database to take art and values from. */
+  def?: DefKey;
+}
+
+/** How long a one-shot effect's continuous part lasts (CR 611.2a); state.EffectDuration is the stored form. */
+export type Duration = 'untilEOT' | 'untilYourNextTurn' | 'whileSource' | 'permanent';
+
+// ---------------------------------------------------------------------------------------------
+// Small builders for IR supplied as data (Stage 1 cards, intrinsic abilities, tests)
+// ---------------------------------------------------------------------------------------------
+
+/** The span of an ability that was not read from text. */
+export function dataSpan(text: string): Span {
+  return { line: 0, from: 0, to: text.length, text };
+}
+
+/** A keyword ability given as data, fully understood. */
+export function keywordAbility(kw: KeywordId, extra: { n?: number; cost?: CostIR; filter?: ObjectFilter; arg?: string } = {}): AbilityOf<'keyword'> {
+  return { kind: 'keyword', kw, conf: 'understood', span: dataSpan(kw), ...extra };
+}
+
+/**
+ * "{T}: Add ..." as data: each argument is one choice of what a tap makes, so
+ * tapForMana('G') adds {G}, tapForMana('W', 'U') adds {W} or {U}, tapForMana('CC') adds {C}{C}.
+ * The intrinsic ability of a basic land type is tapForMana of its color (CR 305.6).
+ */
+export function tapForMana(...choices: string[]): AbilityOf<'activated'> {
+  const parsed = choices.map((c) => [...c.toUpperCase()] as ManaChoice);
+  const text = '{T}: Add ' + parsed.map((c) => c.map((m) => '{' + m + '}').join('')).join(' or ') + '.';
+  return {
+    kind: 'activated', conf: 'understood', span: dataSpan(text),
+    cost: { tap: true, parts: [] },
+    effect: { steps: [{ op: 'addMana', choices: parsed, n: 1 }] },
+    mana: true, timing: 'instant',
+  };
+}
+
+/** The mana a basic land type makes (CR 305.6); undefined for any other subtype. */
+export const BASIC_LAND_MANA: Readonly<Record<string, Color>> = {
+  Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G',
+};

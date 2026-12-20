@@ -1,0 +1,1244 @@
+// All state types of the rules engine, the invariants checker and small pure accessors.
+//
+// Conventions every module relies on:
+//  - GameState is plain JSON: objects, arrays, strings, finite numbers, booleans and null. No Map,
+//    Set, Date, class instance, function or undefined value ever goes into it (clone.ts rejects
+//    them, invariants() reports them).
+//  - "No value" in state is always null, never a missing key: state types have no optional
+//    fields, so two equal states always serialise and hash the same. (The ability IR in ir.ts is
+//    authored data that is never mutated; it does use optional fields.)
+//  - Engine functions take the draft state first and MUTATE it. apply() clones once at entry.
+//  - "Top" of an ordered zone is the LAST array element: library, graveyard and stack alike, so
+//    drawing and resolving are a pop().
+//  - Hand, library and graveyard always belong to the object's owner (CR 400.3), so a zone is
+//    named by a ZoneName alone and the seat comes from GameObject.owner.
+import type { Color, CostSymbol } from '@proxytable/shared';
+import { findNonJson } from './clone.js';
+import type { GameEvent } from './events.js';
+import type {
+  AbilityIR,
+  Confidence,
+  CostIR,
+  EffectIR,
+  EventFilter,
+  KeywordId,
+  ObjectFilter,
+  Quantity,
+  ReplacedEvent,
+  ReplacementOutcome,
+  SpendRestrictionIR,
+  TriggerIR,
+} from './ir.js';
+import type { CardLibrary, DefKey } from './library.js';
+import type { PromptGroup } from './prompts.js';
+import type { RngState } from './rng.js';
+
+// ---------------------------------------------------------------------------------------------
+// Ids and vocabulary
+// ---------------------------------------------------------------------------------------------
+
+/** A seat index, 0..seats-1. Seating order is turn order (CR 103.1). */
+export type Seat = number;
+/** An object id: random, drawn from the state RNG (rng.newObjId), new on every zone change (CR 400.7). */
+export type ObjId = string;
+/** A physical card, stable for the whole game: commander status, tax and damage hang on it. */
+export type CardKey = string;
+/** Any JSON value; the type of free-form scratch data kept in state. */
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+/** The zones (CR 400.1). The ante zone is not supported. */
+export type ZoneName = 'library' | 'hand' | 'graveyard' | 'battlefield' | 'stack' | 'exile' | 'command';
+export const ZONE_NAMES: readonly ZoneName[] = ['library', 'hand', 'graveyard', 'battlefield', 'stack', 'exile', 'command'];
+/** Zones each player has their own of (CR 400.2). */
+export type PlayerZone = 'library' | 'hand' | 'graveyard';
+export const PLAYER_ZONES: readonly PlayerZone[] = ['library', 'hand', 'graveyard'];
+/** Zones shared by all players. */
+export type SharedZone = 'battlefield' | 'stack' | 'exile' | 'command';
+export const SHARED_ZONES: readonly SharedZone[] = ['battlefield', 'stack', 'exile', 'command'];
+/** Zones whose contents are hidden by default (CR 400.2). */
+export const HIDDEN_ZONES: readonly ZoneName[] = ['library', 'hand'];
+
+/** The five colors plus colorless, as a type of mana (CR 106.1). */
+export type ManaType = Color | 'C';
+export const MANA_TYPES: readonly ManaType[] = ['W', 'U', 'B', 'R', 'G', 'C'];
+export const COLORS: readonly Color[] = ['W', 'U', 'B', 'R', 'G'];
+
+/** Card types (CR 205.2a), lower case. Only the first nine can be in a Commander deck. */
+export type CardType =
+  | 'artifact' | 'battle' | 'creature' | 'enchantment' | 'instant' | 'kindred' | 'land' | 'planeswalker' | 'sorcery'
+  | 'conspiracy' | 'dungeon' | 'phenomenon' | 'plane' | 'scheme' | 'vanguard';
+/** Supertypes (CR 205.4a), lower case. */
+export type Supertype = 'basic' | 'legendary' | 'ongoing' | 'snow' | 'world';
+
+/** The steps of a turn in order (CR 500.1). The two main phases have no steps and count as one each. */
+export type Step =
+  | 'untap' | 'upkeep' | 'draw' | 'main1' | 'beginCombat' | 'declareAttackers' | 'declareBlockers'
+  | 'firstStrikeDamage' | 'combatDamage' | 'endCombat' | 'main2' | 'end' | 'cleanup';
+export const STEPS: readonly Step[] = [
+  'untap', 'upkeep', 'draw', 'main1', 'beginCombat', 'declareAttackers', 'declareBlockers',
+  'firstStrikeDamage', 'combatDamage', 'endCombat', 'main2', 'end', 'cleanup',
+];
+export type PhaseName = 'beginning' | 'main1' | 'combat' | 'main2' | 'ending';
+/** The phase a step belongs to (CR 500.1). */
+export function phaseOf(step: Step): PhaseName {
+  switch (step) {
+    case 'untap': case 'upkeep': case 'draw': return 'beginning';
+    case 'main1': return 'main1';
+    case 'main2': return 'main2';
+    case 'end': case 'cleanup': return 'ending';
+    default: return 'combat';
+  }
+}
+
+/** A player or an object, wherever the rules allow either: targets, attack targets, damage recipients. */
+export type Target = { obj: ObjId } | { player: Seat };
+
+// ---------------------------------------------------------------------------------------------
+// Characteristics
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * A printed power, toughness or loyalty (CR 208, 209). star marks a value that a
+ * characteristic-defining ability completes ("*", "1+*", "X"): n is then only the fixed part,
+ * and is the whole value while the ability cannot be evaluated (CR 208.2a: use 0 for the star).
+ */
+export interface StatValue { n: number; star: boolean }
+
+/**
+ * The copiable values of an object (CR 707.2): what a card, token or copy "is" before any
+ * continuous effect. characteristics.chars() starts from these and applies the layers.
+ */
+export interface CopiableValues {
+  name: string;
+  manaCost: CostSymbol[];
+  colors: Color[];
+  supertypes: Supertype[];
+  types: CardType[];
+  /** As written, in title case ("Bird", "Assembly-Worker", "Time Lord"). Compare with hasSubtype(). */
+  subtypes: string[];
+  power: StatValue | null;
+  toughness: StatValue | null;
+  loyalty: StatValue | null;
+  abilities: AbilityIR[];
+}
+
+/**
+ * What a token is (CR 111.3, 111.4): defined by the effect that made it. def names the card
+ * definition it came from when there is one (a related token, a built-in Treasure), for art
+ * and for the view; the values, not the def, are what the engine reads.
+ */
+export interface TokenDef {
+  values: CopiableValues;
+  def: DefKey | null;
+}
+
+/** Where a derived ability comes from; the key a player's "yield" and once-per-turn limits use. */
+export type AbilityOrigin =
+  | { k: 'printed'; index: number }            // index into the copiable values' abilities
+  | { k: 'intrinsic'; subtype: string }        // a basic land type's mana ability (CR 305.6)
+  | { k: 'effect'; effect: string }            // granted by ContinuousEffect.id (layer 6)
+  | { k: 'rule'; rule: string };               // built into the rules
+
+export interface DerivedAbility { ir: AbilityIR; origin: AbilityOrigin }
+
+/**
+ * The computed characteristics of one object at one moment: copiable values after all layers
+ * (CR 613), plus the facts about the object that last-known information needs (CR 608.2h,
+ * 603.10). characteristics.chars() returns one; zone-change events and stack objects keep one
+ * as the object's last known information.
+ *
+ * An action names an ability by its index in abilities, so the order must be deterministic
+ * for a given state: printed, then intrinsic, then granted in timestamp order.
+ */
+export interface Derived {
+  id: ObjId;
+  kind: ObjectKind;
+  card: CardKey | null;
+  def: DefKey | null;
+  face: 'front' | 'back';
+  zone: ZoneName;
+  owner: Seat;
+  controller: Seat;
+  commander: boolean;
+  name: string;
+  manaCost: CostSymbol[];
+  /** CR 202.3. */
+  manaValue: number;
+  colors: Color[];
+  supertypes: Supertype[];
+  types: CardType[];
+  subtypes: string[];
+  /** null when the object has no power: a noncreature permanent (CR 208.3) or a card without one. */
+  power: number | null;
+  toughness: number | null;
+  /** After layers 7a and 7b only (CR 208.4b). */
+  basePower: number | null;
+  baseToughness: number | null;
+  /** Printed loyalty off the battlefield, loyalty counters on it (CR 209.1, 306.5c). */
+  loyalty: number | null;
+  abilities: DerivedAbility[];
+  /** Every keyword among abilities, once each: the quick test for combat and targeting. */
+  keywords: KeywordId[];
+  tapped: boolean;
+  faceDown: boolean;
+  counters: Record<string, number>;
+  damage: number;
+  attachedTo: Target | null;
+  /** True when two effects in one layer may depend on each other (CR 613.8): show "check this". */
+  partial: boolean;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cards and objects
+// ---------------------------------------------------------------------------------------------
+
+/** One physical card of a deck. Its object changes on every zone change; this record does not. */
+export interface PhysicalCard {
+  key: CardKey;
+  owner: Seat;
+  def: DefKey;
+  /** CR 903.3: being a commander is an attribute of the card and survives every zone change. */
+  commander: boolean;
+  /** Times cast from the command zone, per commander (CR 903.8, 702.124d). The tax is twice this. */
+  castsFromCommand: number;
+  /** The object that represents the card now. null once the card has left the game (CR 800.4a). */
+  obj: ObjId | null;
+}
+
+/**
+ * card: a card in any zone, a permanent or a spell it represents. token: CR 111. spellCopy: a
+ * copy of a spell on the stack (CR 707.10). ability: an activated or triggered ability on the
+ * stack (CR 113.3). emblem: CR 114, in the command zone.
+ */
+export type ObjectKind = 'card' | 'token' | 'spellCopy' | 'ability' | 'emblem';
+
+/** Status of a permanent (CR 110.5). Flipped is not supported; phasing never happens (kept false). */
+export interface ObjectStatus { tapped: boolean; faceDown: boolean; phasedOut: false }
+
+/** An object in a zone (CR 109.1). Everything in every zone is one of these. */
+export interface GameObject {
+  id: ObjId;
+  kind: ObjectKind;
+  /** The physical card, for kind 'card'. null otherwise. */
+  card: CardKey | null;
+  /** For kind 'token'. null otherwise. */
+  tokenDef: TokenDef | null;
+  owner: Seat;
+  /** Meaningful on the battlefield and the stack (CR 108.4); elsewhere it equals owner. */
+  controller: Seat;
+  /** The zone the object is in; always consistent with GameState.zones (checked by invariants). */
+  zone: ZoneName;
+  /** Which face is up (CR 712). */
+  face: 'front' | 'back';
+  /** Layer 1 (CR 707.2): set when the object is a copy. null: values come from the def or tokenDef. */
+  copyOf: CopiableValues | null;
+  status: ObjectStatus;
+  /** Counters by kind (CR 122): '+1/+1', '-1/-1', 'loyalty', anything a card names. Only positive entries. */
+  counters: Record<string, number>;
+  /** Damage marked on a permanent (CR 120.3). 0 off the battlefield. */
+  damage: number;
+  /** Dealt damage by a source with deathtouch since SBAs were last checked (CR 704.5h). */
+  deathtouched: boolean;
+  /** CR 613.7: from stamp(), set when the object enters its zone. */
+  timestamp: number;
+  /**
+   * The turn number on which the current controller gained control (or the object entered).
+   * Summoning sickness (CR 302.6) compares it with the controller's last turn: see isSummoningSick().
+   * -1: "always controlled", for objects placed by a test scenario.
+   */
+  controlSinceTurn: number;
+  /** What an Aura, Equipment or Fortification is attached to (CR 303.4, 301.5). */
+  attachedTo: Target | null;
+  /** Seats that may see the object where it would be hidden (CR 701.20 reveal, look). */
+  revealedTo: Seat[] | 'all';
+  /** Present exactly while the object is on the stack. */
+  stack: StackData | null;
+  /** Choices made as the permanent entered ("choose a color", CR 614.12c), by a name the ability uses. */
+  chosen: Record<string, Json>;
+  /** Indexes (into Derived.abilities) of once-per-turn abilities already activated this turn (CR 606.3, 602.5b). */
+  usedAbilities: number[];
+}
+
+/** What kind of thing a stack object is. */
+export type StackKind = 'spell' | 'activated' | 'triggered' | 'manual';
+
+/** Everything paid for a spell or ability (CR 601.2h), for "mana spent", refunds on cancel and bindings. */
+export interface PaidRecord {
+  mana: ManaUnit[];
+  life: number;
+  /** Commander tax included in the total cost, in generic mana (CR 903.8). */
+  tax: number;
+  /** Ids (as they were when paid) of objects tapped, sacrificed, discarded, exiled or returned as a cost. */
+  tapped: ObjId[];
+  sacrificed: ObjId[];
+  discarded: ObjId[];
+  exiled: ObjId[];
+  returned: ObjId[];
+}
+
+/** A value bound while an ability triggers or resolves: "that creature", "the sacrificed creature's power". */
+export type Binding = { obj: ObjId } | { player: Seat } | { n: number } | { lki: Derived };
+
+/** The stack-only part of an object: a spell, an ability or a manual item (CR 405, 113.7a). */
+export interface StackData {
+  kind: StackKind;
+  /** The object the ability came from. null for a spell (it is its own source) and for rule-made items. */
+  source: ObjId | null;
+  /** The source as it was when the ability was put on the stack: it exists independently (CR 113.7a). */
+  sourceLki: Derived | null;
+  /**
+   * The ability itself, copied here so resolution never depends on the source or on a later
+   * re-reading of the card. null for a spell (its effect comes from its characteristics) and
+   * for a manual item.
+   */
+  ability: AbilityIR | null;
+  /** The ability's index in the source's Derived.abilities when it was activated or triggered. */
+  abilityIndex: number | null;
+  /** Public text shown in the stack panel: the rules text of the ability, or what the player typed. */
+  text: string;
+  /** Chosen modes, by index (CR 601.2b). Empty when not modal. */
+  modes: number[];
+  /** The announced value of X (CR 107.3a). */
+  x: number | null;
+  /** One list per target requirement, in the order the requirements appear (CR 601.2c). */
+  targets: Target[][];
+  /** How a divided amount is split, parallel to the flattened targets (CR 601.2d). Empty when nothing is divided. */
+  division: number[];
+  paid: PaidRecord;
+  /** The zone a spell was cast from. null for abilities. */
+  castFrom: ZoneName | null;
+  /** Decides at resolution: automatic, confirm the reading first, or resolve by hand. */
+  confidence: Confidence;
+  bindings: Record<string, Binding>;
+  /** False while the spell is being cast or the ability activated (CR 601.2a-h); true from 601.2i on. */
+  complete: boolean;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Players
+// ---------------------------------------------------------------------------------------------
+
+/** One mana in a pool (CR 106.4): its type, where it came from and what it may be spent on. */
+export interface ManaUnit {
+  type: ManaType;
+  snow: boolean;
+  /** The permanent that produced it. null for mana added by a fix. */
+  source: ObjId | null;
+  restriction: SpendRestrictionIR | null;
+}
+
+/**
+ * Where a player wants priority and what answers itself. Part of state because auto-passing must
+ * replay deterministically. Auto-pass never looks at the hand unless skipWhenNothingToDo is on,
+ * because an instant pass tells opponents the hand is empty of plays.
+ */
+export interface StopPrefs {
+  /** Steps of my own turn where I get priority even with an empty stack. */
+  own: Step[];
+  /** The same for other players' turns. */
+  opponents: Step[];
+  /** Stop whenever an opponent puts a spell or ability on the stack. */
+  onOpponentStack: boolean;
+  /** Stop in declare blockers when I am attacked. */
+  whenAttacked: boolean;
+  /** Opt-in: pass when I have nothing I could cast or activate. Leaks information; off by default. */
+  skipWhenNothingToDo: boolean;
+  /** Answer the commander zone-change prompts with "yes" for me (CR 903.9a, 903.9b). */
+  autoCommanderToCommand: boolean;
+  /**
+   * "Pass until": endOfTurn passes until that turn number ends; change passes until an event
+   * with seq at or after sinceSeq is visible to me. Both end when an opponent adds to the stack.
+   */
+  passUntil: null | { k: 'endOfTurn'; turn: number } | { k: 'change'; sinceSeq: number };
+}
+
+/** The defaults of section 5.4 of docs/RULES-ENGINE.md. */
+export function defaultStops(): StopPrefs {
+  return {
+    own: ['main1', 'declareAttackers', 'main2'],
+    opponents: ['end'],
+    onOpponentStack: true,
+    whenAttacked: true,
+    skipWhenNothingToDo: false,
+    autoCommanderToCommand: false,
+    passUntil: null,
+  };
+}
+
+/** Why a player is out (CR 104.3, 704.5a-c, 704.6c, 800.4a). */
+export type LossReason = 'life' | 'drewFromEmpty' | 'poison' | 'commanderDamage' | 'conceded' | 'effect' | 'left';
+
+export interface PlayerState {
+  seat: Seat;
+  life: number;
+  /** Poison counters (CR 704.5c). */
+  poison: number;
+  /** Other player counters: energy, experience (CR 122.1). */
+  counters: Record<string, number>;
+  pool: ManaUnit[];
+  /** Lands played this turn and how many the player may play (CR 305.2). */
+  landsPlayed: number;
+  landDrops: number;
+  /** Tried to draw from an empty library since SBAs were last checked (CR 704.5b). */
+  drewFromEmpty: boolean;
+  /** Combat damage taken from each commander, by physical card (CR 903.10a, 704.6c). */
+  commanderDamage: Record<CardKey, number>;
+  /** Mulligans taken (CR 103.5) and whether the opening hand is kept. */
+  mulligans: number;
+  kept: boolean;
+  /** Maximum hand size (CR 402.2). null: no maximum. */
+  maxHandSize: number | null;
+  /** The number of this player's most recent turn; 0 before their first. See isSummoningSick(). */
+  lastTurn: number;
+  /** playing; lost: out by a rule; left: conceded or removed. Both are out of the game (CR 800.4a). */
+  status: 'playing' | 'lost' | 'left';
+  lossReason: LossReason | null;
+  stops: StopPrefs;
+  /** "Always yield to this ability": keys from yieldKey(). */
+  yields: string[];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Turn and combat
+// ---------------------------------------------------------------------------------------------
+
+export interface CombatAttacker {
+  id: ObjId;
+  /** The player, planeswalker or battle attacked (CR 508.1b). */
+  target: Target;
+  /** Blockers, in the order they were declared. */
+  blockedBy: ObjId[];
+  /** Stays true once blocked, even if every blocker leaves (CR 509.1h). */
+  blocked: boolean;
+}
+export interface CombatBlocker { id: ObjId; blocking: ObjId[] }
+
+/** Present from the beginning of combat to the end of combat step (CR 506.1). */
+export interface CombatState {
+  attackers: CombatAttacker[];
+  blockers: CombatBlocker[];
+  /** CR 508.1 and 509.1 have been completed this combat. */
+  attackersDeclared: boolean;
+  blockersDeclared: boolean;
+  /** This combat has a first-strike damage step (CR 510.4). */
+  firstStrikeStep: boolean;
+  /** Creatures that dealt damage in the first-strike step (CR 510.4, 702.7c). */
+  dealtFirstStrike: ObjId[];
+}
+
+export interface TurnState {
+  /** 0 before the first turn (mulligans), then counts every turn taken. */
+  number: number;
+  /** Whose turn it is. Stays on a player who left mid-turn (CR 800.4j). */
+  active: Seat;
+  step: Step;
+  /** Who holds priority. null: nobody (untap, cleanup, while turn-based actions or the agenda run). */
+  priority: Seat | null;
+  /** Seats that passed in succession since the last action (CR 117.4). */
+  passes: Seat[];
+  /** The current step's turn-based actions have been performed (CR 703.3). */
+  tbaDone: boolean;
+  combat: CombatState | null;
+  /** Another cleanup step follows this one (CR 514.3a). */
+  extraCleanup: boolean;
+  /** Seats with extra turns waiting, next first (CR 500.7). */
+  extraTurns: Seat[];
+  /** The player who took the first turn (CR 103.1). */
+  startingPlayer: Seat;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Continuous effects, replacement effects, triggers
+// ---------------------------------------------------------------------------------------------
+
+/** The layers of CR 613.1; '3' (text changes) exists so data can name it, but no Modification uses it yet. */
+export type Layer = '1' | '2' | '3' | '4' | '5' | '6' | '7a' | '7b' | '7c' | '7d';
+export const LAYERS: readonly Layer[] = ['1', '2', '3', '4', '5', '6', '7a', '7b', '7c', '7d'];
+
+/**
+ * One change a continuous effect makes, each belonging to one layer (noted per line). Anything
+ * the engine cannot express here does not become an effect: it stays manual (docs section 7).
+ */
+export type Modification =
+  | { k: 'copy'; values: CopiableValues }                                            // 1
+  | { k: 'control'; to: Seat }                                                       // 2
+  | { k: 'setTypes'; supertypes: Supertype[] | null; types: CardType[] | null; subtypes: string[] | null }   // 4 (CR 205.1a)
+  | { k: 'addTypes'; supertypes: Supertype[]; types: CardType[]; subtypes: string[] }                       // 4 (CR 205.1b)
+  | { k: 'removeTypes'; supertypes: Supertype[]; types: CardType[]; subtypes: string[] }                    // 4
+  | { k: 'setColors'; colors: Color[] }                                              // 5
+  | { k: 'addColors'; colors: Color[] }                                              // 5
+  | { k: 'addAbilities'; abilities: AbilityIR[] }                                    // 6
+  | { k: 'removeAbilities'; which: 'all' | KeywordId[] }                             // 6
+  | { k: 'setPT'; power: Quantity | null; toughness: Quantity | null }               // 7a when from a CDA, else 7b
+  | { k: 'addPT'; power: Quantity; toughness: Quantity }                             // 7c
+  | { k: 'switchPT' };                                                               // 7d
+
+/** How long a continuous or replacement effect lasts (CR 611.2). */
+export type EffectDuration =
+  | 'untilEOT'              // ends in the cleanup step (CR 514.2)
+  | 'untilYourNextTurn'     // ends when the controller's next turn begins, or would have (CR 800.4m)
+  | 'whileSource'           // as long as the source stays where it was
+  | 'whileAttached'         // as long as the source stays attached to the same object
+  | 'permanent'             // rest of the game
+  | { untilStep: Step; turn: number };   // ends as that step of that turn ends (CR 500.4)
+
+/**
+ * A continuous effect from a resolved spell or ability, or from a fix (CR 611.2). Effects of
+ * static abilities (CR 611.3) are NOT stored: characteristics derives them from permanents.
+ */
+export interface ContinuousEffect {
+  id: string;
+  layer: Layer;
+  timestamp: number;
+  source: ObjId | null;
+  controller: Seat;
+  /** locked: the set fixed when the effect began (CR 611.2c). filter: re-evaluated every time. */
+  affected: { locked: ObjId[] } | { filter: ObjectFilter };
+  modify: Modification;
+  duration: EffectDuration;
+  /** The turn it was created on. */
+  createdTurn: number;
+  origin: 'resolved' | 'fix';
+}
+
+/** A replacement or prevention effect that is not derived from a static ability (CR 614, 615). */
+export interface ReplacementEffect {
+  id: string;
+  source: ObjId | null;
+  controller: Seat;
+  event: ReplacedEvent;
+  match: EventFilter;
+  apply: ReplacementOutcome;
+  /** The affected player may decline ("you may ... instead"). */
+  optional: boolean;
+  /** A self-replacement effect: applied first (CR 614.15, 616.1a). */
+  self: boolean;
+  /** May apply to the same event again: only the commander rule (CR 903.9b, an exception to 614.5). */
+  repeatable: boolean;
+  duration: EffectDuration;
+  createdTurn: number;
+}
+
+/** A delayed triggered ability (CR 603.7). */
+export interface DelayedTrigger {
+  id: string;
+  controller: Seat;
+  source: ObjId | null;
+  when: TriggerIR;
+  effect: EffectIR;
+  bindings: Record<string, Binding>;
+  /** Triggers once and is then removed (CR 603.7b); false for "whenever ... this turn". */
+  once: boolean;
+  duration: EffectDuration;
+  confidence: Confidence;
+  text: string;
+}
+
+/** An ability that has triggered and waits to be put on the stack (CR 603.3). */
+export interface PendingTrigger {
+  id: string;
+  controller: Seat;
+  source: ObjId | null;
+  /** The source as it was when the ability triggered (leaves-the-battlefield abilities look back, CR 603.10). */
+  sourceLki: Derived | null;
+  /** The triggered ability. null for a built-in rule trigger and for a manual one. */
+  ability: AbilityIR | null;
+  abilityIndex: number | null;
+  /** The id of the DelayedTrigger that fired, if any. */
+  delayed: string | null;
+  /** A built-in rule trigger, by a name triggers.ts knows. */
+  builtin: string | null;
+  /** seq of the event that triggered it. */
+  event: number;
+  bindings: Record<string, Binding>;
+  confidence: Confidence;
+  text: string;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The agenda
+// ---------------------------------------------------------------------------------------------
+
+/** The sub-steps of casting a spell or activating an ability, in order (CR 601.2b-i, 602.2b). */
+export type CastStage =
+  | 'modes'       // 601.2b: modes, X, optional costs
+  | 'targets'     // 601.2c
+  | 'divide'      // 601.2d
+  | 'legality'    // 601.2e
+  | 'totalCost'   // 601.2f: total cost locked in, commander tax included
+  | 'pay'         // 601.2g-h: chance to activate mana abilities, then payment
+  | 'finish';     // 601.2i: the spell becomes cast, the ability activated
+export const CAST_STAGES: readonly CastStage[] = ['modes', 'targets', 'divide', 'legality', 'totalCost', 'pay', 'finish'];
+
+/** A request to move an object; see zones.moveObject in contracts.ts for the meaning of each field. */
+export interface MoveRequest {
+  obj: ObjId;
+  to: ZoneName;
+  /** Library position: top, bottom, or n cards down from the top. Ignored for other zones. */
+  pos: 'top' | 'bottom' | number;
+  cause: MoveCause;
+  /** On the battlefield: under whose control it enters. null: the owner (CR 110.2a). */
+  controller: Seat | null;
+  tapped: boolean;
+  faceDown: boolean;
+  /** Counters it enters with. */
+  counters: Record<string, number>;
+  attachTo: Target | null;
+  /** The commander zone-change choice was already made (CR 903.9b): do not ask again. */
+  commanderChoiceMade: boolean;
+}
+export type MoveCause =
+  | 'draw' | 'play' | 'cast' | 'resolve' | 'countered' | 'destroy' | 'sacrifice' | 'discard' | 'mill'
+  | 'sba' | 'cost' | 'effect' | 'cleanup' | 'mulligan' | 'commander' | 'left' | 'fix';
+
+/** Fields every task has. */
+interface TaskBase {
+  /**
+   * How many times the task has run; a task that asked a prompt and pushed itself back runs
+   * again with stage + 1 (or any number its owner likes: the owner module gives it meaning).
+   */
+  stage: number;
+  /** Scratch data private to the module that owns the task kind. JSON only. */
+  memo: Record<string, Json>;
+}
+
+/**
+ * One resumable piece of work. GameState.agenda is a stack of them: the LAST element runs next.
+ * Tasks are data, never closures, so a state can be cloned, stored and replayed in the middle
+ * of anything. A task that needs an answer pushes itself (or a successor) back and raises a
+ * prompt with agenda.ask(); it runs again when every answer is in. contracts.TASK_OWNER names
+ * the module whose runTask() handles each kind.
+ */
+export type Task = TaskBase & (
+  /** One round of mulligans (CR 103.5): declare in turn order, redraw at once, bottom in parallel. */
+  | { k: 'mulligan'; round: number; phase: 'declare' | 'redraw' | 'bottom' }
+  /** Mulligans are over: begin turn 1 (CR 103.8). */
+  | { k: 'beginGame' }
+  /** Perform the turn-based actions of this step (CR 703.4): untap, draw, and so on. */
+  | { k: 'turnBasedAction'; step: Step }
+  /** CR 508.1: the active player declares attackers. */
+  | { k: 'declareAttackers' }
+  /** CR 509.1, 802.4: defending players still to declare blockers, next first (APNAP order). */
+  | { k: 'declareBlockers'; defenders: Seat[] }
+  /** CR 510.1-510.2: assign (prompts where there is a choice), then deal, combat damage. */
+  | { k: 'combatDamage'; firstStrike: boolean; phase: 'assign' | 'deal' }
+  /** CR 514.1-514.3: discard to hand size, then remove damage and end "until end of turn" effects. */
+  | { k: 'cleanup'; phase: 'discard' | 'finish' }
+  /** The current step or phase ends (CR 500.4, 500.5) and the next begins. */
+  | { k: 'endStep' }
+  /** One sub-step of casting the spell or activating the ability obj (CR 601.2, 602.2). */
+  | { k: 'cast'; obj: ObjId; sub: CastStage }
+  /** Pay this locked-in total cost for obj; the pay prompt stays up until it is covered (CR 601.2h). */
+  | { k: 'pay'; obj: ObjId; seat: Seat; cost: CostIR }
+  /** Resolve the top object of the stack (CR 608): check, confirm or by hand, effects, then leave the stack. */
+  | { k: 'resolveTop'; phase: 'check' | 'confirm' | 'byHand' | 'effects' | 'finish'; step: number }
+  /** Put the waiting triggered abilities on the stack; seats still to order theirs, APNAP (CR 603.3b). */
+  | { k: 'putTriggers'; seats: Seat[] }
+  /** A state-based action that needs a choice: legend rule (CR 704.5j), commander return (CR 704.6d). */
+  | { k: 'sbaChoice'; what: 'legend' | 'commander'; objs: ObjId[] }
+  /** A move waiting for its owner's commander choice (CR 903.9b). */
+  | { k: 'move'; req: MoveRequest }
+  /** The loop guard stopped automation (docs 2.1): the active player fixes the board by hand. */
+  | { k: 'loopStopped' }
+  /** Anything a later stage needs without changing this file: module is a contracts ModuleName. */
+  | { k: 'custom'; module: string; name: string }
+);
+export type TaskKind = Task['k'];
+/** The task of one kind. */
+export type TaskOf<K extends TaskKind> = Extract<Task, { k: K }>;
+
+// ---------------------------------------------------------------------------------------------
+// The game
+// ---------------------------------------------------------------------------------------------
+
+export interface Zones {
+  /** Per seat. Top of each library and graveyard is the last element. */
+  library: ObjId[][];
+  hand: ObjId[][];
+  graveyard: ObjId[][];
+  battlefield: ObjId[];
+  /** Top of the stack is the last element (CR 405.2). */
+  stack: ObjId[];
+  exile: ObjId[];
+  command: ObjId[];
+}
+
+/** Options fixed when the game is created. */
+export interface RulesSettings {
+  /** CR 903.7: 40. */
+  startingLife: number;
+  /** CR 103.5: 7. */
+  startingHandSize: number;
+  /** CR 103.5c: on in games of three or more. */
+  freeFirstMulligan: boolean;
+  /** CR 103.8a: on in two-player games. */
+  skipFirstDraw: boolean;
+  /** CR 704.6c: 21. */
+  commanderDamageLoss: number;
+  /** Skip the confirmation for partly understood readings (docs 2.6). */
+  trustPartial: boolean;
+}
+
+/** The defaults for a game with this many players. */
+export function defaultSettings(seats: number): RulesSettings {
+  return {
+    startingLife: 40,
+    startingHandSize: 7,
+    freeFirstMulligan: seats > 2,
+    skipFirstDraw: seats <= 2,
+    commanderDamageLoss: 21,
+    trustPartial: false,
+  };
+}
+
+/** A spell being cast or an ability being activated, with the state to return to on cancel (CR 734.1). */
+export interface CastInProgress {
+  obj: ObjId;
+  seat: Seat;
+  /** The whole state as it was before casting began; its own casting field is always null. */
+  checkpoint: GameState;
+}
+
+export interface GameResult { winners: Seat[]; draw: boolean }
+
+export interface GameState {
+  /** Bumps once for every applied action. Clients send it back with each action (stale-click guard). */
+  v: number;
+  rng: RngState;
+  /** 2..4. Players never leave the players array; a player who is out has a status. */
+  seats: number;
+  settings: RulesSettings;
+  /** mulligan: before turn 1 (CR 103). playing. over: result is set. */
+  stage: 'mulligan' | 'playing' | 'over';
+  players: PlayerState[];
+  cards: Record<CardKey, PhysicalCard>;
+  /** Everything in every zone, stack abilities and emblems included. */
+  objects: Record<ObjId, GameObject>;
+  zones: Zones;
+  turn: TurnState;
+  /** From resolved spells and abilities and from fixes; effects of static abilities are derived. */
+  effects: ContinuousEffect[];
+  replacements: ReplacementEffect[];
+  delayed: DelayedTrigger[];
+  /** Triggered, not yet on the stack (CR 603.3). */
+  pendingTriggers: PendingTrigger[];
+  /** The resumable work stack; the last element runs next. See Task. */
+  agenda: Task[];
+  /** The prompts the game waits on, besides priority. The task on top of the agenda takes the answers. */
+  pending: PromptGroup | null;
+  /** The spell or ability being cast or activated right now, for cancel. */
+  casting: CastInProgress | null;
+  /** Bounded ring of recent events (events.ts), the seq the next event gets, and how far triggers have read. */
+  events: GameEvent[];
+  eventSeq: number;
+  triggerCursor: number;
+  /** The next timestamp stamp() hands out (CR 613.7). */
+  nextTimestamp: number;
+  result: GameResult | null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Builders: the one place that knows every field's starting value
+// ---------------------------------------------------------------------------------------------
+
+export function makePlayer(seat: Seat, settings: RulesSettings): PlayerState {
+  return {
+    seat,
+    life: settings.startingLife,
+    poison: 0,
+    counters: {},
+    pool: [],
+    landsPlayed: 0,
+    landDrops: 1,
+    drewFromEmpty: false,
+    commanderDamage: {},
+    mulligans: 0,
+    kept: false,
+    maxHandSize: 7,
+    lastTurn: 0,
+    status: 'playing',
+    lossReason: null,
+    stops: defaultStops(),
+    yields: [],
+  };
+}
+
+/** An empty game: no cards, turn 0, stage 'mulligan', nobody with priority. */
+export function makeState(seats: number, rng: RngState, settings: RulesSettings = defaultSettings(seats)): GameState {
+  const perSeat = (): ObjId[][] => Array.from({ length: seats }, () => []);
+  return {
+    v: 0,
+    rng,
+    seats,
+    settings,
+    stage: 'mulligan',
+    players: Array.from({ length: seats }, (_, seat) => makePlayer(seat, settings)),
+    cards: {},
+    objects: {},
+    zones: { library: perSeat(), hand: perSeat(), graveyard: perSeat(), battlefield: [], stack: [], exile: [], command: [] },
+    turn: {
+      number: 0, active: 0, step: 'untap', priority: null, passes: [], tbaDone: false,
+      combat: null, extraCleanup: false, extraTurns: [], startingPlayer: 0,
+    },
+    effects: [],
+    replacements: [],
+    delayed: [],
+    pendingTriggers: [],
+    agenda: [],
+    pending: null,
+    casting: null,
+    events: [],
+    eventSeq: 0,
+    triggerCursor: 0,
+    nextTimestamp: 1,
+    result: null,
+  };
+}
+
+/**
+ * A new object with every field at its default, NOT yet in any zone list: the caller adds the
+ * id to state.objects and to the zone (zones.ts does both). timestamp comes from stamp().
+ */
+export function makeObject(init: {
+  id: ObjId; kind: ObjectKind; owner: Seat; zone: ZoneName; timestamp: number;
+  card?: CardKey | null; tokenDef?: TokenDef | null; controller?: Seat; controlSinceTurn?: number;
+}): GameObject {
+  return {
+    id: init.id,
+    kind: init.kind,
+    card: init.card ?? null,
+    tokenDef: init.tokenDef ?? null,
+    owner: init.owner,
+    controller: init.controller ?? init.owner,
+    zone: init.zone,
+    face: 'front',
+    copyOf: null,
+    status: { tapped: false, faceDown: false, phasedOut: false },
+    counters: {},
+    damage: 0,
+    deathtouched: false,
+    timestamp: init.timestamp,
+    controlSinceTurn: init.controlSinceTurn ?? 0,
+    attachedTo: null,
+    revealedTo: [],
+    stack: null,
+    chosen: {},
+    usedAbilities: [],
+  };
+}
+
+export function emptyPaid(): PaidRecord {
+  return { mana: [], life: 0, tax: 0, tapped: [], sacrificed: [], discarded: [], exiled: [], returned: [] };
+}
+
+/** Stack data with nothing chosen yet. */
+export function makeStackData(init: { kind: StackKind; text: string; confidence: Confidence } & Partial<StackData>): StackData {
+  return {
+    source: null, sourceLki: null, ability: null, abilityIndex: null,
+    modes: [], x: null, targets: [], division: [], paid: emptyPaid(), castFrom: null,
+    bindings: {}, complete: false,
+    ...init,
+  };
+}
+
+export function makeMoveRequest(obj: ObjId, to: ZoneName, cause: MoveCause, over: Partial<MoveRequest> = {}): MoveRequest {
+  return {
+    obj, to, cause, pos: 'top', controller: null, tapped: false, faceDown: false, counters: {},
+    attachTo: null, commanderChoiceMade: false, ...over,
+  };
+}
+
+/** A task with stage 0 and an empty memo: task({ k: 'endStep' }). */
+export function task<K extends TaskKind>(body: Omit<TaskOf<K>, 'stage' | 'memo'> & { k: K }): TaskOf<K> {
+  return { stage: 0, memo: {}, ...body } as unknown as TaskOf<K>;
+}
+
+/** The next timestamp (CR 613.7). Every object entering a zone and every new effect takes one. */
+export function stamp(state: GameState): number {
+  const t = state.nextTimestamp;
+  state.nextTimestamp += 1;
+  return t;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Accessors
+// ---------------------------------------------------------------------------------------------
+
+/** The object, or undefined when the id names nothing (it changed zones or ceased to exist). */
+export function findObject(state: GameState, id: ObjId): GameObject | undefined {
+  return Object.hasOwn(state.objects, id) ? state.objects[id] : undefined;
+}
+
+/** The object; throws when the id names nothing. For ids the caller has just validated. */
+export function getObject(state: GameState, id: ObjId): GameObject {
+  const obj = findObject(state, id);
+  if (!obj) throw new Error('no object ' + id);
+  return obj;
+}
+
+/** The player; throws when the seat is out of range. */
+export function playerOf(state: GameState, seat: Seat): PlayerState {
+  const p = state.players[seat];
+  if (!p) throw new Error('no seat ' + seat);
+  return p;
+}
+
+export function isPlayerZone(zone: ZoneName): zone is PlayerZone {
+  return zone === 'library' || zone === 'hand' || zone === 'graveyard';
+}
+
+/** Where an object is: its zone and, for a per-player zone, whose (always the owner's, CR 400.3). */
+export function zoneOf(state: GameState, id: ObjId): { zone: ZoneName; seat: Seat | null } | null {
+  const obj = findObject(state, id);
+  if (!obj) return null;
+  return { zone: obj.zone, seat: isPlayerZone(obj.zone) ? obj.owner : null };
+}
+
+/**
+ * The live id list of a zone, in zone order: mutate it only inside zones.ts. seat is required
+ * for a per-player zone and ignored for a shared one.
+ */
+export function zoneList(state: GameState, zone: ZoneName, seat?: Seat): ObjId[] {
+  if (isPlayerZone(zone)) {
+    const list = seat === undefined ? undefined : state.zones[zone][seat];
+    if (!list) throw new Error('zone ' + zone + ' needs a seat in range');
+    return list;
+  }
+  return state.zones[zone];
+}
+
+/** The objects of a zone, in zone order. A per-player zone without a seat gives every player's, by seat. */
+export function objectsIn(state: GameState, zone: ZoneName, seat?: Seat): GameObject[] {
+  const ids = isPlayerZone(zone) && seat === undefined ? state.zones[zone].flat() : zoneList(state, zone, seat);
+  return ids.map((id) => getObject(state, id));
+}
+
+/** Objects on the battlefield controlled by a seat (CR 110.2). */
+export function permanentsOf(state: GameState, seat: Seat): GameObject[] {
+  return objectsIn(state, 'battlefield').filter((o) => o.controller === seat);
+}
+
+/** CR 110.1: a card or token on the battlefield. */
+export function isPermanent(obj: GameObject): boolean {
+  return obj.zone === 'battlefield';
+}
+export function isOnStack(obj: GameObject): boolean {
+  return obj.zone === 'stack';
+}
+export function isToken(obj: GameObject): boolean {
+  return obj.kind === 'token';
+}
+/** The physical card behind an object, if it has one. */
+export function cardOf(state: GameState, obj: GameObject): PhysicalCard | null {
+  return obj.card === null ? null : state.cards[obj.card] ?? null;
+}
+/** CR 903.3. */
+export function isCommander(state: GameState, obj: GameObject): boolean {
+  return cardOf(state, obj)?.commander === true;
+}
+/** The top object of the stack, the next to resolve (CR 608.1). */
+export function stackTop(state: GameState): GameObject | null {
+  const id = state.zones.stack[state.zones.stack.length - 1];
+  return id === undefined ? null : getObject(state, id);
+}
+/** The top card of a library, the next drawn (CR 121.1). */
+export function libraryTop(state: GameState, seat: Seat): GameObject | null {
+  const lib = zoneList(state, 'library', seat);
+  const id = lib[lib.length - 1];
+  return id === undefined ? null : getObject(state, id);
+}
+/** Permanents attached to an object or a player (CR 301.5, 303.4). */
+export function attachmentsOf(state: GameState, to: Target): GameObject[] {
+  return objectsIn(state, 'battlefield').filter((o) => o.attachedTo !== null && sameTarget(o.attachedTo, to));
+}
+export function sameTarget(a: Target, b: Target): boolean {
+  if ('obj' in a) return 'obj' in b && a.obj === b.obj;
+  return 'player' in b && a.player === b.player;
+}
+
+/** Still in the game (CR 800.4a). */
+export function isPlaying(state: GameState, seat: Seat): boolean {
+  return state.players[seat]?.status === 'playing';
+}
+/** Seats still in the game, in seat order. */
+export function livingSeats(state: GameState): Seat[] {
+  return state.players.filter((p) => p.status === 'playing').map((p) => p.seat);
+}
+/** Seats still in the game other than this one, in turn order after it. */
+export function opponentsOf(state: GameState, seat: Seat): Seat[] {
+  return apnapOrder(state, seat).filter((s) => s !== seat);
+}
+/** The next seat in turn order that is still in the game (CR 101.4, 800.4k); from itself if alone. */
+export function nextSeat(state: GameState, from: Seat): Seat {
+  for (let i = 1; i <= state.seats; i++) {
+    const seat = (from + i) % state.seats;
+    if (isPlaying(state, seat)) return seat;
+  }
+  return from;
+}
+/**
+ * Seats still in the game in APNAP order (CR 101.4): the active player first, then turn order.
+ * from replaces the active player as the start.
+ */
+export function apnapOrder(state: GameState, from: Seat = state.turn.active): Seat[] {
+  const order: Seat[] = [];
+  for (let i = 0; i < state.seats; i++) {
+    const seat = (from + i) % state.seats;
+    if (isPlaying(state, seat)) order.push(seat);
+  }
+  return order;
+}
+
+/**
+ * CR 302.6: true when the controller has NOT controlled the permanent continuously since their
+ * most recent turn began. Haste is the caller's business (it needs chars()).
+ */
+export function isSummoningSick(state: GameState, obj: GameObject): boolean {
+  if (obj.controlSinceTurn < 0) return false;
+  return obj.controlSinceTurn >= playerOf(state, obj.controller).lastTurn;
+}
+
+export function hasKeyword(d: Derived, kw: KeywordId): boolean {
+  return d.keywords.includes(kw);
+}
+export function hasType(d: { types: CardType[] }, type: CardType): boolean {
+  return d.types.includes(type);
+}
+export function hasSupertype(d: { supertypes: Supertype[] }, supertype: Supertype): boolean {
+  return d.supertypes.includes(supertype);
+}
+/** Case-insensitive, since card text and type lines disagree about capitals. */
+export function hasSubtype(d: { subtypes: string[] }, subtype: string): boolean {
+  const want = subtype.toLowerCase();
+  return d.subtypes.some((s) => s.toLowerCase() === want);
+}
+/** Counters of a kind on an object; 0 when none. */
+export function countersOn(obj: { counters: Record<string, number> }, kind: string): number {
+  return Object.hasOwn(obj.counters, kind) ? obj.counters[kind] ?? 0 : 0;
+}
+
+/** The key a "yield to this ability" preference is stored under: the card and ability, not the object. */
+export function yieldKey(source: Derived | null, abilityIndex: number | null, text: string): string {
+  return (source?.def ?? source?.name ?? '?') + '#' + (abilityIndex ?? text);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Invariants
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Every way the state is malformed, as short English lines; empty when it is sound. It checks
+ * structure, not rules: each object in exactly one zone, ids and back-references consistent,
+ * stack data and stack order, seats in range, counters sane, plain JSON only. Pass the library
+ * to also check that every card's def exists. Tests call it after every action (through
+ * testing/scenario expectInvariants); the engine may call it in development.
+ */
+export function invariants(state: GameState, lib?: CardLibrary): string[] {
+  const bad: string[] = [];
+  const say = (line: string): void => { bad.push(line); };
+
+  const nonJson = findNonJson(state);
+  if (nonJson !== null) {
+    say('not plain JSON: ' + nonJson);
+    // The walks below assume plain data.
+    return bad;
+  }
+
+  const seatOk = (s: unknown): s is Seat => typeof s === 'number' && Number.isInteger(s) && s >= 0 && s < state.seats;
+  const count = (n: unknown): boolean => typeof n === 'number' && Number.isInteger(n) && n >= 0;
+  const targetOk = (t: Target, what: string): void => {
+    if ('obj' in t) {
+      if (!Object.hasOwn(state.objects, t.obj)) say(what + ' names missing object ' + t.obj);
+    } else if (!seatOk(t.player)) say(what + ' names seat ' + t.player + ' out of range');
+  };
+
+  // Players.
+  if (!Number.isInteger(state.seats) || state.seats < 2 || state.seats > 4) say('seats is ' + state.seats + ', not 2..4');
+  if (state.players.length !== state.seats) say('players has ' + state.players.length + ' entries for ' + state.seats + ' seats');
+  state.players.forEach((p, i) => {
+    if (p.seat !== i) say('players[' + i + '].seat is ' + p.seat);
+    if (!Number.isInteger(p.life)) say('seat ' + i + ' life is not a whole number');
+    if (!count(p.poison) || !count(p.landsPlayed) || !count(p.landDrops) || !count(p.mulligans) || !count(p.lastTurn)) {
+      say('seat ' + i + ' has a negative or fractional count');
+    }
+    if ((p.status === 'playing') !== (p.lossReason === null)) say('seat ' + i + ' status ' + p.status + ' disagrees with lossReason');
+    for (const [key, n] of Object.entries(p.commanderDamage)) {
+      if (!Object.hasOwn(state.cards, key)) say('seat ' + i + ' has commander damage from unknown card ' + key);
+      if (!count(n)) say('seat ' + i + ' commander damage from ' + key + ' is ' + n);
+    }
+    for (const [kind, n] of Object.entries(p.counters)) {
+      if (!count(n) || n === 0) say('seat ' + i + ' has ' + n + ' ' + kind + ' counters');
+    }
+  });
+
+  // Zones: shape, then each object in exactly one zone.
+  for (const zone of PLAYER_ZONES) {
+    if (state.zones[zone].length !== state.seats) say('zones.' + zone + ' has ' + state.zones[zone].length + ' lists for ' + state.seats + ' seats');
+  }
+  const seen = new Map<ObjId, string>();
+  const visit = (id: ObjId, zone: ZoneName, seat: Seat | null): void => {
+    const where = seat === null ? zone : zone + '[' + seat + ']';
+    const before = seen.get(id);
+    if (before !== undefined) {
+      say('object ' + id + ' is in two places: ' + before + ' and ' + where);
+      return;
+    }
+    seen.set(id, where);
+    const obj = findObject(state, id);
+    if (!obj) {
+      say(where + ' lists missing object ' + id);
+      return;
+    }
+    if (obj.zone !== zone) say('object ' + id + ' is listed in ' + where + ' but says zone ' + obj.zone);
+    if (seat !== null && obj.owner !== seat) say('object ' + id + ' owned by seat ' + obj.owner + ' is in ' + where);
+  };
+  for (const zone of PLAYER_ZONES) state.zones[zone].forEach((list, seat) => list.forEach((id) => visit(id, zone, seat)));
+  for (const zone of SHARED_ZONES) state.zones[zone].forEach((id) => visit(id, zone, null));
+
+  // Objects.
+  for (const [id, obj] of Object.entries(state.objects)) {
+    if (obj.id !== id) say('objects[' + id + '].id is ' + obj.id);
+    if (!seen.has(id)) say('object ' + id + ' is in no zone');
+    if (!seatOk(obj.owner)) say('object ' + id + ' owner ' + obj.owner + ' is out of range');
+    if (!seatOk(obj.controller)) say('object ' + id + ' controller ' + obj.controller + ' is out of range');
+    if (obj.zone !== 'battlefield' && obj.zone !== 'stack' && obj.controller !== obj.owner) {
+      say('object ' + id + ' in ' + obj.zone + ' has a controller other than its owner');
+    }
+    if ((obj.kind === 'card') !== (obj.card !== null)) say('object ' + id + ' of kind ' + obj.kind + ' has card ' + obj.card);
+    if ((obj.kind === 'token') !== (obj.tokenDef !== null)) say('object ' + id + ' of kind ' + obj.kind + (obj.tokenDef ? ' has' : ' lacks') + ' a tokenDef');
+    if ((obj.kind === 'ability' || obj.kind === 'spellCopy') && obj.zone !== 'stack') say(obj.kind + ' ' + id + ' is in ' + obj.zone + ', not on the stack');
+    if (obj.kind === 'emblem' && obj.zone !== 'command') say('emblem ' + id + ' is in ' + obj.zone);
+    if (obj.card !== null) {
+      const card = Object.hasOwn(state.cards, obj.card) ? state.cards[obj.card] : undefined;
+      if (!card) say('object ' + id + ' names missing card ' + obj.card);
+      else {
+        if (card.obj !== id) say('card ' + obj.card + ' points at ' + card.obj + ', but object ' + id + ' represents it');
+        if (card.owner !== obj.owner) say('object ' + id + ' and its card ' + obj.card + ' disagree about the owner');
+      }
+    }
+    if ((obj.zone === 'stack') !== (obj.stack !== null)) say('object ' + id + ' in ' + obj.zone + (obj.stack ? ' has' : ' lacks') + ' stack data');
+    if (obj.zone !== 'battlefield') {
+      if (obj.status.tapped) say('object ' + id + ' is tapped in ' + obj.zone);
+      if (obj.damage !== 0) say('object ' + id + ' has damage in ' + obj.zone);
+      if (obj.attachedTo !== null) say('object ' + id + ' is attached in ' + obj.zone);
+    }
+    if (!count(obj.damage)) say('object ' + id + ' damage is ' + obj.damage);
+    for (const [kind, n] of Object.entries(obj.counters)) {
+      if (!count(n) || n === 0) say('object ' + id + ' has ' + n + ' ' + kind + ' counters');
+    }
+    if (obj.attachedTo !== null) {
+      targetOk(obj.attachedTo, 'object ' + id + ' attachedTo');
+      if ('obj' in obj.attachedTo) {
+        if (obj.attachedTo.obj === id) say('object ' + id + ' is attached to itself');
+        else if (findObject(state, obj.attachedTo.obj)?.zone !== 'battlefield') say('object ' + id + ' is attached to something off the battlefield');
+      }
+    }
+    if (obj.revealedTo !== 'all' && !obj.revealedTo.every(seatOk)) say('object ' + id + ' is revealed to a seat out of range');
+    if (!(obj.timestamp < state.nextTimestamp)) say('object ' + id + ' timestamp ' + obj.timestamp + ' is not below nextTimestamp');
+    if (obj.stack) {
+      obj.stack.targets.flat().forEach((t) => {
+        if ('player' in t && !seatOk(t.player)) say('stack object ' + id + ' targets seat ' + t.player + ' out of range');
+      });
+      if (obj.stack.kind === 'spell' && obj.kind !== 'card' && obj.kind !== 'spellCopy') say('stack object ' + id + ' is a spell of kind ' + obj.kind);
+      if (obj.stack.kind !== 'spell' && obj.kind !== 'ability') say('stack object ' + id + ' is a ' + obj.stack.kind + ' item of kind ' + obj.kind);
+    }
+  }
+
+  // Stack order: objects put on the stack later are nearer the top and have later timestamps.
+  let last = -Infinity;
+  for (const id of state.zones.stack) {
+    const obj = findObject(state, id);
+    if (!obj) continue;
+    if (obj.timestamp <= last) say('stack is out of order at ' + id + ': timestamps must rise from bottom to top');
+    last = obj.timestamp;
+  }
+
+  // Cards.
+  for (const [key, card] of Object.entries(state.cards)) {
+    if (card.key !== key) say('cards[' + key + '].key is ' + card.key);
+    if (!seatOk(card.owner)) say('card ' + key + ' owner ' + card.owner + ' is out of range');
+    if (!count(card.castsFromCommand)) say('card ' + key + ' castsFromCommand is ' + card.castsFromCommand);
+    if (card.obj !== null && findObject(state, card.obj)?.card !== key) say('card ' + key + ' points at ' + card.obj + ', which does not represent it');
+    if (lib && !Object.hasOwn(lib.defs, card.def)) say('card ' + key + ' has unknown def ' + card.def);
+  }
+
+  // Turn.
+  const turn = state.turn;
+  if (!seatOk(turn.active)) say('turn.active ' + turn.active + ' is out of range');
+  if (!seatOk(turn.startingPlayer)) say('turn.startingPlayer ' + turn.startingPlayer + ' is out of range');
+  if (turn.priority !== null && !seatOk(turn.priority)) say('turn.priority ' + turn.priority + ' is out of range');
+  if (turn.priority !== null && seatOk(turn.priority) && !isPlaying(state, turn.priority)) say('turn.priority is with seat ' + turn.priority + ', who is out of the game');
+  if (!STEPS.includes(turn.step)) say('turn.step is ' + turn.step);
+  if (!count(turn.number)) say('turn.number is ' + turn.number);
+  if (!turn.passes.every(seatOk) || new Set(turn.passes).size !== turn.passes.length) say('turn.passes has a seat out of range or twice');
+  if (!turn.extraTurns.every(seatOk)) say('turn.extraTurns has a seat out of range');
+  if (turn.combat) {
+    const ids = [...turn.combat.attackers.map((a) => a.id), ...turn.combat.blockers.map((b) => b.id)];
+    if (new Set(ids).size !== ids.length) say('combat lists a creature twice');
+    for (const id of ids) {
+      if (findObject(state, id)?.zone !== 'battlefield') say('combat lists ' + id + ', which is not on the battlefield');
+    }
+    const attacking = new Set(turn.combat.attackers.map((a) => a.id));
+    const blocking = new Set(turn.combat.blockers.map((b) => b.id));
+    for (const a of turn.combat.attackers) {
+      targetOk(a.target, 'attacker ' + a.id + ' target');
+      for (const b of a.blockedBy) if (!blocking.has(b)) say('attacker ' + a.id + ' is blocked by ' + b + ', which is not a blocker');
+    }
+    for (const b of turn.combat.blockers) {
+      for (const a of b.blocking) if (!attacking.has(a)) say('blocker ' + b.id + ' blocks ' + a + ', which is not attacking');
+    }
+  }
+
+  // Effects, triggers, prompts, events.
+  const ids = new Set<string>();
+  const unique = (id: string, what: string): void => {
+    if (ids.has(what + id)) say('two ' + what + 's share the id ' + id);
+    ids.add(what + id);
+  };
+  for (const e of state.effects) {
+    unique(e.id, 'effect');
+    if (!seatOk(e.controller)) say('effect ' + e.id + ' controller is out of range');
+    if (!(e.timestamp < state.nextTimestamp)) say('effect ' + e.id + ' timestamp is not below nextTimestamp');
+  }
+  for (const r of state.replacements) {
+    unique(r.id, 'replacement');
+    if (!seatOk(r.controller)) say('replacement ' + r.id + ' controller is out of range');
+  }
+  for (const d of state.delayed) {
+    unique(d.id, 'delayed trigger');
+    if (!seatOk(d.controller)) say('delayed trigger ' + d.id + ' controller is out of range');
+  }
+  for (const t of state.pendingTriggers) {
+    unique(t.id, 'pending trigger');
+    if (!seatOk(t.controller)) say('pending trigger ' + t.id + ' controller is out of range');
+  }
+  if (state.pending) {
+    const group = state.pending;
+    if (group.prompts.length === 0) say('pending has no prompts');
+    if (group.answers.length !== group.prompts.length) say('pending has ' + group.answers.length + ' answers for ' + group.prompts.length + ' prompts');
+    if (state.agenda.length === 0) say('pending prompts have no task on the agenda to take the answers');
+    for (const p of group.prompts) {
+      unique(p.id, 'prompt');
+      if (!seatOk(p.seat)) say('prompt ' + p.id + ' is for seat ' + p.seat + ' out of range');
+    }
+  }
+  let seq = -1;
+  for (const ev of state.events) {
+    if (ev.seq <= seq) say('events are out of order at seq ' + ev.seq);
+    seq = ev.seq;
+    if (ev.vis !== 'public' && !ev.vis.every(seatOk)) say('event ' + ev.seq + ' is visible to a seat out of range');
+  }
+  if (seq >= state.eventSeq) say('eventSeq ' + state.eventSeq + ' is not above the last event ' + seq);
+  if (state.triggerCursor > state.eventSeq || !count(state.triggerCursor)) say('triggerCursor ' + state.triggerCursor + ' is beyond eventSeq ' + state.eventSeq);
+
+  // Game.
+  if (state.casting) {
+    if (state.casting.checkpoint.casting !== null) say('casting.checkpoint is nested');
+    if (!seatOk(state.casting.seat)) say('casting.seat is out of range');
+  }
+  if ((state.stage === 'over') !== (state.result !== null)) say('stage ' + state.stage + ' disagrees with result');
+  if (state.result && !state.result.winners.every(seatOk)) say('result names a seat out of range');
+  if (!count(state.v)) say('v is ' + state.v);
+
+  return bad;
+}
