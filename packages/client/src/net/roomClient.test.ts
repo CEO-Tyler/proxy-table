@@ -1,61 +1,13 @@
 import type { CardRef, ClientMsg, PlayerSummary, PlayerView, ServerMsg } from '@proxytable/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Connection, ConnectionStatus } from './connection.js';
+import { fakeConnection } from '../testing/netKit.js';
 import { createRoomClient, type DeckChoice } from './roomClient.js';
 import { lastSendWent } from './serverBus.js';
 
 const ref = (name: string): CardRef => ({ name, set: 'T', num: '1' });
 const DECK: DeckChoice = { cards: [ref('A'), ref('B')], commanders: [] };
 const OTHER: DeckChoice = { cards: [ref('C')], commanders: [ref('C')] };
-
-function fakeConnection() {
-  const messages = new Set<(m: ServerMsg) => void>();
-  const statuses = new Set<(s: ConnectionStatus) => void>();
-  const sent: ClientMsg[] = [];
-  let status: ConnectionStatus = { state: 'connecting' };
-  let closed = false;
-  let replaced = false;
-  const conn: Connection = {
-    get replacedSeat() {
-      return replaced;
-    },
-    room: 'ABCD',
-    name: 'Ann',
-    get status() {
-      return status;
-    },
-    send(m) {
-      if (status.state !== 'joined') return false;
-      sent.push(m);
-      return true;
-    },
-    onMessage(cb) {
-      messages.add(cb);
-      return () => messages.delete(cb);
-    },
-    onStatus(cb) {
-      statuses.add(cb);
-      return () => statuses.delete(cb);
-    },
-    retry() {},
-    close() {
-      closed = true;
-    },
-  };
-  const setStatus = (next: ConnectionStatus) => {
-    status = next;
-    for (const cb of statuses) cb(next);
-  };
-  const receive = (m: ServerMsg) => {
-    for (const cb of messages) cb(m);
-  };
-  const seat = (replacedSeat = false) => {
-    replaced = replacedSeat;
-    setStatus({ state: 'joined' });
-    receive({ t: 'seat', seatKey: 'k', seat: 0 });
-  };
-  return { conn, sent, setStatus, receive, seat, isClosed: () => closed };
-}
+const LOST = { state: 'waiting', delayMs: 500, code: 1006 } as const;
 
 function view(hasDeck: boolean, started = false): PlayerView {
   const me: PlayerSummary = {
@@ -86,55 +38,24 @@ function view(hasDeck: boolean, started = false): PlayerView {
 
 const decks = (sent: ClientMsg[]) => sent.filter((m) => m.t === 'deck');
 const state = (v: PlayerView): ServerMsg => ({ t: 'state', view: v });
+const deckMsg = (d: DeckChoice) => ({ t: 'deck', ...d });
 
 describe('sending the deck', () => {
-  it('goes once, with the first lobby state', () => {
+  // 'seat' is a (re)join; the other steps are the lobby state the server answers with.
+  it.each<[string, ('seat' | 'lobby' | 'lobby+deck' | 'started')[], number]>([
+    ['once, with the first lobby state', ['seat', 'lobby', 'lobby', 'lobby+deck'], 1],
+    ['replacing the deck the seat already holds', ['seat', 'lobby+deck'], 1],
+    ['never once the game has started, so a rejoin cannot touch the table', ['seat', 'started', 'seat', 'started'], 0],
+    ['not again after a reconnect to a seat that still has it', ['seat', 'lobby', 'seat', 'lobby+deck'], 1],
+    ['again after a reconnect to a seat without it (server restarted)', ['seat', 'lobby', 'seat', 'lobby'], 2],
+  ])('goes %s', (_name, steps, count) => {
     const fake = fakeConnection();
     createRoomClient(fake.conn, DECK);
-    fake.seat();
-    expect(fake.sent).toEqual([]);
-    fake.receive(state(view(false)));
-    fake.receive(state(view(false)));
-    fake.receive(state(view(true)));
-    expect(decks(fake.sent)).toEqual([{ t: 'deck', ...DECK }]);
-  });
-
-  it('replaces the deck the seat already holds when the player joins the lobby with one', () => {
-    const fake = fakeConnection();
-    createRoomClient(fake.conn, DECK);
-    fake.seat();
-    fake.receive(state(view(true)));
-    expect(decks(fake.sent)).toHaveLength(1);
-  });
-
-  it('is never sent once the game has started, so a rejoin cannot touch the table', () => {
-    const fake = fakeConnection();
-    createRoomClient(fake.conn, DECK);
-    fake.seat();
-    fake.receive(state(view(true, true)));
-    fake.seat();
-    fake.receive(state(view(true, true)));
-    expect(fake.sent).toEqual([]);
-  });
-
-  it('is not sent again after a reconnect to a seat that still has it', () => {
-    const fake = fakeConnection();
-    createRoomClient(fake.conn, DECK);
-    fake.seat();
-    fake.receive(state(view(false)));
-    fake.seat();
-    fake.receive(state(view(true)));
-    expect(decks(fake.sent)).toHaveLength(1);
-  });
-
-  it('is sent again after a reconnect to a seat without it (the server restarted)', () => {
-    const fake = fakeConnection();
-    createRoomClient(fake.conn, DECK);
-    fake.seat();
-    fake.receive(state(view(false)));
-    fake.seat();
-    fake.receive(state(view(false)));
-    expect(decks(fake.sent)).toHaveLength(2);
+    for (const step of steps) {
+      if (step === 'seat') fake.seat();
+      else fake.receive(state(view(step === 'lobby+deck' || step === 'started', step === 'started')));
+    }
+    expect(decks(fake.sent)).toEqual(Array(count).fill(deckMsg(DECK)));
   });
 
   it('sends a new choice straight away in the lobby', () => {
@@ -143,10 +64,7 @@ describe('sending the deck', () => {
     fake.seat();
     fake.receive(state(view(false)));
     client.setDeck(OTHER);
-    expect(decks(fake.sent)).toEqual([
-      { t: 'deck', ...DECK },
-      { t: 'deck', ...OTHER },
-    ]);
+    expect(decks(fake.sent)).toEqual([deckMsg(DECK), deckMsg(OTHER)]);
   });
 
   it('holds a new choice made while disconnected and sends it on return', () => {
@@ -154,14 +72,11 @@ describe('sending the deck', () => {
     const client = createRoomClient(fake.conn, DECK);
     fake.seat();
     fake.receive(state(view(false)));
-    fake.setStatus({ state: 'waiting', delayMs: 500, code: 1006 });
+    fake.setStatus(LOST);
     client.setDeck(OTHER);
     fake.seat();
     fake.receive(state(view(true)));
-    expect(decks(fake.sent)).toEqual([
-      { t: 'deck', ...DECK },
-      { t: 'deck', ...OTHER },
-    ]);
+    expect(decks(fake.sent)).toEqual([deckMsg(DECK), deckMsg(OTHER)]);
   });
 
   it('can join without a deck and choose one later', () => {
@@ -192,21 +107,24 @@ describe('what the screens get', () => {
 
   it('passes server errors on, and nothing else', () => {
     const fake = fakeConnection();
-    const client = createRoomClient(fake.conn, null);
     const got: string[] = [];
-    client.onError((text) => got.push(text));
+    createRoomClient(fake.conn, null).onError((text) => got.push(text));
     fake.receive({ t: 'error', text: 'The room is full.' });
     fake.receive({ t: 'log', text: 'Bob joined' });
     expect(got).toEqual(['The room is full.']);
   });
 
-  it('says so when an action cannot be sent', () => {
+  it('says so, and records it, when an action cannot be sent', () => {
     const fake = fakeConnection();
     const client = createRoomClient(fake.conn, null);
     const got: string[] = [];
     client.onError((text) => got.push(text));
     expect(client.send({ t: 'draw', n: 1 })).toBe(false);
     expect(got).toEqual(['Not connected, so that was not sent. Try again once you are reconnected.']);
+    expect(lastSendWent()).toBe(false); // a typed chat message can stay in its box
+    fake.seat();
+    client.send({ t: 'chat', text: 'hi' });
+    expect(lastSendWent()).toBe(true);
   });
 
   it('leaving closes the connection and stops reporting', () => {
@@ -220,13 +138,27 @@ describe('what the screens get', () => {
     expect(fake.isClosed()).toBe(true);
     expect(changes).toBe(0);
   });
+
+  it('says the old game is gone and drops the old view when the seat was lost', () => {
+    const fake = fakeConnection();
+    const client = createRoomClient(fake.conn, null);
+    let changes = 0;
+    client.onChange(() => (changes += 1));
+    fake.seat();
+    fake.receive(state(view(true, true)));
+    expect(client.notice).toBeNull();
+    fake.seat(true);
+    expect(client.notice).toBe('The host restarted, so the old game is gone. You are in a new game in room ABCD.');
+    expect(client.view).toBeNull();
+    expect(changes).toBeGreaterThan(1);
+  });
 });
 
 describe('leaving the seat', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  function leaving(state_: PlayerView | null, connected = true) {
+  function leaving(shown: PlayerView | null, connected = true) {
     const fake = fakeConnection();
     const keys = new Map([['ABCD', 'k']]);
     const forgotten: string[] = [];
@@ -239,8 +171,8 @@ describe('leaving the seat', () => {
     };
     const client = createRoomClient(fake.conn, null, seats);
     fake.seat();
-    if (state_) fake.receive(state(state_));
-    if (!connected) fake.setStatus({ state: 'waiting', delayMs: 500, code: 1006 });
+    if (shown) fake.receive(state(shown));
+    if (!connected) fake.setStatus(LOST);
     client.leave();
     return { fake, forgotten, keys };
   }
@@ -255,20 +187,6 @@ describe('leaving the seat', () => {
     expect(fake.isClosed()).toBe(true);
   });
 
-  it('keeps the key when the answer never comes, so the player can still return', () => {
-    const { fake, forgotten } = leaving(view(true));
-    vi.advanceTimersByTime(5000);
-    expect(forgotten).toEqual([]);
-    expect(fake.isClosed()).toBe(true);
-  });
-
-  it('keeps the key when the connection drops before the server confirmed', () => {
-    const { fake, forgotten } = leaving(view(true));
-    fake.setStatus({ state: 'waiting', delayMs: 500, code: 1006 });
-    expect(forgotten).toEqual([]);
-    expect(fake.isClosed()).toBe(true);
-  });
-
   it('does not forget a newer key that a quick rejoin stored meanwhile', () => {
     const { fake, forgotten, keys } = leaving(view(true));
     keys.set('ABCD', 'newer');
@@ -277,59 +195,24 @@ describe('leaving the seat', () => {
     expect(keys.get('ABCD')).toBe('newer');
   });
 
-  it('in a started game keeps the seat and the key', () => {
-    const { fake, forgotten } = leaving(view(true, true));
-    expect(fake.sent).toEqual([]);
+  it.each<[string, () => ReturnType<typeof leaving>, boolean]>([
+    ['the answer never comes', () => {
+      const out = leaving(view(true));
+      vi.advanceTimersByTime(5000);
+      return out;
+    }, true],
+    ['the connection drops before the server confirmed', () => {
+      const out = leaving(view(true));
+      out.fake.setStatus(LOST);
+      return out;
+    }, true],
+    ['the game has started', () => leaving(view(true, true)), false],
+    ['there is no connection to say so on', () => leaving(view(true), false), false],
+    ['it is not yet known whether the game has started', () => leaving(null), false],
+  ])('keeps the key when %s, so the player can return', (_name, run, asked) => {
+    const { fake, forgotten } = run();
     expect(forgotten).toEqual([]);
+    expect(fake.sent).toEqual(asked ? [{ t: 'leave' }] : []);
     expect(fake.isClosed()).toBe(true);
-  });
-
-  it('keeps the key when there is no connection to say so on', () => {
-    const { fake, forgotten } = leaving(view(true), false);
-    expect(fake.sent).toEqual([]);
-    expect(forgotten).toEqual([]);
-    expect(fake.isClosed()).toBe(true);
-  });
-
-  it('keeps the key when it is not yet known whether the game has started', () => {
-    const { fake, forgotten } = leaving(null);
-    expect(fake.sent).toEqual([]);
-    expect(forgotten).toEqual([]);
-    expect(fake.isClosed()).toBe(true);
-  });
-});
-
-describe('a seat that was lost', () => {
-  it('says the old game is gone and drops the old view', () => {
-    const fake = fakeConnection();
-    const client = createRoomClient(fake.conn, null);
-    let changes = 0;
-    client.onChange(() => (changes += 1));
-    fake.seat();
-    fake.receive(state(view(true, true)));
-    expect(client.notice).toBeNull();
-    fake.seat(true);
-    expect(client.notice).toBe('The host restarted, so the old game is gone. You are in a new game in room ABCD.');
-    expect(client.view).toBeNull();
-    expect(changes).toBeGreaterThan(1);
-  });
-
-  it('says nothing for an ordinary seat', () => {
-    const fake = fakeConnection();
-    const client = createRoomClient(fake.conn, null);
-    fake.seat();
-    expect(client.notice).toBeNull();
-  });
-});
-
-describe('the outcome of the last send', () => {
-  it('is recorded, so a typed message can stay in its box when it did not go', () => {
-    const fake = fakeConnection();
-    const client = createRoomClient(fake.conn, null);
-    client.send({ t: 'chat', text: 'hi' });
-    expect(lastSendWent()).toBe(false);
-    fake.seat();
-    client.send({ t: 'chat', text: 'hi' });
-    expect(lastSendWent()).toBe(true);
   });
 });

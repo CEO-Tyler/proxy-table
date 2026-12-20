@@ -1,9 +1,8 @@
-import { parseCardDatabase } from '@proxytable/shared';
 import { describe, expect, it } from 'vitest';
 import { loadIndex } from '../data/cardIndex.js';
 import { createMemoryStore } from '../data/kvStore.js';
-import { cardsXml, codXml } from '../testing/fakeFs.js';
-import { findFile, listDirectory, NotCockatriceFolderError, resolveCockatriceRoot } from './cockatriceFolder.js';
+import { cardsXml, codXml, recordingParser } from '../testing/fakeFs.js';
+import { findDirectory, findFile, listDirectory, NotCockatriceFolderError, resolveCockatriceRoot } from './cockatriceFolder.js';
 import { dirFromFileList } from './fileListFolder.js';
 
 /** A File as `<input webkitdirectory>` gives it: with the path from the picked folder down. */
@@ -12,8 +11,6 @@ function picked(path: string, content = ''): File {
   Object.defineProperty(file, 'webkitRelativePath', { value: path });
   return file;
 }
-
-const parser = { parse: async (file: File) => parseCardDatabase(await file.text()), close() {} };
 
 describe('dirFromFileList', () => {
   const files = [
@@ -24,26 +21,21 @@ describe('dirFromFileList', () => {
     picked('Cockatrice/decks/My Deck.cod', 'deck'),
   ];
 
-  it('rebuilds the folder tree under the picked folder', async () => {
+  it('rebuilds the folder tree under the picked folder, listing the same way twice', async () => {
     const root = dirFromFileList(files);
     expect(root.name).toBe('Cockatrice');
-    const top = await listDirectory(root);
-    expect([...top.keys()].sort()).toEqual(['cards.xml', 'customsets', 'decks', 'pics']);
-    expect(top.get('cards.xml')?.kind).toBe('file');
-    expect(top.get('pics')?.kind).toBe('directory');
+    for (let pass = 0; pass < 2; pass++) {
+      const top = await listDirectory(root);
+      expect([...top.keys()].sort()).toEqual(['cards.xml', 'customsets', 'decks', 'pics']);
+      expect(top.get('cards.xml')?.kind).toBe('file');
+      expect(top.get('pics')?.kind).toBe('directory');
+    }
   });
 
   it('hands back the very files that were picked', async () => {
-    const root = dirFromFileList(files);
-    const art = await findFile(root, 'pics', 'custom', 'caelan', 'Caelan', 'art.PNG');
+    const art = await findFile(dirFromFileList(files), 'pics', 'custom', 'caelan', 'Caelan', 'art.PNG');
     expect(art?.name).toBe('Art.png');
     expect(await art!.getFile()).toBe(files[2]);
-  });
-
-  it('lists a folder again the same way the second time', async () => {
-    const root = dirFromFileList(files);
-    expect((await listDirectory(root)).size).toBe(4);
-    expect((await listDirectory(root)).size).toBe(4);
   });
 
   it('works whether the data folder or the outer Cockatrice folder was picked', async () => {
@@ -61,7 +53,7 @@ describe('dirFromFileList', () => {
       picked('Cockatrice/pics/CUSTOM/Tyler/Home Brew.jpg', 'jpg'),
       picked('Cockatrice/decks/My Deck.cod', codXml('My Deck', [['Home Brew', 2, 'Tyler', '2']])),
     ]);
-    const index = await loadIndex(root, () => {}, { store: createMemoryStore(), parser, remote: null, createObjectUrl: () => 'blob:art' });
+    const index = await loadIndex(root, () => {}, { store: createMemoryStore(), parser: recordingParser(), remote: null, createObjectUrl: () => 'blob:art' });
     expect(index.warnings).toEqual([]);
     expect([...index.byName.keys()].sort()).toEqual(['Bird', 'Home Brew', 'Real Card']);
     expect(await index.listDecks()).toEqual([{ file: 'My Deck.cod', name: 'My Deck' }]);
@@ -69,11 +61,8 @@ describe('dirFromFileList', () => {
     expect(await index.images.customArt(['Home Brew'], ['Tyler'])).toBe('blob:art');
   });
 
-  it('says so when nothing was picked', () => {
+  it('says so when nothing was picked, and ignores files that come without a folder path', async () => {
     expect(() => dirFromFileList([])).toThrow(/no files/i);
-  });
-
-  it('ignores files that come without a folder path', async () => {
     const root = dirFromFileList([picked('Cockatrice/cards.xml'), new File([''], 'loose.txt')]);
     expect([...(await listDirectory(root)).keys()]).toEqual(['cards.xml']);
   });
@@ -84,15 +73,13 @@ describe('dirFromFileList', () => {
   });
 
   it('stays quick for a large picture folder', async () => {
-    const many: File[] = [];
-    for (let i = 0; i < 100_000; i++) {
-      many.push({ name: `c${i}.jpg`, webkitRelativePath: `Cockatrice/pics/downloadedPics/SET/c${i}.jpg` } as unknown as File);
-    }
+    const many = Array.from(
+      { length: 100_000 },
+      (_, i) => ({ name: `c${i}.jpg`, webkitRelativePath: `Cockatrice/pics/downloadedPics/SET/c${i}.jpg` }) as unknown as File,
+    );
     const began = performance.now();
-    const root = dirFromFileList(many);
-    const found = await listDirectory((await listDirectory(root)).get('pics') as never);
-    const set = await listDirectory((await listDirectory(found.get('downloadedPics') as never)).get('SET') as never);
-    expect(set.size).toBe(100_000);
+    const pics = (await findDirectory(dirFromFileList(many), 'pics', 'downloadedPics', 'SET'))!;
+    expect((await listDirectory(pics)).size).toBe(100_000);
     expect(performance.now() - began).toBeLessThan(5000);
   });
 });
