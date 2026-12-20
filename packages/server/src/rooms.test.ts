@@ -138,6 +138,36 @@ describe('Room.broadcast', () => {
   });
 });
 
+describe('a connection closing during a broadcast', () => {
+  it('does not stop the others getting theirs', () => {
+    const reg = registry();
+    const room = reg.create('ABCD')!;
+    for (const name of ['Ann', 'Bob', 'Cat']) room.game.join(name);
+    const got: ServerMsg[][] = [[], [], []];
+    const peers: Peer[] = got.map((list, seat) => ({
+      send: (m) => {
+        list.push(m);
+        // Bob's socket goes away while his state is being sent, as onClose would handle it.
+        if (seat === 1 && m.t === 'state') {
+          room.detach(1, peers[1]!);
+          room.game.disconnect(1);
+        }
+      },
+      evict() {},
+    }));
+    peers.forEach((p, seat) => room.attach(seat, p));
+    expect(() => room.broadcast()).not.toThrow();
+    expect(got.map((list) => list.filter((m) => m.t === 'state').length)).toEqual([1, 1, 1]);
+    expect(room.connected).toBe(2);
+
+    // Cat's view was made after Bob left, so only Ann still needs the news, and Bob gets nothing.
+    room.broadcast();
+    expect(got.map((list) => list.filter((m) => m.t === 'state').length)).toEqual([2, 1, 1]);
+    for (const seat of [0, 2]) expect(got[seat]).toContainEqual({ t: 'log', text: 'Bob disconnected' });
+    expect(got[1]).not.toContainEqual({ t: 'log', text: 'Bob disconnected' });
+  });
+});
+
 describe('RoomRegistry at the room limit', () => {
   it('evicts the oldest empty, unstarted room to make space', () => {
     vi.useFakeTimers();

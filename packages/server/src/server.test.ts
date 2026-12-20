@@ -386,6 +386,30 @@ describe('rooms and play over websockets', () => {
 });
 
 describe('what a message sends back', () => {
+  it('drops a client that stops reading, mid-broadcast, and the others still get every update', async () => {
+    const server = await boot({ rateLimit: { perSecond: 1e6, burst: 1e6 } });
+    const [a, b, c] = [await TestClient.connect(server), await TestClient.connect(server), await TestClient.connect(server)];
+    await a.join('ABCD', 'Ann');
+    await b.join('ABCD', 'Bob'); // seat 1: in the middle of every broadcast
+    await c.join('ABCD', 'Cy');
+    await syncThrough(a, [a, b, c], 'ready');
+    const socket = (b.ws as unknown as { _socket: { pause(): void; resume(): void } })._socket;
+    socket.pause(); // Bob's tab stops reading; the server buffers for him until it gives up
+
+    const text = 'x'.repeat(490);
+    let sent = 0;
+    while (c.view.players[1]!.connected && sent < 5000) {
+      for (let i = 0; i < 50; i++) a.send({ t: 'chat', text: `${text} ${sent++}` });
+      await syncThrough(a, [a, c], `batch ${sent}`);
+    }
+    expect(c.view.players[1]!.connected).toBe(false);
+    const lines = (client: TestClient) => client.msgs.filter((m) => m.t === 'log' && m.text.startsWith(`Ann: ${text} `)).length;
+    expect(lines(a)).toBe(sent);
+    expect(lines(c)).toBe(sent);
+    socket.resume();
+    expect((await b.closed()).code).toBe(1006);
+  });
+
   it('answers a refused message with the error alone, to the sender alone', async () => {
     const { a, b } = await startedPair(await boot());
     await syncThrough(a, [a, b], 'before');
@@ -730,6 +754,27 @@ describe('seats and reconnects', () => {
     expect(server.roomCount()).toBe(0);
   });
 
+  it('a seat key from another room opens nothing of the seat it belongs to', async () => {
+    const server = await boot();
+    const { a } = await startedPair(server, 'GAME');
+    const other = await TestClient.connect(server);
+    await other.join('OTHR', 'Cy');
+
+    // Into a started game: refused, and no state at all.
+    const intruder = await TestClient.connect(server);
+    expect(await intruder.join('GAME', 'Cy', other.seatKey)).toMatchObject({ t: 'error', text: expect.stringMatching(/started/i) });
+    expect(intruder.msgs.some((m) => m.t === 'state')).toBe(false);
+
+    // Into a lobby: just a new seat with a new key; Ann's seat, hand and key stay hers.
+    const stray = await TestClient.connect(server);
+    expect(await stray.join('OTHR', 'Ann', a.seatKey)).toMatchObject({ t: 'seat', seat: 1 });
+    expect(stray.seatKey).not.toBe(a.seatKey);
+    expect(stray.view.hand).toEqual([]);
+    expect(stray.frames.join('')).not.toContain('ALPHA-card-');
+    await syncThrough(a, a, 'still mine');
+    expect(a.view.players[0]!.connected).toBe(true);
+  });
+
   it('close() leaves no timer behind, also for lobby seats whose sockets it closes', async () => {
     const { server, clock } = await bootClocked({ pingIntervalMs: 30_000 });
     const a = await TestClient.connect(server);
@@ -1018,6 +1063,17 @@ describe('room and connection limits', () => {
     await eventually(() => server.stats().sockets === 1, 'the first socket to be released');
     const c4 = await TestClient.connect(server);
     expect(await c4.join('ABCD', 'Bob')).toMatchObject({ t: 'seat', seat: 1 });
+  });
+
+  it('ignores X-Forwarded-For: the TCP peer address is what is counted', async () => {
+    const server = await boot({ maxSocketsPerAddress: 2, maxRoomCreatesPerMinute: 1 });
+    const forwarded = (ip: string) => ({ headers: { 'X-Forwarded-For': ip } });
+    const c1 = await TestClient.connect(server, forwarded('203.0.113.1'));
+    const c2 = await TestClient.connect(server, forwarded('203.0.113.2'));
+    const c3 = await TestClient.connect(server, forwarded('203.0.113.3'));
+    expect((await c3.closed()).code).toBe(1008); // all three are 127.0.0.1
+    expect(await c1.join('AAAA', 'Ann')).toMatchObject({ t: 'seat' });
+    expect(await c2.join('BBBB', 'Bob')).toMatchObject({ t: 'error', text: expect.stringMatching(/created too many rooms/i) });
   });
 
   it('caps room creations per address per minute, and recovers when the window passes', async () => {
