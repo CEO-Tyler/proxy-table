@@ -2,7 +2,6 @@
 // APIs. The transport (Task 8) calls join / applyMessage / disconnect, then sends viewFor(seat) to
 // every seat plus whatever takeMessages(seat) returns.
 import type {
-  CardRef,
   ClientMsg,
   GameSettings,
   Phase,
@@ -11,14 +10,14 @@ import type {
 } from '@proxytable/shared';
 import { LIMITS, PHASES } from '@proxytable/shared';
 import { declareAttack } from './attack.js';
-import { changeSettings, initialSettings } from './settings.js';
+import { initialSettings } from './settings.js';
 import * as v from './validate.js';
-import { newCard } from './game/cards.js';
+import { lobbyHandlers } from './game/lobby.js';
 import { moveHandlers } from './game/moves.js';
-import { draw, drawQuiet, HAND_SIZE, libraryHandlers, shuffleLibrary } from './game/library.js';
+import { draw, libraryHandlers } from './game/library.js';
 import { broadcastCue, disconnect, error, join, log, name, removeSeat, takeMessages, type JoinResult } from './game/seats.js';
 import { viewFor } from './game/view.js';
-import { currentTurn, emptyZones, player, randomInt, Refused, settings, type GameState } from './game/state.js';
+import { currentTurn, player, randomInt, Refused, settings, type GameState } from './game/state.js';
 
 export type { JoinResult } from './game/seats.js';
 
@@ -38,19 +37,6 @@ export interface GameOptions {
 const FINAL = new Set(['start', 'mulligan', 'shuffle']);
 
 const DRAW_INDEX = PHASES.indexOf('Draw');
-
-/** The library a deck starts with: a commander also listed among the cards leaves it. */
-function libraryOf(deck: { cards: CardRef[]; commanders: CardRef[] }): CardRef[] {
-  const library = [...deck.cards];
-  for (const c of deck.commanders) {
-    // Exact printing first, else by name.
-    let i = library.findIndex((x) => x.name === c.name && x.set === c.set && x.num === c.num);
-    if (i < 0) i = library.findIndex((x) => x.name === c.name);
-    if (i < 0) i = library.findIndex((x) => x.name.trim() === c.name.trim());
-    if (i >= 0) library.splice(i, 1);
-  }
-  return library;
-}
 
 export class Game {
   /** Everything the game holds (game/state.ts); the modules under game/ act on it. */
@@ -150,14 +136,11 @@ export class Game {
       case 'join':
         throw new Refused('Already seated.');
       case 'deck':
-        this.setDeck(seat, m);
-        return true;
+        return lobbyHandlers.deck(this.g, seat, m);
       case 'start':
-        this.start();
-        return true;
+        return lobbyHandlers.start(this.g);
       case 'settings':
-        this.changeSettings(seat, m);
-        return false;
+        return lobbyHandlers.settings(this.g, seat, m);
     }
 
     if (!this.g.table.started) throw new Refused('The game has not started yet.');
@@ -216,55 +199,6 @@ export class Game {
   }
 
   // ---- lobby -------------------------------------------------------------------------------
-
-  private setDeck(seat: number, m: Record<string, unknown>): void {
-    if (this.g.table.started) throw new Refused('Decks can only be changed in the lobby.');
-    const cards = v.cardRefs(m.cards, LIMITS.maxDeckSize);
-    const commanders = v.cardRefs(m.commanders, LIMITS.maxCommanders);
-    if (!cards || !commanders) throw new Refused('Malformed deck.');
-    // As start() builds it: a commander listed among the cards is one card, not two.
-    if (libraryOf({ cards, commanders }).length + commanders.length > LIMITS.maxDeckSize) {
-      throw new Refused('A deck holds at most 400 cards.');
-    }
-    player(this.g, seat).deck = { cards, commanders };
-    const cmdr = commanders.length ? `; commander: ${commanders.map((c) => c.name).join(', ')}` : '';
-    log(this.g, `${name(this.g, seat)} chose a deck (${cards.length} cards${cmdr})`);
-  }
-
-  private changeSettings(seat: number, m: Record<string, unknown>): void {
-    if (this.g.table.started) throw new Refused('Settings can only be changed before the game starts.');
-    const result = changeSettings(this.g.chosen, m, this.g.seats.length);
-    if (!result) throw new Refused('Malformed settings.');
-    this.g.chosen = result.chosen;
-    for (const p of this.g.table.players) p.life = this.g.chosen.startingLife;
-    if (result.notes.length > 0) log(this.g, `${name(this.g, seat)} changed the settings: ${result.notes.join(', ')}`);
-  }
-
-  /** Every seated player must have sent a deck. */
-  private start(): void {
-    if (this.g.table.started) throw new Refused('The game has already started.');
-    const waiting = this.g.seats.filter((_, i) => !this.g.table.players[i]?.deck).map((s) => s.name);
-    if (waiting.length) throw new Refused(`Waiting for decks from: ${waiting.join(', ')}`);
-    this.g.table.players.forEach((p, seat) => {
-      const deck = p.deck!;
-      p.zones = emptyZones();
-      p.zones.library = libraryOf(deck).map((ref) => newCard(this.g, ref, seat));
-      p.zones.command = deck.commanders.map((ref) => newCard(this.g, ref, seat, { commander: true }));
-      p.life = settings(this.g).startingLife;
-      p.counters = {};
-      p.mulligans = 0;
-      p.owedBottom = 0;
-      p.looking = [];
-      p.revealed = [];
-      shuffleLibrary(this.g, p);
-      drawQuiet(this.g, p, HAND_SIZE);
-    });
-    const first = randomInt(this.g, this.g.table.players.length);
-    this.g.table.started = true;
-    this.g.table.turn = { activeSeat: first, phase: 'Untap', number: 1 };
-    this.g.table.drewThisTurn = false;
-    log(this.g, `The game starts. ${name(this.g, first)} goes first.`);
-  }
 
   // ---- turn flow ---------------------------------------------------------------------------
 
