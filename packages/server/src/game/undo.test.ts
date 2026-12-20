@@ -118,6 +118,22 @@ describe('undo never takes back what a player has seen', () => {
     expect(game.viewFor(1).revealed).toHaveLength(1);
   });
 
+  it('closing a look or hiding a reveal is final: undo does not bring either back', () => {
+    const { game } = started();
+    game.applyMessage(0, { t: 'move', iid: handCard(game, 0).iid, to: 'battlefield' });
+    game.applyMessage(0, { t: 'look', n: 2 });
+    game.applyMessage(0, { t: 'closeLook' });
+    game.applyMessage(0, { t: 'undo' });
+    expect(errors(game, 0)).toEqual(NOTHING);
+    expect(game.viewFor(0).looking).toHaveLength(0);
+
+    game.applyMessage(0, { t: 'reveal', iids: [handCard(game, 0).iid] });
+    game.applyMessage(0, { t: 'hideRevealed' });
+    game.applyMessage(0, { t: 'undo' });
+    expect(errors(game, 0)).toEqual(NOTHING);
+    expect(game.viewFor(1).revealed).toHaveLength(0);
+  });
+
   it('a pass or a phase change that draws a card is final; one that draws nothing is not', () => {
     const { game } = started();
     const first = game.viewFor(0).turn!.activeSeat;

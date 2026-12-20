@@ -94,6 +94,8 @@ export const libraryHandlers = {
     // Nothing to close is no action, so it leaves the undo step (maybe another player's) alone.
     if (p.looking.length === 0) return false;
     p.looking = [];
+    // Final: undoing the close would open the look again, a second sight of cards already put away.
+    g.showedHidden = true;
     return true;
   },
   mill(g, seat, m) {
@@ -132,6 +134,8 @@ export const libraryHandlers = {
     const p = player(g, seat);
     if (p.revealed.length === 0) return false;
     p.revealed = [];
+    // Final for the same reason: undoing it would reveal the cards again.
+    g.showedHidden = true;
     return true;
   },
 } satisfies Partial<Record<ClientMsg['t'], Handler>>;

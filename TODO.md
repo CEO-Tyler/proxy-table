@@ -68,6 +68,12 @@ first fix round (branch `fix/todo-round-1`). Items fixed in that round were remo
 
 ## F. Client
 
+4. At 1366x768 with four players the "You are revealing" banner wraps and covers opponents' names and
+   Attack buttons until closed (`ui/styles.css` `.reveal-banner`).
+5. At 1366x768 the "tax N" badge wraps and is cut off in your own Command box (`.badge.tax`); it is
+   fine on an opponent's commander.
+6. After a refused action the log can stop following new lines until scrolled down (`ui/chat.ts:33`).
+7. The look panel overlaps an opponent's pile buttons in the two-player layout.
 1. The "tokens.xml was not found" warning shows on every join screen: show it once, less loudly.
 2. An opponent's token leaving the battlefield plays "destroyed" even when exiled. The server log would
    have to say where it went.
