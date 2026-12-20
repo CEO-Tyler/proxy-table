@@ -104,6 +104,8 @@
 .r-flash.opp { animation: r-flash 0.8s ease-out 2; }
 .r-pstat { margin-left: 6px; font-size: 11px; color: var(--good); font-weight: 700; }
 .r-pstat.out { color: var(--bad); }
+/* Cards of the library the game shows (a search, a by-hand look): below the turn bar, beside the dock. */
+.look-panel.rules-look { top: auto; bottom: 8px; right: calc(min(560px, 58%) + 28px); left: 8px; max-height: 42%; }
 
 /* ---- fix window ---- */
 .fix-panel { position: fixed; z-index: 55; top: 70px; right: calc(var(--side-w) + 16px); width: 380px; max-height: calc(100vh - 100px); }

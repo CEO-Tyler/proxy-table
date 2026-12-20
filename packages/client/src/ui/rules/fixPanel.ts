@@ -186,7 +186,7 @@ export function openFixPanel(rules: RulesController, preset?: FixPreset): HTMLEl
     'div.fix-panel.float-panel',
     { role: 'dialog' },
     h('div.float-head', null, h('span', null, 'Fix the table'), h('span.spacer'), shut),
-    h('div.fix-body', null, h('p.muted', null, 'Puts anything right by hand. Everyone sees it in the log, and you can undo it.'), kinds, fields, describe),
+    h('div.fix-body', null, h('p.muted', null, 'Puts anything right by hand. Everyone sees it in the log. Undo takes it back, unless it drew, shuffled or showed cards.'), kinds, fields, describe),
     h('div.float-actions', null, apply),
   );
   fill();
