@@ -18,7 +18,7 @@
 import type { Color } from '@proxytable/shared';
 import { ask, makePrompt, pushTask, takeAnswers } from './agenda.js';
 import { PREDEFINED_TOKENS } from './builtin.js';
-import { effectSteps, isLegalTarget, sourceDerivedOf, targetReqs } from './casting.js';
+import { effectSteps, isLegalTarget, modeTexts, sourceDerivedOf, targetSlots } from './casting.js';
 import { allChars, chars, controllerOf } from './characteristics.js';
 import { clone } from './clone.js';
 import { removeFromCombat } from './combat.js';
@@ -172,9 +172,15 @@ function bindingObj(b: Binding | undefined): ObjId | null {
 
 /** The targets chosen for requirement i that are still legal (CR 608.2b: the others are left out). */
 function legalTargets(run: Run, i: number): Target[] {
-  const reqs = targetReqs(effectSteps(run.state, run.lib, run.obj), run.st.modes);
-  const req = reqs[i] ?? null;
-  return (run.st.targets[i] ?? []).filter((target) => isLegalTarget(run.state, run.lib, run.obj, req, target));
+  // The chosen targets are listed in the order of the requirements of the chosen modes (CR 700.2).
+  const slots = targetSlots(effectSteps(run.state, run.lib, run.obj), run.st.modes);
+  return chosenAt(run, slots.findIndex((slot) => slot.i === i));
+}
+
+/** The same by place in the list of chosen targets, for code that looks through all of them. */
+function chosenAt(run: Run, at: number): Target[] {
+  const req = targetSlots(effectSteps(run.state, run.lib, run.obj), run.st.modes)[at]?.req ?? null;
+  return (run.st.targets[at] ?? []).filter((target) => isLegalTarget(run.state, run.lib, run.obj, req, target));
 }
 
 /** The objects a reference names right now, in a stable order. */
@@ -240,7 +246,7 @@ function players(run: Run, who: PlayerRef, whoRef?: Ref): Seat[] {
     case 'targetPlayer': case 'targetOpponent': {
       // Without a whoRef (IR written by hand): the first player among the targets.
       for (let i = 0; i < run.st.targets.length; i++) {
-        const seats = legalTargets(run, i).flatMap((t) => ('player' in t ? [t.player] : []));
+        const seats = chosenAt(run, i).flatMap((t) => ('player' in t ? [t.player] : []));
         if (seats.length > 0) return seats;
       }
       return [];
@@ -257,7 +263,7 @@ function players(run: Run, who: PlayerRef, whoRef?: Ref): Seat[] {
       if (b && 'player' in b) return alive([b.player]);
       // No event named a player: the player an earlier instruction targeted (the compiler lets nothing else through).
       for (let i = 0; i < run.st.targets.length; i++) {
-        const seats = legalTargets(run, i).flatMap((t) => ('player' in t ? [t.player] : []));
+        const seats = chosenAt(run, i).flatMap((t) => ('player' in t ? [t.player] : []));
         if (seats.length > 0) return seats;
       }
       return [];
@@ -576,7 +582,7 @@ function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
         if (Math.min(step.max, step.modes.length) > 0) {
           return askFor(run, makePrompt(state, {
             seat: run.you, for: run.obj.id, title: 'choosing modes',
-            body: { k: 'modes', min, max: Math.min(step.max, step.modes.length), texts: step.modes.map((_, i) => 'Mode ' + (i + 1)) },
+            body: { k: 'modes', min, max: Math.min(step.max, step.modes.length), texts: modeTexts(state, lib, run.obj, step) },
             default: { k: 'modes', modes: step.modes.slice(0, min).map((_, i) => i) },
           }));
         }

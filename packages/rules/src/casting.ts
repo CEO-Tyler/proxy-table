@@ -27,6 +27,7 @@ import {
   cardOf, findObject, getObject, isCommander, isPlaying, isSummoningSick, livingSeats, makeMoveRequest, makeStackData, objectsIn,
   permanentsOf, sameTarget, task,
 } from './state.js';
+import { effectText } from './text/explain.js';
 import { condition } from './triggers.js';
 import * as zones from './zones.js';
 
@@ -307,8 +308,8 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
           const min = Math.min(modal.min, modal.modes.length);
           const prompt = makePrompt(state, {
             seat, for: obj.id, title: 'choosing modes',
-            body: { k: 'modes', min, max: Math.min(modal.max, modal.modes.length), texts: modal.modes.map((_, i) => 'Mode ' + (i + 1) + modeCostNote(state, lib, obj, modal, i)) },
-            default: { k: 'modes', modes: modal.modes.slice(0, min).map((_, i) => i) },
+            body: { k: 'modes', min, max: Math.min(modal.max, modal.modes.length), texts: modeTexts(state, lib, obj, modal).map((text, i) => text + modeCostNote(state, lib, obj, modal, i)) },
+            default: { k: 'modes', modes: suggestedModes(state, lib, obj, steps, modal) },
           });
           ask(state, prompt, { ...t, stage: 1 });
           return;
@@ -392,7 +393,28 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
   }
 };
 
-/** " (costs {1} more)" for a mode with an additional cost that has to be paid now (CR 601.2b). */
+/**
+ * Each mode of a modal effect in words, for the prompt that asks which (CR 700.2): the words of
+ * the card where the compiler kept them, else the instructions of the mode explained. "~" is
+ * written out as the name of the spell or of the ability's source.
+ */
+export function modeTexts(state: GameState, lib: CardLibrary, obj: GameObject, modal: Extract<StepIR, { op: 'modal' }>): string[] {
+  const name = sourceDerivedOf(state, lib, obj)?.name ?? '';
+  return modal.modes.map((mode, i) => {
+    let text = modal.texts?.[i]?.trim() ?? '';
+    if (text === '') {
+      try {
+        text = effectText(mode);
+      } catch {
+        text = '';
+      }
+    }
+    if (text === '') return 'Mode ' + (i + 1);
+    return name === '' ? text : text.replaceAll('~', name);
+  });
+}
+
+/** " (with its additional cost)" for a mode with an additional cost that has to be paid now (CR 601.2b). */
 function modeCostNote(state: GameState, lib: CardLibrary, obj: GameObject, modal: Extract<StepIR, { op: 'modal' }>, i: number): string {
   const cost = modal.costs?.[i];
   if (!cost || ((cost.mana ?? []).length === 0 && cost.parts.length === 0)) return '';
@@ -506,6 +528,15 @@ export function effectSteps(state: GameState, lib: CardLibrary, obj: GameObject)
  * effect, only those of the chosen modes (CR 700.2).
  */
 export function targetReqs(steps: readonly StepIR[], modes: readonly number[]): TargetReq[] {
+  return targetSlots(steps, modes).map((slot) => slot.req);
+}
+
+/**
+ * The same requirements with the number each has in the instructions (a target reference's i).
+ * The targets chosen are kept in this order (StackData.targets), so of a modal effect the list
+ * holds only those of the chosen modes: a reference finds its own by its number, not by position.
+ */
+export function targetSlots(steps: readonly StepIR[], modes: readonly number[]): { i: number; req: TargetReq }[] {
   const chosen = steps.flatMap((s) => (s.op === 'modal' ? modes.flatMap((i) => s.modes[i]?.steps ?? []) : [s]));
   const found = new Map<number, TargetReq>();
   const walk = (value: unknown): void => {
@@ -522,7 +553,18 @@ export function targetReqs(steps: readonly StepIR[], modes: readonly number[]): 
     Object.values(rec).forEach(walk);
   };
   walk(chosen);
-  return [...found.keys()].sort((a, b) => a - b).map((i) => found.get(i) as TargetReq);
+  return [...found.keys()].sort((a, b) => a - b).map((i) => ({ i, req: found.get(i) as TargetReq }));
+}
+
+/**
+ * The modes the suggestion takes (CR 700.2): the first ones whose own targets are there, so that
+ * the default answer can be carried through whenever any choice can; else simply the first.
+ */
+export function suggestedModes(state: GameState, lib: CardLibrary, as: GameObject, steps: readonly StepIR[], modal: Extract<StepIR, { op: 'modal' }>): number[] {
+  const min = Math.min(modal.min, modal.modes.length);
+  const there = (mode: number): boolean => targetReqs(steps, [mode]).every((req) => req.min === 0 || targetCandidates(state, lib, as, req).length >= req.min);
+  const able = modal.modes.map((_, i) => i).filter(there);
+  return able.length >= min ? able.slice(0, min) : modal.modes.slice(0, min).map((_, i) => i);
 }
 
 /** What an Aura spell targets (CR 702.5a). An Aura whose enchant line was not read may target any permanent. */
@@ -672,8 +714,9 @@ export function targetCandidates(state: GameState, lib: CardLibrary, obj: GameOb
 function targetsThere(state: GameState, lib: CardLibrary, seat: Seat, as: GameObject): boolean {
   const steps = effectSteps(state, lib, as);
   const modal = steps.find((s) => s.op === 'modal');
-  const modes = modal && modal.op === 'modal' ? Array.from({ length: modal.min }, (_, i) => i) : [];
-  return targetReqs(steps, modes).every((req) => req.min === 0 || targetCandidates(state, lib, { ...as, controller: seat }, req).length >= req.min);
+  const caster = { ...as, controller: seat };
+  const modes = modal && modal.op === 'modal' ? suggestedModes(state, lib, caster, steps, modal) : [];
+  return targetReqs(steps, modes).every((req) => req.min === 0 || targetCandidates(state, lib, caster, req).length >= req.min);
 }
 
 export const checkAnswer: CastingModule['checkAnswer'] = (state, lib, prompt, answer) => {

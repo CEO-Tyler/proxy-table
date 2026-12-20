@@ -12,7 +12,7 @@ export function parseWith<T>(p: P<T>, text: string, ctx: ParseCtx = PLAIN_CTX): 
 
 /** IR without where it was read from, for comparing readings of different texts. */
 export function withoutSpans<T>(v: T): T {
-  return JSON.parse(JSON.stringify(v, (k, x: unknown) => (k === 'span' || k === 'why' ? undefined : x))) as T;
+  return JSON.parse(JSON.stringify(v, (k, x: unknown) => (k === 'span' || k === 'why' || k === 'texts' ? undefined : x))) as T;
 }
 
 /** A parse context whose quoted abilities read as nothing (sub-grammar tests). */
