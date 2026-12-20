@@ -8,7 +8,7 @@ import { deckIndex, lobbyView, settle, useFakeDom } from '../../testing/tableKit
 import { createJoinForm, type JoinRequest } from '../joinForm.js';
 import { createRoomSettings } from '../roomSettings.js';
 import { createWaitingRoom } from '../waitingRoom.js';
-import { createRulesLobby, deckWarnings, parseOverrideFile, reportGroup, reportList } from './lobbyPanel.js';
+import { createRulesLobby, deckWarnings, mergeLines, parseOverrideFile, reportGroup, reportList } from './lobbyPanel.js';
 
 useFakeDom();
 
@@ -124,6 +124,19 @@ describe('the waiting room of a rules room', () => {
     const list = asFake(reportList({ t: 'rulesReport', cards: [owl, crew, token], full: 2, partly: 0, none: 0 }));
     expect(text(list)).toContain('How the game reads your deck: 1 done for you, 1 partly by hand, 0 by hand');
     expect(text(list)).toContain('The game does these for you (1 card, 1 token)');
+  });
+
+  it('shows a line with several abilities once, with the readings together and the weakest confidence', () => {
+    expect(
+      mergeLines([
+        { text: 'Reach, first strike.', conf: 'understood', reads: 'Reach' },
+        { text: 'Reach, first strike.', conf: 'partial', reads: 'First strike' },
+        { text: 'Flying', conf: 'understood', reads: 'Flying' },
+      ]),
+    ).toEqual([
+      { text: 'Reach, first strike.', conf: 'partial', reads: 'Reach; First strike' },
+      { text: 'Flying', conf: 'understood', reads: 'Flying' },
+    ]);
   });
 
   it('shows the deck check: the warnings when there are some, a line when there are none, nothing from an older server', () => {

@@ -37,6 +37,24 @@ export function reportGroup(card: RulesCardReport): ReportGroup {
 
 const plural = (n: number, one: string, many = one + 's'): string => n + ' ' + (n === 1 ? one : many);
 
+const CONF_ORDER = ['none', 'partial', 'understood'] as const;
+
+/**
+ * One row per line of card text: a line with several abilities ("Reach, first strike.") comes as
+ * one row per ability, each with the whole line; they are shown once, with the readings together.
+ */
+export function mergeLines(abilities: RulesCardReport['abilities']): RulesCardReport['abilities'] {
+  const out: RulesCardReport['abilities'] = [];
+  for (const a of abilities) {
+    const last = out.at(-1);
+    if (last && last.text === a.text) {
+      const conf = CONF_ORDER.find((c) => c === last.conf || c === a.conf) ?? a.conf;
+      out[out.length - 1] = { text: a.text, conf, reads: [last.reads, a.reads].filter((r) => r !== null).join('; ') || null };
+    } else out.push({ ...a });
+  }
+  return out;
+}
+
 /** One card of the report: its name, then each ability with how it is read. */
 export function reportCard(card: RulesCardReport): HTMLElement {
   return h(
@@ -47,7 +65,7 @@ export function reportCard(card: RulesCardReport): HTMLElement {
     h(
       'ul.r-report-abilities',
       null,
-      ...card.abilities.map((a) =>
+      ...mergeLines(card.abilities).map((a) =>
         h(
           'li',
           { dataset: { conf: a.conf } },
