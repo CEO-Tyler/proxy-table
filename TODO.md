@@ -91,8 +91,8 @@ Decisions:
 - Whether the client should be hostable apart from the server (it always uses its own origin).
 
 Data and assets:
-- `SGA Deck.cod`, `Reality Fracture Jace.cod` and `tokens.xml` are not in
-  `~/claudestuff/projects/MTG`; the real-deck tests can't run without them.
+- The copy of the group's data used for this check had no decks and no `tokens.xml`, so the real-data
+  tests ran against stand-in decks only. Run them once against a full Cockatrice folder.
 - Mickey Mouse Ring has no picture. Konahrik the Warlord 1 and 2 pictures look swapped.
 - Tyler's Treasure, Food and Athlete tokens aren't linked from the cards that make them.
 
