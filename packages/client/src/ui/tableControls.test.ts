@@ -1,45 +1,12 @@
 // A state update arrives between a player's clicks (their own earlier ones, or anyone's move). The
 // controls must stay the same elements, in place, or a click that has started is lost. These draw
 // the real table from the real game state, on the fake DOM.
-import type { ClientMsg } from '@proxytable/shared';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { demoIndex } from '../demo/demoCards.js';
-import { createDemoGame, DEMO_SEAT } from '../demo/demoGame.js';
-import { asElement, FakeElement, fakeGlobals } from '../testing/fakeDom.js';
-import { Overrides } from './overrides.js';
-import { disposeTable, renderTable } from './table.js';
+import { expect, describe, it, vi } from 'vitest';
+import { DEMO_SEAT } from '../demo/demoGame.js';
+import type { FakeElement } from '../testing/fakeDom.js';
+import { byClass, fireOnDocument, mountTable, useFakeDom } from '../testing/tableKit.js';
 
-beforeEach(() => {
-  for (const [name, value] of Object.entries(fakeGlobals())) vi.stubGlobal(name, value);
-});
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
-const index = demoIndex();
-
-function table() {
-  const game = createDemoGame();
-  const root = new FakeElement('div');
-  const sent: ClientMsg[] = [];
-  const draw = (): void =>
-    renderTable(game.viewFor(DEMO_SEAT), {
-      index,
-      overrides: new Overrides(null),
-      root: asElement(root),
-      images: async () => null,
-      send: (m) => sent.push(m),
-    });
-  draw();
-  /** Someone does something and the new state is drawn. */
-  const happen = (seat: number, msg: ClientMsg): void => {
-    game.applyMessage(seat, msg);
-    draw();
-  };
-  const hand = () => game.viewFor(DEMO_SEAT).hand;
-  const me = () => game.viewFor(DEMO_SEAT).players[DEMO_SEAT]!;
-  return { game, root, sent, draw, happen, hand, me, close: () => disposeTable(asElement(root)) };
-}
+useFakeDom(true);
 
 /** Holds on to these controls and checks later that none of them ever left the page. */
 function watch(root: FakeElement, controls: Record<string, FakeElement>) {
@@ -54,24 +21,23 @@ function watch(root: FakeElement, controls: Record<string, FakeElement>) {
 
 describe('table controls under state updates', () => {
   it('counts seven fast clicks on the life button, each with an update behind it', () => {
-    const t = table();
+    const t = mountTable();
     const lose = t.root.byTitle('Lose 1 life (Shift: 5)');
     const unmoved = watch(t.root, { lose, gain: t.root.byTitle('Gain 1 life (Shift: 5)') });
     const start = t.me().life;
     for (let i = 0; i < 7; i++) {
       unmoved();
       lose.click();
-      t.happen(DEMO_SEAT, t.sent.at(-1)!);
+      t.echo();
     }
     expect(t.me().life).toBe(start - 7);
-    expect(t.root.find('life total', (el) => el.className === 'life-val').textContent).toBe(String(start - 7));
+    expect(byClass(t.root, 'life-val').textContent).toBe(String(start - 7));
     lose.click({ shiftKey: true });
-    expect(t.sent.at(-1)).toEqual({ t: 'life', delta: -5 });
-    t.close();
+    expect(t.last()).toEqual({ t: 'life', delta: -5 });
   });
 
   it('keeps the counter buttons, their numbers following the game', () => {
-    const t = table();
+    const t = mountTable();
     const add = t.root.byTitle('Add a energy counter');
     const unmoved = watch(t.root, {
       add,
@@ -80,62 +46,63 @@ describe('table controls under state updates', () => {
       more: t.root.button('+ Counter'),
     });
     add.click();
-    t.happen(DEMO_SEAT, t.sent.at(-1)!);
+    t.echo();
     add.click();
-    t.happen(DEMO_SEAT, t.sent.at(-1)!);
+    t.echo();
     t.happen(DEMO_SEAT, { t: 'counter', iid: null, kind: 'poison', delta: 1 }); // a new row appears
     unmoved();
-    const panel = t.root.find('counter list', (el) => el.className === 'p-counters');
+    const panel = byClass(t.root, 'p-counters');
     expect(panel.textContent).toContain('energy−4+');
     expect(panel.textContent).toContain('poison−1+');
-
-    // A counter that returns to nothing goes away.
-    t.happen(DEMO_SEAT, { t: 'counter', iid: null, kind: 'energy', delta: -4 });
+    t.happen(DEMO_SEAT, { t: 'counter', iid: null, kind: 'energy', delta: -4 }); // back to nothing: the row goes
     expect(panel.textContent).not.toContain('energy');
-    t.close();
+
+    t.root.button('+ Counter').click({ clientX: 1, clientY: 1 });
+    const menu = byClass(document.body as unknown as FakeElement, 'menu');
+    expect(menu.textContent).toContain('poison−1+');
   });
 
-  it('opens the counter menu with the numbers of the moment', () => {
-    const t = table();
-    t.happen(DEMO_SEAT, { t: 'counter', iid: null, kind: 'poison', delta: 3 });
-    t.root.button('+ Counter').click({ clientX: 1, clientY: 1 });
-    const menu = (document.body as unknown as FakeElement).find('menu', (el) => el.className === 'menu');
-    expect(menu.textContent).toContain('poison−3+');
-    t.close();
+  it('closes a menu on a press outside it, or on Escape, but not on the press that opened it', () => {
+    const t = mountTable();
+    const open = (): FakeElement => {
+      t.root.button('+ Counter').click({ clientX: 1, clientY: 1 });
+      return byClass(document.body as unknown as FakeElement, 'menu');
+    };
+    const menu = open();
+    fireOnDocument('mousedown', { target: t.root }); // not yet listening: the opening click is still going
+    expect(menu.isConnected).toBe(true);
+    vi.advanceTimersByTime(0);
+    fireOnDocument('mousedown', { target: menu });
+    expect(menu.isConnected).toBe(true);
+    fireOnDocument('mousedown', { target: t.root });
+    expect(menu.isConnected).toBe(false);
+    const again = open();
+    fireOnDocument('keydown', { key: 'Escape' });
+    expect(again.isConnected).toBe(false);
   });
 
   it('keeps the turn bar, which follows whose turn it is', () => {
-    const t = table();
-    const controls = {
-      next: t.root.button('Next ▸'),
-      pass: t.root.button('Pass turn'),
-      combat: t.root.button('Combat'),
-      d6: t.root.button('d6'),
-      d20: t.root.button('d20'),
-      coin: t.root.button('Coin'),
-      token: t.root.button('Token…'),
-      undo: t.root.button('Undo'),
-    };
+    const t = mountTable();
+    const controls = Object.fromEntries(['Next ▸', 'Pass turn', 'Combat', 'd6', 'd20', 'Coin', 'Token…', 'Undo'].map((n) => [n, t.root.button(n)]));
     const unmoved = watch(t.root, controls);
 
-    controls.next.click();
-    expect(t.sent.at(-1)).toEqual({ t: 'phase', phase: 'Combat' });
-    t.happen(DEMO_SEAT, t.sent.at(-1)!);
-    expect(controls.combat.className).toContain('current');
-    controls.next.click();
-    expect(t.sent.at(-1)).toEqual({ t: 'phase', phase: 'Main2' });
+    controls['Next ▸']!.click();
+    expect(t.last()).toEqual({ t: 'phase', phase: 'Combat' });
+    t.echo();
+    expect(controls['Combat']!.className).toContain('current');
+    controls['Next ▸']!.click();
+    expect(t.last()).toEqual({ t: 'phase', phase: 'Main2' });
 
-    controls.pass.click();
-    expect(t.sent.at(-1)).toEqual({ t: 'passTurn' });
-    t.happen(DEMO_SEAT, t.sent.at(-1)!);
+    controls['Pass turn']!.click();
+    expect(t.last()).toEqual({ t: 'passTurn' });
+    t.echo();
     unmoved();
-    expect([controls.next.disabled, controls.pass.disabled, controls.combat.disabled]).toEqual([true, true, true]);
+    expect(['Next ▸', 'Pass turn', 'Combat'].map((n) => controls[n]!.disabled)).toEqual([true, true, true]);
     expect(t.root.find('turn label', (el) => el.className.startsWith('turn-who')).textContent).toBe("Birch's turn");
-    t.close();
   });
 
   it('keeps Mulligan and Reveal hand, which act on the hand of the moment', () => {
-    const t = table();
+    const t = mountTable();
     const mulligan = t.root.button('Mulligan');
     const reveal = t.root.button('Reveal hand');
     const unmoved = watch(t.root, { mulligan, reveal });
@@ -143,25 +110,24 @@ describe('table controls under state updates', () => {
     t.happen(1, { t: 'life', delta: -1 });
     unmoved();
     reveal.click();
-    expect(t.sent.at(-1)).toEqual({ t: 'reveal', iids: t.hand().map((c) => c.iid) });
+    expect(t.last()).toEqual({ t: 'reveal', iids: t.hand().map((c) => c.iid) });
 
     t.happen(DEMO_SEAT, { t: 'mulligan' });
     unmoved();
     expect(mulligan.textContent).toBe('Mulligan (1)');
-    expect(t.root.find('owed note', (el) => el.className === 'owed').textContent).toContain('Put 1 card on the bottom');
-    t.close();
+    expect(byClass(t.root, 'owed').textContent).toContain('Put 1 card on the bottom');
   });
 
   it("keeps an opponent's pile buttons and revealed cards", () => {
-    const t = table();
+    const t = mountTable();
     const graveyard = t.root.byTitle("Look at Birch's graveyard");
     const revealed = t.root.find('revealed row', (el) => el.className === 'opp-revealed' && !el.hidden);
-    const card = revealed.find('revealed card', (el) => el.className.includes('card'));
+    expect(revealed.parentNode?.className).toBe('opp-body'); // beside the battlefield, taking no height from it
     const unmoved = watch(t.root, {
       graveyard,
       exile: t.root.byTitle("Look at Birch's exile"),
       command: t.root.byTitle("Look at Birch's command"),
-      card,
+      card: revealed.find('revealed card', (el) => el.className.includes('card')),
     });
     t.happen(1, { t: 'mill', n: 2, to: 'graveyard' });
     t.happen(DEMO_SEAT, { t: 'life', delta: -1 });
@@ -169,11 +135,10 @@ describe('table controls under state updates', () => {
     expect(graveyard.textContent).toBe('Graveyard 4');
     graveyard.click();
     expect(t.root.textContent).toContain("Birch's graveyard · 4");
-    t.close();
   });
 
-  it('keeps the buttons of the library look, the reveal banner and the token picker', () => {
-    const t = table();
+  it('keeps the library look buttons, the reveal banner and the token picker', () => {
+    const t = mountTable();
     t.happen(DEMO_SEAT, { t: 'look', n: 3 });
     t.happen(DEMO_SEAT, { t: 'reveal', iids: [t.hand()[0]!.iid] });
     t.root.button('Token…').click();
@@ -184,17 +149,31 @@ describe('table controls under state updates', () => {
     const controls = { done: t.root.button('Done'), revealAll: t.root.button('Reveal all'), hide: t.root.button('Hide'), goblin };
     const unmoved = watch(t.root, controls);
 
-    goblin.click();
-    t.happen(DEMO_SEAT, t.sent.at(-1)!);
-    goblin.click();
-    t.happen(DEMO_SEAT, t.sent.at(-1)!);
+    for (let i = 0; i < 2; i++) {
+      goblin.click();
+      t.echo();
+    }
     t.happen(1, { t: 'life', delta: -1 });
     unmoved();
     expect(t.me().zones.battlefield.filter((c) => c.ref?.name === 'Goblin')).toHaveLength(2);
     controls.done.click();
-    expect(t.sent.at(-1)).toEqual({ t: 'closeLook' });
+    expect(t.last()).toEqual({ t: 'closeLook' });
     controls.revealAll.click();
-    expect(t.sent.at(-1)).toEqual({ t: 'reveal', iids: t.game.viewFor(DEMO_SEAT).looking.map((c) => c.iid) });
-    t.close();
+    expect(t.last()).toEqual({ t: 'reveal', iids: t.game.viewFor(DEMO_SEAT).looking.map((c) => c.iid) });
+  });
+
+  it('keeps the Transform button of the card detail and the Mana panel Export and Import', () => {
+    vi.useFakeTimers();
+    const t = mountTable();
+    const stalker = t.me().zones.battlefield.find((c) => c.ref?.name === 'Hollow Moon Stalker')!;
+    t.root.find('stalker', (el) => el.dataset.iid === stalker.iid).dispatch('mouseenter');
+    vi.advanceTimersByTime(500);
+    const transform = t.root.find('transform button', (el) => el.className.includes('transform'));
+    const unmoved = watch(t.root, { transform, export: t.root.button('Export'), import: t.root.button('Import') });
+    t.happen(DEMO_SEAT, { t: 'tap', iid: stalker.iid, tapped: true });
+    t.happen(DEMO_SEAT, { t: 'counter', iid: stalker.iid, kind: '+1/+1', delta: 1 });
+    unmoved();
+    transform.click();
+    expect(t.last()).toMatchObject({ t: 'transform', iid: stalker.iid });
   });
 });

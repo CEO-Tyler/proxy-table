@@ -1,39 +1,24 @@
 // The opponents' hands on the real table, drawn from the real game state on the fake DOM.
 import type { PlayerView } from '@proxytable/shared';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { demoIndex } from '../demo/demoCards.js';
-import { createDemoGame, DEMO_SEAT } from '../demo/demoGame.js';
-import { asElement, FakeElement, fakeGlobals } from '../testing/fakeDom.js';
+import { describe, expect, it, vi } from 'vitest';
+import { byClass, mountTable, useFakeDom } from '../testing/tableKit.js';
 import { holdHandAnimation } from './opponentHand.js';
-import { Overrides } from './overrides.js';
-import { disposeTable, renderTable } from './table.js';
 import { opponentsOf } from './viewModel.js';
 
-beforeEach(() => {
-  vi.useFakeTimers();
-  for (const [name, value] of Object.entries(fakeGlobals())) vi.stubGlobal(name, value);
-});
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-});
-
-const index = demoIndex();
+useFakeDom(true);
 
 function table() {
-  const root = new FakeElement('div');
-  const start = createDemoGame().viewFor(DEMO_SEAT);
-  const draw = (view: PlayerView): void =>
-    renderTable(view, { index, overrides: new Overrides(null), root: asElement(root), images: async () => null, send: () => {} });
+  const t = mountTable({ draw: false });
+  const start = t.game.viewFor(0);
   /** The same state, with the first opponent holding this many cards. */
   const holding = (count: number): PlayerView => {
     const first = opponentsOf(start)[0]!.seat;
     return { ...start, players: start.players.map((p) => (p.seat === first ? { ...p, handCount: count } : p)) };
   };
-  const strips = () => root.elements().filter((el) => el.className === 'opp-hand');
+  const strips = () => t.root.elements().filter((el) => el.className === 'opp-hand');
   const slots = () => strips()[0]!.elements().filter((el) => el.classList.contains('opp-hand-slot'));
-  const count = () => strips()[0]!.find('count', (el) => el.className === 'opp-hand-count').textContent;
-  return { root, start, draw, holding, strips, slots, count, close: () => disposeTable(asElement(root)) };
+  const withClass = (cls: string) => slots().filter((s) => s.classList.contains(cls));
+  return { ...t, start, holding, strips, slots, withClass, count: () => byClass(strips()[0]!, 'opp-hand-count').textContent };
 }
 
 describe('opponent hands', () => {
@@ -46,15 +31,13 @@ describe('opponent hands', () => {
       expect(strip.elements().filter((el) => el.className === 'card-back')).toHaveLength(opps[i]!.handCount);
       expect(strip.textContent).toContain(opps[i]!.name);
     });
-    t.close();
   });
 
   it('leaks nothing about the cards: the strip is made of the name, the count and plain backs', () => {
     const t = table();
     t.draw(t.holding(9));
     const strip = t.strips()[0]!;
-    const name = opponentsOf(t.start)[0]!.name;
-    expect(strip.textContent).toBe(`${name}9${'PT'.repeat(9)}`);
+    expect(strip.textContent).toBe(`${opponentsOf(t.start)[0]!.name}9${'PT'.repeat(9)}`);
     for (const el of [strip, ...strip.elements()]) {
       expect(el.dataset).toEqual({});
       expect([...el.attributes]).toEqual([]);
@@ -62,21 +45,19 @@ describe('opponent hands', () => {
       expect(el.title).toBe(el.className === 'opp-hand-count' ? 'Cards in hand' : '');
       expect(el.tagName).not.toBe('img');
     }
-    t.close();
   });
 
   it('does not animate the first draw, then animates cards coming and going', () => {
     const t = table();
     t.draw(t.holding(3));
-    expect(t.slots().some((s) => s.classList.contains('entering'))).toBe(false);
+    expect(t.withClass('entering')).toHaveLength(0);
     t.draw(t.holding(5));
-    expect(t.slots().filter((s) => s.classList.contains('entering'))).toHaveLength(2);
+    expect(t.withClass('entering')).toHaveLength(2);
     t.draw(t.holding(4));
     expect(t.count()).toBe('4');
-    expect(t.slots().filter((s) => s.classList.contains('leaving'))).toHaveLength(1);
+    expect(t.withClass('leaving')).toHaveLength(1);
     vi.runAllTimers();
     expect(t.slots()).toHaveLength(4);
-    t.close();
   });
 
   it('does not animate the catching up after a lost connection', () => {
@@ -87,9 +68,8 @@ describe('opponent hands', () => {
     t.draw(before); // the banner redraws the old state
     t.draw(t.holding(6));
     expect(t.slots()).toHaveLength(6);
-    expect(t.slots().some((s) => s.classList.contains('entering'))).toBe(false);
+    expect(t.withClass('entering')).toHaveLength(0);
     t.draw(t.holding(7));
-    expect(t.slots().filter((s) => s.classList.contains('entering'))).toHaveLength(1);
-    t.close();
+    expect(t.withClass('entering')).toHaveLength(1);
   });
 });
