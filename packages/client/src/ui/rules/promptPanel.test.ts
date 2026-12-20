@@ -154,9 +154,9 @@ const CASES: Case[] = [
   ['replacement', { k: 'replacement', options: ['Exile it instead', 'It enters tapped'] }, { k: 'replacement', choice: 0 }, (p) => p.root.button('It enters tapped').click(), { k: 'replacement', choice: 1 }],
   [
     'commanderToCommand',
-    { k: 'commanderToCommand', obj: 'a1', from: 'battlefield', to: 'graveyard' },
+    { k: 'commanderToCommand', obj: 'a1', from: 'graveyard', to: 'command' },
     { k: 'commanderToCommand', move: true },
-    (p) => p.root.button('No, let it go to its graveyard').click(),
+    (p) => p.root.button('No, leave it in your graveyard').click(),
     { k: 'commanderToCommand', move: false },
   ],
   ['yesNo', { k: 'yesNo', text: 'You may draw a card.' }, { k: 'yesNo', yes: false }, (p) => p.root.button('Yes').click(), { k: 'yesNo', yes: true }],
@@ -253,6 +253,13 @@ describe('the question panel', () => {
     p.root.button('Plains').click();
     expect(p.root.button('Confirm').disabled).toBe(true);
     expect(p.root.find('problem', (el) => el.className === 'r-problem').textContent).not.toBe('');
+  });
+
+  it('asks about the commander from where it went (the engine asks after it moved, CR 704.6d), and words the title for the viewer', () => {
+    const p = panel(prompt({ k: 'commanderToCommand', obj: 'a1', from: 'exile', to: 'command' }, { k: 'commanderToCommand', move: true }, { title: 'deciding whether to put their commander into the command zone' }));
+    expect(p.root.textContent).toContain('Your commander Dawn Recruit went to exile. Move it to the command zone?');
+    expect(p.root.textContent).toContain('Deciding whether to put your commander into the command zone');
+    expect(p.root.button('No, leave it in exile')).toBeDefined();
   });
 
   it('shows the card text and quick fixes when the player resolves by hand', () => {

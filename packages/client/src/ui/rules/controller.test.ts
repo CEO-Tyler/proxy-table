@@ -2,8 +2,9 @@
 // the protocol (views, events, refusals, undo), including kinds of events it does not know.
 import type { GameEvent } from '@proxytable/rules';
 import { describe, expect, it } from 'vitest';
-import { fakeRules, flush, obj, prompt, rulesPlayer, seatView } from '../../testing/rulesKit.js';
-import { FLASH_MS } from './controller.js';
+import type { Card } from '@proxytable/shared';
+import { fakeRules, fakeRulesLink, flush, obj, prompt, rulesPlayer, seatView } from '../../testing/rulesKit.js';
+import { FLASH_MS, RulesController } from './controller.js';
 
 const STOPS = { own: [], opponents: [], onOpponentStack: true, whenAttacked: true, skipWhenNothingToDo: false, autoCommanderToCommand: false, passUntil: null };
 const ev = (seq: number, e: object): GameEvent => ({ seq, vis: { k: 'public' }, e }) as unknown as GameEvent;
@@ -44,6 +45,22 @@ describe('the rules controller', () => {
     // A new view does not clear the stale notice by itself; the player dismisses it.
     f.controller.dismissRefusal();
     expect(f.controller.refusal).toBeNull();
+  });
+
+  it('does not offer the back face of a transforming card, but does of any other two-faced card', () => {
+    const hand = [obj('h1', 'Moonrise Pup', { zone: 'hand' }), obj('h2', 'River Door', { zone: 'hand' })];
+    const myActions = [
+      { action: { t: 'cast' as const, obj: 'h1', face: 'front' as const }, obj: 'h1', label: 'Cast' },
+      { action: { t: 'cast' as const, obj: 'h1', face: 'back' as const }, obj: 'h1', label: 'Cast' },
+      { action: { t: 'playLand' as const, obj: 'h2', face: 'back' as const }, obj: 'h2', label: 'Play' },
+    ];
+    const f = fakeRulesLink(seatView({ hand, myActions }));
+    const layouts: Record<string, string> = { 'Moonrise Pup': 'transform', 'River Door': 'modal_dfc' };
+    const c = new RulesController(f.link, { card: (name) => ({ layout: layouts[name] }) as Card });
+    expect(c.hintsFor('h1').map((h) => h.action)).toEqual([{ t: 'cast', obj: 'h1', face: 'front' }]);
+    expect(c.hintsFor('h2')).toHaveLength(1);
+    // Without the card database nothing is left out.
+    expect(fakeRules(seatView({ hand, myActions })).controller.hintsFor('h1')).toHaveLength(2);
   });
 
   it('believes the server about undo when the view says', () => {

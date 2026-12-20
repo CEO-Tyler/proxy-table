@@ -28,6 +28,11 @@ export const STEP_LABEL: Readonly<Record<Step, string>> = {
   cleanup: 'Cleanup',
 };
 
+/** Text the engine words about a player ("keep their opening hand"), said to that player. */
+export function forYou(text: string): string {
+  return text.replace(/\btheir\b/g, 'your').replace(/\bthemselves\b/g, 'yourself');
+}
+
 export function seatName(names: Names, seat: number): string {
   return names.players[seat] ?? 'Seat ' + (seat + 1);
 }

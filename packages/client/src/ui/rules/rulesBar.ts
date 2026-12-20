@@ -6,7 +6,7 @@ import { h, setChildren, setText } from '../dom.js';
 import { openSettings } from '../settingsDialog.js';
 import type { Ui } from '../uiTypes.js';
 import { openFixPanel } from './fixPanel.js';
-import { STEP_LABEL, manaText, seatName } from './words.js';
+import { STEP_LABEL, forYou, manaText, seatName } from './words.js';
 
 export class RulesBar {
   readonly element = h('div.turnbar.rules-bar');
@@ -96,7 +96,7 @@ export class RulesBar {
       const offered = new Set<number>();
       for (const w of view.waiting) {
         if (!(w.seat === holder && w.what === 'has priority')) {
-          parts.push(h('span.r-waiting', null, (w.seat === me ? 'You: ' : 'Waiting for ' + seatName(names, w.seat) + ': ') + w.what));
+          parts.push(h('span.r-waiting', null, w.seat === me ? 'You: ' + forYou(w.what) : 'Waiting for ' + seatName(names, w.seat) + ': ' + w.what));
         }
         const away = ui.view.players.find((p) => p.seat === w.seat)?.connected === false;
         if (away && w.seat !== me && !rules.spectator && !offered.has(w.seat)) {
