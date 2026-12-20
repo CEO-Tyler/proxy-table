@@ -171,6 +171,8 @@ describe('a rules room over WebSockets', () => {
     const land = rv(me).view.hand.find((o) => o.def?.name.includes('L'))!;
     expect(await act(cs, seat, { t: 'playLand', obj: land.id, face: 'front' })).toBeNull();
     const after = rv(me).v;
+    // The view says who may undo: the seat that acted, nobody else.
+    expect([of(me, 'rulesView').at(-1)?.undo, of(cs[other]!, 'rulesView').at(-1)?.undo]).toEqual([true, false]);
     // Only the seat that acted may undo it.
     let mark = cs[other]!.msgs.length;
     cs[other]!.send({ t: 'undo' });
@@ -183,6 +185,7 @@ describe('a rules room over WebSockets', () => {
     expect(of(cs[other]!, 'rulesUndone').at(-1)).toEqual({ t: 'rulesUndone', seat, v: after + 1 });
     expect(rv(me).view.hand.some((o) => o.def?.name === land.def!.name)).toBe(true);
     expect(cs[other]!.view.log.at(-1)).toBe(NAMES[seat] + ' undoes their last action');
+    expect(of(me, 'rulesView').at(-1)?.undo).toBe(false);
     // One step only.
     mark = me.msgs.length;
     me.send({ t: 'undo' });

@@ -112,8 +112,12 @@ export type RulesClientMsg<Action = unknown, Overrides = unknown> =
 export type RulesServerMsg<View = unknown, Event = unknown, Action = unknown> =
   /** You are watching the room (a join with spectate: true); no seat key. */
   | { t: 'spectator' }
-  /** The table, as you may see it. Sent after every accepted action, on join and reconnect. */
-  | { t: 'rulesView'; view: View; v: number }
+  /**
+   * The table, as you may see it. Sent after every accepted action, on join and reconnect.
+   * undo: true when you may undo your last action now (the server's one-step undo); absent or
+   * false otherwise, and always absent for spectators. Optional so an older server's view fits.
+   */
+  | { t: 'rulesView'; view: View; v: number; undo?: boolean }
   /** What the last action did that you may know of, oldest first, and its public log lines. */
   | { t: 'rulesEvents'; events: Event[]; lines: string[] }
   /**

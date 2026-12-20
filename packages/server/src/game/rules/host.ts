@@ -352,6 +352,8 @@ export class RulesRoom implements RulesHost {
     let msg = this.views.get(k);
     if (!msg) {
       msg = { t: 'rulesView', view: viewFor(game.state, game.lib, seat), v: game.state.v };
+      // Whether this seat may undo now: the undo slot changes only with the state, so the cache holds.
+      if (seat !== null) msg.undo = game.undo?.seat === seat;
       this.views.set(k, msg);
     }
     return msg;

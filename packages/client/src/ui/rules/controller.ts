@@ -83,7 +83,10 @@ export class RulesController {
 
   /** The last refusal, until it is dismissed or the table changes. */
   refusal: Refusal | null = null;
-  /** Whether the server will most likely take an undo now: the viewer acted last and nothing final happened. */
+  /**
+   * Whether the server will take an undo now. A server that says so with each view (rulesView.undo)
+   * is believed; an older one is guessed at: the viewer acted last and nothing final happened.
+   */
   undoable = false;
   /** The highest event seq seen; -1 after an undo (the server's seqs go back). */
   lastSeq = -1;
@@ -327,6 +330,7 @@ export class RulesController {
     switch (m.t) {
       case 'rulesView':
         this.viewArrived(m.view);
+        if (typeof m.undo === 'boolean') this.undoable = m.undo;
         break;
       case 'rulesEvents':
         this.events(m.events);

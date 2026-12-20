@@ -46,6 +46,17 @@ describe('the rules controller', () => {
     expect(f.controller.refusal).toBeNull();
   });
 
+  it('believes the server about undo when the view says', () => {
+    const f = fakeRules(seatView({ v: 4 }));
+    // Someone else acted, but the server says this seat may undo (it passed and that resolved a spell).
+    f.receive({ t: 'rulesView', view: seatView({ v: 5 }), v: 5, undo: true });
+    expect(f.controller.undoable).toBe(true);
+    // Its own action, but the server says no (it showed a card).
+    f.controller.act({ t: 'pass' });
+    f.receive({ t: 'rulesView', view: seatView({ v: 6 }), v: 6, undo: false });
+    expect(f.controller.undoable).toBe(false);
+  });
+
   it('offers undo after its own action, not after a draw or someone else\'s action, and resets after rulesUndone', () => {
     const f = fakeRules(seatView({ v: 4 }));
     f.controller.act({ t: 'fix', op: { op: 'life', seat: 0, set: 30 } });
