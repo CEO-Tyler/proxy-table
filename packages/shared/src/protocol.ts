@@ -137,6 +137,8 @@ export interface PlayerSummary {
   libraryCount: number;
   zones: Record<PublicZone, CardView[]>;
   hasDeck: boolean;
+  /** The commanders of this player's deck (public information); absent without a deck. */
+  commanders?: CardRef[];
   /** London mulligans taken this game. */
   mulligans: number;
   /** Cards this player still owes to the library bottom after a mulligan. */

@@ -6,6 +6,7 @@ import { DeckPicker } from './deckPicker.js';
 import { h, setChildren, setText } from './dom.js';
 import { heldDeckNotice, seatRows, shareHint, startState, type DeckSelection } from './lobbyModel.js';
 import { createRoomSettings } from './roomSettings.js';
+import { settingsButton } from './settingsDialog.js';
 
 /** How many recent log lines the waiting room shows. */
 const LOG_SHOWN = 6;
@@ -68,7 +69,7 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
     joining,
     seated,
     errors,
-    h('p.start-actions', null, h('button.btn', { type: 'button', onclick: () => options.onLeave() }, 'Leave room')),
+    h('p.start-actions', null, h('button.btn', { type: 'button', onclick: () => options.onLeave() }, 'Leave room'), settingsButton()),
   );
   void (deck ? picker.show(deck) : picker.open());
 

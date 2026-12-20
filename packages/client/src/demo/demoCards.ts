@@ -35,7 +35,7 @@ const DEMO_CARDS: IndexCard[] = [
   card('Swamp', 'Basic Land — Swamp'),
   card('Mountain', 'Basic Land — Mountain'),
   card('Forest', 'Basic Land — Forest'),
-  card('Confluence Spire', 'Land', '', "{T}: Add one mana of any color in your commander's color identity."),
+  card('Confluence Spire', 'Land', '', '{T}: Add one mana of any type that a land you control could produce.'),
   card('Amber Idol', 'Artifact', '2', '{T}: Add {C}{C}.'),
 
   card('Captain Ilsa Vane', 'Legendary Creature — Human Soldier', '2WU', 'Flying, vigilance\nOther Soldiers you control get +1/+1.', { pt: '3/4' }),

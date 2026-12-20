@@ -14,7 +14,10 @@ import { closeMenu } from './menus.js';
 import { Overlays } from './overlays.js';
 import type { Overrides } from './overrides.js';
 import { OpponentArea, OwnArea } from './playerArea.js';
+import './features.js';
+import { settingsButton } from './settingsDialog.js';
 import { SourcesPanel } from './sourcesPanel.js';
+import { createFeatures, type TableFeature } from './tableFeatures.js';
 import { TurnBar } from './turnBar.js';
 import type { Slot, Ui } from './uiTypes.js';
 import { opponentsOf } from './viewModel.js';
@@ -57,6 +60,8 @@ class Table {
   private readonly titleEl = h('span.room-title');
   private readonly unsubscribe: () => void;
   readonly ui: Ui;
+  private readonly features: TableFeature[];
+  private previous: PlayerView | null = null;
 
   constructor(
     private readonly root: HTMLElement,
@@ -115,6 +120,7 @@ class Table {
         h('span.brand-mark', null, 'PT'),
         h('span.brand-name', null, 'Proxy Table'),
         this.titleEl,
+        settingsButton(),
         ctx.onLeave ? h('button.btn.ghost.small', { type: 'button', title: 'Leave the table', onclick: () => this.ctx.onLeave?.() }, 'Leave') : null,
       ),
       this.zoom.element,
@@ -122,7 +128,20 @@ class Table {
       this.chat.element,
     );
     const main = h('main.table', null, this.oppRow, this.turnBar.element, this.own.element);
-    root.replaceChildren(h('div.pt-root', null, main, side, this.overlays.element, datalist));
+    const ptRoot = h('div.pt-root', null, main, side, this.overlays.element, datalist);
+    root.replaceChildren(ptRoot);
+    this.features = createFeatures(
+      {
+        root: ptRoot,
+        main,
+        side,
+        opponents: this.oppRow,
+        turnBar: this.turnBar.element,
+        own: this.own.element,
+        opponentArea: (seat) => this.opponents.get(seat)?.element,
+      },
+      this.ui,
+    );
   }
 
   update(view: PlayerView, ctx: TableContext): void {
@@ -141,6 +160,8 @@ class Table {
     this.chat.render();
     this.cards.endRender();
     this.zoom.refresh((iid) => this.find(iid));
+    for (const feature of this.features) feature.update?.(view, this.previous);
+    this.previous = view;
   }
 
   notice(text: string): void {
@@ -149,6 +170,7 @@ class Table {
 
   destroy(): void {
     this.unsubscribe();
+    for (const feature of this.features) feature.destroy?.();
     closeMenu();
     this.root.replaceChildren();
   }

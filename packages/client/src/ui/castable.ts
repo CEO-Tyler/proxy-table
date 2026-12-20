@@ -1,11 +1,13 @@
 // Which cards the viewer can cast right now, from their untapped permanents. Pure: no DOM.
 // The app only highlights; it never stops a play.
 import {
+  colorIdentityOf,
   evaluateCast,
   parseManaCost,
   parseManaSource,
   type CardView,
   type CastVerdict,
+  type Color,
   type CostSymbol,
   type PlayerView,
   type SourceProfile,
@@ -27,14 +29,30 @@ export function splitCosts(raw: string): string[] {
   return raw.split(' // ');
 }
 
+/**
+ * The viewer's combined commander color identity. Undefined without a commander, or when one is
+ * missing from the card database: then commander mana sources stay "check manually".
+ */
+export function commanderIdentity(view: PlayerView, index: CardLookup): Color[] | undefined {
+  const refs = viewerOf(view)?.commanders;
+  if (!refs?.length) return undefined;
+  const all = new Set<Color>();
+  for (const ref of refs) {
+    const data = index.findCard(ref);
+    if (!data) return undefined;
+    for (const c of colorIdentityOf(data)) all.add(c);
+  }
+  return [...all];
+}
+
 /** What one battlefield card produces for the solver, overrides first. Null: not a source at all. */
-function profileOf(card: CardView, index: CardLookup, overrides: OverrideLookup): SourceProfile | null {
+function profileOf(card: CardView, index: CardLookup, overrides: OverrideLookup, identity: Color[] | undefined): SourceProfile | null {
   if (card.faceDown || card.ref === null) return null;
   const data = lookup(index, card);
   const override = overrides.get(data?.name ?? card.ref.name);
   if (override) return override;
   if (data === undefined) return { kind: 'unknown' };
-  return parseManaSource(data);
+  return parseManaSource(data, identity);
 }
 
 interface Sources {
@@ -47,13 +65,14 @@ interface Sources {
 }
 
 function untappedSources(view: PlayerView, index: CardLookup, overrides: OverrideLookup): Sources {
+  const identity = commanderIdentity(view, index);
   const profiles: SourceProfile[] = [];
   const colors = new Set<string>();
   let unknown = 0;
   let supply = 0;
   for (const card of viewerOf(view)?.zones.battlefield ?? []) {
     if (card.tapped) continue;
-    const profile = profileOf(card, index, overrides);
+    const profile = profileOf(card, index, overrides, identity);
     if (profile === null || profile.kind === 'none') continue;
     profiles.push(profile);
     if (profile.kind === 'unknown') {
@@ -211,7 +230,7 @@ export function unknownSources(view: PlayerView, index: CardLookup, overrides: O
     const asked = name === editing;
     if (card.faceDown && !asked) continue;
     const override = overrides.get(name);
-    const parsed = data === undefined ? undefined : parseManaSource(data);
+    const parsed = data === undefined ? undefined : parseManaSource(data, commanderIdentity(view, index));
     const unknown = parsed === undefined || parsed.kind === 'unknown';
     if (!unknown && !override && !asked) continue;
     const known = byName.get(name);
@@ -227,12 +246,13 @@ export function manaSummary(
   index: CardLookup,
   overrides: OverrideLookup,
 ): { sources: number; unknown: number; colors: Record<string, number> } {
+  const identity = commanderIdentity(view, index);
   let sources = 0;
   let unknown = 0;
   const colors: Record<string, number> = {};
   for (const card of viewerOf(view)?.zones.battlefield ?? []) {
     if (card.tapped) continue;
-    const profile = profileOf(card, index, overrides);
+    const profile = profileOf(card, index, overrides, identity);
     if (profile === null || profile.kind === 'none') continue;
     if (profile.kind === 'unknown') {
       unknown++;

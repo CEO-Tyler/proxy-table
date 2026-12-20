@@ -133,29 +133,35 @@ function parseSymbolList(body: string): ManaChoice[] | null {
 
 const COUNT_WORDS: Readonly<Record<string, number>> = { one: 1, two: 2, three: 3 };
 
-/** "one mana of any color", "mana of any color", "two mana of any one color". */
-function parseAnyColor(body: string): ManaChoice[] | null {
-  const m = /^(?:(one|a single|two|three)\s+)?mana\s+of\s+any\s+(one\s+)?colou?r$/i.exec(body.trim());
+/**
+ * "one mana of any color", "mana of any color", "two mana of any one color", and "one mana of any
+ * color in your commander's color identity" (Command Tower, Arcane Signet). The last one needs
+ * the identity; without it the clause stays unreadable.
+ */
+function parseAnyColor(body: string, identity: readonly Color[] | undefined): ManaChoice[] | null {
+  const m = /^(?:(one|a single|two|three)\s+)?mana\s+of\s+any\s+(one\s+)?colou?r(\s+in\s+your\s+commanders?(?:['’]s?)?\s+colou?r\s+identity)?$/i.exec(body.trim());
   if (!m) return null;
+  const colors = m[3] ? identity : ANY_COLOR;
+  if (!colors) return null;
   const word = (m[1] ?? 'one').toLowerCase();
   const count = word === 'a single' ? 1 : (COUNT_WORDS[word] ?? 1);
   // "two mana of any color" would be any mix of colors; only "any one color" is a clean choice.
   if (count > 1 && !m[2]) return null;
-  return ANY_COLOR.map((c): ManaChoice => Array.from({ length: count }, () => c));
+  return colors.map((c): ManaChoice => Array.from({ length: count }, () => c));
 }
 
 /**
  * What follows "Add": the mana, with filler words people write around it ("one {G}", "{G} mana",
  * "... to your mana pool"). Null when unreadable.
  */
-function parseAddClause(clause: string): ManaChoice[] | null {
+function parseAddClause(clause: string, identity: readonly Color[] | undefined): ManaChoice[] | null {
   const body = clause
     .replace(/\s+to your (?:mana )?pool\s*$/i, '')
     .replace(/^(?:one|a|an)\s+(?=\{)/i, '')
     .replace(/(?<=[}\w])\s+mana\s*$/i, '')
     .trim();
   if (body === '') return null;
-  return parseAnyColor(body) ?? parseSymbolList(body);
+  return parseAnyColor(body, identity) ?? parseSymbolList(body);
 }
 
 // --- Reading one ability line ------------------------------------------------------------
@@ -247,21 +253,23 @@ const NONE_LINE: LineResult = { kind: 'none' };
 const UNMODELLED_LINE: LineResult = { kind: 'unmodelled' };
 
 /** `addText` starts at "Add" (or "for"): read the mana, then check the sentences after it. */
-function readAdd(addText: string, costIsPlain: boolean): LineResult {
+function readAdd(addText: string, costIsPlain: boolean, identity: readonly Color[] | undefined): LineResult {
   if (!addsMana(addText)) return NONE_LINE;
   const rest = addText.replace(/^(?:add|for)\s*/i, '');
   const stop = rest.search(/[.;]/);
   const clause = stop < 0 ? rest : rest.slice(0, stop);
   const after = stop < 0 ? '' : rest.slice(stop + 1);
 
-  const choices = parseAddClause(clause);
+  const choices = parseAddClause(clause, identity);
   if (!choices) return UNMODELLED_LINE;
-  if (CHANGED_BY_CONDITION.test(after) || RESTRICTED_MANA.test(after)) return UNMODELLED_LINE;
+  // "If you control a Command Mine, add two ... instead" only ever adds to the commander's mana.
+  const onlyUpgrades = /commander/i.test(clause) && /\badd two mana of any color in your commander/i.test(after);
+  if ((CHANGED_BY_CONDITION.test(after) && !onlyUpgrades) || RESTRICTED_MANA.test(after)) return UNMODELLED_LINE;
   if (!costIsPlain) return UNMODELLED_LINE;
   return { kind: 'plain', choices };
 }
 
-function analyseLine(rawLine: string, name: string, isLand: boolean, isSpell: boolean): LineResult {
+function analyseLine(rawLine: string, name: string, isLand: boolean, isSpell: boolean, identity: readonly Color[] | undefined): LineResult {
   const line = cleanLine(rawLine);
   if (line === '') return NONE_LINE;
 
@@ -271,13 +279,13 @@ function analyseLine(rawLine: string, name: string, isLand: boolean, isSpell: bo
     const cost = line.slice(0, colon);
     const effect = line.slice(colon + 1).trim();
     const lead = STARTS_WITH_ADD.exec(effect);
-    if (lead) return readAdd(lead[1] ?? '', isPlainCost(cost, name));
+    if (lead) return readAdd(lead[1] ?? '', isPlainCost(cost, name), identity);
     // The mana is buried in a longer effect ("Pay 2 life. Add {W} or {U}", "...and add {B}{B}").
     return mentionsAddedMana(effect) ? UNMODELLED_LINE : NONE_LINE;
   }
 
   const colonless = COLONLESS_TAP_ADD.exec(line);
-  if (colonless) return readAdd(colonless[1] ?? '', true);
+  if (colonless) return readAdd(colonless[1] ?? '', true, identity);
 
   if (!mentionsAddedMana(line)) return NONE_LINE;
   // Mana added by a trigger or a saga chapter. Not a tap source, so it only matters on a land
@@ -305,7 +313,7 @@ function basicLandMana(typeLine: string): Mana[] {
  * What one tap of this card produces. Lines are read independently and their choices merged.
  * Basic land types (Forest, Plains, ...) add their color to whatever the text gives.
  */
-export function parseManaSource(card: Card): SourceProfile {
+export function parseManaSource(card: Card, commanderIdentity?: readonly Color[]): SourceProfile {
   const isLand = /\blands?\b/i.test(card.typeLine);
   const isSpell = /\b(?:instant|sorcery)\b/i.test(card.typeLine);
 
@@ -320,7 +328,7 @@ export function parseManaSource(card: Card): SourceProfile {
 
   let unmodelled = false;
   for (const line of card.text.split(/\r?\n/)) {
-    const result = analyseLine(line, card.name, isLand, isSpell);
+    const result = analyseLine(line, card.name, isLand, isSpell, commanderIdentity);
     if (result.kind === 'plain') {
       for (const choice of result.choices) add(choice);
     } else if (result.kind === 'unmodelled') {

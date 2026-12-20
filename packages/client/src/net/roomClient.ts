@@ -2,6 +2,7 @@
 // the seat has the chosen deck. The deck travels as card names, set codes and collector numbers
 // only, and only while the game has not started, so rejoining can never disturb a game.
 import type { CardRef, ClientMsg, PlayerView, ServerMsg } from '@proxytable/shared';
+import { emitServerMessage } from './serverBus.js';
 import type { Connection, ConnectionStatus } from './connection.js';
 import type { SeatStore } from './seatStore.js';
 
@@ -69,6 +70,7 @@ export function createRoomClient(
       offerDeck();
       changed();
     }
+    emitServerMessage(message, (m) => conn.send(m));
   });
   const offStatus = conn.onStatus(changed);
 

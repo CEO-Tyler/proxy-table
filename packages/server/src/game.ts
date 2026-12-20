@@ -704,6 +704,7 @@ export class Game {
         libraryCount: p.zones.library.length,
         zones,
         hasDeck: p.deck !== null,
+        ...(p.deck?.commanders.length ? { commanders: p.deck.commanders.map((c) => ({ ...c })) } : {}),
         mulligans: p.mulligans,
         owedBottom: p.owedBottom,
       };

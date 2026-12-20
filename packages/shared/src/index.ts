@@ -24,3 +24,4 @@ export type {
   Zone,
 } from './protocol.js';
 export { DEFAULT_SETTINGS, LIMITS, PHASES, PUBLIC_ZONES, ZONES } from './protocol.js';
+export { colorIdentityOf } from './colorIdentity.js';
