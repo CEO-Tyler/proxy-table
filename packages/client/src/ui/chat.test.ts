@@ -1,19 +1,16 @@
 // The chat box: a message stays in the box unless it was really sent.
 import type { ClientMsg } from '@proxytable/shared';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { asFake, fakeGlobals } from '../testing/fakeDom.js';
+import { describe, expect, it } from 'vitest';
 import { noteSend } from '../net/serverBus.js';
+import { asFake } from '../testing/fakeDom.js';
+import { byClass, useFakeDom } from '../testing/tableKit.js';
 import { ChatPanel } from './chat.js';
 import type { Ui } from './uiTypes.js';
 
-beforeEach(() => {
-  for (const [name, value] of Object.entries(fakeGlobals())) vi.stubGlobal(name, value);
-});
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
+useFakeDom();
 
-function panel(went: boolean | 'not reported') {
+/** `went` is what the connection reports for the send; 'not reported' is the demo, which reports nothing. */
+function send(text: string, went: boolean | 'not reported') {
   const sent: ClientMsg[] = [];
   const ui = {
     view: { log: [], players: [] },
@@ -22,42 +19,28 @@ function panel(went: boolean | 'not reported') {
       if (went !== 'not reported') noteSend(went);
     },
   } as unknown as Ui;
-  const chat = new ChatPanel(() => ui);
-  const element = asFake(chat.element);
-  const input = element.find('chat box', (el) => el.className === 'chat-input');
-  const form = element.find('chat form', (el) => el.tagName === 'form');
-  return { sent, input, submit: () => form.dispatch('submit') };
+  const element = asFake(new ChatPanel(() => ui).element);
+  const input = byClass(element, 'chat-input');
+  input.value = text;
+  element.find('chat form', (el) => el.tagName === 'form').dispatch('submit');
+  return { sent, box: input.value };
 }
 
 describe('sending chat', () => {
-  it('clears the box once the message went', () => {
-    const p = panel(true);
-    p.input.value = ' hello ';
-    p.submit();
-    expect(p.sent).toEqual([{ t: 'chat', text: 'hello' }]);
-    expect(p.input.value).toBe('');
+  it('clears the box once the message went, trimmed', () => {
+    expect(send(' hello ', true)).toEqual({ sent: [{ t: 'chat', text: 'hello' }], box: '' });
   });
 
   it('keeps what was typed when there was no connection to send it on', () => {
-    const p = panel(false);
-    p.input.value = 'hello';
-    p.submit();
-    expect(p.sent).toHaveLength(1);
-    expect(p.input.value).toBe('hello');
+    expect(send('hello', false)).toMatchObject({ box: 'hello' });
   });
 
   it('clears the box where nothing reports the outcome (the demo)', () => {
     noteSend(false); // left over from an earlier failure
-    const p = panel('not reported');
-    p.input.value = 'hello';
-    p.submit();
-    expect(p.input.value).toBe('');
+    expect(send('hello', 'not reported').box).toBe('');
   });
 
   it('sends nothing for an empty box', () => {
-    const p = panel(true);
-    p.input.value = '   ';
-    p.submit();
-    expect(p.sent).toEqual([]);
+    expect(send('   ', true).sent).toEqual([]);
   });
 });

@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientMsg, Playmat, PlayerView } from '@proxytable/shared';
 import { pngUrl } from '../../../shared/src/playmatSamples.js';
 import { createMemoryStore } from '../data/kvStore.js';
 import { setPref } from '../prefs.js';
-import { asElement, fakeGlobals, FakeElement } from '../testing/fakeDom.js';
+import { asElement, FakeElement } from '../testing/fakeDom.js';
+import { useFakeDom } from '../testing/tableKit.js';
 import { encodePlaymat, PlaymatError, type DecodedImage } from './encode.js';
 import { createPlaymatFeature } from './feature.js';
 import { createPlaymatStore } from './store.js';
@@ -12,14 +13,9 @@ import { createPlaymatSync, SEND_GAP_MS } from './sync.js';
 const preset: Playmat = { kind: 'preset', id: 'forest', fit: 'cover' };
 const picture: Playmat = { kind: 'image', data: pngUrl(8, 8), fit: 'contain' };
 
+useFakeDom(true);
 beforeEach(() => {
-  vi.useFakeTimers();
-  for (const [name, value] of Object.entries(fakeGlobals())) vi.stubGlobal(name, value);
   for (const key of ['playmat', 'playmat:dim', 'playmat:hide']) setPref(key, undefined);
-});
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
 async function setup() {
@@ -81,6 +77,15 @@ describe('playmat sync', () => {
     expect(t.sent[2]!.mat).toEqual({ ...preset, fit: 'contain' });
   });
 
+  it('counts a refused send as not sent, and sends on the next join', async () => {
+    const t = await setup();
+    t.store.choose(preset);
+    t.sync.onServerMessage({ t: 'seat', seat: 1, seatKey: 'k' }, () => false);
+    await vi.advanceTimersByTimeAsync(0);
+    await t.seat();
+    expect(t.sent).toEqual([{ t: 'playmat', mat: preset, hideOthers: false }]);
+  });
+
   it('takes only acceptable mats, and follows seats that move', async () => {
     const t = await setup();
     await t.seat();
@@ -110,13 +115,11 @@ describe('playmats on the table', () => {
     await t.seat();
     const area = () => {
       const outer = new FakeElement('section');
-      const bf = new FakeElement('div');
-      bf.className = 'bf';
+      const bf = Object.assign(new FakeElement('div'), { className: 'bf' });
       outer.append(bf);
       return { outer, bf };
     };
-    const own = area();
-    const opp = area();
+    const [own, opp] = [area(), area()];
     const feature = createPlaymatFeature(
       { own: asElement(own.outer), opponentArea: (seat: number) => (seat === 0 ? asElement(opp.outer) : undefined) } as never,
       t.store,

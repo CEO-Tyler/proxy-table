@@ -19,17 +19,11 @@ function setup(results: (string | null | Error)[], retryAfterMs = 1000) {
 }
 
 describe('ImageCache', () => {
-  it('remembers a picture and does not ask again', async () => {
+  it('remembers a picture, and shares one request between callers that ask together', async () => {
     const { cache, calls } = setup(['blob:a']);
-    expect(await cache.load(REF)).toBe('blob:a');
+    expect(await Promise.all([cache.load(REF), cache.load(REF)])).toEqual(['blob:a', 'blob:a']);
     expect(cache.peek(REF)).toBe('blob:a');
     expect(await cache.load(REF)).toBe('blob:a');
-    expect(calls()).toBe(1);
-  });
-
-  it('shares one request between callers that ask together', async () => {
-    const { cache, calls } = setup(['blob:a']);
-    await Promise.all([cache.load(REF), cache.load(REF)]);
     expect(calls()).toBe(1);
   });
 

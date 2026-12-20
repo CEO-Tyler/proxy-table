@@ -1,57 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import type { CardView, PlayerSummary, PlayerView, Zone } from '@proxytable/shared';
-import type { CardLookup } from '../ui/viewModel.js';
+import { cardView, indexCard, lookup, makeView, playerSummary } from '../testing/tableKit.js';
 import { coalesce, diffEvents, newLogLines, typeSlot, type DiffContext } from './events.js';
 
-const TYPES: Record<string, string> = {
-  Bear: 'Creature — Bear',
-  Golem: 'Artifact Creature — Golem',
-  Bolt: 'Instant',
-  Forest: 'Basic Land — Forest',
-  Prism: 'Land',
-};
-const TEXT: Record<string, string> = { Forest: '({T}: Add {G}.)', Prism: '{T}: Add one mana of any color.' };
-const index = {
-  findCard: ({ name }: { name: string }) =>
-    TYPES[name] ? { name, typeLine: TYPES[name], mainType: '', text: TEXT[name] ?? '', manaCost: '', colors: [], colorIdentity: [], related: [] } : undefined,
-} as unknown as CardLookup;
+const index = lookup([
+  indexCard('Bear', 'Creature — Bear'),
+  indexCard('Golem', 'Artifact Creature — Golem'),
+  indexCard('Bolt', 'Instant'),
+  indexCard('Forest', 'Basic Land — Forest', '', '({T}: Add {G}.)'),
+  indexCard('Prism', 'Land', '', '{T}: Add one mana of any color.'),
+].map((c) => ({ ...c, mainType: '' }))); // the type line alone decides the slot
 const ctx = { index };
 
-function card(iid: string, name: string, extra: Partial<CardView> = {}): CardView {
-  return { iid, ref: { name, set: '', num: '' }, owner: 0, tapped: false, faceDown: false, counters: {}, token: false, commander: false, ...extra };
-}
-
-function player(seat: number, extra: Partial<PlayerSummary> = {}, zones: Partial<PlayerSummary['zones']> = {}): PlayerSummary {
-  return {
-    seat,
-    name: seat === 0 ? 'Ann' : 'Bob',
-    connected: true,
-    life: 40,
-    counters: {},
-    handCount: 7,
-    libraryCount: 50,
-    zones: { battlefield: [], graveyard: [], exile: [], command: [], ...zones },
-    hasDeck: true,
-    mulligans: 0,
-    owedBottom: 0,
-    ...extra,
-  };
-}
-
-function view(extra: Partial<PlayerView> = {}): PlayerView {
-  return {
-    seat: 0,
-    started: true,
-    turn: { activeSeat: 0, phase: 'Main1', number: 1 },
-    players: [player(0), player(1)],
-    hand: [],
-    looking: [],
-    revealed: [],
-    log: [],
-    settings: { startingLife: 40, autoUntap: true, autoDraw: true, skipFirstDraw: true },
-    ...extra,
-  };
-}
+const card = (iid: string, name: string, extra: Partial<CardView> = {}): CardView => cardView(name, { iid, ref: { name, set: '', num: '' }, ...extra });
+const player = (seat: number, extra: Partial<PlayerSummary> = {}, zones: Partial<PlayerSummary['zones']> = {}): PlayerSummary =>
+  playerSummary(seat, zones, { name: seat === 0 ? 'Ann' : 'Bob', ...extra });
+const view = (extra: Partial<PlayerView> = {}): PlayerView => makeView({ players: [player(0), player(1)], ...extra });
 
 const events = (prev: PlayerView, next: PlayerView, extra: Partial<DiffContext> = {}) => diffEvents(prev, next, { ...ctx, ...extra });
 const board = (cards: CardView[], zones: Partial<PlayerSummary['zones']> = {}, extra: Partial<PlayerSummary> = {}) =>
