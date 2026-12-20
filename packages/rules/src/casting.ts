@@ -605,7 +605,12 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
 
   if (free) {
     hints.push({ action: { t: 'pass' }, obj: null, label: 'Pass' });
-    const cards = [...objectsIn(state, 'hand', seat), ...objectsIn(state, 'command').filter((o) => o.owner === seat && isCommander(state, o))];
+    const cards = [
+      ...objectsIn(state, 'hand', seat), ...objectsIn(state, 'command').filter((o) => o.owner === seat && isCommander(state, o)),
+      // CR 702.34a flashback; cards an effect lets this player play from exile.
+      ...objectsIn(state, 'graveyard', seat).filter((o) => chars(state, lib, o.id).keywords.includes('flashback')),
+      ...objectsIn(state, 'exile').filter((o) => mayPlayFromExile(state, seat, o.id)),
+    ];
     for (const card of cards) {
       const def = cardOf(state, card);
       const faces: ('front' | 'back')[] = def && getDef(lib, def.def).faces.length > 1 ? ['front', 'back'] : ['front'];
@@ -620,7 +625,8 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
         }
       }
     }
-    for (const perm of controlledBy(state, lib, seat)) {
+    // Abilities of permanents, and of cards in hand that work from there (cycling, CR 702.29a).
+    for (const perm of [...controlledBy(state, lib, seat), ...objectsIn(state, 'hand', seat)]) {
       const d = chars(state, lib, perm.id);
       d.abilities.forEach((a, i) => {
         if (a.ir.kind !== 'activated' || a.ir.mana) return;

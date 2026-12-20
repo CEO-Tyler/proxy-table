@@ -132,6 +132,59 @@ function nameOfObj(sc: PlayTable['sc'], id: ObjId): string {
   return o ? printedName(sc.state, sc.lib, o) ?? '(ability)' : '(gone)';
 }
 
+/**
+ * One combat on the active player's turn: these creatures attack these players, these blockers
+ * block these attackers, and everything else takes its default until the second main phase.
+ * Returns every event.
+ */
+export function fight(t: PlayTable, attacks: [string, Seat][], blocks: [string, string][] = [], choose: Chooser = () => undefined): GameEvent[] {
+  const events: GameEvent[] = [];
+  const active = t.sc.state.turn.active;
+  for (let i = 0; i < 400; i++) {
+    const state = t.sc.state;
+    if (state.turn.step === 'main2' && state.zones.stack.length === 0 && !state.pending) return events;
+    if (state.turn.active !== active || state.stage !== 'playing') return events;
+    const waiting = waitingOn(state)[0];
+    if (!waiting) return events;
+    const fallback = defaultAnswer(state, t.sc.lib, waiting.seat);
+    if (!fallback) throw new Error('fight: no default for seat ' + waiting.seat);
+    if (fallback.t !== 'answer') {
+      events.push(...t.d.act(waiting.seat, fallback).events);
+      continue;
+    }
+    const prompt = state.pending?.prompts.find((p) => p.id === fallback.prompt) as Prompt;
+    t.asked.push(prompt);
+    let answer: Answer = fallback.answer;
+    if (prompt.body.k === 'attackers') answer = { k: 'attackers', attacks: attacks.map(([name, seat]) => ({ id: t.sc.id(name), target: { player: seat } })) };
+    else if (prompt.body.k === 'blockers') {
+      const mine = blocks.filter(([blocker]) => t.sc.find(blocker).controller === prompt.seat);
+      answer = { k: 'blockers', blocks: mine.map(([blocker, attacker]) => ({ id: t.sc.id(blocker), attackers: [t.sc.id(attacker)] })) };
+    } else answer = choose(prompt, t) ?? answer;
+    events.push(...t.d.act(waiting.seat, { t: 'answer', prompt: prompt.id, answer }).events);
+  }
+  throw new Error('fight: the combat did not end');
+}
+
+/** What a seat's blockers prompt offers: blocker name to the attackers it may block. */
+export function blockChoices(t: PlayTable, attacks: [string, Seat][]): Record<string, string[]> {
+  for (let i = 0; i < 200; i++) {
+    const state = t.sc.state;
+    const prompt = state.pending?.prompts[0];
+    if (prompt?.body.k === 'blockers') {
+      return Object.fromEntries(prompt.body.options.map((o) => [t.names([o.id])[0] as string, t.names(o.canBlock)]));
+    }
+    if (state.turn.step === 'combatDamage' || state.turn.step === 'main2') return {};
+    const waiting = waitingOn(state)[0];
+    if (!waiting) return {};
+    const fallback = defaultAnswer(state, t.sc.lib, waiting.seat);
+    if (!fallback) return {};
+    if (fallback.t === 'answer' && prompt?.body.k === 'attackers') {
+      t.d.act(waiting.seat, { t: 'answer', prompt: prompt.id, answer: { k: 'attackers', attacks: attacks.map(([name, seat]) => ({ id: t.sc.id(name), target: { player: seat } })) } });
+    } else t.d.act(waiting.seat, fallback);
+  }
+  return {};
+}
+
 /** Chooses these targets (by card name or player seat) for the targets prompt, in order of the requirements. */
 export function aimAt(...groups: (string | Seat)[][]): Chooser {
   return (prompt, t) => {

@@ -111,9 +111,9 @@ const NOT_A_KEYWORD = /\b(?:you|your|target|each|draw|add|create|deal|deals|gain
  * still a keyword list: the others are read, this one is left by hand.
  */
 export const OTHER_KEYWORDS: readonly string[] = [
-  'riot', 'devoid', 'horsemanship', 'melee', 'storm', 'kicker', 'multikicker', 'suspend', 'cycling', 'flashback', 'convoke',
-  'escape', 'spectacle', 'renown', 'ascend', 'vanishing', 'fading', 'rampage', 'bushido', 'exalted', 'afflict', 'annihilator',
-  'infect', 'toxic', 'wither', 'banding', 'flanking', 'shadow', 'fear', 'intimidate', 'skulk', 'evolve', 'extort', 'dethrone',
+  'riot', 'melee', 'storm', 'kicker', 'multikicker', 'suspend', 'convoke',
+  'escape', 'spectacle', 'renown', 'ascend', 'vanishing', 'fading', 'rampage', 'bushido', 'afflict', 'annihilator',
+  'banding', 'flanking', 'evolve', 'extort', 'dethrone',
   'mentor', 'training', 'myriad', 'battle cry', 'provoke', 'ninjutsu', 'bestow', 'dash', 'echo', 'emerge', 'entwine', 'evoke',
   'madness', 'morph', 'overload', 'prowl', 'replicate', 'retrace', 'splice', 'surge', 'transmute', 'unearth', 'buyback',
   'champion', 'changeling', 'delve', 'affinity', 'bloodthirst', 'cipher', 'conspire', 'cumulative upkeep', 'decayed', 'disturb',
