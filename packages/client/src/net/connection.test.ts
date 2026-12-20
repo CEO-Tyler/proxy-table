@@ -345,3 +345,15 @@ describe('closing', () => {
     expect(conn.status).toMatchObject({ state: 'refused' });
   });
 });
+
+describe('add-on messages', () => {
+  it('passes attack cues and playmats on to listeners', () => {
+    const got: string[] = [];
+    open().onMessage((m) => got.push(m.t));
+    last().open();
+    last().seat();
+    last().receive({ t: 'cue', cue: 'attack', from: 1, to: 0 });
+    last().receive({ t: 'playmat', seat: 1, mat: null });
+    expect(got).toEqual(['seat', 'cue', 'playmat']);
+  });
+});

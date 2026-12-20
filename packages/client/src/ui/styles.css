@@ -73,7 +73,7 @@ aside.side {
   background: var(--panel);
   border-left: 1px solid var(--line);
 }
-.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+.brand { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: 700; }
 .brand-mark { background: var(--accent); color: var(--accent-ink); border-radius: 5px; padding: 2px 6px; font-size: 12px; }
 .room-title { margin-left: auto; font-weight: 400; color: var(--muted); }
 

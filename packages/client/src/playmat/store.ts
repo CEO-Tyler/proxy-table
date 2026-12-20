@@ -36,23 +36,28 @@ export function createPlaymatStore(kv: KeyValueStore): PlaymatStore {
   let hide = getPref(HIDE, false);
   /** A choice made while the picture was still being read wins over it. */
   let chosen = false;
+  /** True while the saved picture is still on its way out of storage. */
+  let loading = saved.kind === 'image';
 
   const changed = (): void => {
     for (const fn of [...listeners]) fn();
   };
   const persist = (): void =>
-    setPref(CHOICE, mat?.kind === 'preset' ? mat : { kind: mat ? 'image' : 'none', fit });
+    setPref(CHOICE, mat?.kind === 'preset' ? mat : { kind: mat || (loading && !chosen) ? 'image' : 'none', fit });
 
   const ready =
     saved.kind === 'image'
       ? kv
           .get<unknown>(IMAGE_KEY)
           .then((data) => {
+            loading = false;
             if (chosen) return;
             mat = parsePlaymat({ kind: 'image', data, fit });
             changed();
           })
-          .catch(() => {}) // storage unavailable: no mat
+          .catch(() => {
+            loading = false; // storage unavailable: no mat
+          })
       : Promise.resolve();
 
   return {

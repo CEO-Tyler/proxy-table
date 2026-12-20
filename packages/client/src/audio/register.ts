@@ -7,6 +7,8 @@ import { coalesce, diffEvents } from './events.js';
 import { renderAudioSettings } from './settingsSection.js';
 
 const GESTURES = ['pointerdown', 'keydown'] as const;
+/** One "you are attacked" sound in this long, however often the attacker presses the button. */
+const ATTACK_CUE_GAP_MS = 3000;
 
 /** Unlocks audio on the first click or key press, wherever in the app that is. */
 function unlockOnGesture(): void {
@@ -24,8 +26,13 @@ unlockOnGesture();
 registerSettingsSection({ id: 'audio', title: 'Sound', order: 10, render: (body) => renderAudioSettings(body, audio()) });
 
 registerTableFeature((_parts, ui) => {
+  let lastAttack = -Infinity;
   const off = onServerMessage((m) => {
-    if (m.t === 'cue' && m.cue === 'attack' && m.to === ui.view.seat) audio().play(['attacked']);
+    if (m.t !== 'cue' || m.cue !== 'attack' || m.to !== ui.view.seat) return;
+    const now = performance.now();
+    if (now - lastAttack < ATTACK_CUE_GAP_MS) return;
+    lastAttack = now;
+    audio().play(['attacked']);
   });
   return {
     update(view, previous) {
