@@ -1,0 +1,99 @@
+// Properties of whole games, over seeded random tables (testing/games.ts, testing/player.ts)
+// driven through the public API. One test per property; it loops over its games and names
+// the failing seed.
+//
+// The default run is small, to keep `npm test` quick: RULES_PROPERTY_RUNS=300 npm test plays
+// that many games of each kind (see also hiddenGames.node.test.ts).
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { GameState } from './state.js';
+import { decksFor, play, playDefaults, replay } from './testing/games.js';
+import type { Game, Property } from './testing/games.js';
+import type { Table } from './testing/harness.js';
+import { CALM, MEDDLING } from './testing/player.js';
+import { newTable } from './testing/table.js';
+
+const RUNS = Math.max(1, Number(process.env.RULES_PROPERTY_RUNS ?? '') || 3);
+const ACTIONS = 160;
+
+/** The games, played once and read by every test below. */
+function lazily<T>(make: () => T): () => T {
+  let value: { v: T } | null = null;
+  return () => (value ??= { v: make() }).v;
+}
+const now = (): number => performance.now();
+const games = lazily((): Game[] => [
+  // Tables that only play, and tables where somebody also types random fixes.
+  ...Array.from({ length: RUNS }, (_, i) => play({ seed: 1 + i, actions: ACTIONS, player: CALM, secret: false, now })),
+  ...Array.from({ length: RUNS }, (_, i) => play({ seed: 1000 + i, actions: ACTIONS, player: MEDDLING, secret: false, now })),
+]);
+const failures = (p: Property): string[] => games().flatMap((g) => g.broken[p]);
+const fresh = (g: Game): Table => newTable(decksFor(g.players, g.secret), g.seed);
+
+/** Room for a long run: a game and its two replays take well under a second. */
+const TIMEOUT = 10_000 + RUNS * 3000;
+
+describe('random games through the public API: ' + RUNS * 2 + ' games of up to ' + ACTIONS + ' actions', () => {
+  beforeAll(() => {
+    games();
+  }, TIMEOUT);
+
+  it('the random tables really play: lands, spells, combat, triggers, fixes, cancels, refusals', () => {
+    const total = (k: string): number => games().reduce((n, g) => n + (g.kinds[k] ?? 0), 0);
+    const kinds = new Set(games().flatMap((g) => g.events.map((e) => e.e.k)));
+    for (const k of ['zone', 'cast', 'resolve', 'attack', 'block', 'damage', 'life', 'draw', 'mana', 'fix', 'cancelled', 'mulligan']) expect([...kinds], k).toContain(k);
+    expect(total('hint')).toBeGreaterThan(RUNS * 40);
+    expect(total('fix') - total('fixRefused')).toBeGreaterThan(RUNS);
+    expect(total('fixRefused')).toBeGreaterThan(0);
+    expect(Math.max(...games().map((g) => g.table.state.turn.number))).toBeGreaterThan(3);
+  });
+
+  it('the invariants hold after every action', () => {
+    expect(failures('invariants')).toStrictEqual([]);
+  });
+
+  it("every prompt's default answer validates", () => {
+    expect(failures('defaults')).toStrictEqual([]);
+  });
+
+  it('every action a view offers, and every default, is accepted', () => {
+    expect(failures('offered')).toStrictEqual([]);
+  });
+
+  it('control always comes back: after every action there is someone to wait for, with a default to take, or the game is over', () => {
+    // priority.loop.test.ts makes real loops for the guard; here no action of any table may hang or strand the game.
+    expect(failures('control')).toStrictEqual([]);
+    expect(Math.max(...games().map((g) => g.slowest)), 'the slowest single action, in ms').toBeLessThan(2000);
+  });
+
+  it('event seqs only ever go up, through cancels and fixes', () => {
+    expect(failures('seqs')).toStrictEqual([]);
+  });
+
+  it('the same seed and the same actions give the same state, hash for hash', () => {
+    for (const g of games()) {
+      const again = replay(fresh(g), g.steps).hashes;
+      expect(again.findIndex((h, i) => h !== g.hashes[i]), 'seed ' + g.seed + ': the first checkpoint where the replay differs').toBe(-1);
+      expect(again.length, 'seed ' + g.seed).toBe(g.hashes.length);
+    }
+  }, TIMEOUT);
+
+  it('a JSON round trip in the middle of a game changes nothing that follows', () => {
+    for (const g of games()) {
+      const half = Math.floor(g.steps.length / 2);
+      const table = fresh(g);
+      const first = replay(table, g.steps, 0, half);
+      table.state = JSON.parse(JSON.stringify(table.state)) as GameState;
+      const all = [...first.hashes, ...replay(table, g.steps, half, g.steps.length, first.accepted).hashes];
+      expect(all.findIndex((h, i) => h !== g.hashes[i]), 'seed ' + g.seed + ': the first checkpoint that differs after a round trip at step ' + half).toBe(-1);
+      expect(all.length, 'seed ' + g.seed).toBe(g.hashes.length);
+    }
+  }, TIMEOUT);
+
+  it('the game always ends or keeps moving: from wherever a random table left it, defaults reach the turn after next', () => {
+    for (const g of games()) {
+      const table: Table = { state: g.table.state, lib: g.table.lib };
+      const turn = table.state.turn.number;
+      playDefaults(table, (s) => s.turn.number >= turn + 2, 400, 'seed ' + g.seed + ': ');
+    }
+  }, TIMEOUT);
+});

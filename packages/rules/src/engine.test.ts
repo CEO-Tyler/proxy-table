@@ -6,13 +6,14 @@ import { clone, hashState } from './clone.js';
 import type { GameSetup } from './contracts.js';
 import * as engine from './engine.js';
 import type { Action } from './actions.js';
-import { defKey, type CardLibrary } from './library.js';
+import type { CardLibrary } from './library.js';
 import { seedFrom } from './rng.js';
 import type { GameState, Seat } from './state.js';
 import { defaultStops, task, zoneList } from './state.js';
 import { driver, everyoneStopsEverywhere, type Table } from './testing/harness.js';
+import { deepFreeze, setupOf } from './testing/table.js';
 import {
-  basic, commander, creature, expectInvariants, instant, libraryOf, scenario, sorcery, type CardSpec, type ScenarioOptions,
+  basic, commander, creature, expectInvariants, instant, scenario, sorcery, type CardSpec, type ScenarioOptions,
 } from './testing/scenario.js';
 
 const bear = creature('Test Bear', '{1}{G}', 2, 2);
@@ -33,30 +34,11 @@ function cast(t: ReturnType<typeof table>, seat: Seat, name: string): void {
 
 /** Decks of invented cards: a commander, some lands, creatures and spells for each seat. */
 function decks(players: number, size = 40): { lib: CardLibrary; setup: GameSetup } {
-  const bySeat: CardSpec[][] = Array.from({ length: players }, (_, seat) => [
+  return setupOf(Array.from({ length: players }, (_, seat) => [
     commander('Chief of Seat ' + seat, '{2}{G}', 3, 3),
     ...Array.from({ length: size }, (_, i): CardSpec =>
       i % 3 === 0 ? basic('Forest', 'Forest ' + i) : i % 3 === 1 ? creature('Critter ' + i, '{1}{G}', 2, 2) : i % 2 === 0 ? instant('Trick ' + i, '{G}') : sorcery('Rite ' + i, '{1}{G}')),
-  ]);
-  return {
-    lib: libraryOf(bySeat),
-    setup: {
-      decks: bySeat.map((cards, seat) => ({
-        commanders: cards.filter((c) => c.commander).map((c) => defKey(seat, c.card.name)),
-        cards: cards.filter((c) => !c.commander).map((c) => defKey(seat, c.card.name)),
-      })),
-      settings: {},
-      startingPlayer: null,
-    },
-  };
-}
-
-function deepFreeze<T>(value: T): T {
-  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const v of Object.values(value)) deepFreeze(v);
-  }
-  return value;
+  ]));
 }
 
 /** Every open prompt has a default its checker accepts (docs 2.4, 7). */

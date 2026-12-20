@@ -43,6 +43,18 @@ export const newGame: EngineModule['newGame'] = (lib, setup, seed) => {
 // Apply
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * The copy an action works on. Events are never changed once emitted (events.ts), and they
+ * are half of a mid-game state, so the draft shares them with the old state: only the list
+ * itself is new.
+ */
+function draftOf(state: GameState): GameState {
+  const { events, ...rest } = state;
+  const draft = clone(rest) as GameState;
+  draft.events = events.slice();
+  return draft;
+}
+
 export const apply: EngineModule['apply'] = (state, lib, seat, action, v) => {
   if (v !== state.v) return no('The table changed before that arrived. Look again and retry.');
   if (!Number.isInteger(seat) || seat < 0 || seat >= state.seats) return no('There is no such seat.');
@@ -54,7 +66,7 @@ export const apply: EngineModule['apply'] = (state, lib, seat, action, v) => {
   }
 
   try {
-    const draft = clone(state);
+    const draft = draftOf(state);
     const seq0 = draft.eventSeq;
     const outcome = carryOut(draft, lib, seat, action);
     if (!outcome.ok) {

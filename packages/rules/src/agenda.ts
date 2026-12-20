@@ -59,7 +59,9 @@ export function ask(state: GameState, prompts: Prompt | readonly Prompt[], conti
   const list = Array.isArray(prompts) ? [...(prompts as readonly Prompt[])] : [prompts as Prompt];
   if (list.length === 0) throw new Error('ask: no prompts');
   state.agenda.push(continuation);
-  state.pending = { order, prompts: list, answers: list.map(() => null) };
+  // Nobody waits for a player who is out of the game (CR 800.4): their question is answered
+  // at once with its default, which every task accepts.
+  state.pending = { order, prompts: list, answers: list.map((p) => (state.players[p.seat]?.status === 'playing' ? null : p.default)) };
 }
 
 /** True while at least one prompt has no answer: the game is waiting for players. */

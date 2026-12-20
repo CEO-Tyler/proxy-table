@@ -24,7 +24,8 @@ import { createStackAbility, createToken, draw, moveObject, moveObjects, runTask
 const SEATS = 3;
 /** null is a spectator; -1 is an unseated viewer, who must see exactly what a spectator sees. */
 const VIEWERS: (Seat | null)[] = [0, 1, 2, null];
-const SEQUENCES = 300;
+/** RULES_PROPERTY_RUNS=300 for the long run; the default keeps `npm test` quick. */
+const SEQUENCES = Math.max(10, Number(process.env.RULES_PROPERTY_RUNS ?? '') || 20);
 const STEPS_PER = 60;
 const NAMES = ['P0', 'P1', 'P2'];
 /** Every card name matches this, and no name is a prefix of another. Token names do not. */
