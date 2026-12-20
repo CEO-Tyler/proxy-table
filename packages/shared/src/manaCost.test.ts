@@ -7,6 +7,36 @@ import { parseManaCost, type CostSymbol } from './manaCost.js';
 const generic = (n: number): CostSymbol => ({ kind: 'generic', n });
 const color = (c: 'W' | 'U' | 'B' | 'R' | 'G'): CostSymbol => ({ kind: 'color', c });
 
+describe('parseManaCost: Phyrexian hybrid forms', () => {
+  it.each([
+    ['{G/W/P}', { kind: 'phyrexian', options: ['G', 'W'] }],
+    ['{P/G/W}', { kind: 'phyrexian', options: ['G', 'W'] }],
+    ['{2/P}', { kind: 'phyrexian', options: [2] }],
+    ['{C/P}', { kind: 'phyrexian', options: ['C'] }],
+    ['{R/G/P}', { kind: 'phyrexian', options: ['R', 'G'] }],
+    ['{W/P}', { kind: 'phyrexian', c: 'W' }],
+  ])('reads %s', (text, symbol) => {
+    expect(parseManaCost(text)).toEqual([symbol]);
+  });
+
+  it('reads the real mixed shapes: a braced Phyrexian hybrid between bare letters', () => {
+    expect(parseManaCost('1G{G/W/P}W')).toEqual([generic(1), color('G'), { kind: 'phyrexian', options: ['G', 'W'] }, color('W')]);
+  });
+
+  it('reads a hybrid written with slashes but no braces ("C/PC/P", "C/WC/UC/BC/RC/G", "2/W")', () => {
+    expect(parseManaCost('8C/PC/P')).toEqual([generic(8), { kind: 'phyrexian', options: ['C'] }, { kind: 'phyrexian', options: ['C'] }]);
+    expect(parseManaCost('C/WC/UC/BC/RC/G')).toEqual(
+      ['W', 'U', 'B', 'R', 'G'].map((c) => ({ kind: 'hybrid', options: ['C', c] })),
+    );
+    expect(parseManaCost('2/W2/W')).toEqual([{ kind: 'hybrid', options: [2, 'W'] }, { kind: 'hybrid', options: [2, 'W'] }]);
+    expect(parseManaCost('G/W/PW')).toEqual([{ kind: 'phyrexian', options: ['G', 'W'] }, color('W')]);
+  });
+
+  it('still refuses letters it does not know, with or without slashes', () => {
+    for (const bad of ['4Z', '2L', 'HW', 'C/', '/W', 'W//U', 'W/Z', '{W/Z/P}']) expect(parseManaCost(bad), bad).toBeNull();
+  });
+});
+
 describe('parseManaCost: bare notation', () => {
   it('reads "1WU" as generic 1, W, U', () => {
     expect(parseManaCost('1WU')).toEqual([generic(1), color('W'), color('U')]);
@@ -145,14 +175,14 @@ describe('parseManaCost: unrecognized input', () => {
     }
   });
 
-  it('returns null for slash notation outside braces and for stray punctuation', () => {
-    for (const bad of ['W/U', '1 W', '1-W', '1,W', '1.5', '-1', '1W!']) {
+  it('returns null for a stray slash and for stray punctuation', () => {
+    for (const bad of ['W/', '/W', '1 W', '1-W', '1,W', '1.5', '-1', '1W!']) {
       expect(parseManaCost(bad), bad).toBeNull();
     }
   });
 
   it('returns null for lowercase symbols and for symbols the type cannot hold', () => {
-    for (const bad of ['1w', '{w}', '{x}', '{Y}', '{Z}', '{C/P}', '{W/U/P}', '{P/P}', '{E}', '{T}', '{Q}']) {
+    for (const bad of ['1w', '{w}', '{x}', '{Y}', '{Z}', '{P/P}', '{W/U/P/P}', '{P/X}', '{P/}', '{W/U/}', '{E}', '{T}', '{Q}']) {
       expect(parseManaCost(bad), bad).toBeNull();
     }
   });

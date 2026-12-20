@@ -231,6 +231,33 @@ describe('evaluateCast: Phyrexian mana', () => {
     expect(evaluateCast({ cost: cost('{W/P}'), sources: [plains], life: 20 })).toEqual(castable(0));
   });
 
+  it('pays {G/W/P} with green or white mana, else 2 life', () => {
+    const symbol = cost('{G/W/P}');
+    expect(evaluateCast({ cost: symbol, sources: [forest], life: 20 })).toEqual(castable(0));
+    expect(evaluateCast({ cost: symbol, sources: [plains], life: 20 })).toEqual(castable(0));
+    expect(evaluateCast({ cost: symbol, sources: [island], life: 20 })).toEqual(castable(2));
+    expect(evaluateCast({ cost: symbol, sources: [island], life: 1 })).toEqual({ status: 'short-colors' });
+    expect(evaluateCast({ cost: symbol, sources: [], life: 1 })).toEqual({ status: 'short-mana' });
+  });
+
+  it('pays {2/P} with two mana of any kind, else 2 life', () => {
+    const symbol = cost('{2/P}');
+    expect(evaluateCast({ cost: symbol, sources: [island, swamp], life: 20 })).toEqual(castable(0));
+    expect(evaluateCast({ cost: symbol, sources: [island], life: 20 })).toEqual(castable(2));
+  });
+
+  it('pays {C/P} with colorless mana only, else 2 life', () => {
+    const symbol = cost('{C/P}');
+    expect(evaluateCast({ cost: symbol, sources: [wastes], life: 20 })).toEqual(castable(0));
+    expect(evaluateCast({ cost: symbol, sources: [plains], life: 20 })).toEqual(castable(2));
+  });
+
+  it('pays the real shape 1G{G/W/P}W: the hybrid takes the spare green, or life', () => {
+    const real = cost('1G{G/W/P}W');
+    expect(evaluateCast({ cost: real, sources: [forest, forest, plains, island], life: 20 })).toEqual(castable(0));
+    expect(evaluateCast({ cost: real, sources: [forest, plains, island], life: 20 })).toEqual(castable(2));
+  });
+
   it('pays {W/P} with life when it has no white mana, even with other mana around', () => {
     expect(evaluateCast({ cost: cost('{W/P}'), sources: [island], life: 20 })).toEqual(castable(2));
   });

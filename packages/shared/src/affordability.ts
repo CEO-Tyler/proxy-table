@@ -91,7 +91,9 @@ function stepsFor(symbol: CostSymbol): Step[] {
       );
     case 'phyrexian':
       return [
-        symbol.c === undefined ? { size: 1, life: 0 } : { type: TYPE_INDEX[symbol.c], size: 1, life: 0 },
+        ...(symbol.options
+          ? stepsFor({ kind: 'hybrid', options: symbol.options })
+          : [symbol.c === undefined ? { size: 1, life: 0 } : { type: TYPE_INDEX[symbol.c], size: 1, life: 0 }]),
         { size: 0, life: PHYREXIAN_LIFE },
       ];
     case 'x':

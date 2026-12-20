@@ -115,12 +115,17 @@ function symbolText(s: CostSymbol): string {
   }
 }
 
+function cheapestOption(options: readonly (Color | 'C' | number)[]): number {
+  return Math.min(...options.map((o) => (typeof o === 'number' ? o : 1)));
+}
+
 /** Mana the cost needs at the least (Phyrexian counted as mana, X as 0). */
 function minimumMana(cost: readonly CostSymbol[], extra: number): number {
   let n = extra;
   for (const s of cost) {
     if (s.kind === 'generic') n += s.n;
-    else if (s.kind === 'hybrid') n += Math.min(...s.options.map((o) => (typeof o === 'number' ? o : 1)));
+    else if (s.kind === 'hybrid') n += cheapestOption(s.options);
+    else if (s.kind === 'phyrexian' && s.options) n += cheapestOption(s.options);
     else if (s.kind !== 'x') n += 1;
   }
   return n;
