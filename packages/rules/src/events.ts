@@ -1,0 +1,112 @@
+// Game events: what happened, in order, each with who may know about it.
+//
+// Events serve three readers. triggers.ts scans them for triggered abilities (CR 603.2), using
+// the last known information a zone-change event carries (CR 603.10). log.ts turns the public
+// ones into log lines. apply() returns the ones an action produced, for cues and tests.
+//
+// state.events is a bounded ring, not a history: old events fall off once triggers have read them.
+import type { FixOp } from './actions.js';
+import type { CardKey, Derived, GameState, LossReason, MoveCause, ObjId, Seat, Step, Target, ZoneName } from './state.js';
+
+/** Who may learn of an event: everyone, or only these seats (a draw is public, the card drawn is not). */
+export type Visibility = 'public' | Seat[];
+
+export interface GameEvent {
+  /** Counts up from 0 for the whole game; never reused. */
+  seq: number;
+  /** Gates the log and cues. Triggers see every event whatever its visibility. */
+  vis: Visibility;
+  e: EventBody;
+}
+
+export type EventBody =
+  /**
+   * An object changed zones (CR 400.7): old is its id before, new its id after (null when it
+   * ceased to exist: a token leaving the battlefield, an ability leaving the stack). lki is the
+   * object as it last existed in the zone it left. seat is the owner, whose hand, library or
+   * graveyard is meant.
+   */
+  | { k: 'zone'; from: ZoneName; to: ZoneName; old: ObjId; new: ObjId | null; card: CardKey | null; seat: Seat; cause: MoveCause; lki: Derived }
+  /** A token was created (CR 111.2) or an emblem or copy came to be. */
+  | { k: 'created'; obj: ObjId; zone: ZoneName; controller: Seat }
+  /** A spell was cast (CR 601.2i), an ability activated (CR 602.2b) or a trigger put on the stack (CR 603.3). */
+  | { k: 'cast' | 'activate' | 'trigger'; obj: ObjId; controller: Seat }
+  /** A stack object resolved (CR 608), was countered (CR 701.6), or was removed for having no legal target (CR 608.2b). */
+  | { k: 'resolve' | 'countered' | 'fizzled'; obj: ObjId }
+  /** Damage dealt (CR 120.3). commander: the card key when it is combat damage from a commander to a player (CR 903.10a). */
+  | { k: 'damage'; src: ObjId; to: Target; n: number; combat: boolean; commander: CardKey | null }
+  | { k: 'life'; seat: Seat; delta: number; cause: 'damage' | 'gain' | 'loss' | 'payment' | 'fix' }
+  /** A player drew n cards (CR 121); the cards themselves are zone events visible to the drawer. */
+  | { k: 'draw'; seat: Seat; n: number }
+  | { k: 'tap' | 'untap'; obj: ObjId }
+  | { k: 'counters'; on: Target; kind: string; delta: number }
+  | { k: 'mana'; seat: Seat; source: ObjId | null; added: string[] }
+  | { k: 'attack'; obj: ObjId; target: Target }
+  | { k: 'block'; obj: ObjId; attacker: ObjId }
+  | { k: 'attach'; obj: ObjId; to: Target | null }
+  | { k: 'control'; obj: ObjId; from: Seat; to: Seat }
+  /** A step or phase began (CR 500.1, 501-514). */
+  | { k: 'step'; step: Step; turn: number; active: Seat }
+  | { k: 'priority'; seat: Seat }
+  | { k: 'pass'; seat: Seat }
+  | { k: 'landPlayed'; obj: ObjId; seat: Seat }
+  | { k: 'mulligan'; seat: Seat; keep: boolean; handSize: number }
+  | { k: 'lost'; seat: Seat; why: LossReason }
+  | { k: 'left'; seat: Seat; why: LossReason }
+  | { k: 'gameOver'; winners: Seat[]; draw: boolean }
+  | { k: 'shuffle'; seat: Seat }
+  | { k: 'reveal'; to: Seat[] | 'all'; objs: ObjId[] }
+  /** The loop guard stopped automation (docs/RULES-ENGINE.md section 2.1). */
+  | { k: 'loop' }
+  /** A manual correction (docs section 5.4); always public. */
+  | { k: 'fix'; seat: Seat; op: FixOp };
+
+export type EventKind = EventBody['k'];
+/** The event body (or bodies) of one kind; kinds that share a shape come back with their shared k. */
+export type EventOf<K extends EventKind> = EventBody extends infer E ? (E extends { k: infer EK } ? (K extends EK ? E : never) : never) : never;
+
+/**
+ * The most events state.events keeps. Events triggers have not scanned yet are never dropped, so
+ * the ring can run over while one action is being applied; anything older is gone for good.
+ */
+export const EVENT_RING = 512;
+
+/**
+ * Records an event: gives it the next seq, appends it, and trims the ring. Returns the event.
+ * Call it at the moment the thing happens, after the state change it describes.
+ */
+export function emit(state: GameState, vis: Visibility, body: EventBody): GameEvent {
+  const event: GameEvent = { seq: state.eventSeq, vis, e: body };
+  state.eventSeq += 1;
+  state.events.push(event);
+  trimEvents(state);
+  return event;
+}
+
+/** Drops the oldest events beyond EVENT_RING, but none at or after triggerCursor. */
+export function trimEvents(state: GameState): void {
+  let drop = state.events.length - EVENT_RING;
+  if (drop <= 0) return;
+  let n = 0;
+  while (n < drop && (state.events[n] as GameEvent).seq < state.triggerCursor) n++;
+  drop = n;
+  if (drop > 0) state.events.splice(0, drop);
+}
+
+/**
+ * The events with seq at or after from, oldest first. apply() notes eventSeq before an action
+ * and returns eventsSince(draft, thatSeq); triggers.collect reads eventsSince(state, triggerCursor).
+ */
+export function eventsSince(state: GameState, from: number): GameEvent[] {
+  const events = state.events;
+  // Seqs are consecutive, so the position is a subtraction.
+  const first = events[0];
+  if (!first) return [];
+  const at = Math.max(0, from - first.seq);
+  return events.slice(at);
+}
+
+/** Whether a seat may know of the event. null is a spectator, who sees only public events. */
+export function visibleTo(event: GameEvent, seat: Seat | null): boolean {
+  return event.vis === 'public' || (seat !== null && event.vis.includes(seat));
+}
