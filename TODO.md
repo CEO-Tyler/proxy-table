@@ -32,11 +32,6 @@ Open work as of 2026-12-20. Remove an item when it is done; the history is in gi
 1. Seven cost symbols from joke sets do not parse; those cards glow yellow.
 2. Cards whose mana the app can't read need "Set what this taps for…" (list in docs/PLAYING.md).
 
-## Tests
-
-1. The suite is large (about 12,500 lines, 930 tests). Condense it: shared helpers, table-driven
-   cases, and no test that repeats another.
-
 ## Needs a person
 
 Decisions for Tyler:
