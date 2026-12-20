@@ -3,6 +3,7 @@ import { LIMITS } from '@proxytable/shared';
 import { h } from './dom.js';
 import type { Ui } from './uiTypes.js';
 import { isChatLine } from './viewModel.js';
+import { lastSendWent, noteSend } from '../net/serverBus.js';
 
 export class ChatPanel {
   readonly element: HTMLElement;
@@ -17,8 +18,10 @@ export class ChatPanel {
       e.preventDefault();
       const text = this.input.value.trim();
       if (!text) return;
+      noteSend(true); // a sender that does not report (the demo) counts as sent
       this.ui().send({ t: 'chat', text: text.slice(0, LIMITS.maxChat) });
-      this.input.value = '';
+      // Not connected: the message did not go, so it stays in the box to be sent again (an error is shown).
+      if (lastSendWent()) this.input.value = '';
     });
     this.element = h('section.chat', null, h('div.panel-head', null, h('span.panel-title', null, 'Log and chat')), this.list, this.notices, form);
   }
