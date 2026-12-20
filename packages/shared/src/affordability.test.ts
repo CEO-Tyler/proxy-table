@@ -26,6 +26,35 @@ const none: SourceProfile = { kind: 'none' };
 
 const castable = (lifeCost = 0): CastVerdict => ({ status: 'castable', lifeCost });
 
+describe('evaluateCast: life below zero', () => {
+  it('treats a life total of zero or less as no life to spend, not as "cannot tell"', () => {
+    for (const life of [0, -1, -20]) {
+      expect(evaluateCast({ cost: cost('1W'), sources: [plains, island], life }), `life ${life}`).toEqual(castable());
+      expect(evaluateCast({ cost: cost('3'), sources: [plains], life }), `life ${life}`).toEqual({ status: 'short-mana' });
+      expect(evaluateCast({ cost: cost('WW'), sources: [plains, island], life }), `life ${life}`).toEqual({ status: 'short-colors' });
+      expect(evaluateCast({ cost: cost('{P}'), sources: [], life }), `life ${life}`).toEqual({ status: 'short-mana' });
+      expect(evaluateCast({ cost: cost('{P}'), sources: [plains], life }), `life ${life}`).toEqual(castable());
+    }
+  });
+});
+
+describe('evaluateCast: a source with another ability it could not read (partial)', () => {
+  const mysticGate: SourceProfile = { kind: 'known', choices: [['C']], partial: true };
+
+  it('still casts what its known mana pays for', () => {
+    expect(evaluateCast({ cost: cost('1'), sources: [mysticGate, plains], life: 20 })).toEqual(castable());
+  });
+
+  it('is check, not a missing color, when the known mana is not enough', () => {
+    expect(evaluateCast({ cost: cost('WW'), sources: [mysticGate, plains], life: 20 })).toEqual({ status: 'check' });
+    expect(evaluateCast({ cost: cost('3'), sources: [mysticGate], life: 20 })).toEqual({ status: 'check' });
+  });
+
+  it('is a plain shortfall again without it', () => {
+    expect(evaluateCast({ cost: cost('WW'), sources: [wastes, plains], life: 20 })).toEqual({ status: 'short-colors' });
+  });
+});
+
 describe('evaluateCast: basics', () => {
   it('casts {1}{W} with a Plains and an Island', () => {
     expect(evaluateCast({ cost: cost('1W'), sources: [plains, island], life: 20 })).toEqual(castable());
@@ -200,6 +229,33 @@ describe('evaluateCast: Phyrexian mana', () => {
   it('prefers mana over life', () => {
     expect(evaluateCast({ cost: cost('{P}'), sources: [island], life: 20 })).toEqual(castable(0));
     expect(evaluateCast({ cost: cost('{W/P}'), sources: [plains], life: 20 })).toEqual(castable(0));
+  });
+
+  it('pays {G/W/P} with green or white mana, else 2 life', () => {
+    const symbol = cost('{G/W/P}');
+    expect(evaluateCast({ cost: symbol, sources: [forest], life: 20 })).toEqual(castable(0));
+    expect(evaluateCast({ cost: symbol, sources: [plains], life: 20 })).toEqual(castable(0));
+    expect(evaluateCast({ cost: symbol, sources: [island], life: 20 })).toEqual(castable(2));
+    expect(evaluateCast({ cost: symbol, sources: [island], life: 1 })).toEqual({ status: 'short-colors' });
+    expect(evaluateCast({ cost: symbol, sources: [], life: 1 })).toEqual({ status: 'short-mana' });
+  });
+
+  it('pays {2/P} with two mana of any kind, else 2 life', () => {
+    const symbol = cost('{2/P}');
+    expect(evaluateCast({ cost: symbol, sources: [island, swamp], life: 20 })).toEqual(castable(0));
+    expect(evaluateCast({ cost: symbol, sources: [island], life: 20 })).toEqual(castable(2));
+  });
+
+  it('pays {C/P} with colorless mana only, else 2 life', () => {
+    const symbol = cost('{C/P}');
+    expect(evaluateCast({ cost: symbol, sources: [wastes], life: 20 })).toEqual(castable(0));
+    expect(evaluateCast({ cost: symbol, sources: [plains], life: 20 })).toEqual(castable(2));
+  });
+
+  it('pays the real shape 1G{G/W/P}W: the hybrid takes the spare green, or life', () => {
+    const real = cost('1G{G/W/P}W');
+    expect(evaluateCast({ cost: real, sources: [forest, forest, plains, island], life: 20 })).toEqual(castable(0));
+    expect(evaluateCast({ cost: real, sources: [forest, plains, island], life: 20 })).toEqual(castable(2));
   });
 
   it('pays {W/P} with life when it has no white mana, even with other mana around', () => {

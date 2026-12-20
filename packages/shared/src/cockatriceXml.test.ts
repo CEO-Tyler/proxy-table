@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -197,46 +197,79 @@ describe('parseCardDatabase: edge cases', () => {
   });
 });
 
+describe('parseCardDatabase: names with spaces and punctuation (quirky-names fixture)', () => {
+  const cards = parseCardDatabase(readFileSync(fileURLToPath(new URL('../fixtures/quirky-names.xml', import.meta.url)), 'utf8'));
+
+  it('keeps a trailing space, an apostrophe and an underscore in the name, as written', () => {
+    expect(cards.map((c) => c.name)).toEqual(['Sol Ring  ', "Giant's Camp", 'Buzzer Beater_ Final Possession']);
+  });
+
+  it('keeps a Phyrexian hybrid cost raw', () => {
+    expect(byName(cards, 'Buzzer Beater_ Final Possession').manaCost).toBe('{G/W/P}2');
+  });
+});
+
 const cockatriceDir = process.env.COCKATRICE_DIR;
 
 describe.skipIf(!cockatriceDir)('parseCardDatabase: real Cockatrice data (COCKATRICE_DIR)', () => {
-  const read = (...parts: string[]) => readFileSync(join(cockatriceDir ?? '', ...parts), 'utf8');
+  const dir = cockatriceDir ?? '';
+  const path = (...parts: string[]) => join(dir, ...parts);
+  const read = (...parts: string[]) => readFileSync(path(...parts), 'utf8');
+  const customFiles = () =>
+    existsSync(path('customsets')) ? readdirSync(path('customsets')).filter((f) => f.toLowerCase().endsWith('.xml')).sort() : [];
+  /** Counts of elements in the XML text itself, so the parser is checked against the file, not a remembered number. */
+  const stripComments = (xml: string) => xml.replace(/<!--[\s\S]*?-->/g, '');
+  const count = (xml: string, pattern: RegExp) => (stripComments(xml).match(pattern) ?? []).length;
 
-  it('parses Tyler.xml to 287 cards', () => {
-    const cards = parseCardDatabase(read('customsets', 'Tyler.xml'));
-    expect(cards).toHaveLength(287);
-    expect(cards.every((c) => c.name !== '')).toBe(true);
-    expect(cards.every((c) => c.printings.length > 0)).toBe(true);
-    // A few custom cards keep a trailing space in the name, as does their art file.
-    expect(cards.some((c) => c.name === 'Sol Ring  ')).toBe(true);
+  it('parses every custom set to the cards its file holds', (ctx) => {
+    const files = customFiles();
+    if (files.length === 0) return ctx.skip();
+    for (const file of files) {
+      const xml = read('customsets', file);
+      const cards = parseCardDatabase(xml);
+      expect(cards, file).toHaveLength(count(xml, /<card>/g));
+      expect(cards.every((c) => c.name !== ''), file).toBe(true);
+      expect(cards.every((c) => c.printings.length > 0), file).toBe(true);
+      expect(cards.filter((c) => c.layout === 'transform'), file).toHaveLength(count(xml, /<layout>transform<\/layout>/g));
+      expect(cards.filter((c) => c.isToken), file).toHaveLength(count(xml, /<token>1<\/token>/g));
+    }
   });
 
-  it('parses Luke.xml to 280 cards with transform links and tokens', () => {
-    const cards = parseCardDatabase(read('customsets', 'Luke.xml'));
-    expect(cards).toHaveLength(280);
-    const front = byName(cards, 'Ahzidal 1');
-    expect(front.manaCost).toBe('{B/R}{B/R}{B/R}{B/R}{B/R}');
-    expect(front.related[0]).toEqual({ name: 'Ahzidal 2', attach: 'transform' });
-    expect(byName(cards, 'Ahzidal 2').side).toBe('back');
-    expect(cards.filter((c) => c.isToken).length).toBeGreaterThan(0);
-    expect(cards.filter((c) => c.layout === 'transform').length).toBe(30);
+  it('keeps each name exactly as the file writes it, trailing spaces included', (ctx) => {
+    const files = customFiles();
+    if (files.length === 0) return ctx.skip();
+    for (const file of files) {
+      const xml = stripComments(read('customsets', file));
+      const written = [...xml.matchAll(/<card>\s*<name>([^<]*)<\/name>/g)].map((m) => m[1]?.replace(/&apos;/g, "'").replace(/&amp;/g, '&').replace(/&quot;/g, '"'));
+      expect(parseCardDatabase(xml).map((c) => c.name), file).toEqual(written);
+    }
   });
 
-  it('parses Caelan.xml to 55 cards', () => {
-    expect(parseCardDatabase(read('customsets', 'Caelan.xml'))).toHaveLength(55);
+  it('reads every transform link the file writes', (ctx) => {
+    const files = customFiles();
+    if (files.length === 0) return ctx.skip();
+    for (const file of files) {
+      const xml = read('customsets', file);
+      const links = parseCardDatabase(xml).flatMap((c) => c.related.filter((r) => r.attach === 'transform'));
+      expect(links, file).toHaveLength(count(xml, /<related\s+attach="transform"\s*>/g));
+    }
   });
 
-  it('parses tokens.xml, flagging real tokens', () => {
+  it('parses tokens.xml, flagging real tokens', (ctx) => {
+    if (!existsSync(path('tokens.xml'))) return ctx.skip();
     const tokens = parseCardDatabase(read('tokens.xml'));
-    expect(tokens.length).toBeGreaterThan(1000);
-    expect(tokens.filter((t) => t.isToken).length).toBeGreaterThan(1000);
+    expect(tokens.length).toBeGreaterThan(0);
+    expect(tokens.every((t) => t.isToken)).toBe(true);
   });
 
   it(
-    'parses cards.xml (about 36,000 cards) without throwing',
-    () => {
-      const cards = parseCardDatabase(read('cards.xml'));
-      expect(cards.length).toBeGreaterThan(30000);
+    'parses cards.xml without throwing, to the cards its file holds',
+    (ctx) => {
+      if (!existsSync(path('cards.xml'))) return ctx.skip();
+      const xml = read('cards.xml');
+      const cards = parseCardDatabase(xml);
+      expect(cards).toHaveLength(count(xml, /<card>/g));
+      expect(cards.length).toBeGreaterThan(0);
       expect(cards.every((c) => c.name !== '')).toBe(true);
       // Real cards carry several printings; all of them are collected.
       expect(cards.some((c) => c.printings.length > 3)).toBe(true);

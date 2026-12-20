@@ -18,7 +18,11 @@ import type { Card } from './types.js';
 export type ManaChoice = (Color | 'C')[];
 
 export type SourceProfile =
-  | { kind: 'known'; choices: ManaChoice[] }
+  /**
+   * `partial`: the card has another mana ability that could not be modelled, so a tap may make more
+   * than `choices` says. The listed mana is real; what is missing is only extra.
+   */
+  | { kind: 'known'; choices: ManaChoice[]; partial?: true }
   | { kind: 'unknown' }
   | { kind: 'none' };
 
@@ -174,7 +178,7 @@ function parseAddClause(clause: string, identity: readonly Color[] | undefined):
  * "only" or "activate" after the mana counts: unsure means unknown, not a too-generous source.
  */
 const CHANGED_BY_CONDITION = /\binstead\b/i;
-const RESTRICTED_MANA = /\bonly\b|\bactivate\b|\bcan(?:not|['’]?t) be (?:spent|used|paid)\b/i;
+const RESTRICTED_MANA = /\bonly\b|\bactivate\b|\bcan(?:\s?not|['’]?t) be (?:spent|used|paid)\b/i;
 
 /** A line that talks about adding mana (not "add a counter", not "mana value"). */
 const ADDS_MANA = /\badd\b[^\n]*(?:\{[^}]*\}|\bmana\b(?!\s+(?:value|cost|abilit))|\bany colou?r\b)/i;
@@ -186,26 +190,32 @@ function mentionsAddedMana(text: string): boolean {
 }
 
 /** "{T}", "T", "Tap", or "Tap this land". */
-const TAP_COST = /^(?:\{t\}|t|tap(?:\s+(?:this|it|itself|~)\b.*)?)$/i;
+const TAP_COST = /^(?:\{t\}|t|tap(?:\s+(?:(?:this|it|itself)\b.*|~.*))?)$/i;
 
-/** True when `prefix` is `text` or its first words (not a cut in the middle of a word). */
-function startsWithWords(text: string, prefix: string): boolean {
-  if (prefix === '' || !text.startsWith(prefix)) return false;
-  return text.length === prefix.length || !/[a-z0-9]/.test(text.charAt(prefix.length));
+/**
+ * True when `short` is the card name cut at a title break: "Grand Canyon" for "Grand Canyon_ Sunset
+ * Awakened", "Jace" for "Jace, the Mind Sculptor". Cutting at a plain space ("Food" for "Food Chain")
+ * is not a name, it is another object.
+ */
+function isNameCutAtTitleBreak(name: string, short: string): boolean {
+  if (short === '' || !name.startsWith(short)) return false;
+  return /^(?:[,_:;]|\s[—–-]\s)/.test(name.slice(short.length));
 }
 
 /**
- * Is the object of "Sacrifice ..." the card itself? Only "this ...", "~", "it" and the card's own
+ * Is the object of "Sacrifice ..." the card itself? Only "this <thing>", "~", "it" and the card's own
  * name count (custom names are long, "Grand Canyon_ Sunset Awakened", and the text shortens them
- * to "Grand Canyon"). Everything else ("enchanted land", "creatures you control", "Treasures")
+ * to "Grand Canyon"). "this artifact and a creature" is two things. Everything else ("enchanted land", "creatures you control", "Treasures")
  * may be another permanent, so the ability is not a plain tap.
  */
 function sacrificesSelf(object: string, name: string): boolean {
   const o = object.trim().toLowerCase().replace(/\.+$/, '');
   if (o === '') return false;
-  if (/^(?:this\b|~|it$|itself$)/.test(o)) return true;
+  if (/^(?:~|it|itself)$/.test(o)) return true;
+  // "this land", "this artifact": one thing, with no second object joined on.
+  if (/^this\b/.test(o)) return !/[,&]|\b(?:and|or|and\/or|plus|another|other|with)\b/.test(o);
   const n = name.trim().toLowerCase();
-  return startsWithWords(o, n) || startsWithWords(n, o);
+  return o === n || isNameCutAtTitleBreak(n, o);
 }
 
 /**
@@ -232,7 +242,7 @@ const ADD_OR_FOR = String.raw`(?:add\b|for(?=\s*\{))`;
 const STARTS_WITH_ADD = new RegExp(String.raw`^(${ADD_OR_FOR}.*)$`, 'i');
 /** An ability with no colon: "{T} Add {R}", "{T}Add {W}", "{T} for {B}", "Tap this land for {G}". */
 const COLONLESS_TAP_ADD = new RegExp(
-  String.raw`^(?:\{t\}|tap(?:\s+(?:this|it)(?:\s+\w+)?)?)[\s,—–-]*(?:to\s+)?(${ADD_OR_FOR}.*)$`,
+  String.raw`^(?:\{t\}|tap(?:\s+(?:(?:this|it)(?:\s+\w+)?|~))?)[\s,—–-]*(?:to\s+)?(${ADD_OR_FOR}.*)$`,
   'i',
 );
 
@@ -336,8 +346,8 @@ export function parseManaSource(card: Card, commanderIdentity?: readonly Color[]
     }
   }
 
-  for (const mana of basicLandMana(card.typeLine)) add([mana]);
+  if (isLand) for (const mana of basicLandMana(card.typeLine)) add([mana]);
 
-  if (choices.length > 0) return { kind: 'known', choices };
+  if (choices.length > 0) return unmodelled ? { kind: 'known', choices, partial: true } : { kind: 'known', choices };
   return unmodelled ? { kind: 'unknown' } : { kind: 'none' };
 }

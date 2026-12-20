@@ -12,8 +12,13 @@ export type CostSymbol =
   | { kind: 'colorless' }
   /** A hybrid symbol: pay any one option. A number is the generic option of `{2/W}`. */
   | { kind: 'hybrid'; options: (Color | 'C' | number)[] }
-  /** Pay one mana or 2 life. Bare `{P}` has no `c`: one mana of any color. `{W/P}` carries its color. */
-  | { kind: 'phyrexian'; c?: Color }
+  /**
+   * Pay one mana or 2 life. Bare `{P}` has no `c` and no `options`: one mana of any color (a guess
+   * about what a bare P means that nobody has confirmed; see HANDOFF.md). `{W/P}` carries its color.
+   * `options` is a Phyrexian hybrid: `{G/W/P}` is G or W or 2 life, `{2/P}` is two mana or 2 life,
+   * `{C/P}` is colorless mana or 2 life.
+   */
+  | { kind: 'phyrexian'; c?: Color; options?: (Color | 'C' | number)[] }
   | { kind: 'snow' }
   | { kind: 'x' };
 
@@ -58,7 +63,7 @@ function letterSymbol(letter: string): CostSymbol | null {
   }
 }
 
-/** The text between a pair of braces: `W`, `12`, `X`, `P`, `W/P`, `B/R`, `2/W`. */
+/** The text between a pair of braces: `W`, `12`, `X`, `P`, `W/P`, `B/R`, `2/W`, `G/W/P`. */
 function bracedSymbol(body: string): CostSymbol | null {
   if (isDigits(body)) {
     const n = toNumber(body);
@@ -66,11 +71,11 @@ function bracedSymbol(body: string): CostSymbol | null {
   }
   if (!body.includes('/')) return letterSymbol(body);
 
-  const parts = body.split('/');
-  if (parts.length === 2 && (parts[0] === 'P' || parts[1] === 'P')) {
-    const other = parts[0] === 'P' ? parts[1] : parts[0];
-    return other !== undefined && isColor(other) ? { kind: 'phyrexian', c: other } : null;
-  }
+  const all = body.split('/');
+  const phyrexian = all.filter((part) => part === 'P').length;
+  if (phyrexian > 1) return null;
+  const parts = all.filter((part) => part !== 'P');
+  if (phyrexian === 1 && parts.length === 0) return null;
 
   const options: (Color | 'C' | number)[] = [];
   for (const part of parts) {
@@ -84,6 +89,13 @@ function bracedSymbol(body: string): CostSymbol | null {
       return null;
     }
   }
+  if (phyrexian === 1) {
+    const only = options[0];
+    return options.length === 1 && only !== undefined && typeof only === 'string' && isColor(only)
+      ? { kind: 'phyrexian', c: only }
+      : { kind: 'phyrexian', options };
+  }
+  if (options.length < 2) return null;
   return { kind: 'hybrid', options };
 }
 
@@ -109,15 +121,33 @@ export function parseManaCost(raw: string): CostSymbol[] | null {
       if (close === -1) return null;
       symbol = bracedSymbol(text.slice(i + 1, close));
       i = close + 1;
-    } else if (isDigit(code)) {
-      let end = i + 1;
-      while (end < text.length && isDigit(text.charCodeAt(end))) end++;
-      const n = toNumber(text.slice(i, end));
-      symbol = n === null ? null : { kind: 'generic', n };
-      i = end;
     } else {
-      symbol = letterSymbol(text[i] ?? '');
-      i++;
+      // A bare symbol: a run of digits or one letter. Followed by "/" it starts a hybrid written
+      // without braces ("C/PC/P", "2/W", "G/W/P"): every "/x" after it belongs to the same symbol.
+      const bareToken = (from: number): string => {
+        if (from >= text.length) return '';
+        let end = from + 1;
+        if (isDigit(text.charCodeAt(from))) while (end < text.length && isDigit(text.charCodeAt(end))) end++;
+        return text.slice(from, end);
+      };
+      const first = bareToken(i);
+      const tokens = [first];
+      let end = i + first.length;
+      while (text[end] === '/') {
+        const next = bareToken(end + 1);
+        if (next === '' || next === '/') return null;
+        tokens.push(next);
+        end += 1 + next.length;
+      }
+      if (tokens.length > 1) {
+        symbol = bracedSymbol(tokens.join('/'));
+      } else if (isDigit(code)) {
+        const n = toNumber(first);
+        symbol = n === null ? null : { kind: 'generic', n };
+      } else {
+        symbol = letterSymbol(first);
+      }
+      i = end;
     }
 
     if (symbol === null) return null;

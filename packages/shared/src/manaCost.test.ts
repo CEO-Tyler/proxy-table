@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseCardDatabase } from './cockatriceXml.js';
@@ -6,6 +6,36 @@ import { parseManaCost, type CostSymbol } from './manaCost.js';
 
 const generic = (n: number): CostSymbol => ({ kind: 'generic', n });
 const color = (c: 'W' | 'U' | 'B' | 'R' | 'G'): CostSymbol => ({ kind: 'color', c });
+
+describe('parseManaCost: Phyrexian hybrid forms', () => {
+  it.each([
+    ['{G/W/P}', { kind: 'phyrexian', options: ['G', 'W'] }],
+    ['{P/G/W}', { kind: 'phyrexian', options: ['G', 'W'] }],
+    ['{2/P}', { kind: 'phyrexian', options: [2] }],
+    ['{C/P}', { kind: 'phyrexian', options: ['C'] }],
+    ['{R/G/P}', { kind: 'phyrexian', options: ['R', 'G'] }],
+    ['{W/P}', { kind: 'phyrexian', c: 'W' }],
+  ])('reads %s', (text, symbol) => {
+    expect(parseManaCost(text)).toEqual([symbol]);
+  });
+
+  it('reads the real mixed shapes: a braced Phyrexian hybrid between bare letters', () => {
+    expect(parseManaCost('1G{G/W/P}W')).toEqual([generic(1), color('G'), { kind: 'phyrexian', options: ['G', 'W'] }, color('W')]);
+  });
+
+  it('reads a hybrid written with slashes but no braces ("C/PC/P", "C/WC/UC/BC/RC/G", "2/W")', () => {
+    expect(parseManaCost('8C/PC/P')).toEqual([generic(8), { kind: 'phyrexian', options: ['C'] }, { kind: 'phyrexian', options: ['C'] }]);
+    expect(parseManaCost('C/WC/UC/BC/RC/G')).toEqual(
+      ['W', 'U', 'B', 'R', 'G'].map((c) => ({ kind: 'hybrid', options: ['C', c] })),
+    );
+    expect(parseManaCost('2/W2/W')).toEqual([{ kind: 'hybrid', options: [2, 'W'] }, { kind: 'hybrid', options: [2, 'W'] }]);
+    expect(parseManaCost('G/W/PW')).toEqual([{ kind: 'phyrexian', options: ['G', 'W'] }, color('W')]);
+  });
+
+  it('still refuses letters it does not know, with or without slashes', () => {
+    for (const bad of ['4Z', '2L', 'HW', 'C/', '/W', 'W//U', 'W/Z', '{W/Z/P}']) expect(parseManaCost(bad), bad).toBeNull();
+  });
+});
 
 describe('parseManaCost: bare notation', () => {
   it('reads "1WU" as generic 1, W, U', () => {
@@ -145,14 +175,14 @@ describe('parseManaCost: unrecognized input', () => {
     }
   });
 
-  it('returns null for slash notation outside braces and for stray punctuation', () => {
-    for (const bad of ['W/U', '1 W', '1-W', '1,W', '1.5', '-1', '1W!']) {
+  it('returns null for a stray slash and for stray punctuation', () => {
+    for (const bad of ['W/', '/W', '1 W', '1-W', '1,W', '1.5', '-1', '1W!']) {
       expect(parseManaCost(bad), bad).toBeNull();
     }
   });
 
   it('returns null for lowercase symbols and for symbols the type cannot hold', () => {
-    for (const bad of ['1w', '{w}', '{x}', '{Y}', '{Z}', '{C/P}', '{W/U/P}', '{P/P}', '{E}', '{T}', '{Q}']) {
+    for (const bad of ['1w', '{w}', '{x}', '{Y}', '{Z}', '{P/P}', '{W/U/P/P}', '{P/X}', '{P/}', '{W/U/}', '{E}', '{T}', '{Q}']) {
       expect(parseManaCost(bad), bad).toBeNull();
     }
   });
@@ -170,25 +200,47 @@ describe('parseManaCost: unrecognized input', () => {
 
 const cockatriceDir = process.env.COCKATRICE_DIR;
 
-describe.skipIf(!cockatriceDir)('parseManaCost: real Cockatrice custom sets (COCKATRICE_DIR)', () => {
+describe.skipIf(!cockatriceDir)('parseManaCost: real Cockatrice data (COCKATRICE_DIR)', () => {
   const dir = cockatriceDir ?? '';
+  const customCards = () => {
+    const folder = join(dir, 'customsets');
+    const files = existsSync(folder) ? readdirSync(folder).filter((f) => f.toLowerCase().endsWith('.xml')).sort() : [];
+    return files.flatMap((file) => parseCardDatabase(readFileSync(join(folder, file), 'utf8')).map((card) => ({ file, card })));
+  };
+  /** Every cost written on a card; a split or double-faced card writes one per half. */
+  const costsOf = (manaCost: string) => manaCost.split(' // ').filter((half) => half.trim() !== '');
 
-  for (const set of ['Tyler', 'Luke', 'Caelan']) {
-    it(`parses every non-empty ${set} manaCost`, () => {
-      const cards = parseCardDatabase(readFileSync(join(dir, 'customsets', `${set}.xml`), 'utf8'));
-      const unparsed = cards
-        .filter((card) => card.manaCost !== '' && parseManaCost(card.manaCost) === null)
-        .map((card) => `${card.name}: ${card.manaCost}`);
-      expect(unparsed).toEqual([]);
-    });
-  }
-
-  it('finds mana costs to parse in the custom sets', () => {
-    let nonEmpty = 0;
-    for (const set of ['Tyler', 'Luke', 'Caelan']) {
-      const cards = parseCardDatabase(readFileSync(join(dir, 'customsets', `${set}.xml`), 'utf8'));
-      nonEmpty += cards.filter((card) => card.manaCost !== '').length;
-    }
-    expect(nonEmpty).toBeGreaterThan(0);
+  it('parses every non-empty custom-set manaCost', (ctx) => {
+    const cards = customCards();
+    if (cards.length === 0) return ctx.skip();
+    const unparsed = cards
+      .filter(({ card }) => costsOf(card.manaCost).some((half) => parseManaCost(half) === null))
+      .map(({ file, card }) => `${file}: ${card.name}: ${card.manaCost}`);
+    expect(unparsed).toEqual([]);
   });
+
+  it('finds mana costs to parse in the custom sets', (ctx) => {
+    const cards = customCards();
+    if (cards.length === 0) return ctx.skip();
+    expect(cards.filter(({ card }) => card.manaCost !== '').length).toBeGreaterThan(0);
+  });
+
+  it('parses nearly every real-card cost, and lists the rest', (ctx) => {
+    const file = join(dir, 'cards.xml');
+    if (!existsSync(file)) return ctx.skip();
+    const unparsed = new Map<string, string>();
+    let total = 0;
+    for (const card of parseCardDatabase(readFileSync(file, 'utf8'))) {
+      for (const half of costsOf(card.manaCost)) {
+        total++;
+        if (parseManaCost(half) === null && !unparsed.has(half)) unparsed.set(half, card.name);
+      }
+    }
+    // What is left is joke-set symbols and the like: those cards show "check manually".
+    if (unparsed.size > 0) {
+      console.warn(`${unparsed.size} real-card cost form(s) do not parse (the card shows "check manually"): ${[...unparsed].map(([cost, name]) => `${cost} (${name})`).join('; ')}`);
+    }
+    expect(total).toBeGreaterThan(0);
+    expect(unparsed.size / total).toBeLessThan(0.001);
+  }, 120_000);
 });

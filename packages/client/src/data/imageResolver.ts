@@ -141,14 +141,25 @@ export function createImageStore(options: ImageStoreOptions): ImageStore {
         if (variant !== '' && !variants.includes(variant)) variants.push(variant);
       }
     }
+    // One unreadable folder must not hide art that sits in another: each folder is tried on its own.
+    // If nothing is found and some folder failed, the miss may be a read error, so it is thrown (and
+    // therefore not remembered) instead of being answered as "no art".
+    let failure: unknown;
+    let failed = false;
     for (const folder of await foldersFor(sets)) {
-      for (const name of variants) {
-        for (const candidate of customImageCandidates(name, folder)) {
-          const hit = await resolveFile(candidate);
-          if (hit) return urlFor(hit);
+      try {
+        for (const name of variants) {
+          for (const candidate of customImageCandidates(name, folder)) {
+            const hit = await resolveFile(candidate);
+            if (hit) return await urlFor(hit);
+          }
         }
+      } catch (error) {
+        if (!failed) failure = error;
+        failed = true;
       }
     }
+    if (failed) throw failure;
     return null;
   }
 
@@ -196,11 +207,11 @@ export function scryfallImageUrl(set: string, num: string, options: { back?: boo
 }
 
 /** The set and number to ask Scryfall for: what the deck line says, else the card's first printing. */
-function scryfallTarget(card: IndexCard | undefined, ref: CardRef): { set: string; num: string } | null {
+function scryfallTarget(card: IndexCard, ref: CardRef): { set: string; num: string } | null {
   const set = ref.set.trim();
   const num = ref.num.trim();
   if (set !== '' && num !== '') return { set, num };
-  const printing = card?.printings.find((p) => p.set.trim() !== '' && p.num.trim() !== '');
+  const printing = card.printings.find((p) => p.set.trim() !== '' && p.num.trim() !== '');
   return printing ? { set: printing.set.trim(), num: printing.num.trim() } : null;
 }
 
@@ -235,11 +246,14 @@ export async function imageUrl(index: CardIndex, ref: CardRef): Promise<string |
     }
   }
 
+  // A card this database does not know is not looked up: Scryfall would answer 404 for a custom or
+  // misspelled name, and the text face already says "missing in your database".
+  if (card === undefined) return null;
   const target = scryfallTarget(card, ref);
   if (!target) return null;
-  const back = card !== undefined && card.side === 'back' && TWO_FACED.has(card.layout);
+  const back = card.side === 'back' && TWO_FACED.has(card.layout);
   // Scryfall keeps tokens in their own sets: "t" plus the parent set code.
-  const set = card?.isToken ? `t${target.set}` : target.set;
+  const set = card.isToken ? `t${target.set}` : target.set;
   const url = scryfallImageUrl(set, target.num, { back });
   try {
     return await index.images.remote(url);

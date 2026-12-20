@@ -91,7 +91,9 @@ function stepsFor(symbol: CostSymbol): Step[] {
       );
     case 'phyrexian':
       return [
-        symbol.c === undefined ? { size: 1, life: 0 } : { type: TYPE_INDEX[symbol.c], size: 1, life: 0 },
+        ...(symbol.options
+          ? stepsFor({ kind: 'hybrid', options: symbol.options })
+          : [symbol.c === undefined ? { size: 1, life: 0 } : { type: TYPE_INDEX[symbol.c], size: 1, life: 0 }]),
         { size: 0, life: PHYREXIAN_LIFE },
       ];
     case 'x':
@@ -174,6 +176,7 @@ function usefulPicks(choices: readonly ManaChoice[]): Pick[] {
 
 interface SourceSet {
   groups: SourceGroup[];
+  /** Sources that may make mana the groups do not show: unknown ones, and known ones marked partial. */
   unknown: number;
 }
 
@@ -186,6 +189,7 @@ function collectSources(sources: readonly SourceProfile[]): SourceSet {
       continue;
     }
     if (source.kind !== 'known') continue;
+    if (source.partial) unknown++;
     const picks = usefulPicks(source.choices);
     if (picks.length === 0) continue;
     const key = picks
@@ -262,15 +266,19 @@ function solve(
 
   const reached = new Set<number>([0]);
   const parts = new Array<number>(radix.length).fill(0);
+  /** Reads a pool's per-type counts and total into `parts`. */
+  const decode = (pool: number): void => {
+    for (let i = 0; i < radix.length; i++) {
+      parts[i] = Math.floor(pool / (stride[i] ?? 1)) % (radix[i] ?? 1);
+    }
+  };
   for (const group of groups) {
     // Every pool so far is a start for this group's first tap; after that only new pools are.
     let frontier = [...reached];
     for (let tap = 0; tap < group.count && frontier.length > 0; tap++) {
       const fresh: number[] = [];
       for (const pool of frontier) {
-        for (let i = 0; i < radix.length; i++) {
-          parts[i] = Math.floor(pool / (stride[i] ?? 1)) % (radix[i] ?? 1);
-        }
+        decode(pool);
         for (const pick of group.picks) {
           let next = 0;
           for (let type = 0; type < TYPE_COUNT; type++) {
@@ -291,9 +299,7 @@ function solve(
   const leastLife = Math.min(...requirements.map((r) => r.life));
   let best: Solution | null = null;
   for (const pool of reached) {
-    for (let i = 0; i < radix.length; i++) {
-      parts[i] = Math.floor(pool / (stride[i] ?? 1)) % (radix[i] ?? 1);
-    }
+    decode(pool);
     const total = trackTotal ? (parts[totalSlot] ?? 0) : supplyTotal;
     for (const requirement of requirements) {
       if (best !== null && requirement.life > best.life) continue;
@@ -327,7 +333,8 @@ function wholeAmount(n: number | undefined): number {
  */
 export function evaluateCast(input: PayInput): CastVerdict {
   if (input.cost === null) return CHECK;
-  const life = Number.isNaN(input.life) ? 0 : input.life;
+  // No life to spend at zero or below (or when it is not a number): never "cannot tell".
+  const life = Number.isFinite(input.life) ? Math.max(0, input.life) : input.life > 0 ? Infinity : 0;
   const requirements = resolveCost(input.cost, wholeAmount(input.extraGeneric), life);
   if (requirements.length === 0) return CHECK;
 

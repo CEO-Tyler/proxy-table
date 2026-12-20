@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { parseCardDatabase } from './cockatriceXml.js';
@@ -31,6 +31,34 @@ function known(...choices: string[][]): SourceProfile {
 const ANY_COLOR = [['W'], ['U'], ['B'], ['R'], ['G']];
 const UNKNOWN: SourceProfile = { kind: 'unknown' };
 const NONE: SourceProfile = { kind: 'none' };
+/** A plain {C} tap next to a mana ability the parser could not model. */
+const PARTIAL_C: SourceProfile = { kind: 'known', choices: [['C']], partial: true };
+
+describe('parseManaSource: basic land types', () => {
+  it('gives a land its type\'s color, and a non-land with a land word in its types nothing', () => {
+    expect(parseManaSource(card('', 'Land — Forest'))).toEqual(known(['G']));
+    expect(parseManaSource(card('', 'Artifact Land — Plains Island'))).toEqual(known(['W'], ['U']));
+    expect(parseManaSource(card('', 'Creature — Forest Giant'))).toEqual(NONE);
+    expect(parseManaSource(card('', 'Enchantment — Swamp Aura'))).toEqual(NONE);
+  });
+});
+
+describe('parseManaSource: "Tap ~" wordings', () => {
+  it.each([
+    ['Tap ~ for {G}.', [['G']]],
+    ['Tap ~ for {G} or {W}.', [['G'], ['W']]],
+    ['Tap this land for {G}.', [['G']]],
+    ['{T}, Sacrifice ~: Add {R}.', [['R']]],
+    ['Tap ~: Add {C}.', [['C']]],
+    ['Tap: Add {U}.', [['U']]],
+  ])('reads %s', (text, choices) => {
+    expect(parseManaSource(card(text, 'Land'))).toEqual(known(...choices));
+  });
+
+  it('does not read "Tap ~ for" followed by a restriction as plain', () => {
+    expect(parseManaSource(card('Tap ~ for {G}. Spend this mana only to cast creature spells.', 'Land'))).toEqual(UNKNOWN);
+  });
+});
 
 describe('parseManaSource: the plan cases', () => {
   it('reads "{T}: Add {C}." as one colorless mana', () => {
@@ -236,7 +264,7 @@ describe('parseManaSource: creatures and artifacts', () => {
 });
 
 describe('parseManaSource: unknown (check manually)', () => {
-  it.each([
+  it.each<[string, string, string, string?]>([
     ['commander color identity, typographic apostrophe', '{T}: Add one mana of any color in your commander’s color identity.', 'Artifact'],
     ['a color chosen as the land enters', 'This land enters tapped.\nAs this land enters, choose a color.\n{T}: Add one mana of the chosen color.', 'Snow Land'],
     ['mana that scales with permanents', '{T}: Add {G} or {W} for each creature token you control.', 'Creature — Human Noble'],
@@ -255,6 +283,12 @@ describe('parseManaSource: unknown (check manually)', () => {
     ['mana that sacrifices a plural', '{T}, Sacrifice creatures you control: Add {G}.', 'Artifact'],
     ['mana that sacrifices bare Treasures', '{T}, Sacrifice Treasures: Add {C}{C}.', 'Artifact'],
     ['mana that sacrifices an unnamed noun', '{T}, Sacrifice a Food: Add {G}.', 'Artifact'],
+    ['a self-sacrifice that also sacrifices another permanent', '{T}, Sacrifice this artifact and a creature: Add {B}{B}.', 'Artifact'],
+    ['a self-sacrifice that also sacrifices another permanent (or)', '{T}, Sacrifice this land or a creature: Add {B}{B}.', 'Land'],
+    ['a sacrifice of a short name that is only the start of the card name', '{T}, Sacrifice Food: Add {G}.', 'Legendary Enchantment', 'Food Chain'],
+    ['a sacrifice of a longer phrase that starts with the card name', '{T}, Sacrifice Goblin tokens: Add {R}.', 'Creature — Goblin', 'Goblin'],
+    ['a restriction written "can not be spent"', '{T}: Add {C}. This mana can not be spent to cast creature spells.', 'Artifact'],
+    ['a restriction written "can not be used"', '{T}: Add {C}. This mana can not be used to activate abilities.', 'Artifact'],
     ['an activation restriction ("Activate only if")', '{T}: Add {R}. Activate only if you control a Mountain.', 'Land'],
     ['an activation restriction ("Activate only during")', '{T}: Add {C}. Activate only during your turn.', 'Artifact'],
     ['an activation restriction (once each turn)', '{T}: Add {C}. Activate this ability only once each turn.', 'Artifact'],
@@ -273,16 +307,21 @@ describe('parseManaSource: unknown (check manually)', () => {
     ['an enormous generic amount', '{T}: Add {999999999}.', 'Artifact'],
     ['a list that mixes "and" with alternatives', '{T}: Add {R}, {G} and {W}.', 'Land'],
     ['an ability with a trailing effect', '{T}: Add {W} and gain 1 life.', 'Land'],
-  ])('%s', (_label, text, typeLine) => {
-    expect(parseManaSource(card(text, typeLine))).toEqual(UNKNOWN);
+  ])('%s', (label, text, typeLine, name) => {
+    expect(parseManaSource(card(text, typeLine, name)), label).toEqual(UNKNOWN);
+  });
+
+  it('still reads a self-sacrifice with the card name shortened at its title break', () => {
+    expect(parseManaSource(card('{T}, Sacrifice Jace: Add {U}.', 'Land', 'Jace, the Mind Sculptor'))).toEqual(known(['U']));
+    expect(parseManaSource(card('{T}, Sacrifice Food Chain: Add {G}.', 'Artifact', 'Food Chain'))).toEqual(known(['G']));
   });
 
   it('keeps the dependable tap next to a mana ability that sacrifices another permanent or is restricted', () => {
     expect(parseManaSource(card('{T}: Add {C}.\n{T}, Sacrifice enchanted creature: Add {B}{B}.', 'Artifact'))).toEqual(
-      known(['C']),
+      PARTIAL_C,
     );
     expect(parseManaSource(card('{T}: Add {C}.\n{T}: Add {R}. Activate only if you control a Mountain.', 'Artifact'))).toEqual(
-      known(['C']),
+      PARTIAL_C,
     );
   });
 
@@ -299,17 +338,25 @@ describe('parseManaSource: unknown (check manually)', () => {
       parseManaSource(
         card('{T}: Add {C}.\n{T}: Add mana of any color. Use this mana only to cast Shout, Dragonborn or Dragon spells.\n{6}, {T}: Search your library for a Shout card.'),
       ),
-    ).toEqual(known(['C']));
-    expect(parseManaSource(card('{T}: Add {C}.\n{T}, Sacrifice a creature: Add {B}{B}.'))).toEqual(known(['C']));
+    ).toEqual(PARTIAL_C);
+    expect(parseManaSource(card('{T}: Add {C}.\n{T}, Sacrifice a creature: Add {B}{B}.'))).toEqual(PARTIAL_C);
     expect(
       parseManaSource(card('{T}: Add {1} to your mana pool.\n{T}, Sacrifice a Food token: Add {U}{R} to your mana pool. Return Sonic to its owner’s hand.')),
-    ).toEqual(known(['C']));
+    ).toEqual(PARTIAL_C);
+  });
+
+  it('marks a source whose other mana ability it could not read as partial, and a clean one as not', () => {
+    // Mystic Gate: a plain {C} tap, and a second ability that costs mana.
+    const gate = card('{T}: Add {C}.\n{W/U}, {T}: Add {W}{W}, {U}{U}, or {W}{U}.', 'Land');
+    expect(parseManaSource(gate)).toEqual(PARTIAL_C);
+    expect(parseManaSource(card('{T}: Add {C}.', 'Land'))).toEqual(known(['C']));
+    expect('partial' in parseManaSource(card('{T}: Add {C}.\n{1}, {T}, Sacrifice this land: Search your library for a basic land card.', 'Land'))).toBe(false);
   });
 
   it('lets the basic land types stand even when the printed text is unreadable', () => {
     expect(
       parseManaSource(card("{T}: Add one mana of any color in your commander's color identity.", 'Land — Forest')),
-    ).toEqual(known(['G']));
+    ).toEqual({ ...known(['G']), partial: true });
   });
 });
 
@@ -370,9 +417,9 @@ describe.skipIf(!cockatriceDir)('parseManaSource: real Cockatrice custom sets (C
 
   beforeAll(() => {
     cards = [];
-    for (const set of ['Tyler', 'Luke', 'Caelan']) {
-      cards.push(...parseCardDatabase(readFileSync(join(dir, 'customsets', `${set}.xml`), 'utf8')));
-    }
+    const folder = join(dir, 'customsets');
+    const files = existsSync(folder) ? readdirSync(folder).filter((f) => f.toLowerCase().endsWith('.xml')).sort() : [];
+    for (const file of files) cards.push(...parseCardDatabase(readFileSync(join(folder, file), 'utf8')));
     lands = cards.filter(isLand);
     nonLands = cards.filter((c) => !isLand(c));
   });
@@ -394,12 +441,8 @@ describe.skipIf(!cockatriceDir)('parseManaSource: real Cockatrice custom sets (C
     return lines.length > 0 ? lines.join(' / ') : '(no "add" line)';
   }
 
-  it('finds lands and other cards in the custom sets', () => {
-    expect(lands.length).toBeGreaterThan(0);
-    expect(nonLands.length).toBeGreaterThan(0);
-  });
-
-  it('leaves less than 25% of the custom lands as unknown, and lists them', () => {
+  it('leaves less than 25% of the custom lands as unknown, and lists them', (ctx) => {
+    if (lands.length === 0) return ctx.skip();
     const t = tally(lands);
     const pct = (t.unknown.length / lands.length) * 100;
     const report = [

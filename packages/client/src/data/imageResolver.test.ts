@@ -202,11 +202,11 @@ describe('imageUrl: real cards', () => {
     );
   });
 
-  it('uses the set and number as given for a card this index does not know', async () => {
-    const { index } = await harness({});
-    expect(await imageUrl(index, { name: 'Brand New Card', set: 'ZZZ', num: '12' })).toBe(
-      'https://api.scryfall.com/cards/zzz/12?format=image&version=normal',
-    );
+  it('does not ask Scryfall for a card this index does not know', async () => {
+    const remote: RemoteImageCache = { resolve: vi.fn(async (url: string) => url), dispose: vi.fn() };
+    const { index } = await harness({}, remote);
+    expect(await imageUrl(index, { name: 'Brand New Card', set: 'ZZZ', num: '12' })).toBeNull();
+    expect(remote.resolve).not.toHaveBeenCalled();
   });
 
   it('returns null when there is nothing to look up', async () => {
@@ -253,6 +253,13 @@ describe('imageUrl: custom cards', () => {
   it("finds Caelan's art one folder deeper, as .png", async () => {
     const { index } = await harness(STANDARD_PICS);
     expect(await imageUrl(index, { name: 'Nested Art Card', set: 'Caelan', num: '3' })).toBe('blob:test/0');
+  });
+
+  it('finds art whose file name writes the apostrophe as _, or keeps it', async () => {
+    const pics: FakeTree = { Tyler: { 'Giant_s Camp.png': JPG, "Shaq's Ring.jpg": JPG, ...(STANDARD_PICS.Tyler as FakeTree) } };
+    const { index } = await harness(pics);
+    expect(await imageUrl(index, { name: "Giant's Camp", set: 'Tyler', num: '1' })).toBe('blob:test/0');
+    expect(await imageUrl(index, { name: "Shaq's Ring", set: 'Tyler', num: '2' })).toBe('blob:test/1');
   });
 
   it('finds art for a name with an illegal character stored with an underscore', async () => {
@@ -360,6 +367,28 @@ describe('imageUrl: read failures fall back to the text face', () => {
     expect(await imageUrl(index, SOL_RING)).toBeNull();
     expect(failed).toBe(true);
     expect(await imageUrl(index, SOL_RING)).toBe('blob:test/0');
+  });
+
+  it('still finds art in another folder when one folder cannot be listed', async () => {
+    const faults: Faults = {};
+    const { index } = await harness(STANDARD_PICS, null, { faults });
+    // Tyler is searched first for this card and cannot be read; the art is in Caelan's folder.
+    faults.listing = (directory) => {
+      if (directory === 'Tyler') notReadable();
+    };
+    expect(await imageUrl(index, { name: 'Nested Art Card', set: 'Tyler', num: '3' })).toBe('blob:test/0');
+  });
+
+  it('does not remember a miss that a folder error may have caused', async () => {
+    const faults: Faults = {};
+    const { index } = await harness(STANDARD_PICS, null, { faults });
+    let broken = true;
+    faults.listing = (directory) => {
+      if (directory === 'Tyler' && broken) notReadable();
+    };
+    expect(await imageUrl(index, { name: 'Sol Ring', set: 'Caelan', num: '1' })).toBeNull();
+    broken = false;
+    expect(await imageUrl(index, { name: 'Sol Ring', set: 'Caelan', num: '1' })).toBe('blob:test/0');
   });
 
   it('returns null when opening the art file fails, and tries again on the next call', async () => {
