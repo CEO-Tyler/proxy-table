@@ -1,6 +1,6 @@
 # Proxy Table rules engine (Commander only): architecture and staged plan
 
-Status: accepted as the working plan on 2026-12-20; it replaces the "no rules engine" non-goal in `design.md`. The decisions in section 0 are still open. It comes from reading the code and the Comprehensive Rules (CR 6 Nov 2026), which are a local, git-ignored reference and are never copied into the repo. Rule numbers are cited as **CR x.y**. File paths are relative to the repo root unless they are absolute. Everything below is a proposal; nothing in the repo was changed.
+Status: **Stage 1 is built** (the engine core in `packages/rules`, tested through its public API; section 6 says exactly what it does and where Stages 2 and 3 start). The rest is the working plan, accepted on 2026-12-20; it replaces the "no rules engine" non-goal in `design.md`. The decisions in section 0 are still open. It comes from reading the code and the Comprehensive Rules (CR 6 Nov 2026), which are a local, git-ignored reference and are never copied into the repo. Rule numbers are cited as **CR x.y**. File paths are relative to the repo root unless they are absolute. Sections 1 and 2 describe the code as it is; where a module is planned and not yet written, its row says so.
 
 ---
 
@@ -46,23 +46,23 @@ Scale: the app is for one friend group of at most about ten people and is never 
 |---|---|---|
 | `index.ts` | Public API, re-exported from the modules that implement it: `newGame`, `apply`, `legalActions`, `defaultAnswer`, `waitingOn` (`engine.ts`), `viewFor` (`view.ts`), `describeEvent` (`log.ts`), plus every type and data builder; `compileCard` joins in Stage 2 | — |
 | `engine.ts` | `newGame`, `apply` (clone, validate, dispatch, advance), `legalActions`, `defaultAnswer`, `waitingOn` | 117.1 |
-| `contracts.ts` | The functions each Stage 1 module must export, as interfaces with their guarantees; which module runs each task kind (`TASK_OWNER`) and checks each prompt kind (`PROMPT_OWNER`); `SeatView` | — |
-| `agenda.ts` | The task and prompt protocol every module uses: `pushTask`, `makePrompt`, `ask`, `openPrompts`, `recordAnswer`, `takeAnswers` | 101.4 |
+| `contracts.ts` | The functions each Stage 1 module exports, as interfaces with their guarantees; the numbered list of decisions made at integration; which module runs each task kind (`TASK_OWNER`) and checks each prompt kind (`PROMPT_OWNER`); `SeatView` | — |
+| `agenda.ts` | The task and prompt protocol every module uses: `pushTask`, `makePrompt`, `ask`, `openPrompts`, `recordAnswer`, `takeAnswers`. Holds the stage rule: a task that asks comes back at `stage + 1`, and run one stage back it asks again | 101.4 |
 | `answers.ts` | `validateAnswer`: the checks a prompt body allows by itself, then the asking module's `checkAnswer` | 101.4, 601.2 |
 | `state.ts` | All state types (§1.2), `invariants()` checker | 109, 110, 400 |
-| `clone.ts` | Deep clone for plain data; asserts JSON-only in tests | — |
+| `clone.ts` | Deep clone and stable hash for plain data; both throw on anything that is not JSON | — |
 | `rng.ts` | xoshiro128** held in state (`{s0..s3}`), `seedFrom`, `nextInt(state, n)`, Fisher-Yates `shuffle`; random ids `newObjId`, `newCardKey`, `newId` (carries over the `nextIid` rationale from `game/cards.ts`) | 701.24, 103.3 |
 | `library.ts` | Immutable (frozen) per-game `CardLibrary` of `CardDef`s and compiled abilities, kept **outside** `GameState` so it is never cloned. `DefKey` is `<owner seat>/<lower-case name>`: each player brings their own definitions. `makeDef` parses a `WireCard`; `printedValues` gives an object's copiable values before layers | 108, 200-209, 707.2 |
 | `typeLine.ts` | Parses `typeLine`/`mainType`/`pt`/`loyalty` into supertypes, types and subtypes ("Legendary Creature — Bird Witch", "Basic Land — Mountain") | 205, 208, 209 |
 | `zones.ts` | `moveObject()`: new object on every zone change, LKI capture, hidden-zone id refresh, library top/bottom, tokens ceasing to exist | 400-408, 400.7, 111.8 |
-| `characteristics.ts` | `chars(state, lib, id)`: copiable values, intrinsic basic-land mana abilities, then layers. Any cache must be unobservable: the draft changes many times within one action while `state.v` stays the same, so `v` alone is not a cache key | 109.3, 613, 305.6 |
-| `layers.ts` | Layers 1-7d pipeline, timestamps, CDAs first in each layer, dependency hook | 613.1-613.8 |
-| `continuous.ts` | Effect registry, durations, expiry at step/turn boundaries; statics produced from permanents | 604, 611, 500.4-500.5, 514.2 |
-| `replacement.ts` | Event-application funnel, replacement and prevention, 616.1 ordering prompt, 614.5 once-only (except 903.9b) | 614, 615, 616 |
-| `events.ts` | `GameEvent` union, append-only ring with per-event visibility | 603.2, 603.10 |
+| `characteristics.ts` | `chars(state, lib, id)`: copiable values, intrinsic basic-land mana abilities, then layers. `controllerOf` and `controlledBy` are how every module asks who controls a permanent now (`GameObject.controller` is only the base, before layer 2). Any cache must be unobservable: the draft changes many times within one action while `state.v` stays the same, so `v` alone is not a cache key | 109.3, 613, 305.6 |
+| `layers.ts` | Layers 1-7d pipeline, timestamps, CDAs first in each layer (`ContinuousEffect.cda`), dependency hook (613.8 is flagged, not solved). Effects come from `state.effects`; statics read from permanents are Stage 5 | 613.1-613.8 |
+| `continuous.ts` (Stage 5, not written; today `turn.ts` `expire` ends effects) | Effect registry, durations, expiry at step/turn boundaries; statics produced from permanents | 604, 611, 500.4-500.5, 514.2 |
+| `replacement.ts` (Stage 5, not written; the commander's 903.9b choice lives in `zones.ts`) | Event-application funnel, replacement and prevention, 616.1 ordering prompt, 614.5 once-only (except 903.9b) | 614, 615, 616 |
+| `events.ts` | `GameEvent` union, a ring of the last 512 with per-event visibility. `seq` only ever goes up, also through a cancel. Events are never changed once emitted, so a draft shares them with the state it came from | 603.2, 603.10 |
 | `turn.ts` | Steps, turn-based actions, land drop count, skipping the first draw, cleanup discard, extra cleanup | 500-514, 703, 103.8 |
-| `priority.ts` | Priority holder, pass-in-succession, auto-pass stops, the SBA/trigger loop before priority | 117, 733 |
-| `stack.ts` | Stack objects, resolve top, target recheck on resolution, countering, manual items | 405, 608, 701.6 |
+| `priority.ts` | `advance`, the only driver: agenda, turn-based actions, the SBA/trigger loop, auto-pass by stops (silent), the loop guard. `moveOn` is the one place a round of passes becomes "resolve the top" or "end the step" | 117, 733 |
+| `stack.ts` | Stack objects, resolve top, target recheck on resolution, countering, manual items. In Stage 1 anything with an effect resolves by hand | 405, 608, 701.6 |
 | `casting.ts` | 601.2a-i as a resumable sequence; 602 activation; play land (116.2a); cancel (734) | 601, 602, 116, 305, 734 |
 | `costs.ts` | Cost model and payment: mana, {T}/{Q}, sacrifice, discard, life, counters, exile | 118, 107.3 (X) |
 | `mana.ts` | Mana pool with restrictions, mana abilities outside the stack, emptying between steps | 106, 605 |
@@ -71,8 +71,8 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `keywords.ts` | Data table of keyword abilities: evasion, combat damage, static rule hooks | 702 |
 | `sba.ts` | 704.5a-z (the supported subset) and 704.6c/d; loop until stable | 704, 104.3 |
 | `triggers.ts` | Matches events to triggers, intervening "if", APNAP ordering prompt, delayed triggers | 603 |
-| `effects/*.ts` | One executor per IR op (`damage.ts`, `zone.ts`, `draw.ts`, `tokens.ts`, `counters.ts`, `life.ts`, `control.ts`, `search.ts`, …) | 610, 701, 120-122 |
-| `targets.ts` | Target requirements, legal candidates, hexproof/shroud/protection checks | 115, 702.11, 702.16, 702.18 |
+| `effects/*.ts` (Stage 4, not written) | One executor per IR op (`damage.ts`, `zone.ts`, `draw.ts`, `tokens.ts`, `counters.ts`, `life.ts`, `control.ts`, `search.ts`, …) | 610, 701, 120-122 |
+| `targets.ts` (Stage 4, not written; Stage 1 target legality is in `casting.ts`) | Target requirements, legal candidates, hexproof/shroud/protection checks | 115, 702.11, 702.16, 702.18 |
 | `prompts.ts` | `Prompt`, `PromptBody`, `PromptGroup`, `Answer` types (one answer shape per prompt kind) and `isAnswerShape`, the structural check. Legality is `answers.ts` | 101.4, 601.2 |
 | `actions.ts` | `Action` and `FixOp` unions, types only (the version check and dispatch are in `engine.ts`) | 117.1 |
 | `commander.ts` | Setup, tax, 903.9b replacement, 704.6d SBA, commander damage, legality warnings, partner | 903, 702.124 |
@@ -82,9 +82,9 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `view.ts` | Per-seat projection: the engine's only exit for information | — |
 | `log.ts` | Events to public log lines, using the same naming rules as `game/cards.ts` `label()` | — |
 | `ir.ts` | Ability IR types (§3.1) | 113 |
-| `text/normalize.ts`, `text/split.ts`, `text/lexer.ts`, `text/grammar/*.ts`, `text/templates/*.ts`, `text/compile.ts`, `text/explain.ts`, `text/coverage.ts` | The text compiler (§3) | 113, 207.2, 702 |
-| `overrides.ts` | Card override file format (versioned JSON), merging, validation | — |
-| `testing/` | `scenario()` DSL, invented card builders, seeded games, invariant asserts, random legal-action player | — |
+| (Stage 2, not written) `text/normalize.ts`, `text/split.ts`, `text/lexer.ts`, `text/grammar/*.ts`, `text/templates/*.ts`, `text/compile.ts`, `text/explain.ts`, `text/coverage.ts` | The text compiler (§3) | 113, 207.2, 702 |
+| `overrides.ts` (Stage 2, not written) | Card override file format (versioned JSON), merging, validation | — |
+| `testing/` | `scenario.ts` (invented cards, a state built from lists), `harness.ts` (a driver and small builders), `table.ts` (whole games from `newGame`, stock decks), `player.ts` (the random table, with fixes), `games.ts` (a random game with every per-action property checked) | — |
 
 ### 1.2 Core data model (sketches)
 
@@ -101,7 +101,8 @@ The real types are in `packages/rules/src/state.ts`, `events.ts`, `prompts.ts` a
 - **`Task`** (the agenda) is a tagged union: `mulligan`, `beginGame`, `turnBasedAction`, `declareAttackers`, `declareBlockers`, `combatDamage`, `cleanup`, `endStep`, `cast` (one per 601.2 sub-step), `pay`, `resolveTop`, `putTriggers`, `sbaChoice`, `move`, `loopStopped`, and `custom` for later stages. Every task has a `stage` counter and a JSON `memo` private to its module.
 - **`PromptGroup`** has no `task` index: while prompts are waiting, the task on top of the agenda is the one that takes the answers (`agenda.ts`).
 - **Prompt bodies:** `choosePlayer`, `chooseColor`, `chooseNumber` and `chooseType` are four typed bodies; `orderTriggers` lists pending-trigger ids with their text; `assignDamage` lists recipients with the lethal amount of each; `mulligan` and `bottom` carry the hand size and the cards.
-- **Events** add `created`, `fizzled`, `mana`, `attach`, `control`, `priority`, `pass`, `landPlayed`, `mulligan`, `gameOver` and `loop`; a `zone` event also carries the owner's seat and the cause of the move.
+- **Events** add `created`, `fizzled`, `mana`, `attach`, `control`, `priority`, `pass`, `landPlayed`, `mulligan`, `gameOver`, `loop` and `cancelled`; a `zone` event also carries the owner's seat, the cause of the move and a `batch` number shared by objects that moved at the same time.
+- **Settled at integration:** `CombatAttacker.target` is `Target | null` (null: its planeswalker left, CR 506.4c) beside a kept `defender` seat; `GameObject.commanderStays` is the owner's "no" to CR 704.6d (per-object rule markers are typed fields, `chosen` is card data only); `ContinuousEffect.cda`; `DelayedTrigger.created` (the event seq it was made at); `StackAbilityInit.sourceLki`. There is no setting that switches a state-based action off: CR 704.5i applies as written.
 
 ```ts
 type Seat = number;            // 0..3
@@ -191,7 +192,7 @@ interface TurnState {
   extraCleanup: boolean;                       // 514.3a
 }
 interface CombatState {
-  attackers: { id: ObjId; target: { player: Seat } | { obj: ObjId }; blockedBy: ObjId[]; blocked: boolean }[];
+  attackers: { id: ObjId; target: Target | null; defender: Seat; blockedBy: ObjId[]; blocked: boolean }[];   // target null: 506.4c
   blockers: { id: ObjId; blocking: ObjId[] }[];
   firstStrikeStep: boolean;                    // 510.4
   dealtFirstStrike: ObjId[];
@@ -280,12 +281,12 @@ apply(state: GameState, lib: CardLibrary, seat: Seat, a: Action, v: number):
 ```
 
 1. If `v !== state.v`, refuse ("the table changed").
-2. `draft = clone(state)`. Validate the action for `seat` against `draft`. The actor must be one of these:
+2. `draft` is a deep copy of `state` (its events are shared, not copied: they never change). Validate the action for `seat` against `draft`. The actor must be one of these:
    - the priority holder, for cast/activate/pass/playLand;
    - the seat of the head prompt (or of any parallel prompt), for `answer`;
    - anyone, for `fix`, `concede` and `setStops`;
    - mana abilities follow 605.3a.
-3. Mutate `draft`, then call `advance(draft)` and return. Any exception throws `draft` away; this is the same pattern as `Game.applyMessage`.
+3. Mutate `draft`, then call `advance(draft)`, refresh a waiting `pay` prompt's proposal (`costs.refreshPayPrompt`: the payer may have made mana), and return. Any exception throws `draft` away and comes back as a refusal; this is the same pattern as `Game.applyMessage`.
 4. `final` is true when the action drew, shuffled, revealed, looked, mulliganed or showed a hidden card. It plays the role of `showedHidden` and `FINAL` in `game/undo.ts`. It is decided from the events, not from the generator's state: new object ids and prompt ids use the generator on almost every action.
 
 `advance` is the only driver. Continuations are **data** (`agenda: Task[]`), never closures, so state stays JSON. Undo, golden replays and the "JSON round trip" property all depend on this.
@@ -303,19 +304,22 @@ advance(s):
     repeat { performSBAs(s) } until none                         // 704.3, single event each pass
     if putPendingTriggers(s) pushed prompts or tasks: continue   // 603.3b, APNAP order prompt
     if anything changed in this loop: continue
-    if autoPass(s, s.turn.priority): recordPass(s); continue     // stops/yields (733)
+    if autoPass(s, s.turn.priority): passQuietly(s); continue    // stops/yields (733); no event
+    emit 'priority' if the holder changed or anything happened
     return                                                       // a human has priority
 ```
 
 `recordPass` does the 117.4 step. If everyone still in the game has passed in succession, it either pushes `resolveTop` or pushes `endStep`. Ending a step empties pools (500.5), expires effects (500.4) and moves to the next step.
 
-**A guard on every loop.** At most 500 SBA/trigger rounds run per `advance`. If the cap is hit, or the same state hash repeats (a mandatory loop, 104.4b), automation stops. The active player then gets a `resolveByHand` prompt: "The engine stopped a loop. Fix the board or declare the game a draw."
+A seat is never passed for while its own spell or ability is on top of the stack, unless it set "pass until" or yields to that ability (CR 117.3c). Automatic passes emit nothing; a player's own `pass` emits `pass`.
+
+**A guard on every loop.** At most 500 rounds run within one step (a new step starts the count again, so a table that passes for many turns never trips it). If the cap is hit, or the same state hash repeats in rounds 25 to 56 (a do-nothing mandatory loop, 104.4b), automation stops. The active player then gets a `resolveByHand` prompt: "The engine stopped a loop. Fix the board or declare the game a draw."
 
 ### 2.2 Validating player actions
 
 - **`cast {card, face?}`** checks that the card is in a zone the caster may cast from: hand, the command zone if it is their commander (903.8), or a zone allowed by a rule mod. It also checks timing: sorcery speed (stack empty, own main phase, 307.1) unless the card is an instant or has flash.
   - The card then moves to the stack (601.2a), and the agenda gets the 601.2b-i sub-tasks. Each sub-task may raise a prompt: modes, X, targets, divide, pay.
-  - `cancel` at any point before 601.2i rolls back to the snapshot taken when casting started (734.1). Mana abilities activated in between are reversed too.
+  - `cancel` at any point before 601.2i rolls back to the snapshot taken when casting started (734.1). Mana abilities activated in between are reversed too. The event history is not rolled back: the undone events stay, a public `cancelled` event follows them, and triggers skip them. A client drops what it showed for the cancelled object.
 - **`activate`** runs the same sequence through 602.2. Loyalty abilities follow 606 (sorcery speed, once per turn).
 - **`playLand`** is a special action (116.2a, 305.2) and requires `landsPlayed < landDrops`.
 - **Mana abilities** (605) resolve at once, also inside a `pay` prompt (605.3a). They are refused if a {T} creature is summoning-sick (302.6).
@@ -362,7 +366,7 @@ Specific procedures:
 - Preference order: pool mana first; sources with a single colour before flexible ones; lands before creatures; avoid sacrifice sources (Treasure) and Phyrexian life unless they are the only way.
 - It handles hybrid, two-generic hybrid, Phyrexian (keeping the bare `{P}` meaning from `manaCost.ts`), snow, X and commander tax (903.8), and the cost changes coming from rule mods (601.2f).
 - **Reuse:** `packages/shared/src/affordability.ts` `evaluateCast()` stays the quick feasibility check behind legal-action highlights. The engine builds `SourceProfile`s from its own mana abilities, so highlights and payment use one model. Its `Requirement` expansion (`resolveCost`) can be exported and reused by the planner.
-- **Override:** the `pay` prompt shows the proposed plan. The player can accept it, or tap sources by hand (each tap is a `manaAbility` action that fills the pool) and then "pay from pool". Partial payment is not allowed (601.2h), so the prompt stays open until the cost is covered or the cast is cancelled.
+- **Override:** the `pay` prompt shows the proposed plan. The player can accept it, or tap sources by hand (each tap is a `manaAbility` action that fills the pool) and then "pay from pool". Partial payment is not allowed (601.2h), so the prompt stays open until the cost is covered or the cast is cancelled. A cost that cannot be paid as things stand is asked with `plan: null`, and `defaultAnswer` for it is `cancel`. A cost with no mana in it (`{T}`, life, a sacrifice already chosen) is paid without a question.
 
 **`manaSources.ts` becomes an oracle:** a property test checks that, for every fixture or real card, the compiler's mana abilities never produce more than `parseManaSource` says is `known`.
 
@@ -655,42 +659,57 @@ New features register through `registerTableFeature` (`tableFeatures.ts`) from a
 
 Every stage ends with `npm test` and `npm run typecheck` green, and the manual golden and hidden-information tests unchanged.
 
-### Stage 1: Pure engine core, no card text (XL)
+### Stage 1: Pure engine core, no card text (XL): done
 
-**Goal:** complete Commander games driven by tests. Cards are vanilla creatures and basic lands, with keywords and mana abilities given as data in `CardDef.extra` (no text reading).
+**What it is:** complete Commander games driven by tests through the public API. Cards are invented: creatures, lands, artifacts and spells whose keywords, mana abilities and triggered abilities are given as data (`CardDef.extra`); no text is read.
 
-**What runs at the end:** turn structure, priority and stack, casting creatures and empty instants and sorceries (resolved by hand), land drops, mana pool and auto-pay, combat with the 12 data keywords across several defenders, SBAs, commander tax, replacement and damage, mulligans, concede and elimination, fix, per-seat view. There is no UI yet.
+**The public API** (`packages/rules/src/index.ts`), all pure functions over plain JSON:
 
-**Work items:**
-- **1a. Contract (one agent, S, first; done):** `state.ts`, `ir.ts`, `library.ts`, `prompts.ts` types, `actions.ts` types, `events.ts`, `clone.ts`, `rng.ts`, `typeLine.ts`, `agenda.ts`, `contracts.ts`, `index.ts`, package scaffolding, `testing/scenario.ts`. It also left **a stub file for every module below**, whose functions have the contract's signatures and throw "not implemented", so every import resolves from day one and a test can mock a neighbour that is not written yet.
-- **Then in parallel, each replacing the bodies of its own stub files** (names and signatures are fixed by `contracts.ts`; `contracts.test.ts` checks them):
-  - **A:** `zones.ts`, `view.ts`, `log.ts`, `fix.ts`, plus the hidden-information property test.
-  - **B:** `engine.ts`, `turn.ts`, `priority.ts`, `stack.ts`, `casting.ts`.
-  - **C:** `mana.ts`, `costs.ts`, `payment.ts`, plus the "mana paid equals cost" property.
-  - **D:** `combat.ts`, `keywords.ts` (the keyword table is already there).
-  - **E:** `sba.ts`, `commander.ts`, `mulligan.ts`, `multiplayer.ts`, `triggers.ts` (built-in rule triggers only).
-  - **F:** a `layers.ts` skeleton (only layer 6 keyword grants and 7c counters), `characteristics.ts` and `answers.ts`.
-- `index.ts` re-exports the public API from `engine.ts`, `view.ts` and `log.ts`; nobody needs to edit it.
+| Function | What it does |
+|---|---|
+| `newGame(lib, setup, seed)` | A new game: commanders in the command zone, libraries shuffled, hands drawn, the first mulligan question waiting. `setup` is `{ decks: { commanders, cards }[] (def keys), settings, startingPlayer }`; `lib` is a `CardLibrary` from `makeLibrary(makeDef(...))`. |
+| `apply(state, lib, seat, action, v)` | The only way a game changes. Returns `{ ok: true, state, events, final }` or `{ ok: false, reason, fix }`. Never mutates `state`; never throws for anything a player sent. `final` means the action cannot be undone (it showed hidden cards). |
+| `viewFor(state, lib, seat \| null)` | Everything one seat (or a spectator) may see: `SeatView`, with `myPrompt`, `myActions`, `waiting`. |
+| `legalActions(state, lib, seat)` | What the seat can do now, as hints with labels. Everything offered is accepted. |
+| `defaultAnswer(state, lib, seat)` | The action that moves the game on for that seat: its prompt's default, `cancel` for a cost it cannot pay, `pass` with priority; null when the game is not waiting for it. |
+| `waitingOn(state)` | Who the game waits for, with text safe for everyone. Empty only when the game is over. |
+| `describeEvent(state, lib, event, names)` | The public log line of an event, or null. |
 
-**Tests:**
-- Table-driven units per module, using CR examples where they exist (for example 510.1c assignment, 704.5q counters).
-- `golden.test.ts`: a seeded 4-player game of about 300 actions, recording events, view hashes and checkpoint dumps in the style of `game/golden.test.ts`.
-- Properties:
-  - no hidden card leaks (oracle on internal state, random legal-action playouts plus random fixes, like `hiddenInfo.test.ts`);
-  - SBA/trigger loop terminates;
-  - each object is in exactly one zone, and `invariants()` holds;
-  - JSON round trip mid-game gives identical continuations;
-  - the same seed and actions give the same state hash;
-  - every prompt's default is legal;
-  - an all-pass policy reaches turn 20 with no stall;
-  - mana paid equals cost, and `evaluateCast` agrees with the planner on simple boards.
-- A performance test: 4 players, 60 permanents each, 1,000 actions, with a time budget.
+Actions are `pass`, `playLand`, `cast`, `activate`, `manaAbility`, `cancel`, `answer`, `fix`, `concede`, `setStops` (`actions.ts`). Every event has a `seq` and a visibility (`'public'` or a list of seats); a server sends a seat the events it may see.
 
-**Dependencies:** none.
+**What runs:** mulligans (free first one in multiplayer, London bottom); the turn structure with stops and silent auto-pass; land drops; casting from hand and the command zone with commander tax, X, modes and targets; a real mana pool, mana abilities and a payment planner whose proposal is the pay prompt's default; cancel; the stack; permanents entering; instants and sorceries resolved by hand; triggered abilities given as data (matched, ordered in APNAP order, put on the stack, resolved by hand); combat against several players and planeswalkers with flying, reach, haste, vigilance, first strike, double strike, deathtouch, lifelink, trample, menace, defender and indestructible; state-based actions (704.5a-d, f-j, m, n, q; 704.6c, d); the legend rule; commander damage, tax and the command-zone choice; losing, conceding and leaving in multiplayer; the layer system for effects in `state.effects`; the fix tool; per-seat views and log lines.
+
+**What it does not do yet:**
+- Read card text (Stage 2) or carry out any effect by itself: every spell or ability with an effect is a `resolveByHand` prompt, and the table uses fixes (Stage 4 adds executors).
+- Hexproof, shroud, protection, ward, flash, equip, enchant, partner (the Stage 4 keywords). Targets for triggered abilities (CR 603.3d), dividing (601.2d), an Aura attaching as it resolves, a copy of a permanent spell becoming a token.
+- Static abilities read from permanents, replacement effects other than the commander's, dependencies between effects (613.8 is flagged `partial`), layer 3.
+- Phasing, day and night, "doesn't untap", SBAs 704.5e, k and r onward, CR 400.4a.
+- The right turn order after another player's extra turn (there is no extra-turn effect yet).
+
+**Decisions made when the modules first ran together** are numbered in the header of `contracts.ts`; the ones a caller meets:
+- A seat is not passed for while its own object is on top of the stack (it holds priority until it passes, or sets "pass until").
+- Automatic passes emit no event. `priority` is emitted once, when the game comes to rest on a holder.
+- Cancel keeps the event history and emits `cancelled`; event seqs are never reused.
+- A pay prompt's proposal is refreshed after every action; `plan: null` means "cannot be paid now" and its way on is `cancel`.
+- A question for a player who is out of the game is answered at once with its default.
+- Who controls a permanent is always read after layer 2 (`controllerOf`).
+- A planeswalker with no loyalty dies (CR 704.5i); there is no switch.
+- A fix cannot move or name a card its player cannot see (look at the library first).
+
+**Tests** (all in `packages/rules/src`, against the real modules; there are no fakes):
+- Units per module, table-driven, with CR examples where the rules give one. `integration.test.ts` covers the points settled at integration.
+- `e2e.game.test.ts`: one scripted four-player game from the mulligans to a winner.
+- `golden.replay.test.ts`: a seeded 300-action game recorded in `__snapshots__/golden.txt` (log, events per seat, view hashes, the whole table every 50 actions). Update it on purpose with `-u` after reading the diff.
+- `properties.node.test.ts`, `hiddenGames.node.test.ts`, `hiddenInfo.node.test.ts`, `allPass.test.ts`: random tables with fixes mixed in. Invariants after every action; every default validates; everything offered is accepted; control always comes back; seqs only go up; same seed and actions, same hashes; a JSON round trip mid-game changes nothing; defaults always reach a later turn and turn 20; no view, event or log line shows a seat a card hidden from it (an oracle on the internal state; it was checked to fail when `view.ts` shows every hand).
+- `priority.loop.test.ts`: the loop guard, with loops made by wrapping two real functions (no Stage 1 card can loop).
+- `perf.node.test.ts`: four players with 60 permanents each, 1,000 actions.
+- The default run is small. `RULES_PROPERTY_RUNS=300 npm test` plays 300 games per property (several minutes).
+
+**Costs measured** (this machine): about 0.7 ms per action early in a game, 2.7 ms on 240 permanents; a view about 0.25 ms early, 1.3 ms on 240 permanents. Nothing is cached.
 
 ### Stage 2: Text compiler, first slice (L)
 
-Item 2a can start once 1a's `ir.ts` exists, in parallel with the rest of Stage 1.
+**Where it starts:** `ir.ts` is the target format and is already what the engine runs on. A card reaches the engine as `makeDef({ owner, card, extra })` in `library.ts`: `card` is the wire data, `extra` the abilities as IR. Today tests fill `extra` by hand (`testing/scenario.ts`); `compileCard` produces it from `card.text`, with a confidence per ability. Nothing else in the engine changes for a card to be understood: keywords in `STAGE1_KEYWORDS`, mana abilities (`tapForMana` shows the shape) and triggered abilities with a `when` already work. An effect the compiler understands still resolves by hand until Stage 4 writes its executor, so Stage 2 is safe to ship on its own.
 
 **Goal:** `compileCard` for keyword lines, mana abilities (reusing the `manaSources.ts` helpers, exported), "enters tapped", "can't block" / "can't be blocked", type line and P/T; confidence; the override format; the coverage tool.
 
@@ -709,6 +728,14 @@ Item 2a can start once 1a's `ir.ts` exists, in parallel with the rest of Stage 1
 ### Stage 3: Server, protocol and client integration (XL)
 
 **Goal:** a room setting picks manual table or rules engine. Real games are played where keywords and mana are automatic and everything else is a stack item resolved by hand.
+
+**Where it starts:** the server holds one `GameState` and one `CardLibrary` per rules room and calls the seven functions of the Stage 1 table above.
+- Every message from a seat becomes `apply(state, lib, seat, action, v)`. On `ok`, keep `state`, send each seat `viewFor` and the events whose `vis` includes it; on a refusal, send `reason` and offer `fix` as "Do it anyway".
+- Undo is keeping the previous `state` until an action comes back `final`.
+- A timer that acts for an absent player sends `defaultAnswer(state, lib, seat)` for a seat in `waitingOn(state)`. That can never stall or be refused.
+- The state is plain JSON: it can be stored, sent to a test, or hashed (`hashState`) as it is. The library is not in the state; rebuild it from the card data the seats uploaded.
+- The client needs no rules: `SeatView.myPrompt` is the question to show, `myActions` the buttons, `waiting` the "waiting for" line, `readings` how the engine reads each visible card. A `cancelled` event means "forget what you showed for that object".
+- Not there yet and needed here: deck legality warnings, a text for each `Refusal` aimed at players (the reasons are plain sentences already), and caching of views if a full table feels slow (see the costs above).
 
 **What a player can do:** set up a rules room, see deck warnings, mulligan, play lands, cast with auto-pay, respond, attack and block with keywords enforced, see commander tax and damage, resolve unread text by hand, fix anything, undo, concede.
 
