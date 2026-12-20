@@ -2,7 +2,7 @@
 //
 // apply() is copy-on-apply: the state passed in is never touched. The action is carried out on
 // a clone (the draft); if anything throws, the draft is dropped and the caller gets a Refusal.
-import { isWaiting, openPrompts, pushTask, recordAnswer } from './agenda.js';
+import { dropPending, isWaiting, openPrompts, pushTask, recordAnswer } from './agenda.js';
 import { validateAnswer } from './answers.js';
 import * as casting from './casting.js';
 import { clone } from './clone.js';
@@ -89,6 +89,7 @@ export const apply: EngineModule['apply'] = (state, lib, seat, action, v) => {
     priority.advance(draft, lib);
     // A payment still being asked gets a proposal for the board as it is now.
     refreshPayPrompt(draft, lib);
+    if (action.t === 'fix') reaskStale(draft, lib);
 
     const events = eventsSince(draft, seq0);
     if (castBegun !== null && draft.casting === null && findObject(draft, castBegun) === undefined
@@ -110,6 +111,26 @@ export const apply: EngineModule['apply'] = (state, lib, seat, action, v) => {
     return no('That action could not be applied (' + (e instanceof Error ? e.message : 'engine error') + ').');
   }
 };
+
+/**
+ * After a fix: a question the fix made unanswerable is asked again for the board as it now is.
+ * A fix may take away what an open question is about (the spell being paid for, the only legal
+ * target); the question's own default would then be refused, and whoever takes defaults (an
+ * away player's clock, "OK") could not go on. Asking again is what the 'reaskPrompt' fix does,
+ * and what every asking task supports (the stage rule, agenda.ts).
+ */
+function reaskStale(draft: GameState, lib: CardLibrary): void {
+  for (let round = 0; round < 3; round++) {
+    const group = draft.pending;
+    if (!group) return;
+    const stale = group.prompts.some((p, k) => group.answers[k] === null && validateAnswer(draft, lib, p, p.default) !== null);
+    if (!stale) return;
+    const waiting = dropPending(draft);
+    if (waiting) pushTask(draft, { ...waiting, stage: Math.max(0, waiting.stage - 1) });
+    priority.advance(draft, lib);
+    refreshPayPrompt(draft, lib);
+  }
+}
 
 /**
  * An event after which the action cannot be undone: it was random or showed someone a hidden
