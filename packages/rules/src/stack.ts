@@ -122,8 +122,11 @@ function leaveStackResolved(state: GameState, lib: CardLibrary, obj: GameObject)
     // CR 608.3b, 303.4f: an Aura enters attached to its target.
     const d = chars(state, lib, id);
     const target = d.subtypes.includes('Aura') ? obj.stack?.targets[0]?.[0] ?? null : null;
+    const face = obj.face;
     const moved = zones.moveObject(state, lib, makeMoveRequest(id, 'battlefield', 'resolve', { controller: obj.controller, attachTo: target }));
     const now = moved.k === 'moved' && moved.obj !== null ? findObject(state, moved.obj) : undefined;
+    // CR 712.10: it enters with the face up that was up on the stack.
+    if (now && face === 'back') now.face = face;
     if (now && now.attachedTo) emit(state, 'public', { k: 'attach', obj: now.id, to: { ...now.attachedTo } });
   } else {
     // CR 608.2n: an instant or sorcery is put into its owner's graveyard; CR 702.34a: one cast

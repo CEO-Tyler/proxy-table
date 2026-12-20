@@ -18,7 +18,7 @@ import { emit } from './events.js';
 import type { AbilityOf, Comparison, Confidence, KeywordId, ObjectFilter, StepIR, TargetReq } from './ir.js';
 import { minConfidence } from './ir.js';
 import type { CardLibrary } from './library.js';
-import { faceOf, getDef } from './library.js';
+import { faceOf, getDef, isModalDfc } from './library.js';
 import { manaSources } from './mana.js';
 import { givePriority } from './priority.js';
 import { extraLandDrops, mayPlayFromExile, untargetable } from './rules.js';
@@ -63,7 +63,11 @@ export function isPermanentSpell(d: { types: CardType[] }): boolean {
 }
 
 /** What casting or playing needs to know about one face of a card. */
-interface FaceInfo { name: string; types: CardType[]; keywords: KeywordId[]; manaCost: CostSymbol[]; text: string; confidence: Confidence }
+interface FaceInfo {
+  name: string; types: CardType[]; keywords: KeywordId[]; manaCost: CostSymbol[]; text: string; confidence: Confidence;
+  /** The face has no mana cost at all (CR 202.1b): an unpayable cost (CR 118.6), not a free one. */
+  noManaCost: boolean;
+}
 
 /**
  * The face a card would be cast or played as. The face that is up comes from chars(), so
@@ -90,11 +94,34 @@ function faceInfo(state: GameState, lib: CardLibrary, obj: GameObject, face: 'fr
     types,
     keywords: d ? d.keywords : printed.abilities.flatMap((a) => (a.kind === 'keyword' ? [a.kw] : [])),
     manaCost: d ? d.manaCost : printed.manaCost,
+    noManaCost: printed.noManaCost,
     // The printed rules text; a card that came as data only is described by its abilities.
     text: printed.text !== '' ? printed.text : abilities.map((a) => a.span.text).join('\n'),
     confidence,
   };
 }
+
+/**
+ * Why this face of the card can be neither cast nor played from anywhere, or null. Only a modal
+ * double-faced card lets its player choose the back face (CR 712.8b, 712.9); any other two-faced
+ * card is cast and played front face up (CR 712.8), its back face coming up only by transforming
+ * or by an effect that says "transformed" (CR 712.8a). A token is not a card (CR 108.2b, 111.1),
+ * even when a deck list names one. These are refusals like any other: the fix that does it
+ * anyway is still offered (engine.apply, fix.fixFor).
+ */
+function faceProblem(state: GameState, lib: CardLibrary, obj: GameObject, face: 'front' | 'back'): string | null {
+  const card = cardOf(state, obj);
+  if (!card) return null;
+  const def = getDef(lib, card.def);
+  if (def.isToken) return def.name + ' is a token, not a card: it can be neither cast nor played.';
+  if (face === 'back' && def.faces.length > 1 && !isModalDfc(def)) {
+    return def.name + ' is cast and played front face up only: its other face comes up when it transforms.';
+  }
+  return null;
+}
+
+/** What to say of a card whose type line gave the engine no card type (CR 205.2a): sloppy data, so it is not offered. */
+const noCardType = (name: string): string => name + ' has no card type the engine can read, so it can be neither cast nor played.';
 
 /** Why the seat cannot begin casting the card now, or null (CR 601.2a, 117.1a, 307.1, 903.8). */
 export function castProblem(state: GameState, lib: CardLibrary, seat: Seat, id: ObjId, face: 'front' | 'back'): string | null {
@@ -108,10 +135,19 @@ export function castProblem(state: GameState, lib: CardLibrary, seat: Seat, id: 
     || (obj.zone === 'graveyard' && face === obj.face && chars(state, lib, id).keywords.includes('flashback'))
     || (obj.zone === 'exile' && mayPlayFromExile(state, seat, id));
   if (!(obj.zone === 'hand' || elsewhere)) return 'You can cast a card only from your hand, or your commander from the command zone.';
+  const wrongFace = faceProblem(state, lib, obj, face);
+  if (wrongFace !== null) return wrongFace;
   const info = faceInfo(state, lib, obj, face);
   if (info === null) return 'That card has no such face.';
+  if (info.types.length === 0) return noCardType(info.name);
   // CR 305.9: a land is played, never cast.
   if (info.types.includes('land')) return 'A land is played, not cast.';
+  if (info.noManaCost) {
+    // CR 118.6, 202.1b: no mana cost is a cost nobody can pay, not a cost of nothing ({0}, CR
+    // 118.5). Only another cost a rule gives the spell lets it be cast: flashback (CR 118.9, 702.34a).
+    const flashback = obj.zone === 'graveyard' ? chars(state, lib, id).abilities.find((a) => a.ir.kind === 'keyword' && a.ir.kw === 'flashback')?.ir : undefined;
+    if (!(flashback && flashback.kind === 'keyword' && flashback.cost)) return info.name + ' has no mana cost, so it cannot be cast by paying for it.';
+  }
   // CR 117.1a: an instant any time with priority; CR 702.8a: flash the same.
   if (info.types.includes('instant') || info.keywords.includes('flash')) return null;
   return sorcerySpeedProblem(state, seat, 'cast ' + info.name);
@@ -123,8 +159,11 @@ export function playLandProblem(state: GameState, lib: CardLibrary, seat: Seat, 
   if (busy !== null) return busy;
   const obj = findObject(state, id);
   if (!obj || obj.kind !== 'card' || obj.owner !== seat || !(obj.zone === 'hand' || (obj.zone === 'exile' && mayPlayFromExile(state, seat, id)))) return 'You can play a land only from your hand.';
+  const wrongFace = faceProblem(state, lib, obj, face);
+  if (wrongFace !== null) return wrongFace;
   const info = faceInfo(state, lib, obj, face);
   if (info === null) return 'That card has no such face.';
+  if (info.types.length === 0) return noCardType(info.name);
   if (!info.types.includes('land')) return info.name + ' is not a land.';
   const timing = sorcerySpeedProblem(state, seat, 'play a land');
   if (timing !== null) return timing;
@@ -686,7 +725,8 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
     ];
     for (const card of cards) {
       const def = cardOf(state, card);
-      const faces: ('front' | 'back')[] = def && getDef(lib, def.def).faces.length > 1 ? ['front', 'back'] : ['front'];
+      // CR 712.8b, 712.9: only a modal double-faced card offers its back face.
+      const faces: ('front' | 'back')[] = def && isModalDfc(getDef(lib, def.def)) ? ['front', 'back'] : ['front'];
       for (const face of faces) {
         if (playLandProblem(state, lib, seat, card.id, face) === null) {
           hints.push({ action: { t: 'playLand', obj: card.id, face }, obj: card.id, label: 'Play' });

@@ -2,7 +2,7 @@ import { parseManaCost } from '@proxytable/shared';
 import { describe, expect, it } from 'vitest';
 import { keywordAbility } from './ir.js';
 import {
-  colorsOfCost, defByName, defKey, extendLibrary, faceOf, findDef, getDef, makeDef, makeLibrary, manaValueOf, printedName,
+  colorsOfCost, defByName, defKey, extendLibrary, faceOf, findDef, getDef, isModalDfc, makeDef, makeLibrary, manaValueOf, printedName,
   printedValues, type WireCard,
 } from './library.js';
 import { makeObject } from './state.js';
@@ -56,6 +56,7 @@ describe('makeDef', () => {
     expect(def.faces[0]).toStrictEqual({
       name: 'Owl Witch',
       manaCost: [{ kind: 'generic', n: 1 }, { kind: 'color', c: 'W' }, { kind: 'color', c: 'U' }],
+      noManaCost: false,
       manaValue: 3,
       colors: ['W', 'U'],
       supertypes: ['legendary'],
@@ -104,6 +105,21 @@ describe('makeDef', () => {
     expect(faceOf(def, 'back')).toMatchObject({ name: 'Night Owl', abilities: [{ kw: 'menace' }], power: { n: 4 } });
     expect(faceOf(def, 'front').name).toBe('Day Owl');
     expect(faceOf(makeDef({ owner: 0, card: wire() }), 'back').name).toBe('Owl Witch');
+  });
+
+  it.each<[string, string, boolean]>([
+    ['nothing written', '', true], ['only spaces', '  ', true], ['unreadable', '{Q}', true],
+    ['{0}', '{0}', false], ['a bare 0', '0', false], ['a real cost', '1W', false],
+  ])('tells a face with no mana cost from a cost of nothing: %s (CR 118.5, 118.6, 202.1b)', (_label, manaCost, none) => {
+    expect(makeDef({ owner: 0, card: wire({ manaCost }) }).faces[0]).toMatchObject({ noManaCost: none, manaCost: manaCost === '1W' ? [{ kind: 'generic', n: 1 }, { kind: 'color', c: 'W' }] : [] });
+  });
+
+  it.each<[string, boolean, boolean]>([
+    ['modal_dfc', true, true], ['Modal_DFC', true, true], ['transform', true, false], ['meld', true, false], ['normal', true, false], ['', true, false],
+    ['modal_dfc', false, false],
+  ])('only a two-faced card of a modal layout is a modal double-faced card: %j (CR 712.3)', (layout, twoFaced, modal) => {
+    const def = makeDef({ owner: 0, card: wire({ layout }), ...(twoFaced ? { back: wire({ name: 'Night Owl', side: 'back', layout }) } : {}) });
+    expect(isModalDfc(def)).toBe(modal);
   });
 
   it('keys related tokens to the same owner', () => {
