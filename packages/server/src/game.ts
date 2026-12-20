@@ -84,6 +84,12 @@ interface SeatInfo {
 const HAND_SIZE = 7;
 const LOG_KEEP = 200;
 const LOG_VIEW = 100;
+/** The most characters of log a view carries, so no player can make every update huge. */
+const LOG_VIEW_CHARS = 20_000;
+/** A longer log line is cut short. */
+const LOG_LINE_MAX = 600;
+/** A reveal or mill names this many cards and counts the rest. */
+const LOG_NAMES = 10;
 /** Each half of a card id is one draw from this many values (5 base-36 digits). */
 const IID_PART = 36 ** 5;
 const VALUE_LIMIT = 1_000_000;
@@ -102,6 +108,25 @@ function bump(rec: Record<string, number>, key: string, delta: number): void {
   const next = Math.max(-VALUE_LIMIT, Math.min(VALUE_LIMIT, current + delta));
   if (next === 0) delete rec[key];
   else rec[key] = next;
+}
+
+/** The first few card names, then "and N more". */
+function nameList(cards: readonly { ref: CardRef }[]): string {
+  const named = cards.slice(0, LOG_NAMES).map((c) => c.ref.name).join(', ');
+  return cards.length > LOG_NAMES ? `${named} and ${cards.length - LOG_NAMES} more` : named;
+}
+
+/** The library a deck starts with: a commander also listed among the cards leaves it. */
+function libraryOf(deck: { cards: CardRef[]; commanders: CardRef[] }): CardRef[] {
+  const library = [...deck.cards];
+  for (const c of deck.commanders) {
+    // Exact printing first, else by name.
+    let i = library.findIndex((x) => x.name === c.name && x.set === c.set && x.num === c.num);
+    if (i < 0) i = library.findIndex((x) => x.name === c.name);
+    if (i < 0) i = library.findIndex((x) => x.name.trim() === c.name.trim());
+    if (i >= 0) library.splice(i, 1);
+  }
+  return library;
 }
 
 function isPublic(zone: Zone): zone is PublicZone {
@@ -266,7 +291,11 @@ export class Game {
       case 'die': {
         if (!v.intIn(m.sides, LIMITS.minDieSides, LIMITS.maxDieSides)) throw new Refused('A die needs 2 to 1000 sides.');
         const roll = 1 + this.randomInt(m.sides);
-        this.log(`${this.name(seat)} rolls a d${m.sides}: ${roll}`);
+        this.log(
+          m.sides === 2
+            ? `${this.name(seat)} flips a coin: ${roll === 1 ? 'heads' : 'tails'}`
+            : `${this.name(seat)} rolls a d${m.sides}: ${roll}`,
+        );
         return false;
       }
       case 'undo':
@@ -343,7 +372,7 @@ export class Game {
         }
         p.zones[m.to].push(...milled);
         this.showedHidden = true;
-        this.log(`${this.name(seat)} mills ${milled.map((c) => c.ref.name).join(', ')} to ${m.to}`);
+        this.log(`${this.name(seat)} mills ${nameList(milled)} to ${m.to}`);
         return true;
       }
       case 'reveal': {
@@ -359,7 +388,7 @@ export class Game {
         });
         for (const c of cards) if (!p.revealed.includes(c.iid)) p.revealed.push(c.iid);
         this.showedHidden = true;
-        this.log(`${this.name(seat)} reveals ${cards.map((c) => c.ref.name).join(', ')}`);
+        this.log(`${this.name(seat)} reveals ${nameList(cards)}`);
         return true;
       }
       case 'hideRevealed':
@@ -377,7 +406,13 @@ export class Game {
         if (typeof m.down !== 'boolean') throw new Refused('Malformed face-down change.');
         const { card } = this.ownCard(seat, m.iid);
         const shown = this.label(card);
+        const was = card.iid;
         this.setFaceDown(card, m.down);
+        if (card.iid !== was) {
+          // The fresh iid stays in the owner's look; a card turned face down is no longer revealed.
+          p.looking = p.looking.map((x) => (x === was ? card.iid : x));
+          p.revealed = p.revealed.filter((x) => x !== was);
+        }
         this.log(`${this.name(seat)} turns ${m.down ? shown : this.label(card)} face ${m.down ? 'down' : 'up'}`);
         return true;
       }
@@ -452,7 +487,10 @@ export class Game {
     const cards = v.cardRefs(m.cards, LIMITS.maxDeckSize);
     const commanders = v.cardRefs(m.commanders, LIMITS.maxCommanders);
     if (!cards || !commanders) throw new Refused('Malformed deck.');
-    if (cards.length + commanders.length > LIMITS.maxDeckSize) throw new Refused('A deck holds at most 400 cards.');
+    // As start() builds it: a commander listed among the cards is one card, not two.
+    if (libraryOf({ cards, commanders }).length + commanders.length > LIMITS.maxDeckSize) {
+      throw new Refused('A deck holds at most 400 cards.');
+    }
     this.player(seat).deck = { cards, commanders };
     const cmdr = commanders.length ? `; commander: ${commanders.map((c) => c.name).join(', ')}` : '';
     this.log(`${this.name(seat)} chose a deck (${cards.length} cards${cmdr})`);
@@ -474,16 +512,8 @@ export class Game {
     if (waiting.length) throw new Refused(`Waiting for decks from: ${waiting.join(', ')}`);
     this.table.players.forEach((p, seat) => {
       const deck = p.deck!;
-      const library = [...deck.cards];
-      for (const c of deck.commanders) {
-        // A commander also listed among the cards leaves the library: exact printing first, else by name.
-        let i = library.findIndex((x) => x.name === c.name && x.set === c.set && x.num === c.num);
-        if (i < 0) i = library.findIndex((x) => x.name === c.name);
-        if (i < 0) i = library.findIndex((x) => x.name.trim() === c.name.trim());
-        if (i >= 0) library.splice(i, 1);
-      }
       p.zones = emptyZones();
-      p.zones.library = library.map((ref) => this.newCard(ref, seat));
+      p.zones.library = libraryOf(deck).map((ref) => this.newCard(ref, seat));
       p.zones.command = deck.commanders.map((ref) => this.newCard(ref, seat, { commander: true }));
       p.life = this.settings.startingLife;
       p.counters = {};
@@ -516,7 +546,8 @@ export class Game {
     this.table.turn = { activeSeat: next, phase: 'Untap', number: turn.number + 1 };
     this.table.drewThisTurn = false;
     if (this.settings.autoUntap) for (const c of this.player(next).zones.battlefield) c.tapped = false;
-    this.log(`${this.name(seat)} passes the turn. Turn ${turn.number + 1}: ${this.name(next)}`);
+    const passes = seat === turn.activeSeat ? 'passes the turn.' : `passes the turn for ${this.name(turn.activeSeat)}, who is disconnected.`;
+    this.log(`${this.name(seat)} ${passes} Turn ${turn.number + 1}: ${this.name(next)}`);
     this.enterPhase('Main1');
   }
 
@@ -550,7 +581,8 @@ export class Game {
     if (!staysHidden) this.forget(p, card.iid);
 
     if (card.token && to !== 'battlefield') {
-      this.log(`${this.name(seat)}'s ${before} token leaves the battlefield and ceases to exist`);
+      // A face-down token is not named. That it was a token shows anyway: it turns up nowhere.
+      this.log(`${this.name(seat)}'s ${card.faceDown ? 'face-down' : before} token leaves the battlefield and ceases to exist`);
       return;
     }
     if (card.commander && from === 'command' && to !== 'command') bump(card.counters, 'tax', TAX_STEP);
@@ -727,6 +759,8 @@ export class Game {
     }
     this.table = this.undoSlot.table;
     this.undoSlot = null;
+    // In the lobby the snapshot may be older than the settings; life always shows the current ones.
+    if (!this.table.started) for (const p of this.table.players) p.life = this.settings.startingLife;
     this.log(`${this.name(seat)} undoes their last action`);
   }
 
@@ -769,7 +803,7 @@ export class Game {
           return c ? [{ owner, card: { ...this.cardView(c, owner), ref: { ...c.ref } } }] : [];
         });
       }),
-      log: this.logLines.slice(-LOG_VIEW),
+      log: this.recentLog(),
       settings: { ...this.settings },
     };
   }
@@ -810,7 +844,20 @@ export class Game {
     return this.seats[seat]?.name ?? `Seat ${seat + 1}`;
   }
 
-  private log(text: string): void {
+  /** The newest lines, oldest first: at most LOG_VIEW of them and LOG_VIEW_CHARS characters. */
+  private recentLog(): string[] {
+    let from = this.logLines.length;
+    let size = 0;
+    while (from > 0 && this.logLines.length - from < LOG_VIEW) {
+      size += this.logLines[from - 1]!.length;
+      if (size > LOG_VIEW_CHARS) break;
+      from -= 1;
+    }
+    return this.logLines.slice(from);
+  }
+
+  private log(line: string): void {
+    const text = line.length > LOG_LINE_MAX ? `${line.slice(0, LOG_LINE_MAX - 1)}…` : line;
     this.logLines.push(text);
     if (this.logLines.length > LOG_KEEP) this.logLines.splice(0, this.logLines.length - LOG_KEEP);
     this.seats.forEach((s, i) => {

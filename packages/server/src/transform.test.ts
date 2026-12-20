@@ -35,6 +35,20 @@ function transform(game: Game, seat: number, face: unknown, iid = onTable(game, 
 }
 
 describe('transform', () => {
+  it('to the face already showing is no action: no log line, and the undo step is kept', () => {
+    const { game } = table();
+    game.applyMessage(0, { t: 'life', delta: -3 });
+    transform(game, 0, BACK);
+    game.applyMessage(0, { t: 'life', delta: -2 });
+    const log = game.viewFor(1).log.length;
+    transform(game, 0, { ...BACK });
+    expect(game.viewFor(1).log).toHaveLength(log);
+    game.applyMessage(0, { t: 'undo' });
+    expect(errors(game, 0)).toEqual([]);
+    expect(game.viewFor(0).players[0]!.life).toBe(37);
+    expect(onTable(game, 1)).toMatchObject({ ref: BACK, transformed: true });
+  });
+
   it('shows the other face to everyone, keeping the card and its state', () => {
     const { game, front } = table();
     game.applyMessage(0, { t: 'tap', iid: onTable(game, 0).iid, tapped: true });
