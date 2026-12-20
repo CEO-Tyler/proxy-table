@@ -1,6 +1,6 @@
 # Proxy Table rules engine (Commander only): architecture and staged plan
 
-Status: **Stage 1 is built** (the engine core in `packages/rules`, tested through its public API; section 6 says exactly what it does and where Stages 2 and 3 start). The rest is the working plan, accepted on 2026-12-20; it replaces the "no rules engine" non-goal in `design.md`. The decisions in section 0 are still open. It comes from reading the code and the Comprehensive Rules (CR 6 Nov 2026), which are a local, git-ignored reference and are never copied into the repo. Rule numbers are cited as **CR x.y**. File paths are relative to the repo root unless they are absolute. Sections 1 and 2 describe the code as it is; where a module is planned and not yet written, its row says so.
+Status: **Stage 1 is built** (the engine core in `packages/rules`, tested through its public API; section 6 says exactly what it does and where Stages 2 and 3 start), and **Stage 3a is built** (the server hosts the engine in rules rooms; section 6, Stage 3, describes the wire protocol exactly as built). The rest is the working plan, accepted on 2026-12-20; it replaces the "no rules engine" non-goal in `design.md`. The decisions in section 0 are still open. It comes from reading the code and the Comprehensive Rules (CR 6 Nov 2026), which are a local, git-ignored reference and are never copied into the repo. Rule numbers are cited as **CR x.y**. File paths are relative to the repo root unless they are absolute. Sections 1 and 2 describe the code as it is; where a module is planned and not yet written, its row says so.
 
 ---
 
@@ -586,6 +586,8 @@ These sit beside `packages/client/src/ui/overrides.ts` (mana overrides) and use 
 
 ### 5.2 Protocol (`packages/shared/src/protocol.ts`)
 
+*The sketch below was the plan. The protocol as built (Stage 3a) is different and is described in section 6, Stage 3: the engine's `SeatView` is sent as it is in a `rulesView` message, and card data goes in `rulesCards` chunks.*
+
 ```ts
 // GameSettings: mode?: 'manual' | 'rules' (absent = manual), freeFirstMulligan?: boolean
 // ClientMsg additions:
@@ -729,35 +731,104 @@ Actions are `pass`, `playLand`, `cast`, `activate`, `manaAbility`, `cancel`, `an
 
 **Goal:** a room setting picks manual table or rules engine. Real games are played where keywords and mana are automatic and everything else is a stack item resolved by hand.
 
-**Where it starts:** the server holds one `GameState` and one `CardLibrary` per rules room and calls the seven functions of the Stage 1 table above.
-- Every message from a seat becomes `apply(state, lib, seat, action, v)`. On `ok`, keep `state`, send each seat `viewFor` and the events whose `vis` includes it; on a refusal, send `reason` and offer `fix` as "Do it anyway".
-- Undo is keeping the previous `state` until an action comes back `final`.
-- A timer that acts for an absent player sends `defaultAnswer(state, lib, seat)` for a seat in `waitingOn(state)`. That can never stall or be refused.
-- The state is plain JSON: it can be stored, sent to a test, or hashed (`hashState`) as it is. The library is not in the state; rebuild it from the card data the seats uploaded.
-- The client needs no rules: `SeatView.myPrompt` is the question to show, `myActions` the buttons, `waiting` the "waiting for" line, `readings` how the engine reads each visible card. A `cancelled` event means "forget what you showed for that object".
-- Not there yet and needed here: deck legality warnings, a text for each `Refusal` aimed at players (the reasons are plain sentences already), and caching of views if a full table feels slow (see the costs above).
+**Status:** 3a (the protocol and the server host) is built and tested; it is described exactly below. 3b-3e (the client and the player docs) are next. The design sketch in section 5.2 (a `rules` block inside `PlayerView`) was not followed: the engine's `SeatView` travels as it is, in its own message.
 
-**What a player can do:** set up a rules room, see deck warnings, mulligan, play lands, cast with auto-pay, respond, attack and block with keywords enforced, see commander tax and damage, resolve unread text by hand, fix anything, undo, concede.
+**What a player can do once the client exists:** set up a rules room, see how the engine reads each card of their deck, mulligan, play lands, cast with auto-pay, respond, attack and block with keywords enforced, see commander tax and damage, resolve unread text by hand, fix anything ("Do it anyway"), undo, concede, be answered for when away, watch as a spectator. Not there yet: deck legality warnings (`commander.checkDeck` is not exported from `index.ts`).
 
-**Files:**
-- Server: `protocol.ts`, `validate.ts`, `game.ts`, `game/engine.ts`, `game/engineView.ts`, `game/engineTimers.ts`, `settings.ts`, `rooms.ts` (timers).
-- Client: `ui/rules/*`, `roomSettings.ts`, `cardOverrides.ts`, the card-data upload in `net/roomClient.ts`.
+#### Stage 3a as built: the rules-room protocol
+
+Types: `packages/shared/src/rulesProtocol.ts` (`RulesClientMsg`, `RulesServerMsg`, `RulesCard`, `RULES_LIMITS`, `RULES_PROTOCOL_VERSION` = 1). It is additive: `ClientMsg` and `ServerMsg` in `protocol.ts` are unchanged except for optional fields, a manual room never sends or receives a rules message, and the manual golden and hidden-information tests pass unchanged. The engine's types are opaque to `shared` (it cannot import `@proxytable/rules`), so the message types take them as parameters: a client writes `RulesServerMsg<SeatView, GameEvent, Action>` and `RulesClientMsg<Action, OverrideFile>` with the types from `@proxytable/rules`.
+
+**Choosing the mode.** The `join` that creates a room may carry `mode: 'rules'` (anything else, or nothing, is a manual room). The mode never changes; a later join's `mode` is ignored. A rules room's `state.view.settings` has `mode: 'rules'` and two more fields, which a manual room's settings do not have at all:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `absentSeconds` | 60 | Once a disconnected player has been away this long, the game gives their default answer whenever it waits on them. 0: never. |
+| `turnTimerSeconds` | 0 (off) | A connected player who takes longer than this over one decision gets its default answer. |
+
+Both are changed with the ordinary `{ t: 'settings', absentSeconds?, turnTimerSeconds? }` before the start (whole seconds, 0 to 3600); a manual room refuses them.
+
+**The `state` message in a rules room** still comes, with the same fields, and carries the room: seats, names, `connected`, `hasDeck`, `commanders`, `settings`, `started` and the `log` (the engine's public log lines are in it too). Its game fields are empty: `turn` is `null`, zones and `hand` are empty, and `life`, counters and counts are not the game's. Everything about the game is in `rulesView`.
+
+**Client to server** (each also a 64 KiB message at most):
+
+| Message | When | What the server does |
+|---|---|---|
+| `{ t: 'rulesCards', cards: RulesCard[], reset?: boolean }` | lobby | Stores card data for the sender's own deck, by name (case and spacing aside; a later entry with the same name replaces the earlier). `reset: true` forgets the sender's earlier data **and their deck** first. Send in chunks that fit a message. Refused (`error`) when an entry is malformed ("Card data entry N is malformed."), past the limits, or after the start. Nothing else is sent back; the report comes with the deck. |
+| `{ t: 'deck', cards, commanders }` | lobby | The manual table's message, same limits (400 cards with commanders, 4 commanders, so partner pairs too). Refused unless every card it names has card data from the sender ("No card data for N cards of this deck (A, B, C, ...). Send its cards first."). Accepted: the usual log line, the sender's `rulesReport` and a new `rulesSummary` for everyone. |
+| `{ t: 'rulesOverrides', file: OverrideFile \| null }` | lobby, seat 0 (the host) only | The room's override file (the JSON of `packages/rules` `overrides.ts`), checked with `validateOverrides`, at most 60,000 bytes; `null` drops it. Always answered with `rulesOverridesResult` to the sender. Accepted: a public log line ("Ann set the card-reading file (N cards, K keywords, T typos)"), every deck read again, new reports and summary. The file applies to every seat's cards, by exact card name. |
+| `{ t: 'start' }` | lobby | 2 to 4 seats, each with a deck. Builds the library and the engine's game (seeded from the server's randomness), logs "The game starts with the rules engine. Ann goes first." |
+| `{ t: 'rules', action: Action, v: number }` | game | One engine `Action`. `v` is the `v` of the last `rulesView` the client got. |
+| `{ t: 'undo' }` | game | The manual table's message: undoes the sender's own last action (below). Refused with `error`. |
+| `{ t: 'rulesActFor', seat: number }` | game | Gives the default answer now for a **disconnected** seat the game waits on (the rules room's "pass for a disconnected player"). Refused with `error` for a connected seat, your own, or one the game is not waiting on. |
+| `{ t: 'leave' }` | game | Leaving for good: the player concedes (CR 104.3a), the server closes the socket (1000); the seat stays theirs and can rejoin to watch. In the lobby it frees the seat as before. |
+| `{ t: 'join', room, name: '', spectate: true }` | any time | Watch a rules room without a seat (8 at most). A spectator may only send `leave`; anything else but `playmat` (ignored) gets `error` "Spectators can only watch." |
+
+The manual table's game messages (`draw`, `move`, `tap`, `passTurn`, ...) are refused in a started rules room: "This room is played with the rules engine: change the table by hand with a fix." `chat` and `die` work as always.
+
+**Server to client:**
+
+| Message | To | Meaning |
+|---|---|---|
+| `{ t: 'rulesSummary', protocol: 1, seats: { seat, name, hasDeck, cards, full, partly, none }[], overrides: { cards, keywords, typos } \| null }` | everyone in the room, spectators too | Every deck in numbers (distinct cards, commanders included, tokens not) and the override file. Resent whenever it changes. The first rules message any connection to a rules room gets, so a client can tell from it that the server speaks this protocol. |
+| `{ t: 'rulesReport', cards: RulesCardReport[], full, partly, none }` | the deck's owner only | How the engine reads each distinct card of the deck (commanders first, then the deck order, then the tokens they name): `reading` `'full'` (every ability understood; a card without text too), `'partly'`, `'none'` (no ability read); per ability `{ text, conf, reads }` (`conf` is the compiler's `'understood' \| 'partial' \| 'none'`, `reads` the engine's reading in English, null when unread); `notes` from the compiler; `warnings` about the data (an unreadable mana cost). Resent when it changes (new data, new override file). |
+| `{ t: 'rulesView', view: SeatView, v }` | each seat its own; spectators `viewFor(state, lib, null)` | The table as that seat may see it. `v === view.v`. Resent after every change and to every new connection. |
+| `{ t: 'rulesEvents', events: GameEvent[], lines: string[] }` | each seat, spectators | What one accepted action did: the events whose `vis` includes the seat (spectators: public only), oldest first, and the action's public log lines (`describeEvent`), the same for everyone. The lines are also appended to the room log (`state.view.log`); do not add them to a log panel twice. Any id of an object in a hand or library the seat may not look at is replaced by `null` in its events (a public fix event can name one). Not sent when there is neither an event nor a line. |
+| `{ t: 'rulesRefused', reason, v, fix?, stale?, view? }` | the sender only | The action was not applied; nobody else hears of it. `fix` is a whole `Action` (`{ t: 'fix', op }`): the "Do it anyway" button sends `{ t: 'rules', action: fix, v }`. `stale: true`: the `v` sent was not the current one; `view` is the sender's view as it is now (also the latest `rulesView`). |
+| `{ t: 'rulesUndone', seat, v }` | everyone | A seat undid its last action; the `rulesView` that follows replaces everything. |
+| `{ t: 'rulesOverridesResult', ok, messages }` | the sender of `rulesOverrides` | Accepted with warnings, or rejected with the errors (at most 20). |
+| `{ t: 'spectator' }` | a spectator | Answer to a spectating join, in place of `seat` (no seat key). |
+
+**Order of messages.** Every message a room sends goes through the same fan-out as the manual table: for each connection, first what was queued for it (`log`, `error`, `rulesEvents`, `rulesRefused`, `rulesUndone`, `rulesOverridesResult`), then each standing message that changed since that connection last got it, in this order: `state`, `rulesSummary`, `rulesReport`, `rulesView`.
+- *Join or reconnect* (by seat key, or by name to a disconnected seat): `seat`, `state`, `rulesSummary`, then `rulesReport` if the seat has a deck, then `rulesView` if the game started. A reconnect gets the current view however long it was away; events it missed are not replayed.
+- *Spectating join:* `spectator`, `state`, `rulesSummary`, then `rulesView` if started.
+- *Start:* each seat gets `log` ("The game starts ..."), `state` (`started: true`), `rulesView` (the mulligan question is in `myPrompt` for the seat asked first). No events: the setup's shuffles and draws are already in the first view.
+- *Accepted action:* each seat: `rulesEvents` (when it has any), `state` (when the log changed), `rulesView`. A line the server writes itself (an away answer, a concession by leaving, an undo) comes as a `log` before them.
+- *Refusal:* only the sender: `rulesRefused`. A stale `v` is a refusal too, with `stale` and `view`.
+- *Undo:* everyone: `log` ("Ann undoes their last action"), `rulesUndone`, `state`, `rulesView`. A refused undo is an `error` to the sender: "Nothing to undo: ...".
+
+**Versions.** `v` goes up by one with every accepted action, and also with an undo: the restored table gets a new, higher `v`, so a click made on the undone table is refused as stale instead of landing on the table that replaced it. Event `seq`s come from the engine and do go back with an undo: after `rulesUndone` a client that keeps "the last seq seen" must reset it.
+
+**What the client does with a view.**
+- `view.myPrompt` is the question the seat must answer now (it is `null` for everyone else; other seats see its public `title` in `waiting`). Answer with `{ t: 'rules', v, action: { t: 'answer', prompt: myPrompt.id, answer } }`, where `answer.k === myPrompt.body.k` and its shape is the `Answer` for that kind (`prompts.ts`). `myPrompt.default` is always a legal answer: offer it as the obvious button. A `pay` prompt with `body.plan === null` cannot be paid as things stand: its way on is `{ t: 'cancel' }` (or making mana first: while a `pay` prompt is up, `manaAbility` actions and `cancel` are allowed).
+- `view.myActions` lists what the seat can do with priority (`{ action, obj, label }`: pass, play a land, cast, activate, a mana ability, cancel). Send the hint's `action` unchanged: `{ t: 'rules', v, action: hint.action }`. Everything listed is accepted. `obj` is the object to put the button on.
+- `fix`, `concede` and `setStops` are always available and never listed: `{ t: 'rules', v, action: { t: 'fix', op } }` (the `FixOp`s in `actions.ts`), `{ t: 'concede' }`, `{ t: 'setStops', stops }`.
+- `view.waiting` is the "waiting for Bob: choosing blockers" line; `view.readings` how the engine reads each card the seat can see.
+- **On a `cancelled` event** (`{ k: 'cancelled', seat, obj }`): a spell or ability being cast was taken back (CR 734.1). Drop everything shown for `obj` (its stack entry, target arrows, a payment in progress) and anything derived from the events emitted since it began; the next `rulesView` is already the table as it was before the cast. The earlier events keep their seqs.
+- Treat every `rulesView` as the whole truth; events are for animation, sounds and the log.
+
+**Undo, as chosen.** The manual table's rule, unchanged: one step, for the seat whose own action was the last one; any other seat's action (passing priority included), an answer given by the away timer or `rulesActFor`, or a `final` action (a draw, shuffle, reveal, look, mulligan, anything leaving a library) ends it, and so does conceding. A fix is undone like any other action. Cancel mid-cast is separate (`{ t: 'cancel' }`).
+
+**Away players.** The server gives `defaultAnswer(state, lib, seat)` for a seat in `waitingOn(state)`:
+- when the seat is disconnected and has been for `absentSeconds` (counted from the disconnection, so a player long gone is answered for at once each time; a decision asked later is answered when it is asked);
+- when `turnTimerSeconds` is on, for any seat that has had the decision that long (the clock restarts with every accepted action);
+- never while no seat is connected, never for a present player without the turn timer, and at most 200 times in a row without a player's own action.
+
+Each answer is logged: "Bob is away: the game gave their default answer (choosing blockers)." or "... ran out of time: ...". Timers use the server's injected clock (`ManualClock` in tests).
+
+**Limits** (`RULES_LIMITS`): 600 card entries and 512 KiB of card data (as JSON) per seat, 4,000 characters of text per face, 200 per name or type line, 30 related names per card; the override file 60,000 bytes; 8 spectators per room; timers up to 3,600 s. A card entry is copied field by field, so nothing else (a picture) can ride along.
+
+**Card text on the server.** Each seat's card data, the library and the game are held in memory by the room (`game/rules/host.ts`) and dropped when the room closes. Nothing writes them to disk, and no log line or console output carries card text (a test checks the console and the log). Other seats get only what `viewFor` gives them (`readings` of cards they can see).
+
+**Server files:** `game/rulesApi.ts` (what `Game` asks of a rules host, so that `game.ts`, which the browser demo runs, never imports the engine), `game/rules/host.ts` (the host), `game/rules/cards.ts` (card data checks, reading with `learnKeywords` + `compileCard` + `makeDef` keyed by owner, the report), `rulesClock.ts` (the away and turn timers), with routing in `game.ts`, the spectators and standing messages in `rooms.ts`, and `mode`, `spectate` and leaving in `server.ts`.
+
+**Tests:** `server.rules.test.ts` (real sockets: 2 and 4 seats from create to several turns, refusal and its fix, stale `v`, undo and the `final` boundary, reconnect, leave, spectators, the report, the override file, limits, the away and turn timers on a `ManualClock`, `rulesActFor`); `game/rules/host.test.ts` (settings, card data, lobby seats leaving, the timers, closing, nothing logged); `game/rulesGolden.test.ts` with `__snapshots__/rulesGolden.txt` (a scripted three-seat game; it will change when the engine plays differently, so update it on purpose after reading the diff); `game/rulesHiddenInfo.test.ts` (seeded random sessions through the room's fan-out, scanning every message to every seat and a spectator for hidden card names and hidden object ids, with an oracle on the engine's state; `RULES_PROPERTY_RUNS=100` for a long run). The manual `game/golden.test.ts` and `game/hiddenInfo.test.ts` are unchanged and pass.
+
+#### Next: 3b-3e
+
+**Files:** client `ui/rules/*`, `roomSettings.ts`, `cardOverrides.ts`, the card-data upload in `net/roomClient.ts` (and `net/connection.ts` `parseMessage`, which today drops message types it does not know).
 
 **Work items in parallel:**
-- **3a:** protocol plus server adapter, with server tests.
 - **3b:** client stack, priority and stops.
 - **3c:** prompt dialogs, targeting and combat UI.
 - **3d:** fix panel, reading panel and override editor.
 - **3e:** docs for players: `docs/PLAYING.md` rules-mode section, written for non-programmers, as CLAUDE.md requires.
 
-3b-3d build against a mocked `RulesView` fixture from 3a's types.
+3b-3d can build against recorded `rulesView` messages from `rulesGolden.txt` or a room driven in a test.
 
-**Tests:**
-- The existing server golden and hidden-information tests pass unchanged (manual mode untouched).
-- A new `game/engineGolden.test.ts` and an `engineHiddenInfo.test.ts` through `Game`. Its oracle also checks `rules.myPrompt` and `stack` for other seats' hidden cards.
-- Socket tests in the `server.play.test.ts` style.
-- Client tests with `testing/fakeDom.ts` and `tableKit.ts`.
-- A stall test with `ManualClock`.
+**Client tests:** with `testing/fakeDom.ts` and `tableKit.ts`.
+
+**Still open:** deck legality warnings (needs `checkDeck` exported), a text for each `Refusal` aimed at players, caching views if a full table feels slow (the room builds each seat's view once per change already).
 
 **Dependencies:** Stage 1 and Stage 2, plus the owner decisions in §0.
 
