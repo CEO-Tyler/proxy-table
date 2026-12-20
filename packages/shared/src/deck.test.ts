@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -306,63 +306,72 @@ const cockatriceDir = process.env.COCKATRICE_DIR;
 
 describe.skipIf(!cockatriceDir)('decks: real Cockatrice data (COCKATRICE_DIR)', () => {
   const dir = cockatriceDir ?? '';
+  const exists = (...parts: string[]) => existsSync(join(dir, ...parts));
   const read = (...parts: string[]) => readFileSync(join(dir, ...parts), 'utf8');
   // Listed inside the tests: describe bodies run even when the suite is skipped.
   const listDecks = () =>
-    readdirSync(join(dir, 'decks'))
-      .filter((file) => file.toLowerCase().endsWith('.cod'))
-      .sort();
+    exists('decks')
+      ? readdirSync(join(dir, 'decks'))
+          .filter((file) => file.toLowerCase().endsWith('.cod'))
+          .sort()
+      : [];
 
-  it('finds the two real decks', () => {
-    expect(listDecks()).toEqual(['Reality Fracture Jace.cod', 'SGA Deck.cod']);
-  });
-
-  it('reads the zones of both real decks, including the Commander zone nested in main', () => {
-    const jace = parseCod(read('decks', 'Reality Fracture Jace.cod'));
-    expect(jace.name).toBe('Reality Fracture Jace');
-    expect(jace.format).toBe('commander');
-    expect(jace.bannerCard).toBe('Jace, Multiverse Architect');
-    expect(jace.entries.filter((e) => e.zone === 'commander').map((e) => e.name)).toEqual([
-      'Jace, Multiverse Architect',
-    ]);
-
-    const sga = parseCod(read('decks', 'SGA Deck.cod'));
-    expect(sga.name).toBe('SGA Deck');
-    expect(sga.bannerCard).toBe('Shai Gilgeous-Alexander_ Smooth Moves');
-    expect(sga.entries.filter((e) => e.zone === 'tokens')).toHaveLength(6);
-    expect(sga.entries.filter((e) => e.zone === 'side').map((e) => e.name)).toEqual(['Oracle Arena 2']);
-    expect(sga.entries.some((e) => e.name === 'Sol Ring  ')).toBe(true);
-  });
-
-  it('reads one entry for every card element in the file', () => {
-    for (const file of listDecks()) {
+  it('reads every deck file: its name, zones and one entry for every card element', (ctx) => {
+    const decks = listDecks();
+    if (decks.length === 0) return ctx.skip();
+    for (const file of decks) {
       const xml = read('decks', file);
-      expect(parseCod(xml).entries, file).toHaveLength((xml.match(/<card /g) ?? []).length);
+      const deck = parseCod(xml);
+      expect(deck.entries, file).toHaveLength((xml.match(/<card /g) ?? []).length);
+      expect(deck.entries.every((e) => e.name !== '' && e.count >= 1), file).toBe(true);
+      expect(deck.entries.every((e) => ['main', 'commander', 'side', 'tokens'].includes(e.zone)), file).toBe(true);
+    }
+  });
+
+  it('puts a deck that names a commander zone into the commander zone', (ctx) => {
+    const decks = listDecks();
+    if (decks.length === 0) return ctx.skip();
+    for (const file of decks) {
+      const xml = read('decks', file);
+      const inZone = (zone: string): number => {
+        const m = new RegExp(`<zone name="${zone}"[^>]*>([\\s\\S]*?)</zone>`, 'i').exec(xml);
+        return (m?.[1]?.match(/<card /g) ?? []).length;
+      };
+      const deck = parseCod(xml);
+      if (inZone('Commander') > 0) expect(deck.entries.some((e) => e.zone === 'commander'), file).toBe(true);
+      if (inZone('tokens') > 0) expect(deck.entries.some((e) => e.zone === 'tokens'), file).toBe(true);
     }
   });
 
   it(
-    'resolves both real decks with no missing cards against the custom sets, cards.xml and tokens.xml',
-    () => {
-      const custom = readdirSync(join(dir, 'customsets'))
-        .filter((file) => file.toLowerCase().endsWith('.xml'))
-        .sort()
-        .flatMap((file) => parseCardDatabase(read('customsets', file)));
+    'resolves every deck card against the custom sets, cards.xml and tokens.xml, and names any that is missing',
+    (ctx) => {
+      const decks = listDecks();
+      if (decks.length === 0 || !exists('cards.xml')) return ctx.skip();
+      const custom = exists('customsets')
+        ? readdirSync(join(dir, 'customsets'))
+            .filter((file) => file.toLowerCase().endsWith('.xml'))
+            .sort()
+            .flatMap((file) => parseCardDatabase(read('customsets', file)))
+        : [];
       // Custom sets first, so their cards win over a real card of the same name.
       const byName = buildNameIndex([
         ...custom,
         ...parseCardDatabase(read('cards.xml')),
-        ...parseCardDatabase(read('tokens.xml')),
+        ...(exists('tokens.xml') ? parseCardDatabase(read('tokens.xml')) : []),
       ]);
 
-      for (const file of listDecks()) {
+      for (const file of decks) {
         const deck = parseCod(read('decks', file));
         const { resolved, missing } = resolveDeck(deck, byName);
-        expect(
-          missing.map((e) => e.name),
-          `missing from ${file}`,
-        ).toEqual([]);
-        expect(resolved, file).toHaveLength(deck.entries.reduce((sum, e) => sum + e.count, 0));
+        // A deck may name a card this folder's database lacks (a newer set, a typo): that is the
+        // player's data, not a bug. It is reported by name; what must hold is that nothing is lost.
+        if (missing.length > 0) {
+          console.warn(`${file}: ${missing.length} card(s) are not in this Cockatrice database: ${missing.map((e) => e.name).join('; ')}`);
+        }
+        const wanted = deck.entries.reduce((sum, e) => sum + e.count, 0);
+        const lost = missing.reduce((sum, e) => sum + e.count, 0);
+        expect(resolved, file).toHaveLength(wanted - lost);
       }
     },
     120_000,

@@ -1,0 +1,57 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<cockatrice_carddatabase version="4">
+  <sets>
+    <set>
+      <name>Quirk</name>
+      <longname>Quirk</longname>
+      <settype>Custom</settype>
+      <releasedate>2026-12-08</releasedate>
+    </set>
+  </sets>
+  <cards>
+    <card>
+      <name>Sol Ring  </name>
+      <text>{T}: Add {C}{C}.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Artifact</type>
+        <maintype>Artifact</maintype>
+        <manacost>1</manacost>
+        <cmc>1</cmc>
+        <format-commander>legal</format-commander>
+      </prop>
+      <set rarity="uncommon" num="1">Quirk</set>
+      <tablerow>1</tablerow>
+    </card>
+    <card>
+      <name>Giant's Camp</name>
+      <text>{T}: Add {R}.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Land</type>
+        <maintype>Land</maintype>
+        <cmc>0</cmc>
+        <format-commander>legal</format-commander>
+      </prop>
+      <set rarity="common" num="2">Quirk</set>
+      <tablerow>0</tablerow>
+    </card>
+    <card>
+      <name>Buzzer Beater_ Final Possession</name>
+      <text>Draw a card.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Instant</type>
+        <maintype>Instant</maintype>
+        <manacost>{G/W/P}2</manacost>
+        <cmc>3</cmc>
+        <format-commander>legal</format-commander>
+      </prop>
+      <set rarity="rare" num="3">Quirk</set>
+      <tablerow>2</tablerow>
+    </card>
+  </cards>
+</cockatrice_carddatabase>
