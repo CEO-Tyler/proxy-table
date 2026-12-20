@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { compileText } from './compile.js';
+import { EXAMPLES } from './examples.js';
+import { explainAbility } from './explain.js';
+import { TEMPLATES } from './templates/table.js';
+import { withoutSpans } from './testing.js';
+
+const MORE = [
+  'Vigilance, ward {1}', 'Protection from creatures', 'Enchant land you control',
+  '{T}: Add {B}, {R}, or {G}.', '{T}: Add two mana of any one color.',
+  '~ enters tapped with a charge counter on it.', 'Creatures your opponents control enter tapped.',
+  "Enchanted creature can't attack or block.", '~ attacks each combat if able.', "~ doesn't untap during your untap step.",
+  "~ can't be blocked by creatures with power 2 or less.", "~ has flying as long as it's your turn.",
+  'Creature spells you cast cost {1} less to cast.', 'You have no maximum hand size.',
+  'Whenever an opponent casts a creature spell, you gain 1 life.', "At the beginning of each opponent's upkeep, scry 1.",
+  'At the beginning of combat on your turn, put a +1/+1 counter on target creature you control.',
+  'Whenever you gain life, put a +1/+1 counter on ~.', 'Whenever ~ blocks, it gets +0/+3 until end of turn.',
+  'When ~ enters, create a 1/1 white Spirit creature token with flying for each creature you control.',
+  'When ~ enters, create a tapped Treasure token.', 'When ~ enters, investigate.',
+  "When ~ enters, target player loses life equal to ~'s power.",
+  'When ~ dies, put two +1/+1 counters on target creature you control.',
+  '{2}, {T}, Discard a card: Draw two cards.', '{1}, Pay 2 life: ~ gains indestructible until end of turn.',
+  '{T}, Tap an untapped Elf you control: Untap target land.', 'Remove a +1/+1 counter from ~: Scry 1.',
+  '{2}{U}: Return ~ to its owner\'s hand.',
+];
+
+describe('explain: IR back to English, and back again', () => {
+  const lines = [...EXAMPLES.map((e) => ({ text: e.text, spell: e.spell ?? false })), ...MORE.map((text) => ({ text, spell: false }))];
+  it.each(lines.map((l) => [l.text, l] as const))('%s', (_t, l) => {
+    const irs = compileText(l.text, { isSpell: l.spell });
+    for (const ir of irs) {
+      if (ir.kind === 'unread') continue;
+      const english = explainAbility(ir);
+      expect(withoutSpans(compileText(english, { isSpell: l.spell })), english).toStrictEqual(withoutSpans([ir]));
+    }
+  });
+
+  it('round-trips every template example', () => {
+    for (const t of TEMPLATES) for (const [text] of t.examples) {
+      for (const ir of compileText(text)) expect(withoutSpans(compileText(explainAbility(ir))), t.id).toStrictEqual(withoutSpans([ir]));
+    }
+  });
+
+  it.each<[string, string]>([
+    ['Flying, haste', 'Flying'],
+    ['Ward—Pay 2 life.', 'Ward—Pay 2 life'],
+    ['When ~ enters the battlefield, draw two cards.', 'When ~ enters, draw two cards.'],
+    ['Whenever ~ attacks, target creature gets +1/+1 and gains trample until end of turn.', 'Whenever ~ attacks, target creature gets +1/+1 and gains trample until end of turn.'],
+    ['{T}: Add {G} or {W}.', '{T}: Add {G} or {W}.'],
+    ['Other Soldiers you control get +1/+1.', 'Other Soldiers you control get +1/+1.'],
+  ])('writes %s canonically', (text, english) => {
+    expect(explainAbility(compileText(text)[0] as never)).toBe(english);
+  });
+});
