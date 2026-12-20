@@ -1,10 +1,73 @@
 // Computed characteristics of objects (CR 109.3, 613, 305.6).
 //
-// STUB. Stage 1 item F owns this file and replaces every body below. The names and
-// signatures are the contract in contracts.ts (CharacteristicsModule): other modules call them, so keep
-// them; add whatever else the module needs.
+// chars() starts from the copiable values (library.printedValues: a copy's values, a token's
+// definition, or the face of the card that is up; CR 613.1, 707.2), adds the intrinsic mana
+// abilities of basic land types (CR 305.6), then runs the layers. Nothing is cached: the draft
+// state changes many times within one state.v, so a cache could only be keyed by something as
+// expensive to compute as the result. The cost is one pass over state.effects per call; use
+// allChars to compute many objects with one pass.
 import type { CharacteristicsModule } from './contracts.js';
-import { notImplemented } from './contracts.js';
+import { applyLayers, setCopiable } from './layers.js';
+import type { CardLibrary } from './library.js';
+import { printedValues } from './library.js';
+import type { CopiableValues, Derived, GameObject, GameState, ObjId } from './state.js';
+import { cardOf, getObject, isCommander, objectsIn } from './state.js';
 
-export const chars: CharacteristicsModule['chars'] = () => notImplemented('characteristics.chars', 'F');
-export const allChars: CharacteristicsModule['allChars'] = () => notImplemented('characteristics.allChars', 'F');
+/** The values of an object that has none: an emblem, or an ability on the stack (CR 113.7a). */
+const NO_VALUES: CopiableValues = {
+  name: '', manaCost: [], colors: [], supertypes: [], types: [], subtypes: [], power: null, toughness: null, loyalty: null, abilities: [],
+};
+
+/** An object before any continuous effect (CR 613.1). Fresh arrays and objects only: layers and callers may change them. */
+function baseDerived(state: GameState, lib: CardLibrary, obj: GameObject): Derived {
+  const card = cardOf(state, obj);
+  const d: Derived = {
+    id: obj.id,
+    kind: obj.kind,
+    card: obj.card,
+    def: obj.tokenDef ? obj.tokenDef.def : card?.def ?? null,
+    face: obj.face,
+    zone: obj.zone,
+    owner: obj.owner,
+    controller: obj.controller,
+    commander: isCommander(state, obj),
+    name: '',
+    manaCost: [],
+    manaValue: 0,
+    colors: [],
+    supertypes: [],
+    types: [],
+    subtypes: [],
+    power: null,
+    toughness: null,
+    basePower: null,
+    baseToughness: null,
+    loyalty: null,
+    abilities: [],
+    keywords: [],
+    tapped: obj.status.tapped,
+    faceDown: obj.status.faceDown,
+    counters: { ...obj.counters },
+    damage: obj.damage,
+    attachedTo: obj.attachedTo ? { ...obj.attachedTo } : null,
+    partial: false,
+  };
+  setCopiable(d, printedValues(state, lib, obj) ?? NO_VALUES);
+  // An ability on the stack is named after its source as it was (CR 113.7a).
+  if (obj.kind === 'ability' && obj.stack?.sourceLki) d.name = obj.stack.sourceLki.name;
+  return d;
+}
+
+export const chars: CharacteristicsModule['chars'] = (state, lib, id) => {
+  const d = baseDerived(state, lib, getObject(state, id));
+  applyLayers(state, lib, { [id]: d });
+  return d;
+};
+
+export const allChars: CharacteristicsModule['allChars'] = (state, lib, zone = 'battlefield') => {
+  const objects = objectsIn(state, zone);
+  const base: Record<ObjId, Derived> = {};
+  const out = objects.map((obj) => (base[obj.id] = baseDerived(state, lib, obj)));
+  applyLayers(state, lib, base);
+  return out;
+};
