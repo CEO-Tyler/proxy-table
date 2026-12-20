@@ -23,7 +23,11 @@ in `TODO.md`.
   copy rules text into the repo.
 - The server never sends a player what they may not see (hands, library order, face-down cards).
   `game/golden.test.ts` and `game/hiddenInfo.test.ts` guard this: keep both passing.
-- Card data and art stay on the player's machine. Only card name, set and number go to the server.
+- Card art stays on the player's machine. In the manual table only card name, set and number go to
+  the server. In rules mode the rules text of a player's own deck is sent too; the server keeps it in
+  memory for the room's lifetime and never writes it to disk or logs.
+- The app is for one friend group of about ten people, never public. Prefer simple and correctable
+  over hardened.
 - The client must work over plain `http://`: no secure-context-only browser APIs.
 - Treat any Cockatrice folder as read-only.
 - Tests never name the group's own sets, decks, cards or counts; use the invented files in

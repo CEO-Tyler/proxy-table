@@ -14,13 +14,15 @@ The current shape:
 - Card ids are random (`nextIid` in `game/cards.ts`) so their order leaks nothing, and a card entering a hidden zone gets a fresh id (`enterHidden`).
 - The browser demo imports `game.ts` directly (`client/src/demo/demoGame.ts`), which proves the game code stays pure.
 
-Five things in the repo conflict with the decisions already made. Each one needs a sentence from the owner, and they block Stage 3 (not Stage 1):
+Five things in the repo conflicted with the decisions already made. Items 1 and 2 were decided by the owner on 2026-12-20; items 3 to 5 are engineering choices already made below.
+
+Scale: the app is for one friend group of at most about ten people and is never offered publicly. Design for that: prefer simple and correctable over hardened.
 
 1. **Card text has to reach the server.** CLAUDE.md says "Only card name, set and number go to the server", and `CardRef` is all the server ever gets. The engine runs on the server and reads rules text, so each player's client must send the rules data for the cards it owns: name, text, type line, cost, P/T, loyalty, layout, related links, and no art or printings.
-   - Proposed new rule: "In rules mode, card text for your own deck is held in server memory for the room's lifetime. It is never written to disk or logged. Other seats only get the characteristics of objects they can already see."
+   - **Decided: yes.** Rule: "In rules mode, card text for your own deck is held in server memory for the room's lifetime. It is never written to disk or logged. Other seats only get the characteristics of objects they can already see."
    - Art stays local, as today.
 2. **"The app never blocks or corrects a play"** (CLAUDE.md, design.md anti-goals). In rules mode the engine refuses illegal actions.
-   - Proposed reconciliation: every refusal comes with a **"Do it anyway"** button. That button turns the refused action into a logged `fix` that has the same effect. The engine can then say no, but the table never does.
+   - **Decided: yes.** Every refusal comes with a **"Do it anyway"** button. That button turns the refused action into a logged `fix` that has the same effect. The engine can then say no, but the table never does.
    - Manual mode keeps the current rule unchanged.
 3. **"Tests never name the group's cards."** Scripted games of real homemade cards therefore have to be opt-in real-data tests under `COCKATRICE_DIR` that make assertions about sets of cards ("every card compiles", "random playouts terminate"). They must not hard-code names. Specific templates are tested with invented fixtures in `packages/shared/fixtures/`.
 4. **The 64 KiB frame limit** (`maxMessageBytes` in `server.ts`). 100 card definitions with text can exceed it, so card data goes in chunked `cardData` messages (§5.2).
@@ -440,7 +442,7 @@ type Duration = 'untilEOT' | 'untilYourNextTurn' | 'whileSource' | 'permanent';
 The pipeline, applied to every face of every card (custom sets, `cards.xml` and `tokens.xml` alike):
 
 1. **`normalize.ts`**
-   - Strip reminder text (the same nested-parentheses rule as `manaSources.ts` `cleanLine`, and 903.4c / 207.2).
+   - Set reminder text aside (the same nested-parentheses rule as `manaSources.ts` `cleanLine`, and 903.4c / 207.2). For a keyword the engine knows, the reminder text is dropped. For a keyword it does **not** know (the group invents keywords and explains them on the card), the reminder text is the definition: compile it as the ability, and remember it as that keyword's meaning for cards that use the word without the explanation.
    - Turn curly quotes and dashes into plain ones, and "enters the battlefield" into "enters".
    - Replace the self-name with `~`: the full name, a name cut at a title break (reuse `isNameCutAtTitleBreak` from `manaSources.ts`), "this creature/artifact/…", and in a self-reference position "him/her/it".
    - Apply the **typo dictionary**, which is data. The sampled text has misspelled keywords and nouns.
