@@ -9,14 +9,15 @@
 //   vi.mock('./characteristics.js', async () => (await import('./testing/mocksC.js')).characteristicsMock);
 //   vi.mock('./commander.js', async () => (await import('./testing/mocksC.js')).commanderMock);
 //   vi.mock('./zones.js', async () => (await import('./testing/mocksC.js')).zonesMock);
-import type { Color } from '@proxytable/shared';
+import { parseManaCost, type Color } from '@proxytable/shared';
+import type { AbilityIR, CostIR } from '../ir.js';
 import { emit } from '../events.js';
 import { BASIC_LAND_MANA, tapForMana } from '../ir.js';
 import type { CardLibrary, DefKey } from '../library.js';
 import { getDef, manaValueOf, printedValues } from '../library.js';
 import { newObjId } from '../rng.js';
-import type { Derived, DerivedAbility, GameState, ObjId, ZoneName } from '../state.js';
-import { COLORS, findObject, getObject, hasSubtype, makeObject, stamp, zoneList } from '../state.js';
+import type { Derived, DerivedAbility, GameState, ObjId, StackData, ZoneName } from '../state.js';
+import { COLORS, findObject, getObject, hasSubtype, makeObject, makeStackData, stamp, zoneList } from '../state.js';
 import type { MoveRequest } from '../state.js';
 import type { MoveResult } from '../contracts.js';
 
@@ -89,3 +90,39 @@ export function mockMoveObjects(state: GameState, lib: CardLibrary, reqs: readon
 }
 
 export const zonesMock = { moveObject: mockMoveObject, moveObjects: mockMoveObjects };
+
+/** A cost from mana text: costOf('{1}{G}'); parts are added by the caller. */
+export function costOf(mana: string, parts: CostIR['parts'] = [], flags: { tap?: true; untap?: true } = {}): CostIR {
+  const symbols = parseManaCost(mana);
+  if (symbols === null) throw new Error('costOf: cannot read ' + mana);
+  return { mana: symbols, parts, ...flags };
+}
+
+/**
+ * Puts a card of a seat's hand on the stack as a spell (or any object as an ability's holder) by hand,
+ * the way casting.ts would at CR 601.2a: the tests of payment need a stack object to pay for.
+ */
+export function putOnStack(state: GameState, id: ObjId, init: Partial<StackData> = {}): void {
+  const obj = getObject(state, id);
+  const list = zoneList(state, obj.zone, obj.owner);
+  list.splice(list.indexOf(id), 1);
+  obj.zone = 'stack';
+  obj.timestamp = stamp(state);
+  state.zones.stack.push(id);
+  obj.stack = makeStackData({ kind: 'spell', text: '', confidence: 'understood', castFrom: 'hand', ...init });
+}
+
+/** An activated ability of source on the stack, as casting.ts would put it there (CR 602.2a). */
+export function putAbilityOnStack(state: GameState, lib: CardLibrary, source: ObjId, ability: AbilityIR, init: Partial<StackData> = {}): ObjId {
+  const id = newObjId(state);
+  const src = getObject(state, source);
+  const obj = makeObject({ id, kind: 'ability', owner: src.controller, zone: 'stack', timestamp: stamp(state) });
+  obj.controller = src.controller;
+  obj.stack = makeStackData({
+    kind: 'activated', source, sourceLki: mockChars(state, lib, source), ability: JSON.parse(JSON.stringify(ability)) as AbilityIR,
+    abilityIndex: 0, text: 'ability', confidence: 'understood', ...init,
+  });
+  state.objects[id] = obj;
+  state.zones.stack.push(id);
+  return id;
+}
