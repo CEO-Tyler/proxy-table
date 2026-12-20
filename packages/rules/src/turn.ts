@@ -1,11 +1,294 @@
 // Turn structure and turn-based actions (CR 500-514, 703, 103.8).
 //
-// STUB. Stage 1 item B owns this file and replaces every body below. The names and
-// signatures are the contract in contracts.ts (TurnModule): other modules call them, so keep
-// them; add whatever else the module needs.
+// A turn is the thirteen entries of state.STEPS (the two main phases count as one step each).
+// For each step priority.advance calls stepTurnBasedActions twice while nobody has priority:
+// the first call performs the step's turn-based actions (CR 703.4), queueing a task for each
+// one that takes decisions; the second, once those tasks are done, gives the active player
+// priority (CR 117.3a) or, in the untap step, ends the step (CR 502.4). When all players pass
+// with an empty stack, priority.pass queues 'endStep', which runs nextStep.
+import { ask, makePrompt, pushTask, takeAnswer } from './agenda.js';
+import * as combat from './combat.js';
 import type { TurnModule } from './contracts.js';
-import { notImplemented } from './contracts.js';
+import { emit } from './events.js';
+import type { CardLibrary } from './library.js';
+import { emptyPools } from './mana.js';
+import { givePriority } from './priority.js';
+import { performSBAs } from './sba.js';
+import type { CombatState, EffectDuration, GameState, Seat, Step, TaskOf } from './state.js';
+import { apnapOrder, findObject, isPlaying, makeMoveRequest, nextSeat, objectsIn, playerOf, STEPS, task, zoneList } from './state.js';
+import { collect } from './triggers.js';
+import * as zones from './zones.js';
 
-export const stepTurnBasedActions: TurnModule['stepTurnBasedActions'] = () => notImplemented('turn.stepTurnBasedActions', 'B');
-export const nextStep: TurnModule['nextStep'] = () => notImplemented('turn.nextStep', 'B');
-export const runTask: TurnModule['runTask'] = () => notImplemented('turn.runTask', 'B');
+// ---------------------------------------------------------------------------------------------
+// Turn-based actions
+// ---------------------------------------------------------------------------------------------
+
+export const stepTurnBasedActions: TurnModule['stepTurnBasedActions'] = (state, lib) => {
+  const t = state.turn;
+  if (!t.tbaDone) {
+    t.tbaDone = true;
+    performTurnBasedActions(state, lib, t.step);
+    return;
+  }
+  // The step's actions are done. No player receives priority in the untap step (CR 502.4); a
+  // cleanup step is ended, or given a round of priority, by its own task (CR 514.3), so
+  // arriving here in one means that round is over.
+  if (t.step === 'untap' || t.step === 'cleanup') pushTask(state, task({ k: 'endStep' }));
+  else givePriority(state, t.active);
+};
+
+/** The turn-based actions that begin a step (CR 703.4a-p); the ones with decisions are queued as tasks. */
+function performTurnBasedActions(state: GameState, lib: CardLibrary, step: Step): void {
+  const t = state.turn;
+  // CR 800.4j: the turn of a player who left carries on without an active player.
+  const active = isPlaying(state, t.active) ? t.active : null;
+  switch (step) {
+    case 'untap':
+      // CR 502.3. Phasing (502.1) and day and night (502.2) are not supported.
+      if (active !== null) untapAll(state, active);
+      return;
+    case 'draw':
+      // CR 504.1; the player who goes first may skip their first draw (CR 103.8a, settings.skipFirstDraw).
+      if (active !== null && !(state.settings.skipFirstDraw && t.number === 1)) zones.draw(state, lib, active, 1);
+      return;
+    case 'beginCombat':
+      // CR 506.1: the combat phase begins; combat.ts fills this in.
+      t.combat = newCombat();
+      return;
+    case 'declareAttackers':
+      // CR 508.1.
+      if (t.combat === null) t.combat = newCombat();
+      if (active !== null) pushTask(state, task({ k: 'declareAttackers' }));
+      return;
+    case 'declareBlockers': {
+      // CR 509.1; each defending player declares in APNAP order (CR 802.4).
+      const defenders = defendingSeats(state);
+      if (defenders.length > 0) pushTask(state, task({ k: 'declareBlockers', defenders }));
+      return;
+    }
+    case 'firstStrikeDamage':
+      // CR 510.4.
+      pushTask(state, task({ k: 'combatDamage', firstStrike: true, phase: 'assign' }));
+      return;
+    case 'combatDamage':
+      // CR 510.1-510.2.
+      pushTask(state, task({ k: 'combatDamage', firstStrike: false, phase: 'assign' }));
+      return;
+    case 'cleanup':
+      // CR 514.1-514.3.
+      pushTask(state, task({ k: 'cleanup', phase: 'discard' }));
+      return;
+    default:
+      // Upkeep, the main phases, end of combat and the end step have none that Stage 1 knows
+      // (CR 503.1, 505, 511.1, 513.1).
+      return;
+  }
+}
+
+function newCombat(): CombatState {
+  return { attackers: [], blockers: [], attackersDeclared: false, blockersDeclared: false, firstStrikeStep: false, dealtFirstStrike: [] };
+}
+
+/** CR 502.3: the active player's permanents untap, all at once. */
+function untapAll(state: GameState, seat: Seat): void {
+  for (const obj of objectsIn(state, 'battlefield')) {
+    if (obj.controller !== seat || !obj.status.tapped) continue;
+    obj.status.tapped = false;
+    emit(state, 'public', { k: 'untap', obj: obj.id });
+  }
+}
+
+/** The players being attacked, or whose planeswalkers or battles are, in APNAP order (CR 506.2, 802.4). */
+function defendingSeats(state: GameState): Seat[] {
+  const fight = state.turn.combat;
+  if (!fight) return [];
+  const attacked = new Set<Seat>();
+  for (const a of fight.attackers) {
+    const seat = 'player' in a.target ? a.target.player : findObject(state, a.target.obj)?.controller;
+    if (seat !== undefined) attacked.add(seat);
+  }
+  return apnapOrder(state).filter((s) => attacked.has(s));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Moving between steps and turns
+// ---------------------------------------------------------------------------------------------
+
+export const nextStep: TurnModule['nextStep'] = (state, lib) => {
+  const t = state.turn;
+  const ending = t.step;
+  // CR 500.5: effects that last until the end of this step end, then mana pools empty.
+  expire(state, (d) => typeof d === 'object' && d.untilStep === ending && d.turn <= t.number);
+  emptyPools(state);
+
+  switch (ending) {
+    case 'cleanup':
+      if (t.extraCleanup) {
+        // CR 514.3a: players had priority in this cleanup step, so another one follows.
+        t.extraCleanup = false;
+        enterStep(state, 'cleanup');
+      } else {
+        beginNextTurn(state);
+      }
+      return;
+    case 'declareAttackers':
+      // CR 508.8: with no attackers, the declare blockers and combat damage steps are skipped.
+      enterStep(state, t.combat !== null && t.combat.attackers.length > 0 ? 'declareBlockers' : 'endCombat');
+      return;
+    case 'declareBlockers': {
+      // CR 510.4: a first-strike damage step happens only when a creature in combat needs one.
+      const first = t.combat !== null && combat.needsFirstStrikeStep(state, lib);
+      if (t.combat !== null) t.combat.firstStrikeStep = first;
+      enterStep(state, first ? 'firstStrikeDamage' : 'combatDamage');
+      return;
+    }
+    case 'endCombat':
+      // CR 506.4, 511.3: everything is removed from combat as the combat phase ends.
+      t.combat = null;
+      enterStep(state, 'main2');
+      return;
+    default: {
+      const next = STEPS[STEPS.indexOf(ending) + 1];
+      if (next === undefined) throw new Error('no step follows ' + ending);
+      enterStep(state, next);
+    }
+  }
+};
+
+/** Begins a step: nobody has priority until its turn-based actions are done (CR 117.3a). */
+function enterStep(state: GameState, step: Step): void {
+  const t = state.turn;
+  t.step = step;
+  t.tbaDone = false;
+  t.priority = null;
+  t.passes = [];
+  emit(state, 'public', { k: 'step', step, turn: t.number, active: t.active });
+}
+
+/**
+ * The next turn (CR 500.7, 101.4): the first waiting extra turn, else the next player in turn
+ * order; a player who left takes no turn (CR 800.4k).
+ */
+function beginNextTurn(state: GameState): void {
+  const t = state.turn;
+  const before = t.active;
+  let next: Seat | null = null;
+  while (next === null && t.extraTurns.length > 0) {
+    const seat = t.extraTurns.shift() as Seat;
+    if (isPlaying(state, seat)) next = seat;
+    else endNextTurnEffects(state, seat);
+  }
+  if (next === null) {
+    next = nextSeat(state, before);
+    // CR 800.4m: "until your next turn" of a player who left ends when that turn would have begun.
+    for (let i = 1; i < state.seats; i++) {
+      const skipped = (before + i) % state.seats;
+      if (skipped === next) break;
+      endNextTurnEffects(state, skipped);
+    }
+  }
+  startTurn(state, next, t.number + 1);
+}
+
+/** Sets up turn number n for seat and enters its untap step (CR 500.1, 502). */
+function startTurn(state: GameState, seat: Seat, n: number): void {
+  const t = state.turn;
+  t.number = n;
+  t.active = seat;
+  t.combat = null;
+  t.extraCleanup = false;
+  // lastTurn is what summoning sickness compares against (CR 302.6, state.isSummoningSick): a
+  // permanent that came under control on an earlier turn stops being sick from here on.
+  playerOf(state, seat).lastTurn = n;
+  // CR 305.2: land plays are counted per turn; so are once-per-turn abilities (CR 602.5b, 606.3).
+  for (const p of state.players) p.landsPlayed = 0;
+  for (const obj of Object.values(state.objects)) {
+    if (obj.usedAbilities.length > 0) obj.usedAbilities = [];
+  }
+  endNextTurnEffects(state, seat);
+  enterStep(state, 'untap');
+}
+
+/** "Until your next turn" ends as that turn begins, or would have begun (CR 611.2, 800.4m). */
+function endNextTurnEffects(state: GameState, seat: Seat): void {
+  state.effects = state.effects.filter((e) => !(e.duration === 'untilYourNextTurn' && e.controller === seat));
+  state.replacements = state.replacements.filter((e) => !(e.duration === 'untilYourNextTurn' && e.controller === seat));
+  state.delayed = state.delayed.filter((e) => !(e.duration === 'untilYourNextTurn' && e.controller === seat));
+}
+
+/** Ends every continuous effect, replacement effect and delayed trigger whose duration matches (CR 500.4-500.5, 514.2). */
+export function expire(state: GameState, ends: (duration: EffectDuration) => boolean): void {
+  state.effects = state.effects.filter((e) => !ends(e.duration));
+  state.replacements = state.replacements.filter((e) => !ends(e.duration));
+  state.delayed = state.delayed.filter((e) => !ends(e.duration));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tasks
+// ---------------------------------------------------------------------------------------------
+
+export const runTask: TurnModule['runTask'] = (state, lib, t) => {
+  switch (t.k) {
+    case 'beginGame': return beginGame(state);
+    case 'turnBasedAction': return performTurnBasedActions(state, lib, t.step);
+    case 'cleanup': return cleanup(state, lib, t);
+    case 'endStep': return nextStep(state, lib);
+  }
+};
+
+/** CR 103.8: mulligans are over; the starting player takes the first turn. */
+function beginGame(state: GameState): void {
+  state.stage = 'playing';
+  const first = state.turn.startingPlayer;
+  startTurn(state, isPlaying(state, first) ? first : nextSeat(state, first), 1);
+}
+
+/** The cleanup step (CR 514). */
+function cleanup(state: GameState, lib: CardLibrary, t: TaskOf<'cleanup'>): void {
+  const active = state.turn.active;
+  if (t.phase === 'discard') {
+    if (t.stage === 0) {
+      // CR 514.1: the active player discards down to their maximum hand size (CR 402.2).
+      const max = isPlaying(state, active) ? playerOf(state, active).maxHandSize : null;
+      const hand = zoneList(state, 'hand', active);
+      if (max !== null && hand.length > max) {
+        const n = hand.length - max;
+        const prompt = makePrompt(state, {
+          seat: active,
+          title: 'discarding to hand size',
+          body: { k: 'chooseObjects', from: [...hand], min: n, max: n, text: 'Discard ' + n + (n === 1 ? ' card' : ' cards') + ' to get down to ' + max + '.' },
+          default: { k: 'chooseObjects', objs: hand.slice(0, n) },
+          private: true,
+        });
+        ask(state, prompt, { ...t, stage: 1 });
+        return;
+      }
+    } else {
+      const chosen = takeAnswer(state, 'chooseObjects').objs;
+      // All at once would need zones.moveObjects only for simultaneous triggers; a discard is one card at a time here.
+      for (const id of chosen) {
+        const obj = findObject(state, id);
+        if (obj && obj.zone === 'hand' && obj.owner === active) zones.moveObject(state, lib, makeMoveRequest(id, 'graveyard', 'discard'));
+      }
+    }
+    pushTask(state, task({ k: 'cleanup', phase: 'finish' }));
+    return;
+  }
+
+  // CR 514.2: at once, damage wears off and "until end of turn" and "this turn" effects end.
+  for (const obj of objectsIn(state, 'battlefield')) {
+    obj.damage = 0;
+    obj.deathtouched = false;
+  }
+  expire(state, (d) => d === 'untilEOT');
+  // CR 514.3a: if a state-based action is performed or a trigger is waiting, players get
+  // priority in this cleanup step and another one follows. Otherwise the step just ends (514.3).
+  const acted = performSBAs(state, lib);
+  const triggered = collect(state, lib);
+  if (acted || triggered > 0 || state.pendingTriggers.length > 0) {
+    state.turn.extraCleanup = true;
+    givePriority(state, active);
+  } else {
+    pushTask(state, task({ k: 'endStep' }));
+  }
+}

@@ -1,13 +1,210 @@
 // The public API behind index.ts: new game, apply an action, what a seat can do (docs section 2.1).
 //
-// STUB. Stage 1 item B owns this file and replaces every body below. The names and
-// signatures are the contract in contracts.ts (EngineModule): other modules call them, so keep
-// them; add whatever else the module needs.
-import type { EngineModule } from './contracts.js';
-import { notImplemented } from './contracts.js';
+// apply() is copy-on-apply: the state passed in is never touched. The action is carried out on
+// a clone (the draft); if anything throws, the draft is dropped and the caller gets a Refusal.
+import { isWaiting, openPrompts, pushTask, recordAnswer } from './agenda.js';
+import { validateAnswer } from './answers.js';
+import * as casting from './casting.js';
+import { clone } from './clone.js';
+import * as commander from './commander.js';
+import type { ApplyResult, EngineModule, Outcome, Refusal } from './contracts.js';
+import type { Action } from './actions.js';
+import type { GameEvent } from './events.js';
+import { eventsSince } from './events.js';
+import * as fix from './fix.js';
+import type { CardLibrary } from './library.js';
+import { activateManaAbility } from './mana.js';
+import * as multiplayer from './multiplayer.js';
+import * as priority from './priority.js';
+import { isAnswerShape } from './prompts.js';
+import type { GameState, Seat, StopPrefs } from './state.js';
+import { defaultSettings, findObject, isPlaying, makeState, STEPS, task } from './state.js';
 
-export const newGame: EngineModule['newGame'] = () => notImplemented('engine.newGame', 'B');
-export const apply: EngineModule['apply'] = () => notImplemented('engine.apply', 'B');
-export const legalActions: EngineModule['legalActions'] = () => notImplemented('engine.legalActions', 'B');
-export const defaultAnswer: EngineModule['defaultAnswer'] = () => notImplemented('engine.defaultAnswer', 'B');
-export const waitingOn: EngineModule['waitingOn'] = () => notImplemented('engine.waitingOn', 'B');
+const no = (reason: string): Refusal => ({ ok: false, reason, fix: null });
+
+// ---------------------------------------------------------------------------------------------
+// New game (CR 103)
+// ---------------------------------------------------------------------------------------------
+
+export const newGame: EngineModule['newGame'] = (lib, setup, seed) => {
+  const seats = setup.decks.length;
+  if (seats < 2 || seats > 4) throw new Error('newGame: a game has 2 to 4 players, not ' + seats);
+  const state = makeState(seats, clone(seed), { ...defaultSettings(seats), ...setup.settings });
+  // CR 103.1-103.4, 903.6-903.7: starting player, commanders, libraries, life, opening hands.
+  commander.setup(state, lib, setup);
+  // CR 103.5: mulligans, then mulligan.ts queues 'beginGame' (CR 103.8).
+  pushTask(state, task({ k: 'mulligan', round: 0, phase: 'declare' }));
+  priority.advance(state, lib);
+  return state;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Apply
+// ---------------------------------------------------------------------------------------------
+
+export const apply: EngineModule['apply'] = (state, lib, seat, action, v) => {
+  if (v !== state.v) return no('The table changed before that arrived. Look again and retry.');
+  if (!Number.isInteger(seat) || seat < 0 || seat >= state.seats) return no('There is no such seat.');
+  if (typeof action !== 'object' || action === null || typeof action.t !== 'string') return no('That is not an action.');
+  // A finished game, and a player who is out of it, can still be corrected, and nothing else.
+  if (action.t !== 'fix') {
+    if (state.stage === 'over') return no('The game is over.');
+    if (!isPlaying(state, seat)) return no('You are no longer in the game.');
+  }
+
+  try {
+    const draft = clone(state);
+    const seq0 = draft.eventSeq;
+    const outcome = carryOut(draft, lib, seat, action);
+    if (!outcome.ok) {
+      // "Do it anyway" (docs section 0.2): the fix that has the same effect, when there is one.
+      const gameAction = action.t === 'playLand' || action.t === 'cast' || action.t === 'activate';
+      return gameAction && outcome.fix === null ? { ...outcome, fix: fix.fixFor(state, lib, seat, action) } : outcome;
+    }
+    draft.v = state.v + 1;
+    const castBegun = draft.casting?.obj ?? null;
+    priority.advance(draft, lib);
+
+    const events = eventsSince(draft, seq0);
+    if (castBegun !== null && draft.casting === null && draft.eventSeq <= seq0 && findObject(draft, castBegun) === undefined
+      && (action.t === 'cast' || action.t === 'activate' || action.t === 'answer')) {
+      // CR 601.2c, 601.2e: it turned out it could not be cast, and casting.ts went back to
+      // before it began (CR 734.1): the object is gone and no event is left of it. Saying no,
+      // with the original state kept, tells the player why and lets them choose again.
+      return no(action.t === 'answer' ? 'With that choice there is no legal target, so it cannot be cast.' : 'There is no legal target for that.');
+    }
+    const final = events.some(isFinal);
+    if (final && action.t === 'fix' && draft.casting !== null) {
+      // CR 734.1: a cast can be taken back only while nothing hidden was shown since it began.
+      return no('Finish or cancel the spell being cast before drawing, shuffling or revealing cards.');
+    }
+    return { ok: true, state: draft, events, final };
+  } catch (e) {
+    // A bug, not something the player did (contracts.ts): the draft is dropped, state is as it was.
+    return no('That action could not be applied (' + (e instanceof Error ? e.message : 'engine error') + ').');
+  }
+};
+
+/**
+ * An event after which the action cannot be undone: it was random or showed someone a hidden
+ * card (a draw, a shuffle, a reveal or look, a mulligan, anything leaving a library).
+ */
+function isFinal(event: GameEvent): boolean {
+  const e = event.e;
+  return e.k === 'draw' || e.k === 'shuffle' || e.k === 'reveal' || e.k === 'mulligan' || (e.k === 'zone' && e.from === 'library');
+}
+
+/** Validates the action for the seat and makes its own change to the draft; advance does the rest. */
+function carryOut(draft: GameState, lib: CardLibrary, seat: Seat, action: Action): Outcome {
+  switch (action.t) {
+    case 'pass': {
+      // CR 117.3d.
+      const problem = casting.priorityProblem(draft, seat);
+      if (problem !== null) return no(problem);
+      priority.pass(draft, lib, seat);
+      return { ok: true };
+    }
+    case 'playLand': return casting.playLand(draft, lib, seat, action.obj, action.face === 'back' ? 'back' : 'front');
+    case 'cast': return casting.startCast(draft, lib, seat, action.obj, action.face === 'back' ? 'back' : 'front');
+    case 'activate': return casting.startActivate(draft, lib, seat, action.obj, action.ability);
+    case 'manaAbility': {
+      // CR 605.3a: with priority, or while a payment is asked of the seat.
+      const paying = openPrompts(draft, seat).some((p) => p.body.k === 'pay');
+      if (!paying) {
+        const problem = draft.stage !== 'playing' ? 'The game is not being played right now.'
+          : isWaiting(draft) || draft.agenda.length > 0 ? 'The game is waiting for a decision first.'
+          : draft.turn.priority !== seat ? 'You do not have priority.' : null;
+        if (problem !== null) return no(problem);
+      }
+      return activateManaAbility(draft, lib, seat, action.obj, action.ability, action.choice ?? null);
+    }
+    case 'cancel':
+      // CR 734.1: back to before the spell or ability was begun.
+      if (!casting.canCancel(draft, seat)) return no('You are not casting or activating anything.');
+      casting.rollbackCast(draft);
+      return { ok: true };
+    case 'answer': {
+      const prompt = openPrompts(draft).find((p) => p.id === action.prompt);
+      if (!prompt) return no('That question is no longer open.');
+      if (prompt.seat !== seat) return no('That question is for another player.');
+      if (!isAnswerShape(prompt.body, action.answer)) return no('That is not an answer to this question.');
+      const illegal = validateAnswer(draft, lib, prompt, action.answer);
+      if (illegal !== null) return no(illegal);
+      const refused = recordAnswer(draft, seat, prompt.id, action.answer);
+      return refused === null ? { ok: true } : no(refused);
+    }
+    case 'fix':
+      return fix.applyFix(draft, lib, seat, action.op);
+    case 'concede': {
+      // CR 104.3a: at any time.
+      const out = multiplayer.concede(draft, lib, seat);
+      if (!out.ok) return out;
+      const cast = draft.casting;
+      if (cast !== null) {
+        if (cast.seat === seat || findObject(draft, cast.obj) === undefined) casting.abandonCast(draft);
+        // Somebody else's cast goes on; cancelling it must not bring the player back.
+        else if (isPlaying(cast.checkpoint, seat)) multiplayer.concede(cast.checkpoint, lib, seat);
+      }
+      return { ok: true };
+    }
+    case 'setStops': {
+      if (!isStopPrefs(action.stops)) return no('Those are not stop settings.');
+      const stops = clone(action.stops);
+      (draft.players[seat] as GameState['players'][number]).stops = stops;
+      // Preferences are not part of a cast: cancelling one keeps them.
+      const kept = draft.casting?.checkpoint.players[seat];
+      if (kept) kept.stops = clone(stops);
+      return { ok: true };
+    }
+    default:
+      return no('That is not an action.');
+  }
+}
+
+/** A well-formed StopPrefs, whatever JSON arrived. */
+function isStopPrefs(v: unknown): v is StopPrefs {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+  const s = v as Record<string, unknown>;
+  const keys = ['own', 'opponents', 'onOpponentStack', 'whenAttacked', 'skipWhenNothingToDo', 'autoCommanderToCommand', 'passUntil'];
+  if (Object.keys(s).length !== keys.length || !keys.every((k) => Object.hasOwn(s, k))) return false;
+  const steps = (x: unknown): boolean => Array.isArray(x) && x.length <= STEPS.length && x.every((step) => (STEPS as readonly unknown[]).includes(step));
+  const flag = (x: unknown): boolean => typeof x === 'boolean';
+  const count = (x: unknown): boolean => typeof x === 'number' && Number.isInteger(x) && x >= 0;
+  if (!steps(s.own) || !steps(s.opponents)) return false;
+  if (!flag(s.onOpponentStack) || !flag(s.whenAttacked) || !flag(s.skipWhenNothingToDo) || !flag(s.autoCommanderToCommand)) return false;
+  const until = s.passUntil;
+  if (until === null) return true;
+  if (typeof until !== 'object' || Array.isArray(until)) return false;
+  const u = until as Record<string, unknown>;
+  if (u.k === 'endOfTurn') return Object.keys(u).length === 2 && count(u.turn);
+  return u.k === 'change' && Object.keys(u).length === 2 && count(u.sinceSeq);
+}
+
+// ---------------------------------------------------------------------------------------------
+// What a seat can do, and who the game waits for
+// ---------------------------------------------------------------------------------------------
+
+export const legalActions: EngineModule['legalActions'] = (state, lib, seat) => {
+  if (state.stage === 'over' || !isPlaying(state, seat)) return [];
+  return casting.playableActions(state, lib, seat);
+};
+
+export const defaultAnswer: EngineModule['defaultAnswer'] = (state, lib, seat) => {
+  if (state.stage === 'over' || !isPlaying(state, seat)) return null;
+  const prompt = openPrompts(state, seat)[0];
+  if (prompt) {
+    // A payment nobody can make has no legal answer (CR 601.2h): the way on is to cancel (CR 734.1).
+    if (prompt.body.k === 'pay' && casting.canCancel(state, seat) && validateAnswer(state, lib, prompt, prompt.default) !== null) return { t: 'cancel' };
+    return { t: 'answer', prompt: prompt.id, answer: prompt.default };
+  }
+  if (!isWaiting(state) && state.turn.priority === seat && casting.priorityProblem(state, seat) === null) return { t: 'pass' };
+  return null;
+};
+
+export const waitingOn: EngineModule['waitingOn'] = (state) => {
+  if (state.stage === 'over') return [];
+  const open = openPrompts(state);
+  if (open.length > 0) return open.map((p) => ({ seat: p.seat, what: p.title }));
+  const holder = state.turn.priority;
+  return holder === null ? [] : [{ seat: holder, what: 'has priority' }];
+};

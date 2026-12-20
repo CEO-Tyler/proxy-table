@@ -1,14 +1,599 @@
 // Casting spells, activating abilities, playing lands, cancelling (CR 601, 602, 116, 305, 734).
 //
-// STUB. Stage 1 item B owns this file and replaces every body below. The names and
-// signatures are the contract in contracts.ts (CastingModule): other modules call them, so keep
-// them; add whatever else the module needs.
-import type { CastingModule } from './contracts.js';
-import { notImplemented } from './contracts.js';
+// Casting is a resumable sequence of 'cast' tasks, one per sub-step of CR 601.2b-i, so that a
+// prompt (modes, X, targets, payment) can wait in the middle and the state stays plain JSON.
+// Before the first step the whole state is saved in state.casting.checkpoint: cancelling, or
+// finding the spell illegal (CR 601.2e), puts everything back exactly (CR 734.1).
+//
+// The caster keeps turn.priority while casting (CR 117.3c gives it back anyway); nothing else
+// can be started meanwhile because the agenda is not empty.
+import type { CostSymbol } from '@proxytable/shared';
+import { ask, dropPending, makePrompt, openPrompts, pushTask, pushTasks, takeAnswer } from './agenda.js';
+import { chars } from './characteristics.js';
+import { clone } from './clone.js';
+import { tax as commanderTax } from './commander.js';
+import type { ActionHint, CastingModule, Refusal } from './contracts.js';
+import * as costs from './costs.js';
+import { emit } from './events.js';
+import type { AbilityOf, Comparison, Confidence, KeywordId, ObjectFilter, StepIR, TargetReq } from './ir.js';
+import { minConfidence } from './ir.js';
+import type { CardLibrary } from './library.js';
+import { faceOf, getDef } from './library.js';
+import { manaSources } from './mana.js';
+import { givePriority } from './priority.js';
+import type { CardType, CastStage, Derived, GameObject, GameState, ObjId, Seat, Target, TaskOf } from './state.js';
+import {
+  cardOf, findObject, getObject, isCommander, isPlaying, isSummoningSick, livingSeats, makeMoveRequest, makeStackData, objectsIn,
+  permanentsOf, sameTarget, task,
+} from './state.js';
+import * as zones from './zones.js';
 
-export const startCast: CastingModule['startCast'] = () => notImplemented('casting.startCast', 'B');
-export const startActivate: CastingModule['startActivate'] = () => notImplemented('casting.startActivate', 'B');
-export const continueCast: CastingModule['continueCast'] = () => notImplemented('casting.continueCast', 'B');
-export const playLand: CastingModule['playLand'] = () => notImplemented('casting.playLand', 'B');
-export const canCancel: CastingModule['canCancel'] = () => notImplemented('casting.canCancel', 'B');
-export const checkAnswer: CastingModule['checkAnswer'] = () => notImplemented('casting.checkAnswer', 'B');
+const no = (reason: string): Refusal => ({ ok: false, reason, fix: null });
+
+// ---------------------------------------------------------------------------------------------
+// When a player may act (CR 117.1, 307.1)
+// ---------------------------------------------------------------------------------------------
+
+/** Why the seat cannot start anything that needs priority right now, or null. */
+export function priorityProblem(state: GameState, seat: Seat): string | null {
+  if (state.stage !== 'playing') return 'The game is not being played right now.';
+  if (state.casting !== null) return state.casting.seat === seat ? 'Finish or cancel what you are casting first.' : 'Another player is in the middle of casting.';
+  if (state.pending !== null || state.agenda.length > 0) return 'The game is waiting for a decision first.';
+  if (state.turn.priority !== seat) return 'You do not have priority.';
+  return null;
+}
+
+/** CR 307.1, 307.5: the seat's own main phase with an empty stack. doing reads "cast this", "play a land". */
+function sorcerySpeedProblem(state: GameState, seat: Seat, doing: string): string | null {
+  const t = state.turn;
+  if (t.active !== seat) return 'You can ' + doing + ' only on your own turn.';
+  if (t.step !== 'main1' && t.step !== 'main2') return 'You can ' + doing + ' only during a main phase.';
+  if (state.zones.stack.length > 0) return 'You can ' + doing + ' only while the stack is empty.';
+  return null;
+}
+
+/** CR 110.4: the card types of permanents. */
+const PERMANENT_TYPES: readonly CardType[] = ['artifact', 'battle', 'creature', 'enchantment', 'land', 'planeswalker'];
+
+/** Whether a spell with these characteristics becomes a permanent when it resolves (CR 608.3). */
+export function isPermanentSpell(d: { types: CardType[] }): boolean {
+  return d.types.some((type) => PERMANENT_TYPES.includes(type));
+}
+
+/** What casting or playing needs to know about one face of a card. */
+interface FaceInfo { name: string; types: CardType[]; keywords: KeywordId[]; manaCost: CostSymbol[]; text: string; confidence: Confidence }
+
+/**
+ * The face a card would be cast or played as. The face that is up comes from chars(), so
+ * effects count; the other face of a two-faced card comes from its printed values. null when
+ * the card has no such face.
+ */
+function faceInfo(state: GameState, lib: CardLibrary, obj: GameObject, face: 'front' | 'back'): FaceInfo | null {
+  const card = cardOf(state, obj);
+  if (!card) return null;
+  const def = getDef(lib, card.def);
+  if (face === 'back' && def.faces.length < 2) return null;
+  const printed = faceOf(def, face);
+  const d = face === obj.face ? chars(state, lib, obj.id) : null;
+  const abilities = d ? d.abilities.map((a) => a.ir) : printed.abilities;
+  const types = d ? d.types : printed.types;
+  // How a spell resolves: a permanent spell just enters (CR 608.3); an instant or sorcery is as
+  // well understood as the least understood part of its text.
+  let confidence: Confidence = 'understood';
+  if (!isPermanentSpell({ types })) {
+    for (const a of abilities) if (a.kind === 'spell' || a.kind === 'unread') confidence = minConfidence(confidence, a.conf);
+  }
+  return {
+    name: d ? d.name : printed.name,
+    types,
+    keywords: d ? d.keywords : printed.abilities.flatMap((a) => (a.kind === 'keyword' ? [a.kw] : [])),
+    manaCost: d ? d.manaCost : printed.manaCost,
+    // The printed rules text; a card that came as data only is described by its abilities.
+    text: printed.text !== '' ? printed.text : abilities.map((a) => a.span.text).join('\n'),
+    confidence,
+  };
+}
+
+/** Why the seat cannot begin casting the card now, or null (CR 601.2a, 117.1a, 307.1, 903.8). */
+export function castProblem(state: GameState, lib: CardLibrary, seat: Seat, id: ObjId, face: 'front' | 'back'): string | null {
+  const busy = priorityProblem(state, seat);
+  if (busy !== null) return busy;
+  const obj = findObject(state, id);
+  if (!obj || obj.kind !== 'card' || obj.owner !== seat) return 'That is not a card you can cast.';
+  // From hand, or a commander from the command zone (CR 903.8).
+  if (!(obj.zone === 'hand' || (obj.zone === 'command' && isCommander(state, obj)))) return 'You can cast a card only from your hand, or your commander from the command zone.';
+  const info = faceInfo(state, lib, obj, face);
+  if (info === null) return 'That card has no such face.';
+  // CR 305.9: a land is played, never cast.
+  if (info.types.includes('land')) return 'A land is played, not cast.';
+  // CR 117.1a: an instant any time with priority; CR 702.8a: flash the same.
+  if (info.types.includes('instant') || info.keywords.includes('flash')) return null;
+  return sorcerySpeedProblem(state, seat, 'cast ' + info.name);
+}
+
+/** Why the seat cannot play the land now, or null (CR 116.2a, 305.1-305.3). */
+export function playLandProblem(state: GameState, lib: CardLibrary, seat: Seat, id: ObjId, face: 'front' | 'back'): string | null {
+  const busy = priorityProblem(state, seat);
+  if (busy !== null) return busy;
+  const obj = findObject(state, id);
+  if (!obj || obj.kind !== 'card' || obj.owner !== seat || obj.zone !== 'hand') return 'You can play a land only from your hand.';
+  const info = faceInfo(state, lib, obj, face);
+  if (info === null) return 'That card has no such face.';
+  if (!info.types.includes('land')) return info.name + ' is not a land.';
+  const timing = sorcerySpeedProblem(state, seat, 'play a land');
+  if (timing !== null) return timing;
+  const player = state.players[seat];
+  // CR 305.2: compare the lands played this turn with the number allowed.
+  if (!player || player.landsPlayed >= player.landDrops) return 'You have already played a land this turn.';
+  return null;
+}
+
+/** Why the seat cannot begin activating the ability now, or null (CR 602.1-602.5, 606.3, 302.6). */
+export function activateProblem(state: GameState, lib: CardLibrary, seat: Seat, id: ObjId, index: number): string | null {
+  const busy = priorityProblem(state, seat);
+  if (busy !== null) return busy;
+  const obj = findObject(state, id);
+  if (!obj) return 'That object is no longer there.';
+  const d = chars(state, lib, id);
+  const ability = d.abilities[index]?.ir;
+  if (!ability || ability.kind !== 'activated') return 'That is not an ability you can activate.';
+  if (ability.mana) return 'A mana ability does not use the stack: activate it as a mana ability.';
+  if (obj.zone !== (ability.zone ?? 'battlefield')) return 'That ability cannot be activated from there.';
+  // CR 602.2: the controller of the source, or its owner where it has no controller.
+  if ((obj.zone === 'battlefield' ? obj.controller : obj.owner) !== seat) return 'You do not control that.';
+  if (ability.timing === 'sorcery' || ability.loyalty !== undefined) {
+    // CR 602.5d, 606.3.
+    const timing = sorcerySpeedProblem(state, seat, 'activate that');
+    if (timing !== null) return timing;
+  }
+  if (ability.loyalty !== undefined) {
+    // CR 606.3: one loyalty ability of a permanent each turn.
+    if (obj.usedAbilities.some((i) => { const used = d.abilities[i]?.ir; return used?.kind === 'activated' && used.loyalty !== undefined; })) {
+      return 'A loyalty ability of ' + d.name + ' was already activated this turn.';
+    }
+  } else if (ability.limit === 'oncePerTurn' && obj.usedAbilities.includes(index)) {
+    return 'That ability can be activated only once each turn.';
+  }
+  if (ability.cost.tap || ability.cost.untap) {
+    // CR 302.6, 602.5a.
+    if (d.types.includes('creature') && isSummoningSick(state, obj) && !d.keywords.includes('haste')) {
+      return d.name + ' has summoning sickness: it came under your control this turn.';
+    }
+    if (ability.cost.tap && obj.status.tapped) return d.name + ' is already tapped.';
+    if (ability.cost.untap && !obj.status.tapped) return d.name + ' is not tapped.';
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Starting (CR 601.2a, 602.2a) and playing lands (CR 116.2a)
+// ---------------------------------------------------------------------------------------------
+
+export const startCast: CastingModule['startCast'] = (state, lib, seat, id, face) => {
+  const problem = castProblem(state, lib, seat, id, face);
+  if (problem !== null) return no(problem);
+  const card = getObject(state, id);
+  const info = faceInfo(state, lib, card, face) as FaceInfo;
+  const from = card.zone;
+
+  // CR 734.1: what to go back to. Taken before anything moves.
+  const checkpoint = clone(state);
+  // CR 601.2a: the card goes to the stack. (The commander zone-change choice is about hand and library only.)
+  const moved = zones.moveObject(state, lib, makeMoveRequest(id, 'stack', 'cast', { commanderChoiceMade: true }));
+  if (moved.k !== 'moved' || moved.obj === null) throw new Error('startCast: ' + id + ' did not move to the stack');
+  const spell = getObject(state, moved.obj);
+  spell.face = face;
+  spell.controller = seat;
+  spell.stack = makeStackData({ kind: 'spell', text: info.text, confidence: info.confidence, castFrom: from });
+  state.casting = { obj: spell.id, seat, checkpoint };
+  pushTask(state, task({ k: 'cast', obj: spell.id, sub: 'modes' }));
+  return { ok: true };
+};
+
+export const startActivate: CastingModule['startActivate'] = (state, lib, seat, id, index) => {
+  const problem = activateProblem(state, lib, seat, id, index);
+  if (problem !== null) return no(problem);
+  const source = chars(state, lib, id);
+  const ability = source.abilities[index]?.ir as AbilityOf<'activated'>;
+
+  const checkpoint = clone(state);
+  // CR 602.2a: the ability is created on the stack, independent of its source (CR 113.7a).
+  const made = zones.createStackAbility(state, lib, {
+    kind: 'activated', controller: seat, source: id, ability: clone(ability), abilityIndex: index,
+    text: ability.span.text, confidence: ability.conf, bindings: {},
+  });
+  const st = getObject(state, made).stack;
+  if (st && st.sourceLki === null) st.sourceLki = source;
+  state.casting = { obj: made, seat, checkpoint };
+  pushTask(state, task({ k: 'cast', obj: made, sub: 'modes' }));
+  return { ok: true };
+};
+
+export const playLand: CastingModule['playLand'] = (state, lib, seat, id, face) => {
+  const problem = playLandProblem(state, lib, seat, id, face);
+  if (problem !== null) return no(problem);
+  // CR 305.1: the land is simply put onto the battlefield; it never uses the stack.
+  const moved = zones.moveObject(state, lib, makeMoveRequest(id, 'battlefield', 'play', { controller: seat }));
+  if (moved.k !== 'moved' || moved.obj === null) throw new Error('playLand: ' + id + ' did not move to the battlefield');
+  getObject(state, moved.obj).face = face;
+  const player = state.players[seat];
+  if (player) player.landsPlayed += 1;
+  emit(state, 'public', { k: 'landPlayed', obj: moved.obj, seat });
+  // CR 117.3c: the player has priority after a special action; nobody has passed since.
+  givePriority(state, seat);
+  return { ok: true };
+};
+
+// ---------------------------------------------------------------------------------------------
+// The sub-steps (CR 601.2b-i, 602.2b)
+// ---------------------------------------------------------------------------------------------
+
+export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
+  const obj = findObject(state, t.obj);
+  const st = obj?.stack;
+  if (!obj || !st) {
+    // The spell or ability is gone (a fix took it, its controller left): nothing to carry on.
+    if (state.pending !== null && t.stage > 0) state.pending = null;
+    if (state.casting?.obj === t.obj) abandonCast(state);
+    return;
+  }
+  const seat = obj.controller;
+  const next = (sub: CastStage): void => { pushTask(state, task({ k: 'cast', obj: obj.id, sub })); };
+  const steps = effectSteps(state, lib, obj);
+
+  switch (t.sub) {
+    case 'modes': {
+      // CR 601.2b: modes first, then the value of X.
+      let stage = t.stage;
+      if (stage === 0) {
+        const modal = steps.find((s) => s.op === 'modal');
+        if (modal && modal.op === 'modal') {
+          const min = Math.min(modal.min, modal.modes.length);
+          const prompt = makePrompt(state, {
+            seat, for: obj.id, title: 'choosing modes',
+            body: { k: 'modes', min, max: Math.min(modal.max, modal.modes.length), texts: modal.modes.map((_, i) => 'Mode ' + (i + 1)) },
+            default: { k: 'modes', modes: modal.modes.slice(0, min).map((_, i) => i) },
+          });
+          ask(state, prompt, { ...t, stage: 1 });
+          return;
+        }
+        stage = 2;
+      }
+      if (stage === 1) {
+        st.modes = [...new Set(takeAnswer(state, 'modes').modes)].sort((a, b) => a - b);
+        stage = 2;
+      }
+      if (stage === 2) {
+        if (hasX(state, lib, obj)) {
+          // CR 107.3a. What the player can afford is the payment's business: no upper bound here.
+          const prompt = makePrompt(state, { seat, for: obj.id, title: 'choosing a value for X', body: { k: 'x', max: null }, default: { k: 'x', x: 0 } });
+          ask(state, prompt, { ...t, stage: 3 });
+          return;
+        }
+      } else {
+        st.x = takeAnswer(state, 'x').x;
+      }
+      return next('targets');
+    }
+    case 'targets': {
+      // CR 601.2c.
+      if (t.stage > 0) {
+        st.targets = takeAnswer(state, 'targets').chosen;
+        return next('divide');
+      }
+      const reqs = targetReqs(steps, st.modes);
+      if (reqs.length === 0) return next('divide');
+      const legal = reqs.map((req) => targetCandidates(state, lib, obj, req));
+      if (reqs.some((req, i) => (legal[i] as Target[]).length < req.min)) {
+        // CR 601.2c, 601.2e: a target it requires cannot be chosen, so it cannot be cast: back to before (CR 734.1).
+        rollbackCast(state);
+        return;
+      }
+      const prompt = makePrompt(state, {
+        seat, for: obj.id, title: 'choosing targets',
+        body: { k: 'targets', reqs, legal },
+        default: { k: 'targets', chosen: reqs.map((req, i) => (legal[i] as Target[]).slice(0, req.min)) },
+      });
+      ask(state, prompt, { ...t, stage: 1 });
+      return;
+    }
+    case 'divide':
+      // CR 601.2d: the IR has no divided effects yet.
+      return next('legality');
+    case 'legality':
+      // CR 601.2e: nothing chosen so far can make a Stage 1 spell illegal.
+      return next('totalCost');
+    case 'totalCost': {
+      // CR 601.2f: the total cost is locked in; 601.2g-h: costs.ts takes the payment.
+      const cost = costs.totalCost(state, lib, obj.id);
+      pushTasks(state, [task({ k: 'pay', obj: obj.id, seat, cost }), task({ k: 'cast', obj: obj.id, sub: 'finish' })]);
+      return;
+    }
+    case 'pay':
+      // The payment itself is the 'pay' task queued by totalCost.
+      return next('finish');
+    case 'finish': {
+      // CR 601.2i: the spell becomes cast, the ability activated.
+      st.complete = true;
+      if (st.kind === 'spell') {
+        const card = cardOf(state, obj);
+        // CR 903.8: each cast from the command zone raises the tax of that commander.
+        if (card && card.commander && st.castFrom === 'command') card.castsFromCommand += 1;
+        emit(state, 'public', { k: 'cast', obj: obj.id, controller: seat });
+      } else {
+        const source = st.source === null ? undefined : findObject(state, st.source);
+        const limited = st.ability?.kind === 'activated' && (st.ability.limit === 'oncePerTurn' || st.ability.loyalty !== undefined);
+        // CR 602.5b, 606.3: remember once-per-turn abilities on the source.
+        if (source && limited && st.abilityIndex !== null && !source.usedAbilities.includes(st.abilityIndex)) source.usedAbilities.push(st.abilityIndex);
+        emit(state, 'public', { k: 'activate', obj: obj.id, controller: seat });
+      }
+      if (state.casting?.obj === obj.id) state.casting = null;
+      // CR 117.3c: the player who cast it receives priority.
+      givePriority(state, seat);
+      return;
+    }
+  }
+};
+
+/** The mana cost being paid has {X} in it (CR 107.3). */
+function hasX(state: GameState, lib: CardLibrary, obj: GameObject): boolean {
+  const st = obj.stack;
+  if (!st) return false;
+  const mana = st.kind === 'spell' ? chars(state, lib, obj.id).manaCost : st.ability?.kind === 'activated' ? st.ability.cost.mana ?? [] : [];
+  return mana.some((sym) => sym.kind === 'x');
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cancelling (CR 734.1)
+// ---------------------------------------------------------------------------------------------
+
+export const canCancel: CastingModule['canCancel'] = (state, seat) =>
+  state.casting !== null && state.casting.seat === seat;
+
+/**
+ * Puts the state back to the checkpoint taken when the cast in progress began (CR 734.1): the
+ * card is where it was, mana abilities activated for it are undone, prompts and tasks are as
+ * they were. Done in place, so it works on the draft from anywhere; only v is kept.
+ */
+export function rollbackCast(state: GameState): void {
+  const casting = state.casting;
+  if (!casting) throw new Error('rollbackCast: nothing is being cast');
+  const v = state.v;
+  const target = state as unknown as Record<string, unknown>;
+  for (const key of Object.keys(target)) delete target[key];
+  Object.assign(target, casting.checkpoint);
+  state.v = v;
+}
+
+/**
+ * Forgets the cast in progress WITHOUT putting anything back: for when its object was taken
+ * away (a fix, its controller leaving). Drops its queued sub-steps, its payment and its prompt.
+ */
+export function abandonCast(state: GameState): void {
+  const casting = state.casting;
+  if (!casting) return;
+  const mine = (t: GameState['agenda'][number] | undefined): boolean =>
+    t !== undefined && (t.k === 'cast' || t.k === 'pay') && t.obj === casting.obj;
+  if (state.pending !== null && mine(state.agenda[state.agenda.length - 1])) dropPending(state);
+  state.agenda = state.agenda.filter((t) => !mine(t));
+  state.casting = null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Effects and targets (CR 115, 601.2c, 608.2b)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The instructions a stack object carries out when it resolves: a spell's come from its
+ * 'spell' abilities (none for a permanent spell), an ability's from the copy it carries.
+ */
+export function effectSteps(state: GameState, lib: CardLibrary, obj: GameObject): StepIR[] {
+  const st = obj.stack;
+  if (!st) return [];
+  if (st.kind === 'spell') {
+    const d = chars(state, lib, obj.id);
+    if (isPermanentSpell(d)) return [];
+    return d.abilities.flatMap((a) => (a.ir.kind === 'spell' ? a.ir.effect.steps : []));
+  }
+  const ability = st.ability;
+  return ability && (ability.kind === 'activated' || ability.kind === 'triggered') ? ability.effect.steps : [];
+}
+
+/**
+ * The target requirements of an effect, in order of their index (CR 601.2c); of a modal
+ * effect, only those of the chosen modes (CR 700.2).
+ */
+export function targetReqs(steps: readonly StepIR[], modes: readonly number[]): TargetReq[] {
+  const chosen = steps.flatMap((s) => (s.op === 'modal' ? modes.flatMap((i) => s.modes[i]?.steps ?? []) : [s]));
+  const found = new Map<number, TargetReq>();
+  const walk = (value: unknown): void => {
+    if (typeof value !== 'object' || value === null) return;
+    if (Array.isArray(value)) {
+      value.forEach(walk);
+      return;
+    }
+    const rec = value as Record<string, unknown>;
+    if (rec.t === 'target' && typeof rec.i === 'number' && typeof rec.req === 'object' && rec.req !== null) {
+      if (!found.has(rec.i)) found.set(rec.i, rec.req as TargetReq);
+      return;
+    }
+    Object.values(rec).forEach(walk);
+  };
+  walk(chosen);
+  return [...found.keys()].sort((a, b) => a - b).map((i) => found.get(i) as TargetReq);
+}
+
+const compare = (a: number | null, [cmp, b]: [Comparison, number]): boolean => {
+  if (a === null) return false;
+  switch (cmp) {
+    case '<': return a < b;
+    case '<=': return a <= b;
+    case '=': return a === b;
+    case '>=': return a >= b;
+    case '>': return a > b;
+    case '!=': return a !== b;
+  }
+};
+
+/** Whether an object (as chars() gives it) fits a filter, for the player "you" and the source of the ability. */
+export function matchesFilter(state: GameState, d: Derived, f: ObjectFilter, you: Seat, source: ObjId | null): boolean {
+  const lower = (list: readonly string[]): string[] => list.map((s) => s.toLowerCase());
+  if (f.types && !f.types.some((x) => d.types.includes(x))) return false;
+  if (f.subtypes && !f.subtypes.some((x) => lower(d.subtypes).includes(x.toLowerCase()))) return false;
+  if (f.supertypes && !f.supertypes.some((x) => d.supertypes.includes(x))) return false;
+  if (f.colors && !f.colors.some((x) => d.colors.includes(x))) return false;
+  if (f.colorless && d.colors.length > 0) return false;
+  if (f.not && matchesFilter(state, d, { ...f.not, zone: f.not.zone ?? d.zone }, you, source)) return false;
+  if (f.controller === 'you' && d.controller !== you) return false;
+  if (f.controller === 'opponent' && d.controller === you) return false;
+  if (f.tapped !== undefined && d.tapped !== f.tapped) return false;
+  if (f.other && d.id === source) return false;
+  if (f.token !== undefined && (d.kind === 'token') !== f.token) return false;
+  if (f.attacking !== undefined && (state.turn.combat?.attackers.some((a) => a.id === d.id) ?? false) !== f.attacking) return false;
+  if (f.blocking !== undefined && (state.turn.combat?.blockers.some((b) => b.id === d.id) ?? false) !== f.blocking) return false;
+  if (f.commander !== undefined && d.commander !== f.commander) return false;
+  if (f.keyword && !d.keywords.includes(f.keyword)) return false;
+  if (f.power && !compare(d.power, f.power)) return false;
+  if (f.toughness && !compare(d.toughness, f.toughness)) return false;
+  if (f.manaValue && !compare(d.manaValue, f.manaValue)) return false;
+  if (d.zone !== (f.zone ?? 'battlefield')) return false;
+  if (f.nameIsSelf && d.id !== source) return false;
+  if (f.name !== undefined && d.name.toLowerCase() !== f.name.toLowerCase()) return false;
+  return true;
+}
+
+/** The source an ability on the stack speaks of as "this": the spell itself, or the ability's source. */
+function sourceOf(obj: GameObject): ObjId | null {
+  return obj.stack && obj.stack.kind !== 'spell' ? obj.stack.source : obj.id;
+}
+
+/**
+ * Whether target fits a requirement of the stack object right now (CR 115.1, 115.4, 608.2b).
+ * An object must still exist (its id changes with every zone change, CR 400.7), a player must
+ * still be in the game. req null: only that is checked. Hexproof, shroud, protection and ward
+ * are Stage 4 (targets.ts).
+ */
+export function isLegalTarget(state: GameState, lib: CardLibrary, obj: GameObject, req: TargetReq | null, target: Target): boolean {
+  const you = obj.controller;
+  if ('player' in target) {
+    if (!isPlaying(state, target.player)) return false;
+    if (req === null) return true;
+    if (req.what === 'object') return false;
+    const who = req.players ?? 'any';
+    return who === 'any' || (who === 'you') === (target.player === you);
+  }
+  const it = findObject(state, target.obj);
+  // CR 115.5: a spell or ability cannot target itself.
+  if (!it || it.id === obj.id) return false;
+  if (req === null) return true;
+  if (req.what === 'player') return false;
+  const filter = req.filter ?? {};
+  // Targets are chosen among public objects only (CR 115.1).
+  if (it.zone === 'hand' || it.zone === 'library') return false;
+  const d = chars(state, lib, it.id);
+  // CR 115.4: "any target" is a creature, a planeswalker, a battle or a player.
+  if (req.what === 'any' && !d.types.some((type) => type === 'creature' || type === 'planeswalker' || type === 'battle')) return false;
+  return matchesFilter(state, d, filter, you, sourceOf(obj));
+}
+
+/** Everything a requirement of the stack object could target right now, objects in zone order, then players. */
+export function targetCandidates(state: GameState, lib: CardLibrary, obj: GameObject, req: TargetReq): Target[] {
+  const out: Target[] = [];
+  if (req.what !== 'player') {
+    const zone = req.filter?.zone ?? 'battlefield';
+    if (zone !== 'hand' && zone !== 'library') {
+      for (const it of objectsIn(state, zone)) {
+        const target = { obj: it.id };
+        if (isLegalTarget(state, lib, obj, req, target)) out.push(target);
+      }
+    }
+  }
+  if (req.what !== 'object') {
+    for (const seat of livingSeats(state)) {
+      const target = { player: seat };
+      if (isLegalTarget(state, lib, obj, req, target)) out.push(target);
+    }
+  }
+  return out;
+}
+
+export const checkAnswer: CastingModule['checkAnswer'] = (state, lib, prompt, answer) => {
+  if (prompt.body.k !== 'targets' || answer.k !== 'targets') return null;
+  const obj = prompt.for === null ? undefined : findObject(state, prompt.for);
+  if (!obj) return 'The spell or ability is no longer on the stack.';
+  const { reqs, legal } = prompt.body;
+  for (let i = 0; i < reqs.length; i++) {
+    const req = reqs[i] as TargetReq;
+    const chosen = answer.chosen[i] ?? [];
+    if (chosen.length < req.min || chosen.length > req.max) {
+      const many = req.min === req.max ? String(req.min) : req.min + ' to ' + req.max;
+      return 'Choose ' + many + ' for "' + req.text + '".';
+    }
+    for (let a = 0; a < chosen.length; a++) {
+      const target = chosen[a] as Target;
+      // CR 115.3: the same target only once for one instance of the word "target".
+      if (chosen.slice(0, a).some((other) => sameTarget(other, target))) return 'The same target cannot be chosen twice for "' + req.text + '".';
+      if (!(legal[i] ?? []).some((offered) => sameTarget(offered, target)) || !isLegalTarget(state, lib, obj, req, target)) {
+        return 'That is not a legal target for "' + req.text + '".';
+      }
+    }
+  }
+  return null;
+};
+
+// ---------------------------------------------------------------------------------------------
+// What a seat could do (engine.legalActions, and the opt-in "nothing to do" auto-pass)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Pass, lands to play, spells to cast, abilities to activate, mana abilities and cancel, as far
+ * as the timing rules and the quick affordability check (costs.canPay) allow. Pure.
+ */
+export function playableActions(state: GameState, lib: CardLibrary, seat: Seat): ActionHint[] {
+  const hints: ActionHint[] = [];
+  if (state.stage !== 'playing' || !isPlaying(state, seat)) return hints;
+  if (canCancel(state, seat)) hints.push({ action: { t: 'cancel' }, obj: state.casting?.obj ?? null, label: 'Cancel' });
+  const paying = openPrompts(state, seat).some((p) => p.body.k === 'pay');
+  const free = priorityProblem(state, seat) === null;
+
+  if (free) {
+    hints.push({ action: { t: 'pass' }, obj: null, label: 'Pass' });
+    const cards = [...objectsIn(state, 'hand', seat), ...objectsIn(state, 'command').filter((o) => o.owner === seat && isCommander(state, o))];
+    for (const card of cards) {
+      const def = cardOf(state, card);
+      const faces: ('front' | 'back')[] = def && getDef(lib, def.def).faces.length > 1 ? ['front', 'back'] : ['front'];
+      for (const face of faces) {
+        if (playLandProblem(state, lib, seat, card.id, face) === null) {
+          hints.push({ action: { t: 'playLand', obj: card.id, face }, obj: card.id, label: 'Play' });
+        } else if (castProblem(state, lib, seat, card.id, face) === null) {
+          const info = faceInfo(state, lib, card, face) as FaceInfo;
+          const tax = def && card.zone === 'command' ? commanderTax(state, def.key) : 0;
+          const mana: CostSymbol[] = tax > 0 ? [...info.manaCost, { kind: 'generic', n: tax }] : [...info.manaCost];
+          if (costs.canPay(state, lib, seat, { mana, parts: [] }, card.id)) hints.push({ action: { t: 'cast', obj: card.id, face }, obj: card.id, label: 'Cast' });
+        }
+      }
+    }
+    for (const perm of permanentsOf(state, seat)) {
+      const d = chars(state, lib, perm.id);
+      d.abilities.forEach((a, i) => {
+        if (a.ir.kind !== 'activated' || a.ir.mana) return;
+        if (activateProblem(state, lib, seat, perm.id, i) !== null) return;
+        if (costs.canPay(state, lib, seat, a.ir.cost, perm.id)) hints.push({ action: { t: 'activate', obj: perm.id, ability: i }, obj: perm.id, label: a.ir.span.text });
+      });
+    }
+  }
+  if (free || paying) {
+    // CR 605.3a: mana abilities with priority, or while paying.
+    for (const src of manaSources(state, lib, seat)) {
+      const text = findObject(state, src.source) ? chars(state, lib, src.source).abilities[src.ability]?.ir.span.text ?? 'Add mana' : 'Add mana';
+      if (src.produces.length <= 1) {
+        hints.push({ action: { t: 'manaAbility', obj: src.source, ability: src.ability, choice: null }, obj: src.source, label: text });
+      } else {
+        src.produces.forEach((made, choice) => {
+          hints.push({ action: { t: 'manaAbility', obj: src.source, ability: src.ability, choice }, obj: src.source, label: 'Add ' + made.map((m) => '{' + m + '}').join('') });
+        });
+      }
+    }
+  }
+  return hints;
+}
