@@ -61,7 +61,7 @@
   <h1><span>PT</span>Proxy Table: start here</h1>
   <p class="lead">Play your homemade cards online with friends. Your Cockatrice folder is the card database.</p>
   <nav>
-    <a href="#map">The big picture</a><a href="#host">1 Start the server</a><a href="#wifi">2 Same Wi-Fi</a><a href="#net">3 Over the internet</a><a href="#join">4 Joining</a><a href="#play">5 Playing</a><a href="#more">Newer features</a><a href="#update">6 Updating</a><a href="#fix">7 Fixing problems</a>
+    <a href="#map">The big picture</a><a href="#host">1 Start the server</a><a href="#wifi">2 Same Wi-Fi</a><a href="#net">3 Over the internet</a><a href="#join">4 Joining</a><a href="#play">5 Playing</a><a href="#rules">Playing with rules</a><a href="#more">Newer features</a><a href="#update">6 Updating</a><a href="#fix">7 Fixing problems</a>
   </nav>
 </header>
 
@@ -204,6 +204,21 @@
     <li>You can pass another player's turn only if they have disconnected.</li>
     <li>After using a Treasure, move it to the graveyard, or it counts again when it untaps.</li>
     <li>For a new game, everyone leaves and joins a <b>new</b> room code.</li>
+  </ul>
+</section>
+
+<section id="rules">
+  <h2><b>R</b>Playing with rules <span class="tag untried">new</span></h2>
+  <p>When you make a new room, tick <b>Play with rules</b>. Then the game itself keeps track of turns, mana and combat. Without the tick you get the normal table, where nothing is ever checked.</p>
+  <ul>
+    <li><b>Waiting room:</b> pick your deck as usual. You see how the game reads your cards: <i>reads fully</i>, <i>reads partly</i> or <i>you resolve it by hand</i>. "By hand" is fine: the game shows the card's text and you do what it says.</li>
+    <li><b>The big button:</b> <span class="key">Pass</span> when nothing is asked of you, <span class="key">OK</span> to give the suggested answer. <span class="key">Space</span> presses it too.</li>
+    <li><b>Playing cards:</b> cards you can play glow green. Click one to play it. Click a glowing land on the battlefield to tap it for mana. When you cast a spell, press <span class="key">Pay</span> to use the suggested lands, or <span class="key">Cancel</span>.</li>
+    <li><b>Questions</b> (targets, attackers, blockers, choices) appear in a box over your battlefield. What you can pick is outlined in blue.</li>
+    <li><b>Refused?</b> The game says why next to where you clicked. <span class="key">Do it anyway</span> does it anyway; everyone sees that in the log.</li>
+    <li><b>Something wrong?</b> <span class="key">Fix…</span> in the bar, or right-click any card or player, puts anything right: move a card, life, counters, tokens, mana, whose turn it is. Everyone sees each fix in the log. <span class="key">Undo</span> appears while your last action can still be taken back.</li>
+    <li><b>Someone dropped out?</b> When the game waits for them, press <span class="key">Answer for …</span> to keep going. They rejoin the same room with the same name.</li>
+    <li><b>Just watching:</b> type the room code and press <span class="key">Watch</span>.</li>
   </ul>
 </section>
 
