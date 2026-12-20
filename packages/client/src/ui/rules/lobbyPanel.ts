@@ -11,8 +11,49 @@ export interface RulesLobby {
   update(view: PlayerView, rules: RulesRoomState, connected: boolean): void;
 }
 
-const READING_TITLE = { full: 'Reads fully', partly: 'Reads partly', none: 'You resolve it by hand' } as const;
+/** The three parts of the report: what the game does by itself, what it reads but leaves partly to the players, and what it cannot read. */
+export type ReportGroup = 'auto' | 'part' | 'hand';
+const GROUP_TITLE: Record<ReportGroup, string> = {
+  auto: 'The game does these for you',
+  part: 'The game reads these, but you do part by hand',
+  hand: 'You do these by hand',
+};
+const GROUP_HELP: Record<ReportGroup, string> = {
+  auto: 'Every ability on these cards happens by itself when it should.',
+  part: 'The game understands some of the text. When the rest comes up, it stops and shows you what to do; you do it with the fix tool and press Done.',
+  hand: 'The game cannot read the abilities on these cards (it still knows their cost, type and power). When one resolves, it shows the text and you do what it says with the fix tool.',
+};
 const CONF_LABEL = { understood: 'read', partial: 'partly read', none: 'by hand' } as const;
+
+/**
+ * Which part of the report a card goes in. A server that sends `automatic` decides "for you"; an
+ * older one does not, and a fully read card counts as done for you.
+ */
+export function reportGroup(card: RulesCardReport): ReportGroup {
+  if (card.reading === 'none') return 'hand';
+  if (card.automatic === true || (card.automatic === undefined && card.reading === 'full')) return 'auto';
+  return 'part';
+}
+
+const plural = (n: number, one: string, many = one + 's'): string => n + ' ' + (n === 1 ? one : many);
+
+const CONF_ORDER = ['none', 'partial', 'understood'] as const;
+
+/**
+ * One row per line of card text: a line with several abilities ("Reach, first strike.") comes as
+ * one row per ability, each with the whole line; they are shown once, with the readings together.
+ */
+export function mergeLines(abilities: RulesCardReport['abilities']): RulesCardReport['abilities'] {
+  const out: RulesCardReport['abilities'] = [];
+  for (const a of abilities) {
+    const last = out.at(-1);
+    if (last && last.text === a.text) {
+      const conf = CONF_ORDER.find((c) => c === last.conf || c === a.conf) ?? a.conf;
+      out[out.length - 1] = { text: a.text, conf, reads: [last.reads, a.reads].filter((r) => r !== null).join('; ') || null };
+    } else out.push({ ...a });
+  }
+  return out;
+}
 
 /** One card of the report: its name, then each ability with how it is read. */
 export function reportCard(card: RulesCardReport): HTMLElement {
@@ -24,7 +65,7 @@ export function reportCard(card: RulesCardReport): HTMLElement {
     h(
       'ul.r-report-abilities',
       null,
-      ...card.abilities.map((a) =>
+      ...mergeLines(card.abilities).map((a) =>
         h(
           'li',
           { dataset: { conf: a.conf } },
@@ -40,19 +81,40 @@ export function reportCard(card: RulesCardReport): HTMLElement {
   );
 }
 
-/** The report on the viewer's own deck, as a plain list in three parts. */
+/** The deck-building warnings on the viewer's own deck (never enforced), or null from an older server. */
+export function deckWarnings(report: NonNullable<RulesRoomState['report']>): HTMLElement | null {
+  const warnings = report.warnings;
+  if (warnings === undefined) return null;
+  if (warnings.length === 0) return h('p.r-deck-ok', null, 'Deck check: no problems found for Commander.');
+  return h(
+    'div.r-deck-warnings',
+    { role: 'note' },
+    h('p.warn-text', null, 'Deck check: ' + plural(warnings.length, 'thing') + ' to look at. The game starts anyway; this is only advice.'),
+    h('ul', null, ...warnings.map((w) => h('li', null, w))),
+  );
+}
+
+/** The report on the viewer's own deck, in three parts: done for you, partly by hand, by hand. */
 export function reportList(report: NonNullable<RulesRoomState['report']>): HTMLElement {
-  const parts = (['full', 'partly', 'none'] as const).map((reading) => {
-    const cards = report.cards.filter((c) => c.reading === reading);
-    return cards.length === 0
-      ? null
-      : h('div.r-report-part', { dataset: { reading } }, h('h4', null, READING_TITLE[reading] + ' (' + cards.length + ')'), h('ul.r-report-cards', null, ...cards.map(reportCard)));
+  const groups = (['auto', 'part', 'hand'] as const).map((group) => ({ group, cards: report.cards.filter((c) => reportGroup(c) === group) }));
+  // Counted without tokens, as the table summary counts.
+  const count = (cards: RulesCardReport[]): number => cards.filter((c) => !c.token).length;
+  const parts = groups.map(({ group, cards }) => {
+    if (cards.length === 0) return null;
+    const tokens = cards.length - count(cards);
+    return h(
+      'div.r-report-part',
+      { dataset: { group } },
+      h('h4', null, GROUP_TITLE[group] + ' (' + plural(count(cards), 'card') + (tokens > 0 ? ', ' + plural(tokens, 'token') : '') + ')'),
+      h('p.muted', null, GROUP_HELP[group]),
+      h('ul.r-report-cards', null, ...cards.map(reportCard)),
+    );
   });
+  const [auto, part, hand] = groups.map((g) => count(g.cards));
   return h(
     'details.r-report',
-    { open: report.none + report.partly > 0 },
-    h('summary', null, 'How the game reads your deck: ' + report.full + ' fully, ' + report.partly + ' partly, ' + report.none + ' by hand'),
-    h('p.muted', null, '"By hand" is fine: when such a card resolves, the game shows its text and you do what it says with the fix tool.'),
+    { open: (part ?? 0) + (hand ?? 0) > 0 },
+    h('summary', null, 'How the game reads your deck: ' + auto + ' done for you, ' + part + ' partly by hand, ' + hand + ' by hand'),
     ...parts,
   );
 }
@@ -116,6 +178,7 @@ export function createRulesLobby(onOverrides: (file: unknown | null) => void): R
             h('span.seat-name', null, seat.name),
             ' ',
             seat.hasDeck ? seat.cards + ' different cards: ' + seat.full + ' read fully, ' + seat.partly + ' partly, ' + seat.none + ' by hand' : 'no deck yet',
+            seat.hasDeck && (seat.warnings ?? 0) > 0 ? h('span.warn-text', { title: 'Commander deck-building advice; the game starts anyway' }, ' · ' + plural(seat.warnings ?? 0, 'deck warning')) : null,
           ),
         ),
       );
@@ -124,7 +187,7 @@ export function createRulesLobby(onOverrides: (file: unknown | null) => void): R
       overridesLine.hidden = o === null;
       if (rules.report !== shownReport) {
         shownReport = rules.report;
-        setChildren(report, rules.report ? [reportList(rules.report)] : []);
+        setChildren(report, rules.report ? [deckWarnings(rules.report), reportList(rules.report)].filter((el): el is HTMLElement => el !== null) : []);
       }
       host.hidden = view.seat !== 0;
       input.disabled = !connected;

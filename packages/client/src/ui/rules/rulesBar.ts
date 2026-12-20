@@ -6,7 +6,7 @@ import { h, setChildren, setText } from '../dom.js';
 import { openSettings } from '../settingsDialog.js';
 import type { Ui } from '../uiTypes.js';
 import { openFixPanel } from './fixPanel.js';
-import { STEP_LABEL, manaText, seatName } from './words.js';
+import { STEP_LABEL, forYou, manaText, seatName } from './words.js';
 
 export class RulesBar {
   readonly element = h('div.turnbar.rules-bar');
@@ -21,6 +21,7 @@ export class RulesBar {
   private readonly stopPassing: HTMLButtonElement;
   private readonly undo: HTMLButtonElement;
   private readonly fix: HTMLButtonElement;
+  private readonly concede: HTMLButtonElement;
   /** Buttons a spectator cannot use. */
   private readonly playersOnly: HTMLButtonElement[] = [];
 
@@ -51,6 +52,13 @@ export class RulesBar {
       return b;
     };
     const die = (sides: number) => (): void => this.ui().send({ t: 'die', sides });
+    this.concede = h('button.btn.ghost.small', {
+      type: 'button',
+      title: 'Leave this game (you lose)',
+      onclick: () => {
+        if (window.confirm('Concede this game? You lose and the others play on.')) void rules().act({ t: 'concede' });
+      },
+    }, 'Concede');
     const tools = h(
       'div.tools',
       null,
@@ -60,9 +68,7 @@ export class RulesBar {
       tool('Stops…', 'When the game stops to let you act', () => openSettings()),
       this.undo,
       this.fix,
-      tool('Concede', 'Leave this game (you lose)', () => {
-        if (window.confirm('Concede this game? You lose and the others play on.')) void rules().act({ t: 'concede' });
-      }),
+      this.concede,
       tool('d6', 'Roll a six-sided die', die(6)),
       tool('d20', 'Roll a twenty-sided die', die(20)),
       tool('Coin', 'Flip a coin', die(2)),
@@ -96,7 +102,7 @@ export class RulesBar {
       const offered = new Set<number>();
       for (const w of view.waiting) {
         if (!(w.seat === holder && w.what === 'has priority')) {
-          parts.push(h('span.r-waiting', null, (w.seat === me ? 'You: ' : 'Waiting for ' + seatName(names, w.seat) + ': ') + w.what));
+          parts.push(h('span.r-waiting', null, w.seat === me ? 'You: ' + forYou(w.what) : 'Waiting for ' + seatName(names, w.seat) + ': ' + w.what));
         }
         const away = ui.view.players.find((p) => p.seat === w.seat)?.connected === false;
         if (away && w.seat !== me && !rules.spectator && !offered.has(w.seat)) {
@@ -127,5 +133,7 @@ export class RulesBar {
     this.undo.hidden = !rules.undoable;
     this.fix.disabled = rules.spectator;
     for (const b of this.playersOnly) b.disabled = rules.spectator;
+    // Once the game is over there is nothing to concede.
+    this.concede.disabled = rules.spectator || view.result !== null || (view.viewer !== null && view.players[view.viewer]?.status !== 'playing');
   }
 }

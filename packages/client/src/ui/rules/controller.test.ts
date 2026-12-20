@@ -2,8 +2,9 @@
 // the protocol (views, events, refusals, undo), including kinds of events it does not know.
 import type { GameEvent } from '@proxytable/rules';
 import { describe, expect, it } from 'vitest';
-import { fakeRules, flush, obj, prompt, rulesPlayer, seatView } from '../../testing/rulesKit.js';
-import { FLASH_MS } from './controller.js';
+import type { Card } from '@proxytable/shared';
+import { fakeRules, fakeRulesLink, flush, obj, prompt, rulesPlayer, seatView } from '../../testing/rulesKit.js';
+import { FLASH_MS, RulesController } from './controller.js';
 
 const STOPS = { own: [], opponents: [], onOpponentStack: true, whenAttacked: true, skipWhenNothingToDo: false, autoCommanderToCommand: false, passUntil: null };
 const ev = (seq: number, e: object): GameEvent => ({ seq, vis: { k: 'public' }, e }) as unknown as GameEvent;
@@ -46,6 +47,46 @@ describe('the rules controller', () => {
     expect(f.controller.refusal).toBeNull();
   });
 
+  it('does not offer the back face of a transforming card, but does of any other two-faced card', () => {
+    const hand = [obj('h1', 'Moonrise Pup', { zone: 'hand' }), obj('h2', 'River Door', { zone: 'hand' })];
+    const myActions = [
+      { action: { t: 'cast' as const, obj: 'h1', face: 'front' as const }, obj: 'h1', label: 'Cast' },
+      { action: { t: 'cast' as const, obj: 'h1', face: 'back' as const }, obj: 'h1', label: 'Cast' },
+      { action: { t: 'playLand' as const, obj: 'h2', face: 'back' as const }, obj: 'h2', label: 'Play' },
+    ];
+    const f = fakeRulesLink(seatView({ hand, myActions }));
+    const layouts: Record<string, string> = { 'Moonrise Pup': 'transform', 'River Door': 'modal_dfc' };
+    const c = new RulesController(f.link, { card: (name) => ({ layout: layouts[name] }) as Card });
+    expect(c.hintsFor('h1').map((h) => h.action)).toEqual([{ t: 'cast', obj: 'h1', face: 'front' }]);
+    expect(c.hintsFor('h2')).toHaveLength(1);
+    // Without the card database nothing is left out.
+    expect(fakeRules(seatView({ hand, myActions })).controller.hintsFor('h1')).toHaveLength(2);
+  });
+
+  it('plays a sound for a creature dying or exiled and for an instant or sorcery cast', () => {
+    const f = fakeRules(seatView());
+    const played: string[][] = [];
+    f.controller.onSound = (s) => played.push(s);
+    const zone = (from: string, to: string, types: string[]) => ({ k: 'zone', from, to, old: 'x', new: 'y', card: null, seat: 1, cause: 'destroy', lki: { types }, batch: 1 });
+    f.receive({
+      t: 'rulesEvents',
+      events: [ev(1, zone('battlefield', 'graveyard', ['creature'])), ev(2, zone('battlefield', 'exile', ['artifact'])), ev(3, zone('hand', 'stack', ['instant'])), ev(4, zone('hand', 'stack', ['creature'])), ev(5, zone('library', 'hand', []))],
+      lines: [],
+    });
+    expect(played).toEqual([['destroyed'], ['exiled'], ['instant']]);
+  });
+
+  it('believes the server about undo when the view says', () => {
+    const f = fakeRules(seatView({ v: 4 }));
+    // Someone else acted, but the server says this seat may undo (it passed and that resolved a spell).
+    f.receive({ t: 'rulesView', view: seatView({ v: 5 }), v: 5, undo: true });
+    expect(f.controller.undoable).toBe(true);
+    // Its own action, but the server says no (it showed a card).
+    f.controller.act({ t: 'pass' });
+    f.receive({ t: 'rulesView', view: seatView({ v: 6 }), v: 6, undo: false });
+    expect(f.controller.undoable).toBe(false);
+  });
+
   it('offers undo after its own action, not after a draw or someone else\'s action, and resets after rulesUndone', () => {
     const f = fakeRules(seatView({ v: 4 }));
     f.controller.act({ t: 'fix', op: { op: 'life', seat: 0, set: 30 } });
@@ -73,6 +114,25 @@ describe('the rules controller', () => {
     expect(f.controller.tax.get('0/captain ilsa vane')).toBe(2);
     f.receive({ t: 'rulesEvents', events: [ev(2, { k: 'cancelled', seat: 0, obj: 's1' })], lines: [] });
     expect(f.controller.tax.get('0/captain ilsa vane')).toBe(0);
+  });
+
+  it('takes commander tax from the view when the engine sends it, over its own count', () => {
+    const cmd = [obj('c0', 'Captain Ilsa Vane', { zone: 'command', card: '0/captain ilsa vane' })];
+    const f = fakeRules(seatView({ command: cmd }));
+    f.receive({ t: 'rulesEvents', events: [ev(1, { k: 'zone', from: 'command', to: 'stack', old: 'c0', new: 's1', card: '0/captain ilsa vane', seat: 0 })], lines: [] });
+    expect(f.controller.tax.get('0/captain ilsa vane')).toBe(2);
+    const players = [{ ...rulesPlayer(0), commanderTax: { '0/captain ilsa vane': 4 } }, rulesPlayer(1)];
+    f.receive({ t: 'rulesView', view: seatView({ v: 6, command: cmd, players: players as never }), v: 6 });
+    expect(f.controller.tax.get('0/captain ilsa vane')).toBe(4);
+  });
+
+  it('lets a coin flip, or any event kind it does not know, pass without a sound', () => {
+    const f = fakeRules(seatView());
+    const heard: unknown[] = [];
+    f.controller.onSound = (s) => heard.push(s);
+    f.receive({ t: 'rulesEvents', events: [ev(1, { k: 'coin', seat: 0, won: true } as never)], lines: ['Ann wins the flip.'] });
+    expect(heard).toEqual([]);
+    expect(f.controller.lastSeq).toBe(1);
   });
 
   it('flashes what an event touched, for a while, also for kinds it does not know', () => {

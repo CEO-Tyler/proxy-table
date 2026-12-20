@@ -2,6 +2,7 @@
 import { LIMITS } from '@proxytable/shared';
 import { h } from './dom.js';
 import type { Ui } from './uiTypes.js';
+import { compactLog } from './rules/logLines.js';
 import { isChatLine } from './viewModel.js';
 import { lastSendWent, noteSend } from '../net/serverBus.js';
 
@@ -11,6 +12,11 @@ export class ChatPanel {
   private readonly notices = h('div.notices');
   private readonly input = h('input.chat-input', { type: 'text', placeholder: 'Say something…', maxLength: LIMITS.maxChat });
   private shown: readonly string[] = [];
+  /** Rules rooms: show every step and mana line (otherwise one heading per turn). */
+  private everyStep = false;
+  private shownSteps = false;
+  private readonly stepsBox = h('input', { type: 'checkbox' });
+  private readonly stepsToggle = h('label.log-steps', { title: 'Show a line for every step of every turn and every land tapped for mana' }, this.stepsBox, ' Every step');
 
   constructor(private readonly ui: () => Ui) {
     const form = h('form.chat-form', null, this.input, h('button.btn.small', { type: 'submit' }, 'Send'));
@@ -23,16 +29,29 @@ export class ChatPanel {
       // Not connected: the message did not go, so it stays in the box to be sent again (an error is shown).
       if (lastSendWent()) this.input.value = '';
     });
-    this.element = h('section.chat', null, h('div.panel-head', null, h('span.panel-title', null, 'Log and chat')), this.list, this.notices, form);
+    this.stepsBox.addEventListener('change', () => {
+      this.everyStep = this.stepsBox.checked;
+      this.render();
+    });
+    this.stepsToggle.hidden = true;
+    this.element = h('section.chat', null, h('div.panel-head', null, h('span.panel-title', null, 'Log and chat'), this.stepsToggle), this.list, this.notices, form);
   }
 
   render(): void {
-    const { log, players } = this.ui().view;
+    const { log, players, settings } = this.ui().view;
     const names = players.map((p) => p.name);
-    if (log.length === this.shown.length && log.every((line, i) => line === this.shown[i])) return;
+    const rules = settings.mode === 'rules';
+    this.stepsToggle.hidden = !rules;
+    if (this.shownSteps === this.everyStep && log.length === this.shown.length && log.every((line, i) => line === this.shown[i])) return;
     const atBottom = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 24;
-    this.list.replaceChildren(...log.map((line) => h('div.log-line', { class: isChatLine(line, names) ? 'said' : '' }, line)));
+    const entries = rules ? compactLog(log, this.everyStep) : log.map((text) => ({ text, kind: 'line' as const }));
+    this.list.replaceChildren(
+      ...entries.map((e) =>
+        e.kind === 'turn' ? h('div.log-line.log-turn', null, e.text) : h('div.log-line', { class: e.kind === 'detail' ? 'log-detail' : isChatLine(e.text, names) ? 'said' : '' }, e.text),
+      ),
+    );
     this.shown = [...log];
+    this.shownSteps = this.everyStep;
     if (atBottom || this.shown.length <= 1) this.list.scrollTop = this.list.scrollHeight;
   }
 

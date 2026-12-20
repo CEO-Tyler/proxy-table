@@ -49,18 +49,23 @@ export class Hand {
       view.hand.map((card) => ui.card('main', card, 'hand')),
     );
     cards.classList.toggle('empty', view.hand.length === 0);
-    cards.dataset.empty = view.started ? 'Your hand is empty' : 'Your hand appears here when the game starts';
+    const watching = ui.rules?.spectator === true;
+    cards.dataset.empty = watching
+      ? 'You are watching this game: every hand stays hidden.'
+      : view.started
+        ? 'Your hand is empty'
+        : 'Your hand appears here when the game starts';
 
     const castable = view.hand.filter((c) => ui.casts.get(c.iid)?.verdict.status === 'castable').length;
     const owed = me?.owedBottom ?? 0;
-    setText(this.title, `Hand · ${view.hand.length}`);
+    setText(this.title, watching ? 'Watching' : `Hand · ${view.hand.length}`);
     setText(this.summary, castable > 0 ? `${castable} castable` : '');
     setText(this.owed, `Put ${owed} card${owed === 1 ? '' : 's'} on the bottom of your library (drag onto the library)`);
     setText(this.mulligan, me && me.mulligans > 0 ? `Mulligan (${me.mulligans})` : 'Mulligan');
     this.mulligan.disabled = !view.started;
     this.reveal.disabled = view.hand.length === 0;
     // A rules game asks about mulligans itself (the question above the hand).
-    const tools = ui.rules ? [this.reveal] : [this.mulligan, this.reveal];
+    const tools = watching ? [] : ui.rules ? [this.reveal] : [this.mulligan, this.reveal];
     setChildren(bar, [this.title, this.summary, ...(owed > 0 ? [this.owed] : []), this.spacer, ...tools]);
   }
 }

@@ -76,6 +76,20 @@ describe('rules card data', () => {
     expect(summary).toMatchObject({ t: 'rulesSummary', seats: [{ seat: 0, name: 'Bob', hasDeck: true, cards: 40 }, { seat: 1, name: 'Cat', hasDeck: false, cards: 0 }] });
   });
 
+  it('takes a deck that lists both faces of a transforming card as cards of their own', () => {
+    const game = rulesGame();
+    game.join('Ann');
+    const cards = rulesCards('S0');
+    const front = { ...cards[1]!, name: 'Moonrise Pup', layout: 'transform', transform: 'Moonlit Hound' };
+    const back = { ...cards[1]!, name: 'Moonlit Hound', layout: 'transform', side: 'back' as const, manaCost: '' };
+    game.applyMessage(0, { t: 'rulesCards', cards: [...cards, front, back], reset: true } as never);
+    const deck = rulesDeck('S0');
+    const ref = (name: string) => ({ name, set: 'RUL', num: '1' });
+    game.applyMessage(0, { ...deck, cards: [...deck.cards, ref('Moonrise Pup'), ref('Moonlit Hound')] });
+    expect(errorsOf(game.takeAllMessages(0))).toEqual([]);
+    expect(game.viewFor(0).players[0]?.hasDeck).toBe(true);
+  });
+
   it('refuses the manual table\'s messages once a rules game is running', () => {
     const game = rulesGame();
     for (const n of ['Ann', 'Bob']) game.join(n);

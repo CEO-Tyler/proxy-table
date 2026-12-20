@@ -2,9 +2,13 @@
    refusals, the fix window, the engine's facts on cards, and the rules part of the waiting room. */
 
 /* ---- the bar ---- */
-.rules-bar .turn-left { gap: 6px 10px; }
+/* The bar's parts share one wrapping row, so at 1366 wide it takes two lines: the turn and its
+   steps, then who has priority, the big button and the tools. */
+.rules-bar { justify-content: flex-start; }
+.rules-bar .turn-left { display: contents; }
+.rules-bar .tools { margin-left: auto; }
 .r-steps { display: flex; flex-wrap: wrap; }
-.r-step { padding: 2px 6px; font-size: 11px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-left-width: 0; white-space: nowrap; }
+.r-step { padding: 2px 5px; font-size: 11px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-left-width: 0; white-space: nowrap; }
 .r-step:first-child { border-left-width: 1px; border-radius: 6px 0 0 6px; }
 .r-step:last-child { border-radius: 0 6px 6px 0; }
 .r-step.current { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
@@ -99,6 +103,10 @@
 .r-out { opacity: 0.55; }
 .r-flash.opp { animation: r-flash 0.8s ease-out 2; }
 .r-pstat { margin-left: 6px; font-size: 11px; color: var(--good); font-weight: 700; }
+.r-pstat.out { color: var(--bad); }
+.r-modes .r-chip, .r-modes button { white-space: normal; text-align: left; }
+/* Cards of the library the game shows (a search, a by-hand look): below the turn bar, beside the dock. */
+.look-panel.rules-look { top: auto; bottom: 8px; right: calc(min(560px, 58%) + 28px); left: 8px; max-height: 42%; }
 
 /* ---- fix window ---- */
 .fix-panel { position: fixed; z-index: 55; top: 70px; right: calc(var(--side-w) + 16px); width: 380px; max-height: calc(100vh - 100px); }
@@ -116,9 +124,13 @@
 .r-summary { margin: 4px 0; padding-left: 18px; }
 .r-report summary { cursor: pointer; font-weight: 700; margin: 6px 0; }
 .r-report-part h4 { margin: 8px 0 4px; }
-.r-report-part[data-reading='full'] h4 { color: var(--good); }
-.r-report-part[data-reading='partly'] h4 { color: var(--warn); }
-.r-report-part[data-reading='none'] h4 { color: var(--bad); }
+.r-report-part[data-group='auto'] h4 { color: var(--good); }
+.r-report-part[data-group='part'] h4 { color: var(--warn); }
+.r-report-part[data-group='hand'] h4 { color: var(--bad); }
+.r-report-part > p.muted { margin: 0 0 4px; font-size: 12px; }
+.r-deck-ok { color: var(--good); margin: 6px 0; }
+.r-deck-warnings { margin: 6px 0; }
+.r-deck-warnings ul { margin: 2px 0; padding-left: 18px; font-size: 13px; }
 .r-report-cards { margin: 0; padding-left: 18px; }
 .r-report-name { font-weight: 700; }
 .r-report-abilities { margin: 2px 0 6px; padding-left: 16px; font-size: 12px; }
@@ -134,3 +146,8 @@ li[data-conf='none'] > .r-conf { color: var(--bad); }
 .r-stops-cols { display: flex; gap: 24px; margin: 6px 0; }
 .r-stops-cols > div { display: flex; flex-direction: column; gap: 2px; }
 .r-stops > label.check { display: flex; align-items: flex-start; gap: 6px; margin: 3px 0; }
+
+/* The log of a rules room: one heading per turn; step and mana lines only with "Every step". */
+.log-line.log-turn { color: var(--accent); font-weight: 700; margin-top: 6px; border-top: 1px solid var(--line, #333); padding-top: 3px; }
+.log-line.log-detail { opacity: 0.65; font-size: 11px; }
+.log-steps { margin-left: auto; font-size: 12px; color: var(--muted); display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }

@@ -4,7 +4,8 @@
 // SeatView brings everything about the game. Rules-only details (P/T, damage, the stack, prompts)
 // are read straight from the SeatView by the rules features.
 import type { CardRef, CardView, Phase, PlayerSummary, PlayerView } from '@proxytable/shared';
-import type { ObjectView, SeatView, Step } from '@proxytable/rules';
+import type { ObjectRulesView, ObjectView, SeatView, Step } from '@proxytable/rules';
+import type { CardIndex, IndexCard } from '../../data/cardIndex.js';
 
 /** The manual table's phase for each step (CR 500.1): the turn bar and sounds read phases. */
 export const STEP_PHASE: Readonly<Record<Step, Phase>> = {
@@ -159,4 +160,47 @@ export function objectsById(view: SeatView): Map<string, ObjectView> {
   const map = new Map<string, ObjectView>();
   for (const o of [...view.hand, ...view.battlefield, ...view.exile, ...view.command, ...view.graveyards.flat(), ...view.revealed]) map.set(o.id, o);
   return map;
+}
+
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * A card as the engine reads it, for an object the player's own database does not have: a token
+ * made from a card's text with no tokens.xml entry, or an opponent's card from sets the player lacks.
+ */
+export function engineCard(r: ObjectRulesView): IndexCard {
+  const main = r.types.includes('creature') ? 'creature' : r.types.includes('land') ? 'land' : (r.types.at(-1) ?? '');
+  const typeLine = [...(r.token ? ['Token'] : []), ...r.supertypes.map(capital), ...r.types.map(capital)].join(' ') + (r.subtypes.length > 0 ? ' — ' + r.subtypes.map(capital).join(' ') : '');
+  return {
+    name: r.name,
+    text: r.abilities.map((a) => a.text).join('\n'),
+    typeLine,
+    mainType: capital(main),
+    manaCost: '',
+    cmc: 0,
+    colors: [...r.colors],
+    colorIdentity: [...r.colors],
+    ...(r.basePt ? { pt: r.basePt[0] + '/' + r.basePt[1] } : {}),
+    ...(r.loyalty !== null ? { loyalty: String(r.loyalty) } : {}),
+    layout: 'normal',
+    side: 'front',
+    isToken: r.token,
+    related: [],
+    printings: [],
+    isCustom: false,
+  };
+}
+
+/** The card index, with what the engine knows for any card on the table the index does not have. */
+export function withEngineCards(index: CardIndex, view: () => SeatView | null): CardIndex {
+  const wrapped = Object.create(index) as CardIndex;
+  wrapped.findCard = (ref: CardRef): IndexCard | undefined => {
+    const found = index.findCard(ref);
+    if (found) return found;
+    const v = view();
+    if (!v) return undefined;
+    for (const o of objectsById(v).values()) if (o.rules && o.rules.name === ref.name) return engineCard(o.rules);
+    return undefined;
+  };
+  return wrapped;
 }

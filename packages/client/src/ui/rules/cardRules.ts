@@ -29,6 +29,26 @@ export function hintLabel(hint: ActionHint): string {
 
 const isCreature = (o: ObjectView): boolean => o.rules?.types.includes('creature') === true;
 
+/** The P/T printed on the card, from the viewer's card database ("2/3"), or null. */
+function printedPt(rules: RulesController, obj: ObjectView): string | null {
+  const name = obj.def?.name;
+  const data = name ? rules.cardData(name) : undefined;
+  if (data) return data.pt?.replace(/\s+/g, '') || null;
+  // A card the database lacks (a token made from text) is drawn with the engine's base P/T.
+  const base = obj.rules?.basePt;
+  return base ? base[0] + '/' + base[1] : null;
+}
+
+/**
+ * Whether the game's P/T badge says anything the card does not: it is shown only when the numbers
+ * differ from what is printed (counters, pumps, anthems, a creature that is not printed as one).
+ */
+export function ptShown(rules: RulesController, obj: ObjectView): boolean {
+  const pt = obj.rules?.pt;
+  if (!pt) return false;
+  return printedPt(rules, obj) !== pt[0] + '/' + pt[1];
+}
+
 /** The engine's facts about a card as small labels. */
 export function rulesBadges(rules: RulesController, card: CardView, zone: Zone): HTMLElement[] {
   const obj = rules.object(card.iid);
@@ -37,9 +57,9 @@ export function rulesBadges(rules: RulesController, card: CardView, zone: Zone):
   const names = rules.names;
   const out: HTMLElement[] = [];
   if (zone === 'battlefield') {
-    if (r.pt && isCreature(obj)) {
+    if (r.pt && isCreature(obj) && !obj.faceDown && ptShown(rules, obj)) {
       const changed = r.basePt !== null && (r.basePt[0] !== r.pt[0] || r.basePt[1] !== r.pt[1]);
-      out.push(h('span.badge.r-pt', { class: changed ? 'changed' : '', title: 'Power/toughness as the game counts it' }, r.pt[0] + '/' + r.pt[1]));
+      out.push(h('span.badge.r-pt', { class: changed ? 'changed' : '', title: 'Power/toughness as the game counts it (the card says ' + (printedPt(rules, obj) ?? 'none') + ')' }, r.pt[0] + '/' + r.pt[1]));
     }
     if (r.loyalty !== null && r.types.includes('planeswalker')) out.push(h('span.badge.r-loyalty', { title: 'Loyalty' }, '◆' + (obj.counters.loyalty ?? r.loyalty)));
     if (r.damage > 0) out.push(h('span.badge.r-damage', { title: 'Damage marked this turn' }, r.damage + ' dmg'));
@@ -70,14 +90,23 @@ export function rulesClasses(rules: RulesController, card: CardView): Record<str
   };
 }
 
+/** An engine keyword id in words: "firstStrike" is "first strike". */
+export function keywordWords(id: string): string {
+  return id.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+}
+
 /** A tooltip with what the engine reads on the card. */
 export function rulesTitle(rules: RulesController, card: CardView): string | null {
   const obj = rules.object(card.iid);
   if (!obj?.rules) return null;
   const r = obj.rules;
   const lines = [r.name];
-  if ((r.keywords ?? []).length > 0) lines.push(r.keywords.join(', '));
-  for (const a of r.abilities ?? []) lines.push((a.conf === 'understood' ? '' : a.conf === 'partial' ? '[partly read] ' : '[by hand] ') + a.text);
+  if ((r.keywords ?? []).length > 0) lines.push(r.keywords.map(keywordWords).join(', '));
+  for (const a of r.abilities ?? []) {
+    const line = (a.conf === 'understood' ? '' : a.conf === 'partial' ? '[partly read] ' : '[by hand] ') + a.text;
+    // A line with several keywords is one ability each, all with the same words: show it once.
+    if (lines.at(-1) !== line) lines.push(line);
+  }
   const hints = rules.hintsFor(card.iid);
   if (hints.length > 0) lines.push('Click: ' + hints.map(hintLabel).join(' / '));
   return lines.join('\n');

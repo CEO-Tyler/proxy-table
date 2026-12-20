@@ -8,7 +8,7 @@ import { deckIndex, lobbyView, settle, useFakeDom } from '../../testing/tableKit
 import { createJoinForm, type JoinRequest } from '../joinForm.js';
 import { createRoomSettings } from '../roomSettings.js';
 import { createWaitingRoom } from '../waitingRoom.js';
-import { createRulesLobby, parseOverrideFile, reportList } from './lobbyPanel.js';
+import { createRulesLobby, deckWarnings, mergeLines, parseOverrideFile, reportGroup, reportList } from './lobbyPanel.js';
 
 useFakeDom();
 
@@ -41,7 +41,7 @@ const STATE: RulesRoomState = {
     t: 'rulesSummary',
     protocol: 1,
     seats: [
-      { seat: 0, name: 'Ann', hasDeck: true, cards: 100, full: 80, partly: 15, none: 5 },
+      { seat: 0, name: 'Ann', hasDeck: true, cards: 100, full: 80, partly: 15, none: 5, warnings: 2 },
       { seat: 1, name: 'Bob', hasDeck: false, cards: 0, full: 0, partly: 0, none: 0 },
     ],
     overrides: null,
@@ -97,23 +97,74 @@ describe('the waiting room of a rules room', () => {
     return { w, root: asFake(w.element), sent, overrides };
   }
 
+  it('keeps the reason a deck was refused in sight until the deck is taken', () => {
+    const w = createWaitingRoom({
+      index: deckIndex(),
+      room: 'ABCD',
+      page: { origin: 'http://table', pathname: '/' } as Location,
+      deck: null,
+      onDeck: () => {},
+      onStart: () => {},
+      onSettings: () => {},
+      onLeave: () => {},
+    });
+    const line = () => asFake(w.element).elements().find((el) => el.className.includes('deck-refused'))!;
+    w.update({ ...lobbyView(RULES, false), seat: 0 }, true, STATE);
+    w.showError('No card data for 1 card of this deck (Moonlit Hound). Send its cards first.');
+    expect(line().hidden).toBe(false);
+    expect(text(line())).toBe('Your deck was not taken: No card data for 1 card of this deck (Moonlit Hound). Send its cards first.');
+    w.update({ ...lobbyView(RULES, true), seat: 0 }, true, STATE);
+    expect(line().hidden).toBe(true);
+  });
+
   it('tells everyone the room plays with rules, and shows each deck in numbers', () => {
     const { root } = room(1);
     expect(text(root)).toContain('This room plays with the rules engine');
     expect(text(root)).toContain('Ann');
-    expect(text(root)).toContain('100 different cards: 80 read fully, 15 partly, 5 by hand');
+    expect(text(root)).toContain('100 different cards: 80 read fully, 15 partly, 5 by hand · 2 deck warnings');
     expect(text(root)).toContain('no deck yet');
   });
 
   it('shows the owner their own deck card by card, in three parts with the explanations', () => {
     const list = asFake(reportList(REPORT));
     const parts = list.elements().filter((el) => el.className === 'r-report-part');
-    expect(parts.map((p) => p.dataset.reading)).toEqual(['full', 'partly', 'none']);
-    expect(text(parts[0]!)).toContain('Reads fully (1)');
-    expect(text(parts[1]!)).toContain('Reads partly (1)');
+    expect(parts.map((p) => p.dataset.group)).toEqual(['auto', 'part', 'hand']);
+    expect(text(parts[0]!)).toContain('The game does these for you (1 card)');
+    expect(text(parts[1]!)).toContain('The game reads these, but you do part by hand (1 card)');
     expect(text(parts[1]!)).toContain('The game reads: When this enters: you resolve "scry 2" by hand.');
-    expect(text(parts[2]!)).toContain('You resolve it by hand (1)');
+    expect(text(parts[2]!)).toContain('You do these by hand (1 card)');
     expect(text(parts[2]!)).toContain('No card data: the game knows only its name.');
+  });
+
+  it('puts an understood card the game cannot carry out alone with the partly by hand ones, and counts tokens apart', () => {
+    const crew = card('Rattle Wagon', 'full', { automatic: false, abilities: [{ text: 'Crew 1', conf: 'understood', reads: 'Crew 1.' }] });
+    const owl = card('Dawn Owl', 'full', { automatic: true });
+    const token = card('Owl Token', 'full', { automatic: true, token: true });
+    expect([crew, owl, token, card('Old Card', 'full')].map(reportGroup)).toEqual(['part', 'auto', 'auto', 'auto']);
+    const list = asFake(reportList({ t: 'rulesReport', cards: [owl, crew, token], full: 2, partly: 0, none: 0 }));
+    expect(text(list)).toContain('How the game reads your deck: 1 done for you, 1 partly by hand, 0 by hand');
+    expect(text(list)).toContain('The game does these for you (1 card, 1 token)');
+  });
+
+  it('shows a line with several abilities once, with the readings together and the weakest confidence', () => {
+    expect(
+      mergeLines([
+        { text: 'Reach, first strike.', conf: 'understood', reads: 'Reach' },
+        { text: 'Reach, first strike.', conf: 'partial', reads: 'First strike' },
+        { text: 'Flying', conf: 'understood', reads: 'Flying' },
+      ]),
+    ).toEqual([
+      { text: 'Reach, first strike.', conf: 'partial', reads: 'Reach; First strike' },
+      { text: 'Flying', conf: 'understood', reads: 'Flying' },
+    ]);
+  });
+
+  it('shows the deck check: the warnings when there are some, a line when there are none, nothing from an older server', () => {
+    expect(deckWarnings({ ...REPORT })).toBeNull();
+    expect(text(asFake(deckWarnings({ ...REPORT, warnings: [] })!))).toBe('Deck check: no problems found for Commander.');
+    const two = text(asFake(deckWarnings({ ...REPORT, warnings: ['The deck has 99 cards; Commander wants 100.', 'Two copies of Dawn Owl.'] })!));
+    expect(two).toContain('Deck check: 2 things to look at. The game starts anyway');
+    expect(two).toContain('Two copies of Dawn Owl.');
   });
 
   it('offers the card-reading file to the host only, and reports what the server said', () => {

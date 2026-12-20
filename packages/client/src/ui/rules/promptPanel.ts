@@ -1,15 +1,29 @@
 // The question the game is asking this player, with a control for every kind of prompt
 // (packages/rules prompts.ts). The default answer is always one click (OK in the bar does the same);
 // a kind this client does not know yet is still shown by its title and answered with its default.
-import type { Answer, Prompt, Target } from '@proxytable/rules';
+import type { Answer, Prompt, StackItemView, Target } from '@proxytable/rules';
 import { h } from '../dom.js';
 import type { Ui } from '../uiTypes.js';
 import type { RulesController } from './controller.js';
 import { rangeText, type PromptDraft } from './draft.js';
 import { openFixPanel } from './fixPanel.js';
-import { answerText, costText, objName, planText, sameTarget, seatName, targetName, type Names } from './words.js';
+import { answerText, costText, forYou, objName, planText, sameTarget, seatName, targetName, type Names } from './words.js';
 
 const COLOR_NAME: Record<string, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green' };
+const ZONE_WORDS: Record<string, string> = { graveyard: 'your graveyard', exile: 'exile', hand: 'your hand', library: 'your library', battlefield: 'the battlefield', stack: 'the stack', command: 'the command zone' };
+
+/**
+ * The words of each mode. The game may name them only "Mode 1", "Mode 2"…; then the bullet lines
+ * of the spell or ability on the stack with as many modes give their text.
+ */
+export function modeTexts(texts: readonly string[], stack: readonly StackItemView[]): string[] {
+  if (!texts.every((t) => /^Mode \d+$/.test(t))) return [...texts];
+  for (const item of stack) {
+    const bullets = item.text.split('\n').filter((l) => /^\s*[•●*-]\s+/.test(l)).map((l) => l.replace(/^\s*[•●*-]\s+/, '').trim());
+    if (bullets.length === texts.length) return bullets.map((b, i) => texts[i] + ': ' + b);
+  }
+  return [...texts];
+}
 
 interface Ctx {
   ui: Ui;
@@ -112,7 +126,7 @@ function body(c: Ctx): (HTMLElement | null)[] {
     case 'modes':
       return [
         h('p', null, 'Choose ' + rangeText(b.min, b.max) + ':'),
-        h('div.r-list', null, ...b.texts.map((text, i) => chip(text, draft.modes.includes(i), () => (draft.toggleMode(i), c.redraw())))),
+        h('div.r-list.r-modes', null, ...modeTexts(b.texts, c.rules.view?.stack ?? []).map((text, i) => chip(text, draft.modes.includes(i), () => (draft.toggleMode(i), c.redraw())))),
         confirmRow(c),
       ];
     case 'x':
@@ -229,11 +243,14 @@ function body(c: Ctx): (HTMLElement | null)[] {
       ];
     case 'replacement':
       return [h('p', null, 'Which applies first?'), h('div.r-list', null, ...b.options.map((text, i) => btn(text, (el) => c.send({ k: 'replacement', choice: i }, el))))];
-    case 'commanderToCommand':
+    case 'commanderToCommand': {
+      // CR 903.9: the commander is in (or on its way to) a graveyard, exile, hand or library; the question is whether it goes to the command zone instead.
+      const where = ZONE_WORDS[b.from] ?? b.from;
       return [
-        h('p', null, 'Put ' + objName(names, b.obj) + ' in the command zone instead of its ' + b.to + '?'),
-        h('div.r-prompt-actions', null, btn('Yes, command zone', (el) => c.send({ k: 'commanderToCommand', move: true }, el), 'accent'), btn('No, let it go to its ' + b.to, (el) => c.send({ k: 'commanderToCommand', move: false }, el))),
+        h('p', null, 'Your commander ' + objName(names, b.obj) + ' went to ' + where + '. Move it to the command zone?'),
+        h('div.r-prompt-actions', null, btn('Yes, to the command zone', (el) => c.send({ k: 'commanderToCommand', move: true }, el), 'accent'), btn('No, leave it in ' + where, (el) => c.send({ k: 'commanderToCommand', move: false }, el))),
       ];
+    }
     case 'yesNo':
       return [h('p', null, b.text), h('div.r-prompt-actions', null, btn('Yes', (el) => c.send({ k: 'yesNo', yes: true }, el), 'accent'), btn('No', (el) => c.send({ k: 'yesNo', yes: false }, el)))];
     case 'chooseObjects':
@@ -334,5 +351,6 @@ export function renderPrompt(ui: Ui, redraw: () => void): HTMLElement | null {
 function titleFor(prompt: Prompt, names: Names): string {
   const t = prompt.title;
   void names;
-  return t ? t.charAt(0).toUpperCase() + t.slice(1) : 'The game asks you';
+  // The engine words its titles for everyone ("keep their opening hand"); this one is the viewer's own.
+  return t ? forYou(t.charAt(0).toUpperCase() + t.slice(1)) : 'The game asks you';
 }

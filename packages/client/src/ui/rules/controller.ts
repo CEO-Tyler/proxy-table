@@ -2,7 +2,7 @@
 // refusals ("Do it anyway"), undo, "pass until", answering for an away player, and the prompt
 // being answered. No DOM: the rules features draw from it (docs/RULES-ENGINE.md section 6, Stage 3,
 // "What the client does with a view").
-import type { ClientMsg, PlayerView } from '@proxytable/shared';
+import type { Card, ClientMsg, PlayerView } from '@proxytable/shared';
 import type { Action, ActionHint, Answer, FixOp, GameEvent, ObjectView, SeatView, StopPrefs, Target } from '@proxytable/rules';
 import type { ClientOut, RulesIn } from '../../net/rulesTypes.js';
 import type { RulesRoomState } from '../../net/roomClient.js';
@@ -39,6 +39,40 @@ export function isFinalEvent(e: GameEvent): boolean {
   const k = e.e.k;
   if (k === 'draw' || k === 'shuffle' || k === 'reveal' || k === 'mulligan') return true;
   return k === 'zone' && (e.e as { from: string }).from === 'library';
+}
+
+/**
+ * A sound for a rules event that the table's own sounds (worked out from the change between two
+ * views) cannot hear: the engine gives a card a new id when it changes zones, so a creature dying
+ * or being exiled, and an instant or sorcery being cast, look like nothing to them.
+ */
+/**
+ * The commander tax the view carries (newer engines: players[].commanderTax, in generic mana, CR 903.8);
+ * null when no player has it, so the client falls back to counting casts.
+ */
+export function viewTax(view: SeatView | null): Map<string, number> | null {
+  if (!view) return null;
+  let out: Map<string, number> | null = null;
+  for (const p of view.players) {
+    const tax = (p as { commanderTax?: unknown }).commanderTax;
+    if (!tax || typeof tax !== 'object') continue;
+    out ??= new Map();
+    for (const [k, n] of Object.entries(tax as Record<string, unknown>)) if (typeof n === 'number' && Number.isFinite(n) && n >= 0) out.set(k, n);
+  }
+  return out;
+}
+
+export function soundFor(e: GameEvent): 'destroyed' | 'exiled' | 'instant' | 'sorcery' | null {
+  const b = e.e as { k: string; from?: string; to?: string; lki?: { types?: string[] } | null };
+  if (b.k !== 'zone') return null;
+  if (b.from === 'battlefield' && b.to === 'graveyard') return 'destroyed';
+  if (b.from === 'battlefield' && b.to === 'exile') return 'exiled';
+  if (b.to === 'stack' && b.from !== 'stack') {
+    const types = b.lki?.types ?? [];
+    if (types.includes('instant')) return 'instant';
+    if (types.includes('sorcery')) return 'sorcery';
+  }
+  return null;
 }
 
 /** The objects and players an event touches, for the table to flash. */
@@ -83,7 +117,10 @@ export class RulesController {
 
   /** The last refusal, until it is dismissed or the table changes. */
   refusal: Refusal | null = null;
-  /** Whether the server will most likely take an undo now: the viewer acted last and nothing final happened. */
+  /**
+   * Whether the server will take an undo now. A server that says so with each view (rulesView.undo)
+   * is believed; an older one is guessed at: the viewer acted last and nothing final happened.
+   */
   undoable = false;
   /** The highest event seq seen; -1 after an undo (the server's seqs go back). */
   lastSeq = -1;
@@ -145,8 +182,13 @@ export class RulesController {
     return this.seats;
   }
 
-  /** Commander tax in mana by card key, counted from the casts this client saw (the view does not carry it). */
+  /**
+   * Commander tax in mana by card key: from the view when the engine sends it (players[].commanderTax),
+   * else counted from the casts this client saw.
+   */
   get tax(): ReadonlyMap<string, number> {
+    const fromView = viewTax(this.view);
+    if (fromView) return fromView;
     return new Map([...this.castsFromCommand].map(([k, n]) => [k, 2 * n]));
   }
 
@@ -154,9 +196,28 @@ export class RulesController {
     return this.names.objects.get(id);
   }
 
+  /** The viewer's card database entry for a card name, when the controller was given the database. */
+  cardData(name: string): Card | undefined {
+    return this.translateContext.card?.(name);
+  }
+
   /** The legal actions for one object (play, cast, abilities, mana). */
   hintsFor(id: string): ActionHint[] {
-    return (this.view?.myActions ?? []).filter((h) => h.obj === id && h.action.t !== 'pass' && h.action.t !== 'cancel');
+    const hints = (this.view?.myActions ?? []).filter((h) => h.obj === id && h.action.t !== 'pass' && h.action.t !== 'cancel');
+    return hints.filter((h) => !this.backFaceNotCastable(h));
+  }
+
+  /**
+   * A transforming (or meld) card is cast or played front face up only (CR 712.11, 712.12 lets only a
+   * modal double-faced card use its back face). The engine offers the back face of any two-faced
+   * card, so those offers are left out here; "Fix" still puts any card anywhere.
+   */
+  private backFaceNotCastable(h: ActionHint): boolean {
+    const a = h.action;
+    if ((a.t !== 'cast' && a.t !== 'playLand') || a.face !== 'back' || h.obj === null) return false;
+    const name = this.object(h.obj)?.def?.name;
+    const layout = name ? this.cardData(name)?.layout : undefined;
+    return layout === 'transform' || layout === 'meld';
   }
 
   /** The prompt being answered, with what the player has picked so far. */
@@ -277,7 +338,10 @@ export class RulesController {
     const out = translateManual(msg, view, {
       ...this.translateContext,
       commanderOf: (seat) => [...this.commanderSeats].find(([, s]) => s === seat)?.[0] ?? null,
-      casts: (key) => this.castsFromCommand.get(key) ?? 0,
+      casts: (key) => {
+        const tax = viewTax(this.view)?.get(key);
+        return tax === undefined ? (this.castsFromCommand.get(key) ?? 0) : Math.round(tax / 2);
+      },
     });
     if (out.kind === 'action') return this.act(out.action, anchor);
     if (out.kind === 'room') {
@@ -327,6 +391,7 @@ export class RulesController {
     switch (m.t) {
       case 'rulesView':
         this.viewArrived(m.view);
+        if (typeof m.undo === 'boolean') this.undoable = m.undo;
         break;
       case 'rulesEvents':
         this.events(m.events);
@@ -398,6 +463,8 @@ export class RulesController {
         const op = b.op as Extract<FixOp, { op: 'commanderCasts' }>;
         this.castsFromCommand.set(op.card, op.set);
       }
+      const sound = soundFor(e);
+      if (sound) this.onSound?.([sound]);
       if (b.k === 'attack' && this.seat !== null && (b.target as Target | null) && 'player' in (b.target as Target) && (b.target as { player: number }).player === this.seat) {
         this.onSound?.(['attacked']);
       }

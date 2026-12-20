@@ -5,11 +5,13 @@ import { describe, expect, it } from 'vitest';
 import type { Action, SeatView } from '@proxytable/rules';
 import { RULES_LIMITS } from '@proxytable/shared';
 import { defaultMove, rulesCards, rulesDeck, type RulesMsg } from './game/rules/testkit.js';
+import { seeded } from './game/testkit.js';
 import { boot, bootClocked, connect, type TestClient } from './testkit.js';
 import type { RunningServer } from './server.js';
 
 const NAMES = ['Ann', 'Bob', 'Cat', 'Dan'];
-const FAST = { rateLimit: { perSecond: 10_000, burst: 10_000 } };
+/** No rate limit, and the server's randomness (seats, the engine's seed, so every deal) fixed per server. */
+const fast = () => ({ rateLimit: { perSecond: 10_000, burst: 10_000 }, rng: seeded(11) });
 
 const rules = (c: TestClient): RulesMsg[] => c.msgs as unknown as RulesMsg[];
 function of<T extends RulesMsg['t']>(c: TestClient, t: T, since = 0): Extract<RulesMsg, { t: T }>[] {
@@ -76,11 +78,22 @@ async function playUntil(cs: TestClient[], cond: (view: SeatView) => boolean, ma
   throw new Error('condition not reached in ' + max + ' moves');
 }
 
+/** A land in the seat's hand; drawn with a fix if the deal gave none, so no test leans on the shuffle. */
+async function landInHand(cs: TestClient[], seat: number): Promise<SeatView['hand'][number]> {
+  for (let i = 0; i < 30; i++) {
+    const land = rv(cs[seat]!).view.hand.find((o) => o.def?.name.includes('L'));
+    if (land) return land;
+    const refused = await act(cs, seat, { t: 'fix', op: { op: 'draw', seat, n: 1 } });
+    if (refused) throw new Error('draw fix refused: ' + refused.reason);
+  }
+  throw new Error('no land in 30 draws');
+}
+
 const inMain = (view: SeatView): boolean => view.stage === 'playing' && view.turn.step === 'main1' && view.turn.priority === view.turn.active;
 
 describe('a rules room over WebSockets', () => {
   it('plays from create through decks, start, mulligans and a few turns with two seats', async () => {
-    const server = await boot(FAST);
+    const server = await boot(fast());
     const [a, b] = await rulesRoom(server, 2);
     expect(a!.view.settings).toMatchObject({ mode: 'rules', absentSeconds: 60, turnTimerSeconds: 0 });
     await start([a!, b!]);
@@ -112,7 +125,7 @@ describe('a rules room over WebSockets', () => {
   });
 
   it('plays a few turns with four seats', async () => {
-    const server = await boot(FAST);
+    const server = await boot(fast());
     const cs = await rulesRoom(server, 4, 'QUAD');
     await start(cs);
     await playUntil(cs, (v) => v.turn.number >= 5, 800);
@@ -125,13 +138,13 @@ describe('a rules room over WebSockets', () => {
   });
 
   it('refuses only to the sender, with the fix that does it anyway; the fix is applied and logged for all', async () => {
-    const server = await boot(FAST);
+    const server = await boot(fast());
     const cs = await rulesRoom(server, 2, 'FIXR');
     await start(cs);
     await playUntil(cs, inMain);
     const active = rv(cs[0]!).view.turn.active;
     const other = 1 - active;
-    const land = rv(cs[other]!).view.hand.find((o) => o.def?.name.includes('L'))!;
+    const land = await landInHand(cs, other);
     const marks = cs.map((c) => c.msgs.length);
     const refused = await act(cs, other, { t: 'playLand', obj: land.id, face: 'front' });
     expect(refused).toMatchObject({ t: 'rulesRefused', reason: expect.any(String), fix: { t: 'fix', op: expect.objectContaining({ obj: land.id }) } });
@@ -149,7 +162,7 @@ describe('a rules room over WebSockets', () => {
   });
 
   it('refuses a stale v with the table as it is now', async () => {
-    const server = await boot(FAST);
+    const server = await boot(fast());
     const cs = await rulesRoom(server, 2, 'STAL');
     await start(cs);
     await playUntil(cs, inMain);
@@ -161,16 +174,18 @@ describe('a rules room over WebSockets', () => {
   });
 
   it('undoes the seat\'s own last action until another seat acts or something final happens', async () => {
-    const server = await boot(FAST);
+    const server = await boot(fast());
     const cs = await rulesRoom(server, 2, 'UNDO');
     await start(cs);
     await playUntil(cs, inMain);
     const seat = rv(cs[0]!).view.turn.active;
     const other = 1 - seat;
     const me = cs[seat]!;
-    const land = rv(me).view.hand.find((o) => o.def?.name.includes('L'))!;
+    const land = await landInHand(cs, seat);
     expect(await act(cs, seat, { t: 'playLand', obj: land.id, face: 'front' })).toBeNull();
     const after = rv(me).v;
+    // The view says who may undo: the seat that acted, nobody else.
+    expect([of(me, 'rulesView').at(-1)?.undo, of(cs[other]!, 'rulesView').at(-1)?.undo]).toEqual([true, false]);
     // Only the seat that acted may undo it.
     let mark = cs[other]!.msgs.length;
     cs[other]!.send({ t: 'undo' });
@@ -183,6 +198,7 @@ describe('a rules room over WebSockets', () => {
     expect(of(cs[other]!, 'rulesUndone').at(-1)).toEqual({ t: 'rulesUndone', seat, v: after + 1 });
     expect(rv(me).view.hand.some((o) => o.def?.name === land.def!.name)).toBe(true);
     expect(cs[other]!.view.log.at(-1)).toBe(NAMES[seat] + ' undoes their last action');
+    expect(of(me, 'rulesView').at(-1)?.undo).toBe(false);
     // One step only.
     mark = me.msgs.length;
     me.send({ t: 'undo' });
@@ -197,7 +213,7 @@ describe('a rules room over WebSockets', () => {
   });
 
   it('sends a reconnecting seat its view again', async () => {
-    const server = await boot(FAST);
+    const server = await boot(fast());
     const [a, b] = await rulesRoom(server, 2, 'BACK');
     await start([a!, b!]);
     await playUntil([a!, b!], (v) => v.stage === 'playing');
@@ -212,7 +228,7 @@ describe('a rules room over WebSockets', () => {
   });
 
   it('a seat that leaves concedes', async () => {
-    const server = await boot(FAST);
+    const server = await boot(fast());
     const [a, b] = await rulesRoom(server, 2, 'GONE');
     await start([a!, b!]);
     b!.send({ t: 'leave' });
@@ -224,7 +240,7 @@ describe('a rules room over WebSockets', () => {
   });
 
   it('lets spectators watch a rules room, seeing what everyone sees', async () => {
-    const server = await boot(FAST);
+    const server = await boot(fast());
     const cs = await rulesRoom(server, 2, 'WTCH');
     const manual = await connect(server);
     await manual.join('MANU', 'Mo');
@@ -251,7 +267,7 @@ describe('a rules room over WebSockets', () => {
   });
 
   it('reports to each owner how the engine reads their cards, and a summary to all', async () => {
-    const server = await boot(FAST);
+    const server = await boot(fast());
     const [a, b] = await rulesRoom(server, 2, 'READ');
     const report = of(a!, 'rulesReport').at(-1)!;
     expect(report).toMatchObject({ full: 39, partly: 0, none: 1 });
@@ -268,7 +284,7 @@ describe('a rules room over WebSockets', () => {
   });
 
   it('warns about a deck that is not a legal Commander deck, and still lets the game start', async () => {
-    const server = await boot(FAST);
+    const server = await boot(fast());
     const [a, b] = await rulesRoom(server, 2, 'WARN');
     const report = of(a!, 'rulesReport').at(-1)!;
     // The invented decks have 40 cards, not 100 (CR 903.5a).
@@ -282,7 +298,7 @@ describe('a rules room over WebSockets', () => {
   });
 
   it('says for each card whether the game does all of it by itself', async () => {
-    const server = await boot(FAST);
+    const server = await boot(fast());
     const c = await connect(server);
     await c.join('AUTO', 'Ann', undefined, { mode: 'rules' });
     const cards = [
@@ -302,7 +318,7 @@ describe('a rules room over WebSockets', () => {
   });
 
   it('sends the setup events once, with log lines, and hides what a seat may not see', async () => {
-    const server = await boot(FAST);
+    const server = await boot(fast());
     const [a, b] = await rulesRoom(server, 2, 'SETU');
     const mark = [a!.msgs.length, b!.msgs.length];
     await start([a!, b!]);
@@ -324,7 +340,7 @@ describe('a rules room over WebSockets', () => {
   });
 
   it('accepts a valid override file from the host and rejects a bad one, or one from anyone else', async () => {
-    const server = await boot(FAST);
+    const server = await boot(fast());
     const [a, b] = await rulesRoom(server, 2, 'OVER');
     const answer = async (c: TestClient, file: unknown) => {
       const mark = c.msgs.length;
@@ -347,7 +363,7 @@ describe('a rules room over WebSockets', () => {
   });
 
   it('holds card data to its limits and refuses a deck whose cards it has no data for', async () => {
-    const server = await boot(FAST);
+    const server = await boot(fast());
     const a = await connect(server);
     await a.join('LIMT', 'Ann', undefined, { mode: 'rules' });
     const errorFor = async (msg: unknown) => {
@@ -370,7 +386,7 @@ describe('a rules room over WebSockets', () => {
 
 describe('the away timer', () => {
   it('gives a disconnected seat its default after the room timeout, and never a present player\'s', async () => {
-    const { server, clock } = await bootClocked(FAST);
+    const { server, clock } = await bootClocked(fast());
     const cs = await rulesRoom(server, 2, 'AWAY', { absentSeconds: 30 });
     await start(cs);
     const waited = rv(cs[0]!).view.waiting[0]!.seat;
@@ -391,7 +407,7 @@ describe('the away timer', () => {
   });
 
   it('with a turn timer, answers for a present player who takes too long', async () => {
-    const { server, clock } = await bootClocked(FAST);
+    const { server, clock } = await bootClocked(fast());
     const cs = await rulesRoom(server, 2, 'TIMR', { turnTimerSeconds: 20 });
     await start(cs);
     const { v } = rv(cs[0]!);
@@ -405,7 +421,7 @@ describe('the away timer', () => {
   });
 
   it('lets a seated player answer for a disconnected one at once', async () => {
-    const server = await boot(FAST);
+    const server = await boot(fast());
     const cs = await rulesRoom(server, 2, 'ACTF');
     await start(cs);
     const waited = rv(cs[0]!).view.waiting[0]!.seat;

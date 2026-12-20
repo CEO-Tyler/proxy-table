@@ -114,6 +114,27 @@ describe('the rules table', () => {
     expect(t.sent.at(-1)).toEqual({ t: 'rules', action: fix, v: 5 });
   });
 
+  it('shows library cards the game lets you see, and Done only hides them until they change', () => {
+    const search = seatView({ ...playable, revealed: [obj('l1', 'Forest', { zone: 'library' }), obj('l2', 'Dawn Recruit', { zone: 'library' })] });
+    const t = mount(search);
+    const look = (): FakeElement => t.root.find('look panel', (el) => el.className.includes('look-panel'));
+    expect(look().hidden).toBe(false);
+    expect(look().className).toContain('rules-look');
+    expect(look().textContent).not.toContain('Done and shuffle');
+    t.root.button('Done').click();
+    expect(look().hidden).toBe(true);
+    expect(t.sent).toEqual([]);
+    t.receive({ t: 'rulesView', view: { ...search, revealed: [obj('l3', 'Forest', { zone: 'library' })], v: 6 }, v: 6 });
+    t.draw();
+    expect(look().hidden).toBe(false);
+  });
+
+  it('offers Concede only to a player still in a game still going', () => {
+    expect(mount(playable).root.button('Concede').disabled).toBe(false);
+    const gone = seatView({ ...playable, players: [rulesPlayer(0, { stops: STOPS, status: 'left' }), rulesPlayer(1)] });
+    expect(mount(gone).root.button('Concede').disabled).toBe(true);
+  });
+
   it('shows Undo only while the server would take it', () => {
     const t = mount(playable);
     expect(t.root.button('Undo').hidden).toBe(true);

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { asFake, type FakeElement } from '../../testing/fakeDom.js';
 import { fakeRules, obj, prompt, rulesUi, seatView } from '../../testing/rulesKit.js';
 import { useFakeDom } from '../../testing/tableKit.js';
-import { renderPrompt } from './promptPanel.js';
+import { modeTexts, renderPrompt } from './promptPanel.js';
 
 useFakeDom();
 
@@ -154,9 +154,9 @@ const CASES: Case[] = [
   ['replacement', { k: 'replacement', options: ['Exile it instead', 'It enters tapped'] }, { k: 'replacement', choice: 0 }, (p) => p.root.button('It enters tapped').click(), { k: 'replacement', choice: 1 }],
   [
     'commanderToCommand',
-    { k: 'commanderToCommand', obj: 'a1', from: 'battlefield', to: 'graveyard' },
+    { k: 'commanderToCommand', obj: 'a1', from: 'graveyard', to: 'command' },
     { k: 'commanderToCommand', move: true },
-    (p) => p.root.button('No, let it go to its graveyard').click(),
+    (p) => p.root.button('No, leave it in your graveyard').click(),
     { k: 'commanderToCommand', move: false },
   ],
   ['yesNo', { k: 'yesNo', text: 'You may draw a card.' }, { k: 'yesNo', yes: false }, (p) => p.root.button('Yes').click(), { k: 'yesNo', yes: true }],
@@ -203,6 +203,17 @@ const CASES: Case[] = [
   ],
   ['resolveByHand', { k: 'resolveByHand', obj: 'a1', text: 'Swap two creatures.' }, { k: 'resolveByHand', done: true }, (p) => p.root.button('Done').click(), { k: 'resolveByHand', done: true }],
 ];
+
+describe('the words of modes', () => {
+  const spell = { id: 's1', kind: 'spell', controller: 0, source: null, text: 'Choose one —\n• Create a 1/1 Spirit token.\n• Draw a card.', targets: [], x: null, modes: [], confidence: 'understood', inProgress: true } as never;
+  it('come from the bullet lines of the spell when the game names them only by number', () => {
+    expect(modeTexts(['Mode 1', 'Mode 2'], [spell])).toEqual(['Mode 1: Create a 1/1 Spirit token.', 'Mode 2: Draw a card.']);
+  });
+  it('stay as the game gave them otherwise', () => {
+    expect(modeTexts(['Add {R}', 'Add {G}'], [spell])).toEqual(['Add {R}', 'Add {G}']);
+    expect(modeTexts(['Mode 1', 'Mode 2', 'Mode 3'], [spell])).toEqual(['Mode 1', 'Mode 2', 'Mode 3']);
+  });
+});
 
 describe('the question panel', () => {
   it('has a case for every kind of prompt the engine has', () => {
@@ -253,6 +264,13 @@ describe('the question panel', () => {
     p.root.button('Plains').click();
     expect(p.root.button('Confirm').disabled).toBe(true);
     expect(p.root.find('problem', (el) => el.className === 'r-problem').textContent).not.toBe('');
+  });
+
+  it('asks about the commander from where it went (the engine asks after it moved, CR 704.6d), and words the title for the viewer', () => {
+    const p = panel(prompt({ k: 'commanderToCommand', obj: 'a1', from: 'exile', to: 'command' }, { k: 'commanderToCommand', move: true }, { title: 'deciding whether to put their commander into the command zone' }));
+    expect(p.root.textContent).toContain('Your commander Dawn Recruit went to exile. Move it to the command zone?');
+    expect(p.root.textContent).toContain('Deciding whether to put your commander into the command zone');
+    expect(p.root.button('No, leave it in exile')).toBeDefined();
   });
 
   it('shows the card text and quick fixes when the player resolves by hand', () => {
