@@ -134,6 +134,6 @@ export class RulesBar {
     this.fix.disabled = rules.spectator;
     for (const b of this.playersOnly) b.disabled = rules.spectator;
     // Once the game is over there is nothing to concede.
-    this.concede.disabled = rules.spectator || view.result !== null;
+    this.concede.disabled = rules.spectator || view.result !== null || (view.viewer !== null && view.players[view.viewer]?.status !== 'playing');
   }
 }

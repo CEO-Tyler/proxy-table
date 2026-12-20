@@ -129,6 +129,12 @@ describe('the rules table', () => {
     expect(look().hidden).toBe(false);
   });
 
+  it('offers Concede only to a player still in a game still going', () => {
+    expect(mount(playable).root.button('Concede').disabled).toBe(false);
+    const gone = seatView({ ...playable, players: [rulesPlayer(0, { stops: STOPS, status: 'left' }), rulesPlayer(1)] });
+    expect(mount(gone).root.button('Concede').disabled).toBe(true);
+  });
+
   it('shows Undo only while the server would take it', () => {
     const t = mount(playable);
     expect(t.root.button('Undo').hidden).toBe(true);
