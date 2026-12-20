@@ -1,6 +1,6 @@
 // Add-ons to the game table. A feature registers once; the table creates it when the table is built,
 // calls `update` after every render and `destroy` when the table goes away.
-import type { PlayerView } from '@proxytable/shared';
+import type { ClientMsg, PlayerView } from '@proxytable/shared';
 import type { Ui } from './uiTypes.js';
 
 /** The table's long-lived elements. */
@@ -22,6 +22,8 @@ export interface TableParts {
 export interface TableFeature {
   /** `previous` is null on the first render of this table. */
   update?(view: PlayerView, previous: PlayerView | null): void;
+  /** The viewer sent this message to the server (before the next state arrives). */
+  sent?(msg: ClientMsg): void;
   destroy?(): void;
 }
 

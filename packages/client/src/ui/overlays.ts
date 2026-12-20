@@ -4,6 +4,8 @@
 import { LIMITS, type CardView, type ClientMsg, type PublicZone, type Zone } from '@proxytable/shared';
 import type { CardIndex, IndexCard } from '../data/cardIndex.js';
 import { h, setChildren, setText } from './dom.js';
+import { isMenuOpen } from './menus.js';
+import { isSettingsOpen } from './settingsDialog.js';
 import type { Ui } from './uiTypes.js';
 import { isNewLook, lookQuery, lookup, relatedTokenNames, tokenRefFor, viewerOf } from './viewModel.js';
 
@@ -71,6 +73,8 @@ export class Overlays {
   private lookIds: string[] = [];
   private readonly revealEl = h('div.reveal-banner');
   private readonly revealText = h('span');
+  /** The cards the viewer closed the banner on; it comes back when the set of revealed cards changes. */
+  private revealDismissed = '';
   private tokensOpen = false;
   private readonly tokenEl = h('div.token-picker');
   private readonly tokenSearch = h('input.search', { type: 'search', placeholder: 'Search tokens (tokens.xml)' });
@@ -90,7 +94,15 @@ export class Overlays {
       shuffle: h('button.btn.small', { type: 'button', onclick: () => (send({ t: 'closeLook' }), send({ t: 'shuffle' })) }, 'Done and shuffle'),
       done: h('button.btn.small.accent', { type: 'button', title: 'Stop looking; the rest stay where they are', onclick: () => send({ t: 'closeLook' }) }, 'Done'),
     };
-    this.revealEl.append(this.revealText, h('button.mini', { type: 'button', onclick: () => send({ t: 'hideRevealed' }) }, 'Hide'));
+    const dismiss = (): void => {
+      this.revealDismissed = this.revealedKey();
+      this.renderReveal();
+    };
+    this.revealEl.append(
+      this.revealText,
+      h('button.mini', { type: 'button', title: 'Stop showing these cards to everyone', onclick: () => send({ t: 'hideRevealed' }) }, 'Hide'),
+      h('button.mini', { type: 'button', title: 'Close this note. Your cards stay revealed to the others.', onclick: dismiss }, '✕'),
+    );
     this.element.append(this.revealEl, this.lookEl, this.pileEl, this.tokenEl);
     // Built once: state updates change the contents, never the filter input, so typing is not interrupted.
     this.lookEl.append(panel(this.lookTitle, null, this.lookFilter, this.lookGrid, this.lookActions));
@@ -102,10 +114,29 @@ export class Overlays {
     this.revealEl.hidden = this.lookEl.hidden = this.pileEl.hidden = this.tokenEl.hidden = true;
     this.lookFilter.addEventListener('input', () => this.renderLook());
     this.tokenSearch.addEventListener('input', () => this.renderTokenResults());
+    document.addEventListener('keydown', this.onKey);
   }
+
+  /** The table is going away. */
+  destroy(): void {
+    document.removeEventListener('keydown', this.onKey);
+  }
+
+  /** Escape closes the top-most panel: the token picker, then a pile viewer, then the look panel. */
+  private readonly onKey = (e: KeyboardEvent): void => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    // A menu or the Settings window closes itself on Escape; one key press closes one thing.
+    if (isMenuOpen() || isSettingsOpen()) return;
+    if (this.tokensOpen) this.tokensOpen = false;
+    else if (this.pile) this.pile = null;
+    else if (!this.lookEl.hidden) return this.ui().send({ t: 'closeLook' });
+    else return;
+    this.render();
+  };
 
   /** Told what the viewer sends, so a search stays a search after a card is put back into the library. */
   noteSent(msg: ClientMsg): void {
+    if (msg.t === 'reveal') this.revealDismissed = ''; // revealing again is news, even the same cards
     if (msg.t !== 'look') return;
     this.searching = msg.n === 'all';
     this.lookFilter.value = '';
@@ -228,8 +259,17 @@ export class Overlays {
   private renderReveal(): void {
     const ui = this.ui();
     const mine = ui.view.revealed.filter((r) => r.owner === ui.view.seat);
-    this.revealEl.hidden = mine.length === 0;
+    if (mine.length === 0) this.revealDismissed = '';
+    this.revealEl.hidden = mine.length === 0 || this.revealedKey() === this.revealDismissed;
     setText(this.revealText, `You are revealing ${mine.length} card${mine.length === 1 ? '' : 's'}: ${mine.map((r) => r.card.ref?.name ?? '?').join(', ')}`);
+  }
+
+  private revealedKey(): string {
+    const ui = this.ui();
+    return ui.view.revealed
+      .filter((r) => r.owner === ui.view.seat)
+      .map((r) => r.card.iid)
+      .join(',');
   }
 
   private renderTokens(): void {
