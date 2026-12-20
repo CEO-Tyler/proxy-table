@@ -1,114 +1,83 @@
 # To do
 
-Made 2026-12-20 from a full check of `main` (fdec381). Each work package owns its own files, so
-packages can run in parallel except where "after" says otherwise.
+What is still open. Made 2026-12-20 from a full check of `main` (fdec381), updated the same day after the
+first fix round (branch `fix/todo-round-1`, edf4aa8). Items fixed in that round were removed; see
+"Done in this round".
 
 ## What was checked
 
-- `npm test`: 764 pass, 24 skipped. `npm run typecheck` and the client build are clean.
-- Two to four browser players on `?fixtures` and `?demo`: every feature in docs/PLAYING.md and
-  docs/UI-ENHANCEMENTS.md works. No console errors. Hidden cards never reached another player's page
-  or socket in normal play.
+- Before the fix round, on `main` (fdec381): `npm test` 764 pass, 24 skipped; `npm run typecheck` and
+  the client build clean. Two to four browser players on `?fixtures` and `?demo`: every feature in
+  docs/PLAYING.md and docs/UI-ENHANCEMENTS.md worked, with no console errors, and hidden cards never
+  reached another player's page or socket in normal play.
 - The real sets (Tyler 330, Luke 280, Caelan 55, cards.xml 36,102) load in the browser in about 4 s,
-  0.2 s the second time. Every custom mana cost parses. Custom and Scryfall pictures, transform,
-  meld, tokens and castable highlights work.
-- Real-data tests (`COCKATRICE_DIR`): 9 fail. Causes are in packages D and H.
+  0.2 s the second time. Custom and Scryfall pictures, transform, meld, tokens and castable highlights
+  work.
+- 9 real-data tests failed on that check because they named the group's own sets, decks and counts. They
+  now read whatever `COCKATRICE_DIR` holds (see "Done in this round"); they were not run again when this
+  file was updated.
 - Not checked: sound by ear, touch, real Chrome folder window, Windows, the exe, play over a network.
 
-## A. Game rules and hidden information (server `game.ts`, `transform.ts`) — strongest model
+## Done in this round
 
-1. Undo leaks hidden cards: undoing a mill puts the logged cards back on top; draw then undo is a
-   free peek. Make mill, draw, look, reveal and an auto-drawing pass final, or drop the undo step
-   whenever hidden cards were shown.
-2. A revealed card left in the library vanishes from `revealed` when drawn, giving away the draw.
-3. Card ids count up (`c1, c2…`), so an opponent can tell which draw a played card was. Use random ids.
-4. A no-op `closeLook` / `hideRevealed` wipes another player's Undo (game.ts:322, 353).
-5. A 400-card commander deck is refused: the server counts commanders twice (game.ts:442).
-6. Reveal and mill log lines have no size limit; one player can push every update to about 1.5 MB
-   and get the others disconnected. Cap line length and total log size.
-7. Transform to the face already showing takes the undo step (transform.ts:22).
-8. Turning a looked-at library card face down loses it from the looking list.
-9. Log wording: passing for a disconnected player, coin shown as "d2", face-down token line.
-10. Undoing a lobby deck change after a settings change shows the old starting life until Start.
+- **A, game rules and hidden information:** undo is final after a draw, look, mill, reveal or drawing pass;
+  revealed cards stay revealed when drawn or put back; card ids are random; no-op closeLook and
+  hideRevealed leave undo alone; a 400-card deck with its commander in the list is accepted; log lines and
+  total log size are capped; log wording (heads/tails, passing for a disconnected player, face-down token).
+- **C, server transport:** a refused or no-op message no longer sends everyone a full update; abandoned
+  rooms can be evicted at the room limit; solo started games are kept 5 minutes; playmats have a per-room
+  share and are freed when a room is empty; timers are injectable (`clock.ts`) and the timing tests use
+  them; no seat countdowns after shutdown; a refused join restarts its timer; no dot-files or links out of
+  `STATIC_DIR`; tests for a foreign seat key, X-Forwarded-For and a socket closing mid-broadcast.
+- **D, card data, mana and pictures:** pictures for names with an apostrophe; Phyrexian hybrid costs
+  (`{G/W/P}`, `{2/P}`, `{C/P}`) and hybrids written without braces; mana text read more carefully
+  (`can not be spent`, "this artifact and a creature", short names, "Tap ~ for"); partly read sources make
+  cards yellow and are listed in the Mana panel; no-cost spells are yellow; below 0 life is judged
+  normally; "X of at least N"; one unreadable picture folder no longer hides the others; failed pictures
+  are retried; unknown cards skip Scryfall; real-data tests no longer name the group's sets or decks.
+- **E, client connection:** the table reconnects after sleep or a network return; a lost seat after a host
+  restart is explained; an unsent chat message stays in the box; the seat key is forgotten only when the
+  server confirms Leave; names are unique per room and a rejoin can rename; a refusal no longer shows
+  next to "Joining room…"; a deck that cannot be read says to choose the folder again; the folder screen
+  says an upload-style folder is a snapshot; tests for the lobby screens.
+- **F, table UI:** Escape closes the pile viewer, look panel and token picker; opponent pile buttons stay
+  usable; revealed cards sit beside an opponent's battlefield; the tax badge hangs below the commander;
+  Leave stays on the header line; the reveal banner has a local close button; Mana panel and zoom
+  buttons are no longer rebuilt on each update; Shift before or during the drag bottoms a card; a token
+  you exile plays the exile sound.
+- **G, docs:** PLAYING.md, UI-ENHANCEMENTS.md, START-HERE.html, HANDOFF.md, README.md, DECISIONS.md and
+  design.md brought up to date; `npm ci` instead of `npm install`; two toolbar tooltips corrected.
 
-Proof scripts for 1 to 4: `~/.cache/proxy-table-check/audit/main-audit/leaks.test.ts`.
+## B. Split game.ts — in progress
 
-## B. Split `game.ts` (791 lines) — after A
+Another piece of work is splitting `packages/server/src/game.ts` into modules. Check the directory
+before adding to it. Wanted with it: a seeded golden replay test (about 200 messages, every view
+recorded) that stays unchanged through the split, and splitting `game.test.ts` the same way, dropping
+its duplicated attack block.
 
-Add a seeded golden replay test first (about 200 messages, every view recorded), then move out
-`view`, `cards`, `library`, `moves`, `lobby`, `turns`, `seats`, `undo` one at a time with the replay
-unchanged. Split `game.test.ts` the same way and drop its duplicated attack block (691-769).
+## C. Server transport
 
-## C. Server transport (`server.ts`, `rooms.ts`, `playmats.ts`, `staticFiles.ts`, their tests)
+1. Behind Tailscale Funnel every visitor arrives from 127.0.0.1, so all of them share the 20-socket and
+   10-rooms-a-minute limits. Add TRUST_LOOPBACK_PROXY, an opt-in that trusts X-Forwarded-For when the
+   connection comes from a loopback proxy. Source: tailscale `ipn/ipnlocal/serve.go`
+   (`addProxyForwardedHeaders`). Test it with a real Funnel.
+2. Env settings for the new options: `soloRoomTtlMs` (default 5 minutes) and `maxPlaymatBytesPerRoom`
+   (about 1.4 MB). `main.ts` does not read them yet; add them to the Host settings table in PLAYING.md.
+3. `applyMessage` could report whether anything changed, so the server need not hash each view to
+   find out.
 
-1. A refused or no-op message still broadcasts a full update to everyone (server.ts:256).
-2. Started rooms with nobody in them can't be evicted; two addresses can fill all 500 rooms.
-3. Playmats share one 64 MB allowance with no per-room or per-address share.
-4. Timing tests race under load (join timeout failed once; ping, TTL and strike tests are the same
-   kind). Inject a clock or timers into `startServer`.
-5. Lobby grace timers run again after shutdown; a refused join leaves its 10 s timer running.
-6. Static files: follow no symlinks, serve no dot-files.
-7. Missing tests: foreign seat key, X-Forwarded-For ignored, socket closing mid-broadcast.
-8. Find out what address Tailscale Funnel visitors arrive from. If it is one shared address, the
-   20-socket and 10-rooms-a-minute limits are shared by everyone on the public link.
+## D. Card data
 
-## D. Card data, mana and pictures (`packages/shared`, `client/ui/castable.ts`, `client/data`)
+1. 7 cost symbols in the joke sets still do not parse (those cards glow yellow).
+2. Transforming to the original face by its ref leaves the card marked as transformed
+   (`transform.ts`).
 
-1. **Pictures missing for 26 cards with an apostrophe in the name** (text face, no warning; hits
-   commanders such as Shaquille O'Neal). Files on disk use `_`. Try both forms (imagePaths.ts:6).
-2. Real-data tests (the `COCKATRICE_DIR` blocks) are hardcoded to a snapshot of the group's data.
-   Make them pass on any current Cockatrice folder:
-   - Read set names from `customsets/` and deck names from `decks/` instead of naming
-     Tyler/Luke/Caelan (manaCost, manaSources, imagePaths tests) or the two decks.
-   - Replace exact counts (Tyler 287, Luke 280 with 30 transform, Caelan 55, the exact pics folder
-     list) with structural checks.
-   - Move the specific-deck and specific-card assertions (deck.test.ts:316-336,
-     online.node.test.ts:283-303, the Ahzidal and `Sol Ring  ` checks) onto invented fixtures in
-     `packages/shared/fixtures/`.
-   - Skip, not fail, when `decks/` is empty or `tokens.xml` is absent.
-3. Mana text read wrongly as known: "Sacrifice this artifact and a creature", short-name prefix
-   ("Sacrifice Food" on Food Chain), "can not be spent"; "Tap ~ for" not read (manaSources.ts:177-235).
-4. A second mana ability with an extra cost gives a wrong "missing a color" (Mystic Gate).
-5. Below 0 life every card glows yellow (affordability.ts:330).
-6. A non-land with no mana cost glows green; it should be yellow (castable.ts:194).
-7. 13 real-card cost forms don't parse (`{G/W/P}`, `{2/P}`, `{C/P}`…).
-8. One unreadable picture folder stops the whole lookup; a failed picture never retries.
-9. A card missing from the database still asks Scryfall for a picture (404).
-10. Small: `imageFileName('..')`, basic-land check not limited to lands, duplicated loops, the wrong
-    `{P}` comment in manaCost.ts:15, "X up to N" is a lower bound.
+## F. Client
 
-## E. Client connection (`client/net`, `lobby.ts`, `chat.ts`)
-
-1. A chat message typed while disconnected is lost: clear the box only when it was sent.
-2. No liveness ping: the table looks frozen after sleep.
-3. After a host restart the player lands in an empty waiting room with no explanation.
-4. Start landing just before Leave forgets the kept seat's key (roomClient.ts:107).
-5. Duplicate names are allowed and a new name on rejoin is ignored (server side: done in A).
-6. A refused fifth player sees "Joining room…" and "The room is full." together.
-7. File-input folder is a snapshot: a new deck needs a re-pick and shows a raw error.
-
-## F. Client table UI (`client/ui` except castable, `client/audio`)
-
-1. Escape doesn't close the graveyard, exile or scry panels; an open panel blocks other pile buttons.
-2. At 1366x768 the revealed strip clips opponents' battlefields, the tax badge covers the commander,
-   and Leave wraps to its own line.
-3. Hide on a reveal banner ends the reveal for everyone; add a local dismiss.
-4. The Mana panel's "Import failed" note never clears; its buttons are rebuilt on every update and
-   can swallow clicks (also zoom.ts).
-5. The "tokens.xml was not found" warning shows on every join screen: show it once, less loudly.
-6. Shift must be pressed after the drag starts to bottom a card; fix or document.
-7. Token leaving the battlefield plays "destroyed" even when exiled.
-8. No tests for lobby screen changes; demo imports server source.
-
-## G. Docs (cheapest model)
-
-1. docs/UI-ENHANCEMENTS.md names a branch and an `F:\` path that no longer exist.
-2. START-HERE.html lacks playmats, sounds, Attack, magnification and resizing.
-3. PLAYING.md: the "needs setting" list is wrong once a commander is chosen (5g Tower, Command
-   Tower, Arcane Signet, Path of Ancestry now work); the 400-card line; "hold Shift".
-4. design.md and tests say Tyler has 287 cards and Caelan's pictures are nested; both changed.
-5. README says `npm install`; it should say `npm ci`. DECISIONS.md cites a missing report.
-6. Discard the uncommitted package-lock.json change (npm-version noise only).
+1. The "tokens.xml was not found" warning shows on every join screen: show it once, less loudly.
+2. An opponent's token leaving the battlefield plays "destroyed" even when exiled. The server log would
+   have to say where it went.
+3. The client demo imports server source (`?demo`).
 
 ## H. Needs a person
 
@@ -129,4 +98,5 @@ Data and assets:
 
 Hands-on:
 - A real playtest; three or four people; sounds by ear; touch; Chrome's own folder window on
-  Windows; building and running ProxyTable.exe; play over the Tailscale link.
+  Windows; building and running ProxyTable.exe; play over the Tailscale link; the new reconnect after
+  sleep in a real browser.

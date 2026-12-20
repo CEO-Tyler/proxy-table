@@ -13,7 +13,7 @@ Cockatrice folder, playing, mana settings and known issues.
 In short, the host runs `release\ProxyTable.exe` (built with `npm run package`), or:
 
 ```
-npm install
+npm ci
 npm run build -w @proxytable/client
 npm run server
 ```
@@ -31,7 +31,7 @@ npm workspaces monorepo (Node 22 or newer):
 ## Commands
 
 ```
-npm install      # install all workspaces
+npm ci           # install all workspaces exactly as package-lock.json says
 npm test         # Vitest, all packages
 npm run typecheck  # tsc --noEmit for every package (tsconfig.json and tsconfig.test.json)
 npm run server   # game server on PORT (default 8787, HOST limits it to one address); serves packages/client/dist once built
@@ -43,7 +43,8 @@ npm run package  # build release/ProxyTable.exe (Windows, Node 25.5 or newer): t
 ```
 
 Tests that read the real Cockatrice folder are skipped unless `COCKATRICE_DIR` points at it
-(for example `C:\Users\<you>\AppData\Local\Cockatrice\Cockatrice`):
+(for example `C:\Users\<you>\AppData\Local\Cockatrice\Cockatrice`). They read whatever sets and decks
+that folder holds, and skip when `decks/` or `tokens.xml` is missing:
 
 ```
 COCKATRICE_DIR="C:\Users\<you>\AppData\Local\Cockatrice\Cockatrice" npm test
