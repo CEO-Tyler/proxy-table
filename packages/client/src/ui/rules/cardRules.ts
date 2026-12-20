@@ -32,7 +32,11 @@ const isCreature = (o: ObjectView): boolean => o.rules?.types.includes('creature
 /** The P/T printed on the card, from the viewer's card database ("2/3"), or null. */
 function printedPt(rules: RulesController, obj: ObjectView): string | null {
   const name = obj.def?.name;
-  return (name ? rules.cardData(name)?.pt?.replace(/\s+/g, '') : undefined) || null;
+  const data = name ? rules.cardData(name) : undefined;
+  if (data) return data.pt?.replace(/\s+/g, '') || null;
+  // A card the database lacks (a token made from text) is drawn with the engine's base P/T.
+  const base = obj.rules?.basePt;
+  return base ? base[0] + '/' + base[1] : null;
 }
 
 /**

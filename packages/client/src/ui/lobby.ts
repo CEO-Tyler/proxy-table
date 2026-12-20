@@ -5,7 +5,7 @@ import { connect, serverUrl } from '../net/connection.js';
 import { createRoomClient, type RoomClient } from '../net/roomClient.js';
 import type { OverrideFile } from '@proxytable/rules';
 import { deckCardData } from '../net/rulesCards.js';
-import { adaptView, deckRefs } from './rules/adapter.js';
+import { adaptView, deckRefs, withEngineCards } from './rules/adapter.js';
 import { RulesController } from './rules/controller.js';
 import { noteSend } from '../net/serverBus.js';
 import { browserStrings, createSeatStore, type SavedSession } from '../net/seatStore.js';
@@ -45,6 +45,8 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
   let playerName = '';
   /** The rules game being shown, in a room played with the rules engine. */
   let rulesGame: RulesController | null = null;
+  /** The card index of a rules game, which also knows what the engine reads on cards the index lacks. */
+  let rulesIndex: CardIndex | null = null;
   const banner = createNetBanner(document.body, { retry: () => client?.retry(), leave: () => leave() });
 
   function closeTable(): void {
@@ -123,11 +125,13 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
       if (view.settings.mode === 'rules' && rulesView) {
         rulesGame ??= new RulesController(client, { card: (name) => index.byName.get(name) });
         rules = rulesGame;
+        const game = rulesGame;
+        rulesIndex ??= withEngineCards(index, () => game.view);
         const mine = rulesView.viewer === null ? [] : [...(deck?.summary.cards ?? [])];
         shown = adaptView(view, rulesView, { refs: deckRefs(rulesView.viewer, mine), tax: rules.tax, commanderSeats: rules.commanderSeats });
       }
       renderTable(shown, {
-        index,
+        index: rules && rulesIndex ? rulesIndex : index,
         overrides,
         root,
         send: (m) => void (client ? client.send(m) : noteSend(false)),
@@ -171,6 +175,7 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
   function drop(): void {
     rulesGame?.destroy();
     rulesGame = null;
+    rulesIndex = null;
     client?.leave();
     client = null;
     seats.clearSession();

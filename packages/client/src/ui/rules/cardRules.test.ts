@@ -24,4 +24,13 @@ describe('the P/T badge', () => {
     const rules = new RulesController(f.link, { card: (name) => (printed[name] ? ({ pt: printed[name] } as Card) : ({} as Card)) });
     expect(battlefield.map((o) => ptShown(rules, o))).toEqual([false, true, true, false]);
   });
+
+  it('takes the engine\'s base P/T as printed for a card the database lacks, such as a token made from text', () => {
+    const tokens = [
+      obj('t1', 'Dawn Spirit', { kind: 'token', rules: objRules('Dawn Spirit', { token: true, pt: [1, 1], basePt: [1, 1] }) }),
+      obj('t2', 'Dawn Spirit', { kind: 'token', rules: objRules('Dawn Spirit', { token: true, pt: [2, 2], basePt: [1, 1] }) }),
+    ];
+    const rules = new RulesController(fakeRulesLink(seatView({ battlefield: tokens })).link, { card: () => undefined });
+    expect(tokens.map((o) => ptShown(rules, o))).toEqual([false, true]);
+  });
 });

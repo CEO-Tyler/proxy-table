@@ -1,9 +1,25 @@
 // The view adapter: what the manual table's renderers get from an engine view.
 import { describe, expect, it } from 'vitest';
-import { obj, roomOf, rulesPlayer, seatView } from '../../testing/rulesKit.js';
-import { adaptView, cardOf, deckRefs, withAttachmentsAfterHosts } from './adapter.js';
+import type { CardIndex } from '../../data/cardIndex.js';
+import { obj, objRules, roomOf, rulesPlayer, seatView } from '../../testing/rulesKit.js';
+import { adaptView, cardOf, deckRefs, withAttachmentsAfterHosts, withEngineCards } from './adapter.js';
 
 const room = roomOf('Ann', 'Bob');
+
+describe('cards the player\'s database does not have', () => {
+  it('are drawn from what the engine reads, so a token made from card text is not "missing"', () => {
+    const spirit = obj('t1', 'Dawn Spirit', {
+      kind: 'token',
+      rules: objRules('Dawn Spirit', { token: true, types: ['creature'], subtypes: ['spirit'], colors: ['W'], pt: [1, 1], basePt: [1, 1], abilities: [{ i: 0, text: 'Flying', conf: 'understood', usable: false }] }),
+    });
+    const base = { findCard: (ref: { name: string }) => (ref.name === 'Plains' ? ({ name: 'Plains' } as never) : undefined), byName: new Map() } as unknown as CardIndex;
+    const index = withEngineCards(base, () => seatView({ battlefield: [spirit] }));
+    expect(index.findCard({ name: 'Plains', set: '', num: '' })).toEqual({ name: 'Plains' });
+    expect(index.findCard({ name: 'Dawn Spirit', set: '', num: '' })).toMatchObject({ name: 'Dawn Spirit', typeLine: 'Token Creature — Spirit', mainType: 'Creature', pt: '1/1', text: 'Flying', colors: ['W'], isToken: true });
+    expect(index.findCard({ name: 'Nowhere Card', set: '', num: '' })).toBeUndefined();
+    expect(index.byName).toBe(base.byName);
+  });
+});
 
 describe('cardOf', () => {
   it.each([
