@@ -49,7 +49,7 @@ export type KeywordBook = Record<string, string>;
  * A book made by learnKeywords also carries, as a property that is not enumerable (so it is no
  * keyword, and is left out of JSON and of copies), the subtypes seen on the type lines of the
  * cards it was learned from: a word that is a creature type somewhere in the same card pool reads
- * as one in lower case too ("a dragonborn"). CompileOptions.subtypes gives them explicitly.
+ * as one in lower case too ("a clockwork"). CompileOptions.subtypes gives them explicitly.
  */
 const BOOK_SUBTYPES = ' subtypes';
 function poolSubtypes(book: KeywordBook | undefined): string[] {

@@ -660,10 +660,10 @@ describe('coin flips (CR 705) and milling triggers', () => {
 
 describe('an override of a line that holds two abilities', () => {
   it('replaces the whole line once', () => {
-    const card = { name: 'Test Court', typeLine: 'Land', mainType: 'Land', manaCost: '', cmc: 0, printings: [], text: '{T}: Add {U} or {R}. Test Court enters the battlefield tapped unless you control a creature with a power 4 or greater.' } as unknown as Card;
+    const card = { name: 'Test Court', typeLine: 'Land', mainType: 'Land', manaCost: '', cmc: 0, printings: [], text: '{T}: Add {G} or {W}. Test Court enters the battlefield tapped unless you control a creature with a toughness 5 or greater.' } as unknown as Card;
     const plain = compileCards([card])[0]?.faces[0]?.abilities ?? [];
     expect(plain.length).toBe(2);
-    const over = { version: 1 as const, cards: { 'Test Court': { lines: { 1: { as: '{T}: Add {U} or {R}. ~ enters tapped unless you control a creature with power 4 or greater.' } } } } };
+    const over = { version: 1 as const, cards: { 'Test Court': { lines: { 1: { as: '{T}: Add {G} or {W}. ~ enters tapped unless you control a creature with toughness 5 or greater.' } } } } };
     const fixed = compileCards([card], over)[0]?.faces[0]?.abilities ?? [];
     expect(fixed.map((a) => [a.kind, a.conf])).toStrictEqual([['activated', 'understood'], ['replacement', 'understood']]);
   });
