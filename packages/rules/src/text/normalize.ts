@@ -180,7 +180,19 @@ function absorbNameWords(s: string, words: readonly string[]): string {
 export function replaceSelf(s: string, names: SelfNames): string {
   let out = s;
   for (const n of names.exact) out = out.replace(wordRe(n), '~');
-  for (const n of names.short) out = out.replace(wordRe(n, 'g'), '~');
+  // A short form at the very start followed by a colon is a keyword being defined ("Leech: When ~
+  // ..." on a card named Leech Bat), not the card naming itself.
+  for (const n of names.short) {
+    out = out.replace(wordRe(n, 'g'), (hit: string, ...rest: unknown[]) => {
+      const at = rest[rest.length - 2] as number;
+      const src = rest[rest.length - 1] as string;
+      const lineStart = at === 0 || src[at - 1] === '\n';
+      if (lineStart && src[at + hit.length] === ':') return hit;
+      // A line that is nothing but the word is a keyword line, not a sentence about the card.
+      const lineEnd = at + hit.length === src.length || src[at + hit.length] === '\n';
+      return lineStart && lineEnd ? hit : '~';
+    });
+  }
   for (const o of OBJECT_WORDS) out = out.replace(wordRe('this ' + o), '~');
   // What is left of a longer name next to "~" ("~ Vader", "Darth ~", "~, Child of ~") goes too.
   if (names.words.length > 0) out = absorbNameWords(out, names.words);
