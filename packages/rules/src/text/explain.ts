@@ -302,7 +302,7 @@ function stepText(s: StepIR, next?: StepIR): { text: string; used: number } {
 }
 
 /** An instruction that starts with what the player does ("draw ..."), not with who else does it ("that player discards ..."). */
-const IMPERATIVE = /^(?:add|attach|cast|choose|copy|counter|create|destroy|discard|draw|exile|flip|gain|goad|if|investigate|look|lose|mill|pay|play|proliferate|put|remove|return|reveal|sacrifice|scry|search|shuffle|surveil|tap|transform|untap|until|you)\b/;
+const IMPERATIVE = /^(?:add|attach|cast|choose|copy|counter|create|destroy|discard|draw|exile|flip|gain|goad|if|investigate|look|lose|mill|pay|play|prevent|proliferate|put|remove|return|reveal|sacrifice|scry|search|shuffle|surveil|tap|transform|untap|until|you)\b/;
 
 function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
   const one = (text: string): { text: string; used: number } => ({ text, used: 1 });
@@ -368,6 +368,8 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     case 'modal': return one(modalHead(s) + '\n' + s.modes.map((m, i) => '• ' + (s.costs ? (s.costs[i] ? costText(s.costs[i] as CostIR) : '{0}') + ' — ' : '') + cap(effectText(m)) + '.').join('\n'));
     case 'delayed': return one(chainText(s.body.steps));
     case 'proliferate': return one('proliferate');
+    case 'prevent': return one('prevent all ' + (s.combat ? 'combat ' : '') + 'damage that would be dealt this turn'
+      + (s.what ? (s.side === 'to' ? ' to ' : s.side === 'by' ? ' by ' : ' to and dealt by ') + refText(s.what) : ''));
     case 'playerSacrifices': return one(PLAYER_WORDS[s.who] + ' sacrifices ' + (s.n === 1 ? aFilter(s.filter) : amountText(s.n) + ' ' + filterText(s.filter, true)));
     case 'pay': {
       const head = s.who === 'you' ? 'you may pay ' + costText(s.cost) : PLAYER_WORDS[s.who] + ' may pay ' + costText(s.cost);

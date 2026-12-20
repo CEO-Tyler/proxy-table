@@ -107,8 +107,8 @@ export const IR_GAPS: readonly IrGap[] = [
   {
     id: 'prevent-damage',
     spell: true,
-    what: 'Preventing damage as a one-shot step or shield (CR 615). A static "prevent all damage that would be dealt to ~" is read; no step creates a prevention shield for a duration.',
-    example: 'Prevent all combat damage that would be dealt this turn.',
+    what: 'Prevention shields that are used up: "prevent the next N damage" (CR 615.7). "Prevent all (combat) damage that would be dealt this turn" (to or by something) and a static "prevent all damage that would be dealt to ~" are read.',
+    example: 'Prevent the next 3 damage that would be dealt to any target this turn.',
     survey: 15,
     compiledAs: 'partial or unread',
   },

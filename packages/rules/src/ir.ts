@@ -158,6 +158,11 @@ export type StepIR =
   | { op: 'grant'; what: Ref; abilities: AbilityIR[]; dur: Duration }
   | { op: 'control'; what: Ref; dur: Duration }
   | { op: 'fight'; a: Ref; b: Ref }                                                       // CR 701.14
+  /**
+   * "Prevent all (combat) damage that would be dealt this turn" (CR 615.1): to what, by what, or
+   * to and by what (side 'both'); to and by everything when what is absent.
+   */
+  | { op: 'prevent'; combat?: true; what?: Ref; side?: 'to' | 'by' | 'both' }
   /** Any number of permanents and players with counters get one more of each kind they have. */
   | { op: 'proliferate' }                                                                 // CR 701.34
   | { op: 'goad'; what: Ref }                                                             // CR 701.15

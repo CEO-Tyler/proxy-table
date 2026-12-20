@@ -159,6 +159,8 @@ export const TEXT_CARDS: readonly (readonly [name: string, type: string, cost: s
   ['Hat', 'Enchantment — Aura', '{P}', '', 'Enchant creature\nEnchanted creature gets +1/+1 and is a Wizard in addition to its other types.'],
   ['Gift', 'Sorcery', '{P}', '', 'Target opponent creates a Treasure token.'],
   ['Tide', 'Sorcery', '{P}', '', 'Proliferate.'],
+  ['Fog', 'Instant', '{P}', '', 'Prevent all combat damage that would be dealt this turn.'],
+  ['Hold', 'Instant', '{P}', '', 'Prevent all combat damage that would be dealt to and dealt by target creature this turn.'],
   ['Battery', 'Artifact', '{1}', '', "{T}: Add {P}. You don't lose this mana until end of turn."],
 ];
 
@@ -172,10 +174,20 @@ export function textCards(seat: Seat): CardSpec[] {
   });
 }
 
-/** The deck the random games play: the stock deck, the cards written as text, and one more land for every five of those. */
+/**
+ * The deck the random games play: the stock deck and the cards written as text, with one more land
+ * for every four of those and one more plain creature for every six, so that games with many
+ * spells still have attackers and blockers.
+ */
 export function playDeck(seat: Seat): CardSpec[] {
   const c = COLORS[seat % COLORS.length] as (typeof COLORS)[number];
-  return [...stockDeck(seat), ...Array.from({ length: Math.round(TEXT_CARDS.length * 0.2) }, () => basic(c.land)), ...textCards(seat)];
+  const guard = (): CardSpec => creature(c.word + ' Guard ' + seat, '{' + c.pip + '}', 1, 3);
+  return [
+    ...stockDeck(seat),
+    ...Array.from({ length: Math.round(TEXT_CARDS.length * 0.25) }, () => basic(c.land)),
+    ...Array.from({ length: Math.round(TEXT_CARDS.length / 6) }, guard),
+    ...textCards(seat),
+  ];
 }
 
 export function playDecks(players: number): CardSpec[][] {

@@ -648,6 +648,20 @@ export interface RuleEffect {
   createdTurn: number;
 }
 
+/**
+ * A prevention effect from a resolved spell or ability that lasts for the turn it was made in
+ * (CR 615.1): all damage, or all combat damage, to and/or by some objects, or to and by everything.
+ */
+export interface PreventionShield {
+  /** The turn it lasts for. */
+  turn: number;
+  combat: boolean;
+  /** null: everything. */
+  objs: ObjId[] | null;
+  /** Damage dealt to the objects, by them, or either. */
+  side: 'to' | 'by' | 'both';
+}
+
 /** A delayed triggered ability (CR 603.7). */
 export interface DelayedTrigger {
   id: string;
@@ -855,6 +869,8 @@ export interface GameState {
   replacements: ReplacementEffect[];
   /** Rule changes from resolved effects; those of static abilities are derived (rules.ts). */
   ruleEffects: RuleEffect[];
+  /** "Prevent all damage that would be dealt this turn ..." from resolved effects (CR 615.1); absent until one is made. */
+  shields?: PreventionShield[];
   delayed: DelayedTrigger[];
   /** Triggered, not yet on the stack (CR 603.3). */
   pendingTriggers: PendingTrigger[];

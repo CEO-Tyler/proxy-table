@@ -448,6 +448,14 @@ function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
     }
     case 'playerSacrifices': return playerSacrifices(run, step, answers);
     case 'proliferate': return proliferate(run, answers);
+    case 'prevent': {
+      // CR 615.1: lasts for this turn; shields of earlier turns are dropped as a new one is made.
+      const objs = step.what ? objectsOf(run, step.what) : null;
+      if (objs !== null && objs.length === 0) return 'next';
+      state.shields = [...(state.shields ?? []).filter((s) => s.turn === state.turn.number), { turn: state.turn.number, combat: step.combat === true, objs, side: step.side ?? 'both' }];
+      if (objs) memo.them = objs;
+      return 'next';
+    }
     case 'returnToHand':
       memo.them = moveAll(run, objectsOf(run, step.what).filter((id) => getObject(state, id).zone !== 'stack' || id !== run.obj.id), 'hand', 'effect');
       return 'next';
@@ -694,7 +702,7 @@ function describe(e: EffectIR): string {
     draw: 'draw', discard: 'discard', mill: 'mill', scry: 'scry', surveil: 'surveil', gainLife: 'gain life', loseLife: 'lose life',
     damage: 'deal damage', destroy: 'destroy', exile: 'exile', sacrifice: 'sacrifice', playerSacrifices: 'sacrifice', returnToHand: 'return to hand',
     move: 'move a card', tap: 'tap', untap: 'untap', counters: 'put or remove counters', token: 'create a token', pump: 'change power and toughness',
-    grant: 'grant an ability', control: 'gain control', fight: 'fight', proliferate: 'proliferate', goad: 'goad', search: 'search a library', shuffle: 'shuffle', addMana: 'add mana',
+    grant: 'grant an ability', control: 'gain control', fight: 'fight', proliferate: 'proliferate', prevent: 'prevent damage', goad: 'goad', search: 'search a library', shuffle: 'shuffle', addMana: 'add mana',
     modal: 'choose a mode', may: 'an optional part', delayed: 'something later', attach: 'attach', counter: 'counter a spell', pay: 'pay a cost',
     dig: 'look at the top cards of a library', impulse: 'exile the top cards of a library', rule: 'change what a permanent may do', transform: 'transform', if: 'check a condition',
   };

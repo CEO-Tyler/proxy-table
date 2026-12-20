@@ -600,3 +600,34 @@ describe('small wordings: counters off, evasion, types added, tokens for a targe
     expect([t.sc.state.objects[t.sc.id('Test Bear')]?.counters, t.sc.state.objects[t.sc.id('Test Ogre')]?.counters]).toStrictEqual([{ '+1/+1': 2, charge: 3 }, { '+1/+1': 1, charge: 2 }]);
   });
 });
+
+describe('prevention for a turn (CR 615.1)', () => {
+  it('"Prevent all combat damage that would be dealt this turn"', () => {
+    const fog = card('Test Fog', 'Instant', '{G}', 'Prevent all combat damage that would be dealt this turn.');
+    const t = playTable({ hands: [[fog], []], battlefield: [[bear], []] });
+    t.cast(0, 'Test Fog');
+    fight(t, [['Test Bear', 1]]);
+    expect(t.life(1)).toBe(40);
+    // Not combat damage, and not the next turn.
+    const bolt = card('Test Spark', 'Instant', '{R}', 'Test Spark deals 2 damage to any target.');
+    const s = playTable({ hands: [[fog, bolt], []] });
+    s.cast(0, 'Test Fog');
+    s.cast(0, 'Test Spark', aimAt([1]));
+    expect(s.life(1)).toBe(38);
+  });
+
+  it('"... to and dealt by target creature this turn", "... this turn to target creature", "... by target creature"', () => {
+    const hold = card('Test Hold', 'Instant', '{W}', 'Prevent all combat damage that would be dealt to and dealt by target creature this turn.');
+    const ward = card('Test Guard', 'Instant', '{W}', 'Prevent all damage that would be dealt this turn to target creature you control.');
+    card('Test Muzzle', 'Instant', '{W}', 'Prevent all combat damage that would be dealt this turn by target attacking creature.');
+    const t = playTable({ hands: [[hold], []], battlefield: [[bear], [ogre]] });
+    t.cast(0, 'Test Hold', aimAt(['Test Bear']));
+    fight(t, [['Test Bear', 1]], [['Test Ogre', 'Test Bear']]);
+    expect([tokens(t, 'Test Bear'), tokens(t, 'Test Ogre'), t.sc.state.objects[t.sc.id('Test Ogre')]?.damage]).toStrictEqual([1, 1, 0]);
+    const bolt = card('Test Flare', 'Instant', '{R}', 'Test Flare deals 3 damage to target creature.');
+    const g = playTable({ hands: [[ward, bolt], []], battlefield: [[bear], []] });
+    g.cast(0, 'Test Guard', aimAt(['Test Bear']));
+    g.cast(0, 'Test Flare', aimAt(['Test Bear']));
+    expect(tokens(g, 'Test Bear')).toBe(1);
+  });
+});

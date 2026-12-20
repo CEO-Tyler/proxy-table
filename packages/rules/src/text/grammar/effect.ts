@@ -317,9 +317,24 @@ const actionWord: P<Steps> = (toks, i, c) => {
   return { v: again ? [...copy(), ...copy()] : copy(), i: i + (again ? 2 : 1) };
 };
 
+const THIS_TURN = lit('this turn');
+const preventSide: P<'to' | 'by' | 'both'> = alt<P<'to' | 'by' | 'both'>[]>(
+  map(alt(lit('to and dealt by'), lit('to and by'), lit('by and dealt to')), () => 'both' as const),
+  map(word('to'), () => 'to' as const), map(word('by'), () => 'by' as const),
+);
+/** "Prevent all combat damage that would be dealt this turn [to/by ...]" (CR 615.1): a one-turn effect, so "this turn" must be said. */
+const preventAll: P<Steps> = alt(
+  map(seq(lit('prevent all'), opt(word('combat')), lit('damage that would be dealt'), THIS_TURN, preventSide, objectRef), ([, combat, , , side, what]) =>
+    one({ op: 'prevent', ...(combat ? { combat: true as const } : {}), what, side })),
+  map(seq(lit('prevent all'), opt(word('combat')), lit('damage that would be dealt'), preventSide, objectRef, THIS_TURN), ([, combat, , side, what]) =>
+    one({ op: 'prevent', ...(combat ? { combat: true as const } : {}), what, side })),
+  map(seq(lit('prevent all'), opt(word('combat')), lit('damage that would be dealt'), THIS_TURN), ([, combat]) =>
+    one({ op: 'prevent', ...(combat ? { combat: true as const } : {}) })),
+);
+
 /** One clause; the longest reading wins. */
 export const clause: P<Steps> = longest<P<Steps>[]>(
-  actionWord,
+  actionWord, preventAll,
   manaStep, draw, simplePlayerCards(['discard', 'discards'], 'discard'), simplePlayerCards(['mill', 'mills'], 'mill'), scry,
   life(['gain', 'gains'], 'gainLife'), life(['lose', 'loses'], 'loseLife'), damage, create, counters, pump,
   verbRef('destroy', 'destroy'), verbRef('exile', 'exile'), verbRef('tap', 'tap'), verbRef('untap', 'untap'), verbRef('counter', 'counter'),

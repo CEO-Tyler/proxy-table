@@ -289,6 +289,7 @@ function numberTargets(body: AbilityBody): AbilityBody {
       case 'pay': { const w = who(s); return drop({ ...w, then: opt(s.then), otherwise: opt(s.otherwise) }); }
       case 'if': return drop({ ...s, then: steps(s.then), otherwise: opt(s.otherwise) });
       case 'rule': case 'transform': return { ...s, what: ref(s.what) };
+      case 'prevent': return s.what ? { ...s, what: ref(s.what) } : s;
       case 'damage': return s.from ? { ...s, from: ref(s.from), to: ref(s.to) } : { ...s, to: ref(s.to) };
       case 'destroy': case 'exile': case 'tap': case 'untap': case 'sacrifice': case 'returnToHand': case 'counter': case 'goad': case 'control':
         return { ...s, what: ref(s.what) };
