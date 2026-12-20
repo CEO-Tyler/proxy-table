@@ -11,14 +11,15 @@ import type {
 } from '@proxytable/shared';
 import { LIMITS, PHASES } from '@proxytable/shared';
 import { declareAttack } from './attack.js';
-import { nameHolder, seatToReclaim } from './reclaim.js';
-import { closeGap } from './seatShift.js';
 import { changeSettings, initialSettings } from './settings.js';
 import { restoreFace, transform } from './transform.js';
 import * as v from './validate.js';
 import { clearCounters, enterHidden, forget, hide, isPublic, label, newCard, ownCard, setFaceDown } from './game/cards.js';
+import { broadcastCue, disconnect, error, join, log, name, removeSeat, takeMessages, type JoinResult } from './game/seats.js';
 import { viewFor } from './game/view.js';
-import { currentTurn, emptyZones, player, randomInt, Refused, settings, type GameState, type PlayerState, type SeatInfo } from './game/state.js';
+import { currentTurn, emptyZones, player, randomInt, Refused, settings, type GameState, type PlayerState } from './game/state.js';
+
+export type { JoinResult } from './game/seats.js';
 
 export interface GameOptions {
   /** Uniform [0, 1) source for shuffles, dice and first-player choice. */
@@ -28,8 +29,6 @@ export interface GameOptions {
   newSeatKey?: () => string;
 }
 
-export type JoinResult = { seat: number; seatKey: string } | { error: string };
-
 /**
  * Actions nothing can be undone past: undoing them would roll the dice again, or take back cards
  * a player has already seen. Any action that shows hidden cards to anyone (a draw, a look, a mill,
@@ -38,9 +37,6 @@ export type JoinResult = { seat: number; seatKey: string } | { error: string };
 const FINAL = new Set(['start', 'mulligan', 'shuffle']);
 
 const HAND_SIZE = 7;
-const LOG_KEEP = 200;
-/** A longer log line is cut short. */
-const LOG_LINE_MAX = 600;
 /** A reveal or mill names this many cards and counts the rest. */
 const LOG_NAMES = 10;
 const VALUE_LIMIT = 1_000_000;
@@ -95,100 +91,19 @@ export class Game {
 
   // ---- seats -------------------------------------------------------------------------------
 
-  /**
-   * Seat a player. A known seatKey restores that seat (reconnect, also after start), under the new
-   * name if one is given and no other seat has it. Otherwise, in the lobby the next free seat is
-   * taken, up to 4 players; in a started game only a disconnected seat can be taken back, by its
-   * name. No two seats share a name (case and outer spaces aside): in the lobby a join under a
-   * seated name gets that seat back if it is disconnected and is refused if not. Spectators are
-   * refused.
-   */
+  /** Seats a player by seat key, or else by name (game/seats.ts). */
   join(name: string, seatKey?: string): JoinResult {
-    if (seatKey !== undefined) {
-      const seat = this.g.seats.findIndex((s) => s.seatKey === seatKey);
-      const info = this.g.seats[seat];
-      if (info) {
-        info.connected = true;
-        this.g.outbox.set(seat, []);
-        const renamed = v.cleanText(name, 1, LIMITS.maxName);
-        if (renamed !== null && renamed !== info.name && nameHolder(this.g.seats, renamed, seat) === null) {
-          this.log(`${info.name} reconnected as ${renamed}`);
-          info.name = renamed;
-        } else {
-          this.log(`${info.name} reconnected`);
-        }
-        return { seat, seatKey: info.seatKey };
-      }
-    }
-    if (this.g.table.started) return this.reclaim(name);
-    const holder = nameHolder(this.g.seats, name);
-    if (holder !== null) {
-      const taken = this.reclaim(name);
-      return 'error' in taken ? { error: `Someone called "${holder}" is already at this table. Join with a different name.` } : taken;
-    }
-    if (this.g.seats.length >= LIMITS.maxPlayers) return { error: 'The room is full.' };
-    const seat = this.g.seats.length;
-    let spare = 1;
-    while (nameHolder(this.g.seats, `Player ${spare}`) !== null) spare += 1;
-    const info: SeatInfo = {
-      name: v.cleanText(name, 1, LIMITS.maxName) ?? `Player ${spare}`,
-      seatKey: this.g.newSeatKey(),
-      connected: true,
-    };
-    this.g.seats.push(info);
-    this.g.table.players.push({
-      deck: null,
-      life: settings(this.g).startingLife,
-      counters: {},
-      zones: emptyZones(),
-      mulligans: 0,
-      owedBottom: 0,
-      looking: [],
-      revealed: [],
-    });
-    // An earlier snapshot would not know this seat; drop it rather than restore a table without it.
-    this.g.undoSlot = null;
-    this.g.outbox.set(seat, []);
-    this.log(`${info.name} joined (seat ${seat + 1})`);
-    return { seat, seatKey: info.seatKey };
-  }
-
-  /** A disconnected seat taken back by name (reclaim.ts). The old key stops working. */
-  private reclaim(name: string): JoinResult {
-    const seat = seatToReclaim(this.g.seats, name);
-    if (typeof seat !== 'number') return seat;
-    const info = this.g.seats[seat]!;
-    info.seatKey = this.g.newSeatKey();
-    info.connected = true;
-    this.g.outbox.set(seat, []);
-    this.log(`${info.name}'s seat was rejoined from a new browser`);
-    return { seat, seatKey: info.seatKey };
+    return join(this.g, name, seatKey);
   }
 
   /** The seat stays reserved and its state kept; views show connected: false. */
   disconnect(seat: number): void {
-    const info = this.g.seats[seat];
-    if (!info || !info.connected) return;
-    info.connected = false;
-    this.g.outbox.set(seat, []);
-    this.log(`${info.name} disconnected`);
+    disconnect(this.g, seat);
   }
 
-  /**
-   * Frees a seat while no game is running; the seats after it move down by one, so the caller must
-   * renumber what it keeps by seat. False, changing nothing, in a started game: there a seat stays
-   * its player's.
-   */
+  /** Frees a seat in the lobby; the seats after it move down by one (game/seats.ts). */
   removeSeat(seat: number): boolean {
-    const info = this.g.seats[seat];
-    if (!info || this.g.table.started) return false;
-    this.g.seats.splice(seat, 1);
-    this.g.table.players.splice(seat, 1);
-    closeGap(this.g.outbox, seat);
-    // A snapshot still holds the freed seat.
-    this.g.undoSlot = null;
-    this.log(`${info.name} left`);
-    return true;
+    return removeSeat(this.g, seat);
   }
 
   get started(): boolean {
@@ -206,9 +121,7 @@ export class Game {
 
   /** Log lines and errors queued for this seat since the last call (empty while disconnected). */
   takeMessages(seat: number): ServerMsg[] {
-    const queue = this.g.outbox.get(seat) ?? [];
-    this.g.outbox.set(seat, []);
-    return queue;
+    return takeMessages(this.g, seat);
   }
 
   // ---- messages ----------------------------------------------------------------------------
@@ -217,7 +130,7 @@ export class Game {
   applyMessage(seat: number, msg: ClientMsg): void {
     if (!this.g.seats[seat]) return;
     const raw: unknown = msg;
-    if (!v.isObject(raw) || typeof raw.t !== 'string') return this.error(seat, 'Malformed message.');
+    if (!v.isObject(raw) || typeof raw.t !== 'string') return error(this.g, seat, 'Malformed message.');
     const before = structuredClone(this.g.table);
     this.g.showedHidden = false;
     try {
@@ -225,7 +138,7 @@ export class Game {
       if (acted) this.g.undoSlot = FINAL.has(raw.t) || this.g.showedHidden ? null : { seat, table: before };
     } catch (e) {
       this.g.table = before;
-      this.error(seat, e instanceof Refused ? e.message : 'That action could not be applied.');
+      error(this.g, seat, e instanceof Refused ? e.message : 'That action could not be applied.');
     }
   }
 
@@ -235,16 +148,16 @@ export class Game {
       case 'chat': {
         const text = v.cleanText(m.text, 1, LIMITS.maxChat);
         if (text === null) throw new Refused('Chat text must be 1 to 500 characters.');
-        this.log(`${this.name(seat)}: ${text}`);
+        log(this.g, `${name(this.g, seat)}: ${text}`);
         return false;
       }
       case 'die': {
         if (!v.intIn(m.sides, LIMITS.minDieSides, LIMITS.maxDieSides)) throw new Refused('A die needs 2 to 1000 sides.');
         const roll = 1 + randomInt(this.g, m.sides);
-        this.log(
+        log(this.g, 
           m.sides === 2
-            ? `${this.name(seat)} flips a coin: ${roll === 1 ? 'heads' : 'tails'}`
-            : `${this.name(seat)} rolls a d${m.sides}: ${roll}`,
+            ? `${name(this.g, seat)} flips a coin: ${roll === 1 ? 'heads' : 'tails'}`
+            : `${name(this.g, seat)} rolls a d${m.sides}: ${roll}`,
         );
         return false;
       }
@@ -282,13 +195,13 @@ export class Game {
         this.shuffleLibrary(p);
         p.mulligans += 1;
         p.owedBottom = p.mulligans;
-        this.log(`${this.name(seat)} mulligans (mulligan ${p.mulligans}: draws 7, puts ${p.mulligans} on the bottom)`);
+        log(this.g, `${name(this.g, seat)} mulligans (mulligan ${p.mulligans}: draws 7, puts ${p.mulligans} on the bottom)`);
         this.drawQuiet(p, HAND_SIZE);
         return true;
       }
       case 'shuffle':
         this.shuffleLibrary(p);
-        this.log(`${this.name(seat)} shuffles their library`);
+        log(this.g, `${name(this.g, seat)} shuffles their library`);
         return true;
       case 'move':
         this.move(seat, m);
@@ -299,10 +212,10 @@ export class Game {
         if (!v.intIn(n, 1, size)) throw new Refused(`Look at 1 to ${size} cards (or 'all').`);
         p.looking = p.zones.library.slice(0, n).map((c) => c.iid);
         this.g.showedHidden = true;
-        this.log(
+        log(this.g, 
           m.n === 'all'
-            ? `${this.name(seat)} searches their library`
-            : `${this.name(seat)} looks at the top ${n === 1 ? 'card' : `${n} cards`} of their library`,
+            ? `${name(this.g, seat)} searches their library`
+            : `${name(this.g, seat)} looks at the top ${n === 1 ? 'card' : `${n} cards`} of their library`,
         );
         return true;
       }
@@ -322,7 +235,7 @@ export class Game {
         }
         p.zones[m.to].push(...milled);
         this.g.showedHidden = true;
-        this.log(`${this.name(seat)} mills ${nameList(milled)} to ${m.to}`);
+        log(this.g, `${name(this.g, seat)} mills ${nameList(milled)} to ${m.to}`);
         return true;
       }
       case 'reveal': {
@@ -338,7 +251,7 @@ export class Game {
         });
         for (const c of cards) if (!p.revealed.includes(c.iid)) p.revealed.push(c.iid);
         this.g.showedHidden = true;
-        this.log(`${this.name(seat)} reveals ${nameList(cards)}`);
+        log(this.g, `${name(this.g, seat)} reveals ${nameList(cards)}`);
         return true;
       }
       case 'hideRevealed':
@@ -349,7 +262,7 @@ export class Game {
         if (typeof m.tapped !== 'boolean') throw new Refused('Malformed tap.');
         const { card } = ownCard(this.g, seat, m.iid);
         card.tapped = m.tapped;
-        this.log(`${this.name(seat)} ${m.tapped ? 'taps' : 'untaps'} ${label(this.g, card)}`);
+        log(this.g, `${name(this.g, seat)} ${m.tapped ? 'taps' : 'untaps'} ${label(this.g, card)}`);
         return true;
       }
       case 'faceDown': {
@@ -363,7 +276,7 @@ export class Game {
           p.looking = p.looking.map((x) => (x === was ? card.iid : x));
           p.revealed = p.revealed.filter((x) => x !== was);
         }
-        this.log(`${this.name(seat)} turns ${m.down ? shown : label(this.g, card)} face ${m.down ? 'down' : 'up'}`);
+        log(this.g, `${name(this.g, seat)} turns ${m.down ? shown : label(this.g, card)} face ${m.down ? 'down' : 'up'}`);
         return true;
       }
       case 'transform': {
@@ -372,14 +285,14 @@ export class Game {
         const result = transform(card, zone, m.ref);
         if ('refused' in result) throw new Refused(result.refused);
         // A face-down card gets no log line: even "transforms" would say what kind of card it is.
-        if (result.changed && !card.faceDown) this.log(`${this.name(seat)} transforms ${was} into ${card.ref.name}`);
+        if (result.changed && !card.faceDown) log(this.g, `${name(this.g, seat)} transforms ${was} into ${card.ref.name}`);
         return result.changed;
       }
       case 'life': {
         if (!v.intIn(m.delta, -LIMITS.maxDelta, LIMITS.maxDelta) || m.delta === 0) throw new Refused('Bad life change.');
         const was = p.life;
         p.life = Math.max(-VALUE_LIMIT, Math.min(VALUE_LIMIT, p.life + m.delta));
-        this.log(`${this.name(seat)}: life ${was} -> ${p.life}`);
+        log(this.g, `${name(this.g, seat)}: life ${was} -> ${p.life}`);
         return true;
       }
       case 'counter': {
@@ -389,11 +302,11 @@ export class Game {
         }
         if (m.iid === null) {
           bump(p.counters, kind, m.delta);
-          this.log(`${this.name(seat)}: ${kind} ${m.delta > 0 ? '+' : ''}${m.delta}`);
+          log(this.g, `${name(this.g, seat)}: ${kind} ${m.delta > 0 ? '+' : ''}${m.delta}`);
         } else {
           const { card } = ownCard(this.g, seat, m.iid);
           bump(card.counters, kind, m.delta);
-          this.log(`${this.name(seat)}: ${kind} ${m.delta > 0 ? '+' : ''}${m.delta} on ${label(this.g, card)}`);
+          log(this.g, `${name(this.g, seat)}: ${kind} ${m.delta > 0 ? '+' : ''}${m.delta} on ${label(this.g, card)}`);
         }
         return true;
       }
@@ -404,7 +317,7 @@ export class Game {
           throw new Refused(`Your battlefield is full (${LIMITS.maxBattlefield} cards); no more tokens.`);
         }
         p.zones.battlefield.push(newCard(this.g, ref, seat, { token: true }));
-        this.log(`${this.name(seat)} creates a ${ref.name} token`);
+        log(this.g, `${name(this.g, seat)} creates a ${ref.name} token`);
         return true;
       }
       case 'phase': {
@@ -412,14 +325,14 @@ export class Game {
         if (!target) throw new Refused('Unknown phase.');
         if (currentTurn(this.g).activeSeat !== seat) throw new Refused('Only the active player changes the phase.');
         this.enterPhase(target);
-        this.log(`${this.name(seat)} moves to ${target}`);
+        log(this.g, `${name(this.g, seat)} moves to ${target}`);
         return true;
       }
       case 'attack': {
         const result = declareAttack(seat, m.seat, currentTurn(this.g).activeSeat, this.g.seats.length);
         if ('refused' in result) throw new Refused(result.refused);
-        this.log(`${this.name(seat)} declares an attack on ${this.name(result.to)}`);
-        this.broadcastCue({ t: 'cue', cue: 'attack', from: seat, to: result.to });
+        log(this.g, `${name(this.g, seat)} declares an attack on ${name(this.g, result.to)}`);
+        broadcastCue(this.g, { t: 'cue', cue: 'attack', from: seat, to: result.to });
         return false;
       }
       case 'passTurn':
@@ -443,7 +356,7 @@ export class Game {
     }
     player(this.g, seat).deck = { cards, commanders };
     const cmdr = commanders.length ? `; commander: ${commanders.map((c) => c.name).join(', ')}` : '';
-    this.log(`${this.name(seat)} chose a deck (${cards.length} cards${cmdr})`);
+    log(this.g, `${name(this.g, seat)} chose a deck (${cards.length} cards${cmdr})`);
   }
 
   private changeSettings(seat: number, m: Record<string, unknown>): void {
@@ -452,7 +365,7 @@ export class Game {
     if (!result) throw new Refused('Malformed settings.');
     this.g.chosen = result.chosen;
     for (const p of this.g.table.players) p.life = this.g.chosen.startingLife;
-    if (result.notes.length > 0) this.log(`${this.name(seat)} changed the settings: ${result.notes.join(', ')}`);
+    if (result.notes.length > 0) log(this.g, `${name(this.g, seat)} changed the settings: ${result.notes.join(', ')}`);
   }
 
   /** Every seated player must have sent a deck. */
@@ -478,7 +391,7 @@ export class Game {
     this.g.table.started = true;
     this.g.table.turn = { activeSeat: first, phase: 'Untap', number: 1 };
     this.g.table.drewThisTurn = false;
-    this.log(`The game starts. ${this.name(first)} goes first.`);
+    log(this.g, `The game starts. ${name(this.g, first)} goes first.`);
   }
 
   // ---- turn flow ---------------------------------------------------------------------------
@@ -496,8 +409,8 @@ export class Game {
     this.g.table.turn = { activeSeat: next, phase: 'Untap', number: turn.number + 1 };
     this.g.table.drewThisTurn = false;
     if (settings(this.g).autoUntap) for (const c of player(this.g, next).zones.battlefield) c.tapped = false;
-    const passes = seat === turn.activeSeat ? 'passes the turn.' : `passes the turn for ${this.name(turn.activeSeat)}, who is disconnected.`;
-    this.log(`${this.name(seat)} ${passes} Turn ${turn.number + 1}: ${this.name(next)}`);
+    const passes = seat === turn.activeSeat ? 'passes the turn.' : `passes the turn for ${name(this.g, turn.activeSeat)}, who is disconnected.`;
+    log(this.g, `${name(this.g, seat)} ${passes} Turn ${turn.number + 1}: ${name(this.g, next)}`);
     this.enterPhase('Main1');
   }
 
@@ -532,7 +445,7 @@ export class Game {
 
     if (card.token && to !== 'battlefield') {
       // A face-down token is not named. That it was a token shows anyway: it turns up nowhere.
-      this.log(`${this.name(seat)}'s ${card.faceDown ? 'face-down' : before} token leaves the battlefield and ceases to exist`);
+      log(this.g, `${name(this.g, seat)}'s ${card.faceDown ? 'face-down' : before} token leaves the battlefield and ceases to exist`);
       return;
     }
     if (card.commander && from === 'command' && to !== 'command') bump(card.counters, 'tax', TAX_STEP);
@@ -561,14 +474,14 @@ export class Game {
     if (from === 'hand' && to === 'library' && at === dest.length - 1 && p.owedBottom > 0) p.owedBottom -= 1;
     const shown = isPublic(to) && !card.faceDown ? label(this.g, card, to) : before;
     const where = to === 'library' ? (at === 0 ? 'the top of their library' : at === dest.length - 1 ? 'the bottom of their library' : 'their library') : to;
-    if (from !== to) this.log(`${this.name(seat)} moves ${shown} from ${from} to ${where}`);
+    if (from !== to) log(this.g, `${name(this.g, seat)} moves ${shown} from ${from} to ${where}`);
   }
 
   private draw(seat: number, n: number): void {
     const p = player(this.g, seat);
     const drawn = this.drawQuiet(p, n);
-    if (drawn < n) this.log(`${this.name(seat)} tries to draw from an empty library`);
-    if (drawn > 0) this.log(`${this.name(seat)} draws ${drawn === 1 ? 'a card' : `${drawn} cards`}`);
+    if (drawn < n) log(this.g, `${name(this.g, seat)} tries to draw from an empty library`);
+    if (drawn > 0) log(this.g, `${name(this.g, seat)} draws ${drawn === 1 ? 'a card' : `${drawn} cards`}`);
   }
 
   private drawQuiet(p: PlayerState, n: number): number {
@@ -606,7 +519,7 @@ export class Game {
     this.g.undoSlot = null;
     // In the lobby the snapshot may be older than the settings; life always shows the current ones.
     if (!this.g.table.started) for (const p of this.g.table.players) p.life = settings(this.g).startingLife;
-    this.log(`${this.name(seat)} undoes their last action`);
+    log(this.g, `${name(this.g, seat)} undoes their last action`);
   }
 
   // ---- views -------------------------------------------------------------------------------
@@ -618,26 +531,4 @@ export class Game {
 
   // ---- helpers -----------------------------------------------------------------------------
 
-  private name(seat: number): string {
-    return this.g.seats[seat]?.name ?? `Seat ${seat + 1}`;
-  }
-
-  private log(line: string): void {
-    const text = line.length > LOG_LINE_MAX ? `${line.slice(0, LOG_LINE_MAX - 1)}…` : line;
-    this.g.logLines.push(text);
-    if (this.g.logLines.length > LOG_KEEP) this.g.logLines.splice(0, this.g.logLines.length - LOG_KEEP);
-    this.g.seats.forEach((s, i) => {
-      if (s.connected) this.g.outbox.get(i)?.push({ t: 'log', text });
-    });
-  }
-
-  private broadcastCue(message: ServerMsg): void {
-    this.g.seats.forEach((s, i) => {
-      if (s.connected) this.g.outbox.get(i)?.push(message);
-    });
-  }
-
-  private error(seat: number, text: string): void {
-    if (this.g.seats[seat]?.connected) this.g.outbox.get(seat)?.push({ t: 'error', text });
-  }
 }
