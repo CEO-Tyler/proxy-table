@@ -70,7 +70,9 @@ export type ClientMsg =
   | { t: 'hideRevealed' }
   | { t: 'undo' }
   | { t: 'chat'; text: string }
-  | { t: 'die'; sides: number };
+  | { t: 'die'; sides: number }
+  /** Announce an attack on another player (active player only). Changes no game state. */
+  | { t: 'attack'; seat: number };
 
 export interface GameSettings {
   startingLife: number;
@@ -180,4 +182,6 @@ export type ServerMsg =
   | { t: 'state'; view: PlayerView }
   | { t: 'log'; text: string }
   | { t: 'error'; text: string }
-  | { t: 'seat'; seatKey: string; seat: number };
+  | { t: 'seat'; seatKey: string; seat: number }
+  /** A momentary event for sounds and effects, such as an attack declaration. */
+  | { t: 'cue'; cue: 'attack'; from: number; to: number };

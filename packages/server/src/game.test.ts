@@ -687,3 +687,83 @@ describe('dice, chat and malformed input', () => {
     expect(game.viewFor(0).log.at(-1)).toBe('Ann: gg');
   });
 });
+
+describe('attack declaration', () => {
+  it('logs it, cues every connected seat and leaves the table and undo alone', () => {
+    const { game } = started();
+    const from = game.viewFor(0).turn!.activeSeat;
+    const to = 1 - from;
+    game.applyMessage(from, { t: 'life', delta: -1 });
+    drain(game, 0);
+    drain(game, 1);
+    const before = game.viewFor(from);
+
+    game.applyMessage(from, { t: 'attack', seat: to });
+
+    for (const seat of [0, 1]) expect(drain(game, seat)).toContainEqual({ t: 'cue', cue: 'attack', from, to });
+    const after = game.viewFor(from);
+    expect(after.log.at(-1)).toMatch(/declares an attack on/);
+    expect({ ...after, log: [] }).toEqual({ ...before, log: [] });
+    game.applyMessage(from, { t: 'undo' });
+    expect(game.viewFor(from).players[from]!.life).toBe(before.players[from]!.life + 1);
+  });
+
+  it('refuses the wrong player, a bad seat, self, and a game that has not started', () => {
+    const lobby = newGame();
+    joined(lobby, 'Ann');
+    joined(lobby, 'Bob');
+    drain(lobby, 0);
+    lobby.applyMessage(0, { t: 'attack', seat: 1 });
+    expect(errors(lobby, 0)).toHaveLength(1);
+
+    const { game } = started();
+    const active = game.viewFor(0).turn!.activeSeat;
+    const other = 1 - active;
+    game.applyMessage(other, { t: 'attack', seat: active });
+    expect(errors(game, other)).toHaveLength(1);
+    for (const seat of [active, -1, 2, 0.5, '1', undefined]) {
+      game.applyMessage(active, { t: 'attack', seat } as unknown as ClientMsg);
+      const out = drain(game, active);
+      expect(out.map((m) => m.t)).toEqual(['error']);
+    }
+  });
+});
+
+describe('attack declaration', () => {
+  it('logs it, cues every connected seat and leaves the table and undo alone', () => {
+    const { game } = started();
+    const from = game.viewFor(0).turn!.activeSeat;
+    const to = 1 - from;
+    game.applyMessage(from, { t: 'life', delta: -1 });
+    drain(game, 0);
+    drain(game, 1);
+    const before = game.viewFor(from);
+
+    game.applyMessage(from, { t: 'attack', seat: to });
+
+    for (const seat of [0, 1]) expect(drain(game, seat)).toContainEqual({ t: 'cue', cue: 'attack', from, to });
+    const after = game.viewFor(from);
+    expect(after.log.at(-1)).toMatch(/declares an attack on/);
+    expect({ ...after, log: [] }).toEqual({ ...before, log: [] });
+    game.applyMessage(from, { t: 'undo' });
+    expect(game.viewFor(from).players[from]!.life).toBe(before.players[from]!.life + 1);
+  });
+
+  it('refuses the wrong player, a bad seat, self, and a game that has not started', () => {
+    const lobby = newGame();
+    joined(lobby, 'Ann');
+    joined(lobby, 'Bob');
+    drain(lobby, 0);
+    lobby.applyMessage(0, { t: 'attack', seat: 1 });
+    expect(errors(lobby, 0)).toHaveLength(1);
+
+    const { game } = started();
+    const active = game.viewFor(0).turn!.activeSeat;
+    game.applyMessage(1 - active, { t: 'attack', seat: active });
+    expect(errors(game, 1 - active)).toHaveLength(1);
+    for (const seat of [active, -1, 2, 0.5, '1', undefined]) {
+      game.applyMessage(active, { t: 'attack', seat } as unknown as ClientMsg);
+      expect(drain(game, active).map((m) => m.t)).toEqual(['error']);
+    }
+  });
+});
