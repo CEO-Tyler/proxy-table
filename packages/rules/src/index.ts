@@ -41,6 +41,8 @@ export { viewFor } from './view.js';
  * hidden from that seat blanked. Send these, never the raw events of apply. view.ts.
  */
 export { eventsFor } from './view.js';
+/** isAutomatic(ability): whether the engine carries out the whole ability with nothing left to resolve by hand. effects.ts. */
+export { isAutomatic } from './effects.js';
 
 /** checkDeck(lib, deck): the deck-building warnings of a Commander deck (CR 903.5, 702.124). commander.ts. */
 export { checkDeck } from './commander.js';

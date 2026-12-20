@@ -3,7 +3,9 @@
 // in the game state. Nothing in this file is given to the engine as data.
 import { describe, expect, it } from 'vitest';
 import { chars } from '../characteristics.js';
+import { isAutomatic } from '../effects.js';
 import type { GameEvent } from '../events.js';
+import { TEXT_CARDS, textCards } from '../testing/table.js';
 import { eventsFor } from '../view.js';
 import { aimAt, blockChoices, both, fight, pick, playTable, readings, say, written, type PlayTable } from '../testing/play.js';
 import { basic, placed, type CardSpec } from '../testing/scenario.js';
@@ -24,6 +26,17 @@ const bolt = card('Test Bolt', 'Instant', '{R}', 'Test Bolt deals 3 damage to an
 const tokens = (t: PlayTable, name: string): number => t.sc.state.zones.battlefield.filter((id) => t.names([id])[0] === name).length;
 const abilityOf = (t: PlayTable, name: string): number => chars(t.sc.state, t.sc.lib, t.sc.id(name)).abilities.findIndex((a) => a.ir.kind === 'activated');
 const power = (t: PlayTable, name: string): number | null => chars(t.sc.state, t.sc.lib, t.sc.id(name)).power;
+
+describe('the cards of the random games (testing/table.ts TEXT_CARDS)', () => {
+  it('are all written as text and all understood, with nothing left to do by hand', () => {
+    const cards = textCards(0);
+    expect(cards.length).toBe(TEXT_CARDS.length);
+    for (const c of cards) {
+      expect(c.extra.length, c.card.name).toBeGreaterThan(0);
+      expect(c.extra.filter((a) => !isAutomatic(a)).map((a) => c.card.name + ': ' + a.span.text)).toStrictEqual([]);
+    }
+  });
+});
 
 describe('paying inside an effect (CR 118.12)', () => {
   const payer = card('Test Forager', 'Creature — Elf', '{1}{G}', 'When Test Forager enters, you may pay {1}{G}. If you do, create a Treasure token.', '1/1');

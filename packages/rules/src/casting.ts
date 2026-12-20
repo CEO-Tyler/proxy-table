@@ -576,6 +576,18 @@ export function targetCandidates(state: GameState, lib: CardLibrary, obj: GameOb
   return out;
 }
 
+/**
+ * Whether what a spell or ability would need to target is there (CR 601.2c): asked before a cast
+ * or an activation is offered, with the object as it would be on the stack. Of a modal effect
+ * the modes the default answer takes are looked at, so that what is offered can be carried through.
+ */
+function targetsThere(state: GameState, lib: CardLibrary, seat: Seat, as: GameObject): boolean {
+  const steps = effectSteps(state, lib, as);
+  const modal = steps.find((s) => s.op === 'modal');
+  const modes = modal && modal.op === 'modal' ? Array.from({ length: modal.min }, (_, i) => i) : [];
+  return targetReqs(steps, modes).every((req) => req.min === 0 || targetCandidates(state, lib, { ...as, controller: seat }, req).length >= req.min);
+}
+
 export const checkAnswer: CastingModule['checkAnswer'] = (state, lib, prompt, answer) => {
   if (prompt.body.k !== 'targets' || answer.k !== 'targets') return null;
   const obj = prompt.for === null ? undefined : findObject(state, prompt.for);
@@ -633,7 +645,10 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
           const info = faceInfo(state, lib, card, face) as FaceInfo;
           const tax = def && card.zone === 'command' ? commanderTax(state, def.key) : 0;
           const mana: CostSymbol[] = tax > 0 ? [...info.manaCost, { kind: 'generic', n: tax }] : [...info.manaCost];
-          if (costs.canPay(state, lib, seat, { mana, parts: [] }, card.id)) hints.push({ action: { t: 'cast', obj: card.id, face }, obj: card.id, label: 'Cast' });
+          const asSpell: GameObject = { ...card, face, controller: seat, stack: makeStackData({ kind: 'spell', text: info.text, confidence: info.confidence, castFrom: card.zone }) };
+          if (costs.canPay(state, lib, seat, { mana, parts: [] }, card.id) && (face === 'back' || targetsThere(state, lib, seat, asSpell))) {
+            hints.push({ action: { t: 'cast', obj: card.id, face }, obj: card.id, label: 'Cast' });
+          }
         }
       }
     }
@@ -643,7 +658,13 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
       d.abilities.forEach((a, i) => {
         if (a.ir.kind !== 'activated' || a.ir.mana) return;
         if (activateProblem(state, lib, seat, perm.id, i) !== null) return;
-        if (costs.canPay(state, lib, seat, a.ir.cost, perm.id)) hints.push({ action: { t: 'activate', obj: perm.id, ability: i }, obj: perm.id, label: a.ir.span.text });
+        if (!costs.canPay(state, lib, seat, a.ir.cost, perm.id)) return;
+        // The ability as it would be on the stack: an object of its own, whose source is the permanent (CR 113.7a).
+        const asAbility: GameObject = {
+          ...perm, id: '', controller: seat,
+          stack: makeStackData({ kind: 'activated', source: perm.id, ability: a.ir, abilityIndex: i, text: a.ir.span.text, confidence: a.ir.conf }),
+        };
+        if (targetsThere(state, lib, seat, asAbility)) hints.push({ action: { t: 'activate', obj: perm.id, ability: i }, obj: perm.id, label: a.ir.span.text });
       });
     }
   }

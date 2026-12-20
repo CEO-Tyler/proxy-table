@@ -13,7 +13,7 @@ import { eventsFor, viewFor } from '../view.js';
 import type { Table } from './harness.js';
 import { Dice, randomMove } from './player.js';
 import type { PlayerOptions } from './player.js';
-import { newTable, SECRET_NAME, secretDecks, stockDecks } from './table.js';
+import { newTable, playDecks, SECRET_NAME, secretDecks } from './table.js';
 
 export interface Step { seat: Seat; action: Action; ok: boolean }
 export type Property = 'invariants' | 'defaults' | 'control' | 'offered' | 'seqs' | 'hidden';
@@ -67,7 +67,7 @@ const namesIn = (text: string): string[] => (text.match(SECRET_NAME) ?? []).map(
 
 /** The decks a game of this kind starts from. */
 export function decksFor(players: number, secret: boolean) {
-  return secret ? secretDecks(players) : stockDecks(players);
+  return secret ? secretDecks(players) : playDecks(players);
 }
 
 /** Plays one random game, checking after every action. A broken property is recorded, not thrown. */
