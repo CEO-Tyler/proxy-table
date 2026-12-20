@@ -6,6 +6,10 @@
 const STEP = /^Turn (\d+) \((.+)\): ([a-z -]+)\.$/;
 /** "Plains becomes tapped.", "Ann adds {W}{G}." (no colon, so never a chat line). */
 const DETAIL = /^[^:]+ (becomes tapped|becomes untapped|adds (\{[^}]+\})+)\.$/;
+/** "Bear moves from Ann's graveyard to exile and ceases to exist." (tokens, and a leaving player's cards) */
+const CEASES = /^[^:]+ moves from .+ and ceases to exist\.$/;
+/** From this many such lines in a row they fold into one (a player leaving takes every card they own). */
+const CEASE_RUN = 3;
 
 export interface LogEntry {
   text: string;
@@ -16,7 +20,17 @@ export interface LogEntry {
 export function compactLog(log: readonly string[], everyStep: boolean): LogEntry[] {
   const out: LogEntry[] = [];
   let turn: string | null = null;
-  for (const text of log) {
+  for (let i = 0; i < log.length; i++) {
+    const text = log[i]!;
+    if (!everyStep && CEASES.test(text)) {
+      let end = i;
+      while (end < log.length && CEASES.test(log[end]!)) end++;
+      if (end - i >= CEASE_RUN) {
+        out.push({ text: end - i + ' cards leave the game and cease to exist ("Every step" lists them).', kind: 'line' });
+        i = end - 1;
+        continue;
+      }
+    }
     const step = STEP.exec(text);
     if (step) {
       if (step[1] !== turn) {

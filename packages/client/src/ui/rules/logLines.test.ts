@@ -18,6 +18,20 @@ const LOG = [
   'Bob adds {G}{G}.',
 ];
 
+describe('a leaving player\'s cards', () => {
+  it('fold into one line from three in a row, and come back with every step', () => {
+    const gone = (n: string) => n + " moves from Ann's graveyard to exile and ceases to exist.";
+    const log = ['Ann loses the game at 0 life.', gone('Bear'), gone('Owl'), gone('Elk'), 'Bob wins the game.', gone('Soldier')];
+    expect(compactLog(log, false).map((e) => e.text)).toEqual([
+      'Ann loses the game at 0 life.',
+      '3 cards leave the game and cease to exist ("Every step" lists them).',
+      'Bob wins the game.',
+      gone('Soldier'),
+    ]);
+    expect(compactLog(log, true).map((e) => e.text)).toEqual(log);
+  });
+});
+
 describe('the rules log', () => {
   it('folds step and mana lines into one heading per turn', () => {
     expect(compactLog(LOG, false)).toEqual([
