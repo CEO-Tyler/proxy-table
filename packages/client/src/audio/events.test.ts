@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { CardView, PlayerSummary, PlayerView } from '@proxytable/shared';
+import type { CardView, PlayerSummary, PlayerView, Zone } from '@proxytable/shared';
 import type { CardLookup } from '../ui/viewModel.js';
-import { coalesce, diffEvents, newLogLines, typeSlot } from './events.js';
+import { coalesce, diffEvents, newLogLines, typeSlot, type DiffContext } from './events.js';
 
 const TYPES: Record<string, string> = {
   Bear: 'Creature — Bear',
@@ -53,7 +53,7 @@ function view(extra: Partial<PlayerView> = {}): PlayerView {
   };
 }
 
-const events = (prev: PlayerView, next: PlayerView) => diffEvents(prev, next, ctx);
+const events = (prev: PlayerView, next: PlayerView, extra: Partial<DiffContext> = {}) => diffEvents(prev, next, { ...ctx, ...extra });
 const board = (cards: CardView[], zones: Partial<PlayerSummary['zones']> = {}, extra: Partial<PlayerSummary> = {}) =>
   view({ players: [player(0, extra, { battlefield: cards, ...zones }), player(1)] });
 
@@ -99,6 +99,17 @@ describe('diffEvents', () => {
     expect(events(before, board([token], { graveyard: [card('1', 'Bear')] }))).toEqual(['destroyed']);
     expect(events(before, board([token], { exile: [card('1', 'Bear')] }))).toEqual(['exiled']);
     expect(events(before, board([card('1', 'Bear')]))).toEqual(['destroyed']);
+  });
+
+  it('keeps a token sent to exile from sounding destroyed, and a token sent to a hand silent', () => {
+    const token = card('2', 'Bear', { token: true });
+    const before = board([token]);
+    const after = board([]);
+    const sentTo = (to: Zone) => events(before, after, { tokenMoves: new Map([['2', to]]) });
+    expect(sentTo('exile')).toEqual(['exiled']);
+    expect(sentTo('graveyard')).toEqual(['destroyed']);
+    expect(sentTo('hand')).toEqual([]);
+    expect(events(before, after)).toEqual(['destroyed']);
   });
 
   it('does not mistake turning a card face down for a play', () => {
