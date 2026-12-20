@@ -956,6 +956,52 @@ Rules knowingly simplified in this batch:
   hand", or the controller for "a creature an opponent controls" triggers; any other use is left
   to the players.
 
+**Fixes from the first real-deck browser games, as built.**
+
+- Which face is cast (CR 712.8, 712.8b, 712.9): only a modal double-faced card (the card
+  database's layout `modal_dfc`, `library.isModalDfc`) offers its back face, to cast or to play
+  as a land. A `transform` or `meld` card, and any layout the engine does not know, is front
+  face up only; `apply` refuses the back face and the refusal carries the usual "do it anyway"
+  fix. A permanent spell enters with the face that was up on the stack (CR 712.10).
+- No mana cost is not a cost of nothing (CR 118.6, 202.1b): `FaceDef.noManaCost` is set when
+  the cost field is empty or unreadable, and such a face is neither offered nor cast ({0} or a
+  bare `0` is a real, free cost, CR 118.5). Lands are played without a cost; a card cast with
+  flashback pays that cost instead. Nothing in the engine casts "without paying its mana cost"
+  yet: that stays a fix.
+- Sloppy data is not offered: a card with no card type on its type line, or a token listed as a
+  card, is neither cast nor played. The fix that puts it on the stack or the battlefield is
+  offered with the refusal.
+- The modes prompt carries each mode in words (`modal.texts`, the bullet lines as written;
+  modes given as data are explained from their instructions): at casting, for a modal trigger as
+  it is put on the stack, and for a modal instruction met while resolving.
+- A quoted ability belongs to what gets it (CR 113.3): `casting.targetReqs` no longer walks
+  the abilities of a token or of "gains ...", nor a reflexive or delayed trigger an effect sets
+  up (CR 603.12, 603.7), whose targets are numbered from 0 on their own and chosen when that
+  ability is put on the stack (CR 603.3d). Words inside the quotation ("that player", X) no
+  longer change how the outer effect is read, and a sentence may end with the quotation.
+- Choices made on resolution (CR 608.2d): `choosePlayer` ("choose an opponent", "choose another
+  player", "choose a player") asks the controller with the `choosePlayer` prompt, emits a
+  `chosen` event and binds "that player" for the rest of the effect; `chooses` ("target
+  opponent chooses a creature they control") asks that player and makes the pick "it". With one
+  possible choice nothing is asked.
+- Targets of a modal effect belong to the chosen modes (CR 700.2, 601.2c): the chosen targets
+  are listed for the chosen modes only, and a target reference finds its own by its number
+  (`casting.targetSlots`), so a mode that is not the first acts on its target. The suggested
+  modes are the first ones whose targets are there (`casting.suggestedModes`), and a modal spell
+  is offered when those can be carried through.
+- A fix under an open question: when a fix leaves a question with a default that would be
+  refused (the spell being paid for was moved away, the only target is gone), the question is
+  asked again for the board as it now is, as the `reaskPrompt` fix does; a task whose subject
+  is gone (combat ended while damage was being assigned, the object being paid for left the
+  stack) takes its answer and stops, and answers nobody is left to take are dropped, so the
+  game never waits on a seat that has nothing to answer.
+- The random-game property test plays one game with fixed combat decks and players that attack
+  and block with everything (`testing/table.combatDecks`, `testing/player.BRAWLER`): its combat
+  checks no longer depend on what the shared text cards happen to do in a few short games.
+
+Simplified on purpose: "choose another player" is "choose an opponent" (no teams, CR 102.2-3); an
+object a player chooses among somebody else's permanents is still by hand.
+
 - The Stage 6 keyword batch (§3.4); DFC transform (712; the homemade data has 30 transform cards); planeswalker loyalty (606); sagas (715); monarch (726) if wanted.
 - Template growth driven by corpus.md.
 - Room default switches to rules once the group trusts it.
