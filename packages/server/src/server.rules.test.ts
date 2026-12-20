@@ -87,7 +87,7 @@ describe('a rules room over WebSockets', () => {
     const view = rv(a!).view;
     expect(view.stage).toBe('mulligan');
     expect(view.hand).toHaveLength(7);
-    expect(a!.view.log.at(-1)).toMatch(/^The game starts with the rules engine\. (Ann|Bob) goes first\.$/);
+    expect(a!.view.log.some((l) => /^The game starts with the rules engine\. (Ann|Bob) goes first\.$/.test(l))).toBe(true);
 
     // The first player to decide takes a mulligan, then keeps and puts a card on the bottom.
     const first = view.waiting[0]!.seat;
@@ -262,9 +262,65 @@ describe('a rules room over WebSockets', () => {
     expect(of(b!, 'rulesReport').every((m) => m.cards.every((c) => c.name.startsWith('S1')))).toBe(true);
     expect(b!.frames.join('\n')).not.toContain('S0U000');
     expect(of(b!, 'rulesSummary').at(-1)!.seats).toEqual([
-      { seat: 0, name: 'Ann', hasDeck: true, cards: 40, full: 39, partly: 0, none: 1 },
-      { seat: 1, name: 'Bob', hasDeck: true, cards: 40, full: 39, partly: 0, none: 1 },
+      { seat: 0, name: 'Ann', hasDeck: true, cards: 40, full: 39, partly: 0, none: 1, warnings: 1 },
+      { seat: 1, name: 'Bob', hasDeck: true, cards: 40, full: 39, partly: 0, none: 1, warnings: 1 },
     ]);
+  });
+
+  it('warns about a deck that is not a legal Commander deck, and still lets the game start', async () => {
+    const server = await boot(FAST);
+    const [a, b] = await rulesRoom(server, 2, 'WARN');
+    const report = of(a!, 'rulesReport').at(-1)!;
+    // The invented decks have 40 cards, not 100 (CR 903.5a).
+    expect(report.warnings).toHaveLength(1);
+    expect(report.warnings![0]).toMatch(/40 cards.*exactly 100/);
+    expect(of(b!, 'rulesReport').at(-1)!.warnings![0]).toMatch(/40 cards/);
+    // Warnings go only to the deck's owner in the report; everyone gets the count.
+    expect(of(a!, 'rulesSummary').at(-1)!.seats.map((s) => s.warnings)).toEqual([1, 1]);
+    await start([a!, b!]);
+    expect(rv(a!).view.stage).toBe('mulligan');
+  });
+
+  it('says for each card whether the game does all of it by itself', async () => {
+    const server = await boot(FAST);
+    const c = await connect(server);
+    await c.join('AUTO', 'Ann', undefined, { mode: 'rules' });
+    const cards = [
+      ...rulesCards('S0'),
+      { name: 'S0V000', text: 'Crew 1', typeLine: 'Artifact — Vehicle', mainType: 'Artifact', manaCost: '{2}', colors: [], colorIdentity: [], pt: '2/2', layout: 'normal', side: 'front' as const, isToken: false, related: [] },
+    ];
+    c.send({ t: 'rulesCards', cards, reset: true });
+    const deck = rulesDeck('S0');
+    c.send({ ...deck, cards: [...deck.cards, { name: 'S0V000', set: 'RUL', num: '1' }] });
+    await c.until(() => of(c, 'rulesReport').length > 0, 'the report');
+    const byName = (n: string) => of(c, 'rulesReport').at(-1)!.cards.find((x) => x.name === n)!;
+    expect(byName('S0N001')).toMatchObject({ reading: 'full', automatic: true });
+    expect(byName('S0L000')).toMatchObject({ automatic: true });
+    expect(byName('S0U000')).toMatchObject({ reading: 'none', automatic: false });
+    // Crew is understood, but the table resolves it by hand.
+    expect(byName('S0V000').automatic).toBe(false);
+  });
+
+  it('sends the setup events once, with log lines, and hides what a seat may not see', async () => {
+    const server = await boot(FAST);
+    const [a, b] = await rulesRoom(server, 2, 'SETU');
+    const mark = [a!.msgs.length, b!.msgs.length];
+    await start([a!, b!]);
+    const first = [a!, b!].map((c, i) => of(c, 'rulesEvents', mark[i])[0]!);
+    expect(first[0]!.events.length).toBeGreaterThan(0);
+    expect(first[0]!.lines).toEqual(first[1]!.lines);
+    // Events come before the first view; the opening draws name each seat's own cards only.
+    for (const [i, c] of [a!, b!].entries()) {
+      const types = rules(c).slice(mark[i]).map((m) => m.t);
+      expect(types.indexOf('rulesEvents')).toBeLessThan(types.indexOf('rulesView'));
+    }
+    const own = (c: TestClient, other: string) => JSON.stringify(of(c, 'rulesEvents', 0)).includes(other);
+    expect(own(a!, 'S1N0')).toBe(false);
+    expect(own(b!, 'S0N0')).toBe(false);
+    const ids = (c: TestClient) => rv(c).view.hand.map((o) => o.id);
+    for (const id of ids(b!)) expect(JSON.stringify(of(a!, 'rulesEvents')) + JSON.stringify(of(a!, 'rulesView'))).not.toContain(id);
+    const seatsSeen = a!.view.log.filter((l) => l.includes('draws seven'));
+    expect(seatsSeen.length).toBeGreaterThan(0);
   });
 
   it('accepts a valid override file from the host and rejects a bad one, or one from anyone else', async () => {

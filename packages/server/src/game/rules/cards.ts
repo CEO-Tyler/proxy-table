@@ -8,6 +8,7 @@ import {
   compileCard,
   defKey,
   explainAbility,
+  isAutomatic,
   learnKeywords,
   makeDef,
   type AbilityIR,
@@ -172,6 +173,7 @@ export function cardReport(def: CardDef): RulesCardReport {
   return {
     name: def.name,
     reading: readingOf(abilities),
+    automatic: abilities.every(isAutomatic),
     token: def.isToken,
     abilities: abilities.map((a) => ({ text: a.span.text, conf: a.conf, reads: explained(a) })),
     notes: [...(def.compiled?.notes ?? [])],

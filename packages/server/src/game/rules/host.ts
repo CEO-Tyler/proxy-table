@@ -10,13 +10,15 @@ import {
   apply,
   defaultAnswer,
   defKey,
+  checkDeck,
   describeEvent,
+  eventsFor,
   makeLibrary,
   newGame,
   seedFrom,
+  setupEvents,
   validateOverrides,
   viewFor,
-  visibleTo,
   waitingOn,
   type Action,
   type ApplyResult,
@@ -59,26 +61,6 @@ type ReportMsg = Extract<RulesServerMsg, { t: 'rulesReport' }>;
 /** Defaults the timers may give in a row with nobody acting; then they wait for a player. */
 const MAX_AUTOMATIC_IN_A_ROW = 200;
 const MAX_REPORTED_PROBLEMS = 20;
-
-/**
- * The events with every id of an object now in a hand or library that the seat may not look at
- * replaced by null. A public event can name such an object (a fix that reveals a card to one
- * player, a card returned from a graveyard to a hand under its new id), and its id would let the
- * other players follow that card through the hidden zone. The log lines are built from the whole
- * events and only ever name what everyone may see.
- */
-export function redact(events: GameEvent[], state: EngineState, seat: Seat | null): GameEvent[] {
-  if (events.length === 0) return events;
-  const hidden = new Set<string>();
-  for (const obj of Object.values(state.objects)) {
-    if (obj.zone !== 'hand' && obj.zone !== 'library') continue;
-    const shown = obj.revealedTo === 'all' || (seat !== null && obj.revealedTo.includes(seat));
-    if (!shown && !(obj.zone === 'hand' && obj.owner === seat)) hidden.add(obj.id);
-  }
-  const json = JSON.stringify(events);
-  if (![...hidden].some((id) => json.includes(id))) return events;
-  return JSON.parse(json, (_key, value: unknown) => (typeof value === 'string' && hidden.has(value) ? null : value)) as GameEvent[];
-}
 
 const emptySeat = (): SeatCards => ({ cards: new Map(), read: null, report: null });
 
@@ -158,7 +140,10 @@ export class RulesRoom implements RulesHost {
     }
     const cards: RulesCardReport[] = deckReport(seat, this.readOf(seat), deck);
     const count = (r: string): number => cards.filter((c) => !c.token && c.reading === r).length;
-    this.seat(seat).report = { t: 'rulesReport', cards, full: count('full'), partly: count('partly'), none: count('none') };
+    // Deck-building warnings (CR 903.5). They are shown, never enforced: the players stay in charge.
+    const key = (r: CardRef): DefKey => defKey(seat, r.name);
+    const warnings = checkDeck(makeLibrary([...this.readOf(seat).defs.values()]), { commanders: deck.commanders.map(key), cards: libraryOf(deck).map(key) });
+    this.seat(seat).report = { t: 'rulesReport', cards, full: count('full'), partly: count('partly'), none: count('none'), warnings };
   }
 
   overrides(seat: number, m: Record<string, unknown>): void {
@@ -236,6 +221,8 @@ export class RulesRoom implements RulesHost {
     this.game = { lib, state, undo: null };
     this.automaticInARow = 0;
     log(g, 'The game starts with the rules engine. ' + name(g, viewFor(state, lib, null).turn.active) + ' goes first.');
+    // The setup's shuffles and opening draws, once, to every seat as the first events (a reconnect does not get them again).
+    this.send(setupEvents(state));
   }
 
   act(seat: number, m: Record<string, unknown>): void {
@@ -325,17 +312,23 @@ export class RulesRoom implements RulesHost {
     const game = this.game!;
     game.undo = undoBy === null ? null : { seat: undoBy, state: game.state };
     game.state = r.state;
+    this.send(r.events);
+  }
+
+  /** Each seat gets the events it may know of, and everyone the public log lines. */
+  private send(all: readonly GameEvent[]): void {
+    const game = this.game!;
     const names = this.g.seats.map((s) => s.name);
     const lines: string[] = [];
-    for (const event of r.events) {
+    for (const event of all) {
       const line = describeEvent(game.state, game.lib, event, names);
       if (line !== null) lines.push(appendLog(this.g, line));
     }
     this.g.seats.forEach((_, seat) => {
-      const events = redact(r.events.filter((e) => visibleTo(e, seat)), game.state, seat);
+      const events = eventsFor(game.state, game.lib, seat, all);
       if (events.length > 0 || lines.length > 0) send(this.g, seat, { t: 'rulesEvents', events, lines });
     });
-    const events = redact(r.events.filter((e) => visibleTo(e, null)), game.state, null);
+    const events = eventsFor(game.state, game.lib, null, all);
     if (events.length > 0 || lines.length > 0) this.spectatorOut.push({ t: 'rulesEvents', events, lines });
   }
 
@@ -368,7 +361,7 @@ export class RulesRoom implements RulesHost {
     const seats: RulesSeatSummary[] = this.g.seats.map((info, seat) => {
       const report = this.seats[seat]?.report;
       const counts = report ? { full: report.full, partly: report.partly, none: report.none } : { full: 0, partly: 0, none: 0 };
-      return { seat, name: info.name, hasDeck: this.g.table.players[seat]?.deck != null, cards: counts.full + counts.partly + counts.none, ...counts };
+      return { seat, name: info.name, hasDeck: this.g.table.players[seat]?.deck != null, cards: counts.full + counts.partly + counts.none, ...counts, warnings: report?.warnings?.length ?? 0 };
     });
     return { t: 'rulesSummary', protocol: RULES_PROTOCOL_VERSION, seats, overrides: this.overrideCounts() };
   }
