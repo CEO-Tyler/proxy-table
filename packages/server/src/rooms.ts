@@ -1,6 +1,7 @@
 // Room registry: one Game per 4-letter code, the live connection of each seat, and the clocks that
 // free an abandoned lobby seat and delete a room nobody has been connected to for a while. No
 // sockets here: a Peer is anything that can be sent a ServerMsg.
+import { createHash } from 'node:crypto';
 import type { ServerMsg } from '@proxytable/shared';
 import { realTimers, type TimerId, type Timers } from './clock.js';
 import type { Game } from './game.js';
@@ -17,6 +18,8 @@ export interface Peer {
 export class Room {
   /** seat -> its live connection. A seat with no entry is disconnected. */
   private readonly peers = new Map<number, Peer>();
+  /** A digest of the state each connection was sent last, so an unchanged view is not sent again. */
+  private readonly sentState = new WeakMap<Peer, string>();
   idleTimer: TimerId | undefined;
 
   /** Frees disconnected seats while no game is running. */
@@ -99,8 +102,20 @@ export class Room {
     for (const [seat, peer] of this.peers) {
       if (peer === skip) continue;
       for (const msg of this.game.takeMessages(seat)) peer.send(msg);
-      peer.send({ t: 'state', view: this.game.viewFor(seat) });
+      this.sendState(seat, peer);
     }
+  }
+
+  /**
+   * Sends the seat's view unless this connection already has exactly that view. So a refused or
+   * no-op message costs nobody a full update: the sender gets its error, everyone else nothing.
+   */
+  sendState(seat: number, peer: Peer): void {
+    const msg: ServerMsg = { t: 'state', view: this.game.viewFor(seat) };
+    const digest = createHash('sha256').update(JSON.stringify(msg)).digest('base64');
+    if (this.sentState.get(peer) === digest) return;
+    this.sentState.set(peer, digest);
+    peer.send(msg);
   }
 }
 

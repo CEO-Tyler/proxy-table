@@ -261,6 +261,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return;
     }
     // From here Game validates every field itself; it refuses (and reports) rather than throws.
+    // A refusal queues an error for the sender only, and broadcast sends a view only where it changed.
     room.game.applyMessage(room.seatOf(conn), msg as ClientMsg);
     room.broadcast();
   }
@@ -311,7 +312,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     // The joiner gets its key and a full state; the join log line is already in that state's log.
     room.game.takeMessages(joined.seat);
     conn.send({ t: 'seat', seatKey: joined.seatKey, seat: joined.seat });
-    conn.send({ t: 'state', view: room.game.viewFor(joined.seat) });
+    room.sendState(joined.seat, conn);
     room.broadcast(conn);
   }
 

@@ -385,6 +385,45 @@ describe('rooms and play over websockets', () => {
   });
 });
 
+describe('what a message sends back', () => {
+  it('answers a refused message with the error alone, to the sender alone', async () => {
+    const { a, b } = await startedPair(await boot());
+    await syncThrough(a, [a, b], 'before');
+    const aMark = a.msgs.length;
+    const bMark = b.msgs.length;
+    b.send({ t: 'move', iid: 'no-such-card', to: 'hand' }); // refused
+    b.send({ t: 'draw', n: 0 }); // refused
+    await syncThrough(b, [a, b], 'after');
+    expect(b.msgs.slice(bMark).map((m) => m.t)).toEqual(['error', 'error', 'log', 'state']);
+    expect(a.msgs.slice(aMark).map((m) => m.t)).toEqual(['log', 'state']);
+  });
+
+  it('sends nothing at all for a message that changes nothing anyone can see', async () => {
+    const { a, b } = await startedPair(await boot());
+    await syncThrough(a, [a, b], 'before');
+    const aMark = a.msgs.length;
+    const bMark = b.msgs.length;
+    a.send({ t: 'closeLook' }); // nothing was being looked at
+    a.send({ t: 'hideRevealed' }); // nothing was revealed
+    await syncThrough(a, [a, b], 'after');
+    expect(a.msgs.slice(aMark).map((m) => m.t)).toEqual(['log', 'state']);
+    expect(b.msgs.slice(bMark).map((m) => m.t)).toEqual(['log', 'state']);
+  });
+
+  it('still sends a change to everyone, including a change only the sender can see', async () => {
+    const { a, b } = await startedPair(await boot());
+    await syncThrough(a, [a, b], 'before');
+    const bMark = b.msgs.length;
+    a.send({ t: 'look', n: 2 }); // logged, so both get a state
+    await a.until(() => a.view.looking.length === 2, 'the looked-at cards');
+    await b.until(() => b.msgs.slice(bMark).some((m) => m.t === 'state'), 'a state for Bob');
+    const mark = a.msgs.length;
+    a.send({ t: 'closeLook' }); // only Ann's own view changes
+    await a.until(() => a.view.looking.length === 0, 'the look closed');
+    expect(a.msgs.slice(mark).map((m) => m.t)).toEqual(['state']);
+  });
+});
+
 // ---- hostile input ---------------------------------------------------------------------------
 
 describe('bad input never reaches the game', () => {

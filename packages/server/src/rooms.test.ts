@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CardRef } from '@proxytable/shared';
+import type { CardRef, ServerMsg } from '@proxytable/shared';
 import { Game } from './game.js';
 import { RoomRegistry, type Peer, type RegistryOptions, type Room } from './rooms.js';
 
@@ -84,6 +84,38 @@ describe('RoomRegistry idle clocks', () => {
     reg.activate(lobby.room);
     vi.advanceTimersByTime(10 * MIN);
     expect(reg.get('LOBB')).toBe(lobby.room);
+  });
+});
+
+describe('Room.broadcast', () => {
+  it('sends a connection its state only when its view has changed', () => {
+    const reg = registry();
+    const room = reg.create('ABCD')!;
+    room.game.join('Ann');
+    room.game.join('Bob');
+    const got: ServerMsg[][] = [[], []];
+    const peers = got.map((list): Peer => ({ send: (m) => void list.push(m), evict() {} }));
+    peers.forEach((p, seat) => room.attach(seat, p));
+    room.broadcast();
+    const states = (seat: number) => got[seat]!.filter((m) => m.t === 'state').length;
+    expect([states(0), states(1)]).toEqual([1, 1]);
+
+    room.broadcast(); // nothing happened
+    room.game.applyMessage(1, { t: 'draw', n: 1 }); // refused: an error for Bob only
+    room.broadcast();
+    expect([states(0), states(1)]).toEqual([1, 1]);
+    expect(got[1]!.at(-1)).toEqual({ t: 'error', text: 'The game has not started yet.' });
+
+    room.game.applyMessage(0, { t: 'chat', text: 'hi' }); // in the log, so in every view
+    room.broadcast();
+    expect([states(0), states(1)]).toEqual([2, 2]);
+
+    // A new connection on a seat gets that seat's state even though the view is the same.
+    const fresh: ServerMsg[] = [];
+    room.attach(1, { send: (m) => void fresh.push(m), evict() {} });
+    room.broadcast();
+    expect(fresh.map((m) => m.t)).toEqual(['state']);
+    expect(states(0)).toBe(2);
   });
 });
 
