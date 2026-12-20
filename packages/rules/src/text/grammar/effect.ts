@@ -232,6 +232,26 @@ const playerSacrifices: P<Steps> = alt(
   map(seq(word('sacrifice'), count, filterPhrase), ([, n, f]) => one({ op: 'playerSacrifices', who: 'you', filter: f.f, n })),
 );
 
+/** One player, never a group: who may be told to choose. */
+const CHOOSERS: readonly PlayerRef[] = ['you', 'thatPlayer', 'targetPlayer', 'targetOpponent', 'defendingPlayer', 'controllerOfIt', 'ownerOfIt'];
+
+/**
+ * Choices made as the effect resolves (CR 608.2d), none of them a target (CR 115.1):
+ * "choose an opponent" / "choose another player" / "choose a player" (what follows says "that
+ * player"), and "target opponent chooses a creature they control" (what follows says "it").
+ */
+const choices: P<Steps> = alt(
+  map(seq(opt(word('you')), word('choose'), alt(lit('an opponent'), lit('another player'))), () => one({ op: 'choosePlayer', from: 'opponent' })),
+  map(seq(opt(word('you')), word('choose'), lit('a player')), () => one({ op: 'choosePlayer', from: 'any' })),
+  map(seq(who, word('chooses', 'choose'), count, filterPhrase, opt(lit('they control'))), ([p, , n, f]) => {
+    // Their own permanents only: "a creature you control" chosen by somebody else is not read.
+    const theirs = f.f.controller === undefined || f.f.controller === 'thatPlayer' || (p === 'you' && f.f.controller === 'you');
+    if (!CHOOSERS.includes(p) || !theirs || (f.f.zone !== undefined && f.f.zone !== 'battlefield')) return null;
+    const { controller: _c, ...filter } = f.f;
+    return one({ op: 'chooses', who: p, filter, n });
+  }),
+);
+
 type OneShotRule = Extract<StepIR, { op: 'rule' }>['rule'];
 const ruleWords: P<OneShotRule[]> = alt<P<OneShotRule[]>[]>(
   map(lit("can't attack or block"), () => ['cantAttack', 'cantBlock'] as OneShotRule[]),
@@ -340,7 +360,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   life(['gain', 'gains'], 'gainLife'), life(['lose', 'loses'], 'loseLife'), damage, create, counters, pump,
   verbRef('destroy', 'destroy'), verbRef('exile', 'exile'), verbRef('tap', 'tap'), verbRef('untap', 'untap'), verbRef('counter', 'counter'),
   map(seq(objectRef, lit('becomes tapped')), ([what]) => one({ op: 'tap', what })),
-  zoneMoves, sacrifice, fight, control, search, shuffle, attach, goad, playerSacrifices, oneShotRule, transform,
+  zoneMoves, sacrifice, fight, control, search, shuffle, attach, goad, playerSacrifices, oneShotRule, transform, choices,
 );
 
 /** Words between clauses: ", then", "and", ",". Filler words cost nothing (docs section 3.1). */

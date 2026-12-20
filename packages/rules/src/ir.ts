@@ -182,6 +182,17 @@ export type StepIR =
   | { op: 'modal'; min: number; max: number; modes: EffectIR[]; costs?: (CostIR | null)[]; freeIf?: ConditionIR;
       /** Each mode in the words of the card, for the prompt that asks which; absent for modes given as data. */
       texts?: string[] }
+  /**
+   * "Choose an opponent", "choose another player", "choose a player": the controller chooses as
+   * the effect resolves (CR 608.2d); it is not a target (CR 115.1). The player chosen is "that
+   * player" (the 'player' binding) for the rest of the effect and for what it sets up.
+   */
+  | { op: 'choosePlayer'; from: 'opponent' | 'any' }
+  /**
+   * "Target opponent chooses a creature they control": that player picks n of their own permanents
+   * as the effect resolves (CR 608.2d); the instructions after it speak of "it" or "them".
+   */
+  | { op: 'chooses'; who: PlayerRef; whoRef?: Ref; filter: ObjectFilter; n: Quantity }
   /** whenYouDo: a reflexive triggered ability (CR 603.12), put on the stack when the player did it. */
   | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR; whenYouDo?: EffectIR; ifYouDont?: EffectIR }
   | { op: 'delayed'; when: TriggerIR; body: EffectIR }                                    // CR 603.7

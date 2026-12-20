@@ -317,6 +317,7 @@ function numberEffect(effect: EffectIR): EffectIR {
         return w.whoRef ? { ...copied, underRef: w.whoRef } : copied;
       }
       case 'may': return drop({ ...s, body: steps(s.body), ifYouDo: opt(s.ifYouDo), whenYouDo: later(s.whenYouDo), ifYouDont: opt(s.ifYouDont) });
+      case 'chooses': return who(s);
       case 'flip': return drop({ ...s, win: opt(s.win), lose: opt(s.lose) });
       case 'modal': return { ...s, modes: s.modes.map(steps) };
       case 'delayed': return { ...s, body: later(s.body) as EffectIR };
@@ -374,6 +375,8 @@ function settleThatPlayer(body: AbilityBody): AbilityBody {
       case 'delayed': out = { ...s, body: eff(s.body) as EffectIR }; break;
       default: {
         const own = ownWords(s);
+        // "Choose an opponent. That player ...": the player chosen as the effect resolves.
+        if (s.op === 'choosePlayer') st.named = true;
         if (!st.named && own.includes('"thatPlayer"')) {
           const plain = 'who' in s && s.who === 'thatPlayer' && !own.includes('"controller":"thatPlayer"');
           if (plain && st.prev?.op === 'returnToHand') out = { ...s, who: 'ownerOfIt' } as StepIR;
