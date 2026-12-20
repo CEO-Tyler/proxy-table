@@ -334,6 +334,8 @@ export interface ManaUnit {
   /** The permanent that produced it. null for mana added by a fix. */
   source: ObjId | null;
   restriction: SpendRestrictionIR | null;
+  /** Stays in the pool as steps and phases end, until the turn does (CR 500.5). */
+  keep?: true;
 }
 
 /**

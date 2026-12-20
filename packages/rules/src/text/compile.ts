@@ -187,15 +187,8 @@ export function learnKeywords(cards: readonly Card[], base: KeywordBook = {}): K
       if (dl && !Object.hasOwn(book, dl.name)) { book[dl.name] = dl.def; continue; }
       if (piece.reminders.length === 0) continue;
       // An action word explained where it is used: "..., loot. (Draw a card, then discard a card. ...)".
-      const said = /^to ([a-z][a-z'-]+),/i.exec(piece.reminders[0] ?? '')?.[1] ?? /([A-Za-z][A-Za-z'-]{2,})[.,]?\s*$/.exec(piece.text)?.[1];
-      const action = said?.toLowerCase();
-      if (action !== undefined && piece.text.trim().split(/\s+/).length > 1 && !Object.hasOwn(book, action) && !KEYWORD_NAMES.includes(action) && !RULES_WORDS.has(action)) {
-        const def = piece.reminders.join(' ');
-        if (effectBody(action, lex(action), PLAIN_CTX_FOR_LEARNING).steps.every((s) => s.op === 'manual') && readAction(def, action, PLAIN_CTX_FOR_LEARNING) !== null) {
-          book[action] = def;
-          continue;
-        }
-      }
+      const action = explainedAction(piece.text, piece.reminders, book);
+      if (action) { book[action.word] = action.def; continue; }
       const kw = inventedKeywordName(piece.text);
       if (kw && !Object.hasOwn(book, kw.name) && readKnownKeyword(piece.text, PLAIN_CTX_FOR_LEARNING) === null) {
         book[kw.name] = piece.reminders.join(' ');
@@ -579,6 +572,8 @@ function compilePiece(p: Piece, f: FaceCtx, override?: LineOverride): AbilityIR[
     const split = splitAbilities([norm]).pieces;
     if (split.length > 1) return split.flatMap((q) => compilePiece({ ...q, raw: p.raw, line: p.line }, f));
   }
+  const told = explainedAction(piece.text, piece.reminders, f.book);
+  if (told) f.book[told.word] = told.def;
   const c = parseCtxFor(f);
   // One keyword with its parameter, read whole first: "Partner with Name, Title" has a comma.
   const single = readKnownKeyword(piece.text, c);
@@ -619,9 +614,25 @@ function compilePiece(p: Piece, f: FaceCtx, override?: LineOverride): AbilityIR[
       return compileDefinition(inv.name, def, span, f, piece.modes);
     }
   }
+  // A Saga's chapter: "I, II — effect" (CR 714.2). The numerals arrive as the line's label.
+  const chapters = chapterNumbers(piece.label);
+  if (chapters && piece.modes.length === 0) {
+    const steps = effectBody(piece.text, lex(piece.text), c).steps;
+    if (steps.length === 0) return [unread(piece.text, span)];
+    return [finish({ kind: 'triggered', when: { ev: 'chapter', chapters }, optional: false, effect: { steps } }, span)];
+  }
   const read = readAbility(piece.text, piece.modes, f, c);
   if (!read) return [unread(piece.modes.length > 0 ? [piece.text, ...piece.modes.map((m) => '• ' + m)].join('\n') : piece.text, span)];
   return read.bodies.map((b) => finish(b, span, read.why));
+}
+
+const ROMAN: Readonly<Record<string, number>> = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6 };
+
+/** "I", "II, III": the chapter numbers a Saga line starts with (CR 714.2); null for any other label. */
+function chapterNumbers(label: string | undefined): number[] | null {
+  if (label === undefined) return null;
+  const parts = label.split(/\s*,\s*/);
+  return parts.every((p) => Object.hasOwn(ROMAN, p)) ? parts.map((p) => ROMAN[p] as number) : null;
 }
 
 /** An invented keyword's abilities, read from its definition (for every card that uses the word). */
@@ -634,6 +645,21 @@ function compileDefinition(name: string, def: string, span: Span, f: FaceCtx, mo
   // Bullet lines under the keyword are the modes its definition speaks of ("Choose one ...").
   const out = pieces.flatMap((p, k) => compilePiece({ ...p, reminders: [], modes: k === 0 && modes.length > 0 ? [...modes] : p.modes }, inner));
   return out.map((a) => ({ ...a, span, why: a.why ? 'keyword ' + name + ': ' + a.why : 'keyword ' + name }));
+}
+
+/**
+ * An action word a line explains as it uses it: "When ~ enters, loot. (Draw a card, then discard a
+ * card. ...)" or "(To loot, draw a card ...)". Only a word the engine has no reading for, and only
+ * when its explanation reads whole.
+ */
+function explainedAction(text: string, reminders: readonly string[], book: KeywordBook): { word: string; def: string } | null {
+  if (reminders.length === 0 || text.trim().split(/\s+/).length < 2) return null;
+  const said = /^to ([a-z][a-z'-]+),/i.exec(reminders[0] ?? '')?.[1] ?? /([A-Za-z][A-Za-z'-]{2,})[.,]?\s*$/.exec(text)?.[1];
+  const word = said?.toLowerCase();
+  if (word === undefined || Object.hasOwn(book, word) || KEYWORD_NAMES.includes(word) || RULES_WORDS.has(word)) return null;
+  const def = reminders.join(' ');
+  if (!effectBody(word, lex(word), PLAIN_CTX_FOR_LEARNING).steps.every((s) => s.op === 'manual')) return null;
+  return readAction(def, word, PLAIN_CTX_FOR_LEARNING) === null ? null : { word, def };
 }
 
 /** The instructions of each invented keyword action, by book: read once, null when the explanation is no plain effect. */

@@ -1045,7 +1045,7 @@ function mana(run: Run, step: Extract<StepIR, { op: 'addMana' }>, answers: Answe
   }
   const made = Array.from({ length: n }, () => options[pick] as ManaType[]).flat();
   // CR 106.4.
-  addMana(state, run.you, made.map((type) => ({ type, snow: false, source: run.self, restriction: step.restriction ? clone(step.restriction) : null })));
+  addMana(state, run.you, made.map((type) => ({ type, snow: false, source: run.self, restriction: step.restriction ? clone(step.restriction) : null, ...(step.keep ? { keep: true as const } : {}) })));
   emit(state, 'public', { k: 'mana', seat: run.you, source: run.self, added: made });
   return 'next';
 }

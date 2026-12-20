@@ -305,10 +305,10 @@ export function manaSources(state: GameState, lib: CardLibrary, seat: Seat): Man
 
 export function addMana(state: GameState, seat: Seat, units: readonly ManaUnit[]): void {
   const pool = playerOf(state, seat).pool;
-  for (const u of units) pool.push({ type: u.type, snow: u.snow, source: u.source, restriction: u.restriction === null ? null : clone(u.restriction) });
+  for (const u of units) pool.push({ type: u.type, snow: u.snow, source: u.source, restriction: u.restriction === null ? null : clone(u.restriction), ...(u.keep ? { keep: true as const } : {}) });
 }
 
-export function emptyPools(state: GameState): void {
-  for (const p of state.players) p.pool = [];
+export function emptyPools(state: GameState, all = true): void {
+  for (const p of state.players) p.pool = all ? [] : p.pool.filter((u) => u.keep === true);
 }
 

@@ -243,6 +243,7 @@ function addManaText(s: Extract<StepIR, { op: 'addMana' }>): string {
     else if (r.k === 'abilities') out += '. Spend this mana only to activate abilities';
     else if (r.k === 'manual') out += '. ' + r.text;
   }
+  if (s.keep) out += ". You don't lose this mana until end of turn";
   return out;
 }
 
@@ -464,6 +465,7 @@ function triggerText(w: TriggerIR): string {
   const whoseP = w.whose === 'opponent' ? 'an opponent' : w.whose === 'each' ? 'a player' : 'you';
   switch (w.ev) {
     case 'enters': return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' enters';
+    case 'chapter': return (w.chapters ?? []).map((n) => ['', 'I', 'II', 'III', 'IV', 'V', 'VI'][n] ?? String(n)).join(', ');
     case 'dies':
       if (w.damagedBy) return 'Whenever ' + subject + ' dealt damage by ' + (w.damagedBy === 'self' ? '~' : 'equipped creature') + ' this turn dies';
       return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' dies';
@@ -685,6 +687,7 @@ export function explainAbility(a: AbilityIR): string {
       return out;
     }
     case 'triggered': {
+      if (a.when.ev === 'chapter') return triggerText(a.when) + ' — ' + effectText(a.effect);
       const head = triggerText(a.when) + ', ' + (a.ifCond ? 'if ' + conditionText(a.ifCond) + ', ' : '');
       // A condition that opens the effect is written after its instruction, since "When ..., if ..." at
       // the front is an intervening "if" (CR 603.4), which is also checked when the event happens.

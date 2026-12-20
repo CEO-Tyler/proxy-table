@@ -120,13 +120,6 @@ export const IR_GAPS: readonly IrGap[] = [
     compiledAs: 'partial (the addMana step is read, the rest manual)',
   },
   {
-    id: 'sagas',
-    what: 'Saga chapters (CR 714): lore counters and chapter abilities.',
-    example: 'I — Create a 1/1 white Soldier creature token.',
-    survey: 5,
-    compiledAs: 'unread',
-  },
-  {
     id: 'enchant-player',
     what: '"Enchant player" and "hexproof from"/"protection from everything": the keyword filter is an ObjectFilter and cannot name players or all things.',
     example: 'Enchant player',

@@ -489,3 +489,54 @@ describe('one object, two things said of it', () => {
     expect([t.life(1), t.life(0)]).toStrictEqual([38, 42]);
   });
 });
+
+describe('Sagas (CR 714)', () => {
+  const tale = card('Test Tale', 'Enchantment — Saga', '{1}{G}', [
+    '(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)',
+    'I — Create a 1/1 green Saproling creature token.',
+    'II, III — You gain 2 life.',
+  ].join('\n'));
+
+  it('reads each chapter and writes it back', () => {
+    expect(readings(tale)).toStrictEqual(['understood', 'understood']);
+    expect(compileText('II, III — You gain 2 life.')[0]).toMatchObject({ kind: 'triggered', when: { ev: 'chapter', chapters: [2, 3] } });
+  });
+
+  it('enters with a lore counter, gets one each precombat main phase, and is sacrificed after the last chapter', () => {
+    const t = playTable({ hands: [[tale], []], libraries: [[bear, bear, bear, bear], [bear, bear, bear, bear]] });
+    t.cast(0, 'Test Tale');
+    expect([tokens(t, 'Saproling'), t.life(0), tokens(t, 'Test Tale') === 1]).toStrictEqual([1, 40, true]);
+    passTo(t, 'end', 1);
+    passTo(t, 'main1', 0);
+    t.settle();
+    expect([t.life(0), tokens(t, 'Test Tale') === 1]).toStrictEqual([42, true]);
+    passTo(t, 'end', 1);
+    passTo(t, 'main1', 0);
+    t.settle();
+    expect([t.life(0), tokens(t, 'Test Tale') === 1, t.names(t.sc.state.zones.graveyard[0] ?? [])]).toStrictEqual([44, false, ['Test Tale']]);
+  });
+
+  it('a land Saga: "~ gains "{T}: Add {G}."" lasts, and mana kept until end of turn outlives the step', () => {
+    const grove = card('Test Grove', 'Enchantment Land — Saga', '', [
+      'I — Test Grove gains "{T}: Add {G} or {W}." and becomes tapped.',
+      "III — Add {G} or {W}. You don't lose this mana until the end of the current turn.",
+    ].join('\n'));
+    expect(readings(grove)).toStrictEqual(['understood', 'understood']);
+    card('Test Battery', 'Artifact', '{1}', "{T}: Add {G}. You don't lose this mana until end of turn.");
+    const deck = [bear, bear, bear, bear, bear];
+    const t = playTable({ battlefield: [[grove], []], libraries: [deck, deck] });
+    passTo(t, 'end', 1);
+    passTo(t, 'main1', 0);
+    const d = chars(t.sc.state, t.sc.lib, t.sc.id('Test Grove'));
+    expect([d.abilities.some((a) => a.ir.kind === 'activated'), t.sc.state.objects[t.sc.id('Test Grove')]?.status.tapped, d.counters.lore]).toStrictEqual([true, true, 1]);
+    passTo(t, 'end', 1);
+    passTo(t, 'main1', 0);
+    passTo(t, 'end', 1);
+    passTo(t, 'main1', 0);
+    expect([tokens(t, 'Test Grove'), t.sc.state.players[0]?.pool.map((u) => u.type)]).toStrictEqual([0, ['G']]);
+    passTo(t, 'beginCombat', 0);
+    expect(t.sc.state.players[0]?.pool.length).toBe(1);
+    passTo(t, 'upkeep', 1);
+    expect(t.sc.state.players[0]?.pool.length).toBe(0);
+  });
+});

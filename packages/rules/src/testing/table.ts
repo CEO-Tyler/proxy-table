@@ -150,6 +150,10 @@ export const TEXT_CARDS: readonly (readonly [name: string, type: string, cost: s
   ['Shove', 'Instant', '{1}{P}', '', "Return target creature to its owner's hand. You may have that player discard a card."],
   ['Wheel', 'Sorcery', '{2}{P}', '', 'Discard your hand, then draw three cards.'],
   ['Net', 'Instant', '{P}', '', 'Tap target creature and put a stun counter on it.'],
+  ['Scout', 'Creature — Human', '{1}{P}', '1/1', 'When ~ enters, muster. (Draw a card, then discard a card. If you discard a nonland card this way, create a 1/1 white Soldier creature token.)'],
+  ['Veil', 'Instant', '{P}', '', "Target creature can't be blocked this turn and gains lifelink until end of turn."],
+  ['Tale', 'Enchantment — Saga', '{1}{P}', '', 'I — Create a 1/1 green Saproling creature token.\nII, III — You gain 2 life.'],
+  ['Battery', 'Artifact', '{1}', '', "{T}: Add {P}. You don't lose this mana until end of turn."],
 ];
 
 /** The text cards of a seat, compiled; names carry the colour word and the seat as the stock deck's do. */
@@ -162,10 +166,10 @@ export function textCards(seat: Seat): CardSpec[] {
   });
 }
 
-/** The deck the random games play: the stock deck, the cards written as text, and three more lands for every ten of those. */
+/** The deck the random games play: the stock deck, the cards written as text, and one more land for every four of those. */
 export function playDeck(seat: Seat): CardSpec[] {
   const c = COLORS[seat % COLORS.length] as (typeof COLORS)[number];
-  return [...stockDeck(seat), ...Array.from({ length: Math.round(TEXT_CARDS.length * 0.3) }, () => basic(c.land)), ...textCards(seat)];
+  return [...stockDeck(seat), ...Array.from({ length: Math.round(TEXT_CARDS.length * 0.25) }, () => basic(c.land)), ...textCards(seat)];
 }
 
 export function playDecks(players: number): CardSpec[][] {

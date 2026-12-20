@@ -193,6 +193,8 @@ interface Fact {
   nth?: number;
   /** For a death: the object's id on the battlefield, as the turn's log knows it. */
   was?: ObjId;
+  /** For a chapter: the lore counters went from above the first number up to the second (CR 714.2b). */
+  lore?: [number, number];
 }
 
 /** Counts an event into the log of the turn (state.ts TurnLog). */
@@ -251,6 +253,9 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
       if (b.to === 'battlefield' && b.new !== null) {
         const f = objFact('enters', b.new);
         if (f) out.push(f);
+        // CR 714.3a: a Saga enters with a lore counter, which is its first chapter.
+        const lore = f?.subject?.counters.lore ?? 0;
+        if (f && lore > 0) out.push({ ...f, ev: 'chapter', lore: [0, lore] });
       }
       if (b.from === 'battlefield' && b.to !== 'battlefield') {
         const it: Record<string, Binding> = { itLki: { lki: clone(b.lki) } };
@@ -282,6 +287,13 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
       const blocked = objFact('becomesBlocked', b.attacker);
       if (blocked) out.push(blocked);
       return out;
+    }
+    case 'counters': {
+      if (b.kind !== 'lore' || b.delta <= 0 || !('obj' in b.on)) return [];
+      const f = objFact('chapter', b.on.obj);
+      if (!f || !f.subject) return [];
+      const now = f.subject.counters.lore ?? 0;
+      return [{ ...f, lore: [now - b.delta, now] }];
     }
     case 'tap': case 'untap': case 'transform': {
       const f = objFact(b.k === 'tap' ? 'tapped' : b.k === 'untap' ? 'untapped' : 'transforms', b.obj);
@@ -349,6 +361,10 @@ export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ct
   }
   if (when.victim) {
     if (!fact.victim || !matchesFilter(state, when.victim, fact.victim, ctx)) return false;
+  }
+  if (when.ev === 'chapter') {
+    const [from, to] = fact.lore ?? [0, 0];
+    if (!fact.subject || fact.subject.id !== ctx.source || !(when.chapters ?? []).some((n) => n > from && n <= to)) return false;
   }
   if (when.nth !== undefined && fact.nth !== when.nth) return false;
   if (when.damagedBy) {

@@ -53,6 +53,17 @@ function performTurnBasedActions(state: GameState, lib: CardLibrary, step: Step)
       // CR 504.1; the player who goes first may skip their first draw (CR 103.8a, settings.skipFirstDraw).
       if (active !== null && !(state.settings.skipFirstDraw && t.number === 1)) zones.draw(state, lib, active, 1);
       return;
+    case 'main1': {
+      // CR 714.3b: as the precombat main phase begins, each Saga the active player controls gets a lore counter.
+      if (active === null) return;
+      const rb = ruleBoard(state, lib);
+      for (const obj of controlledBy(state, lib, active)) {
+        if (!rb.byId.get(obj.id)?.subtypes.includes('Saga')) continue;
+        obj.counters.lore = (obj.counters.lore ?? 0) + 1;
+        emit(state, 'public', { k: 'counters', on: { obj: obj.id }, kind: 'lore', delta: 1 });
+      }
+      return;
+    }
     case 'beginCombat':
       // CR 506.1: the combat phase begins; combat.ts fills this in.
       t.combat = makeCombat();
@@ -117,7 +128,8 @@ export const nextStep: TurnModule['nextStep'] = (state, lib) => {
   const ending = t.step;
   // CR 500.5: effects that last until the end of this step end, then mana pools empty.
   expire(state, (d) => typeof d === 'object' && d.untilStep === ending && d.turn <= t.number);
-  emptyPools(state);
+  // Mana an effect lets a player keep stays until the turn ends.
+  emptyPools(state, ending === 'cleanup');
 
   switch (ending) {
     case 'cleanup':

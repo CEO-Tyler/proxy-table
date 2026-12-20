@@ -158,7 +158,9 @@ export type StepIR =
   | { op: 'search'; who: PlayerRef; filter: ObjectFilter; to: ZoneName; n: Quantity; reveal?: true; tapped?: true }   // CR 701.23
   | { op: 'shuffle'; who: PlayerRef }                                                     // CR 701.24
   | { op: 'move'; what: Ref; to: ZoneName; pos?: 'top' | 'bottom'; tapped?: true; transformed?: true; under?: 'you' | 'owner'; counters?: { kind: string; n: number } }   // any other zone change
-  | { op: 'addMana'; choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; restriction?: SpendRestrictionIR }   // CR 106
+  | { op: 'addMana'; choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; restriction?: SpendRestrictionIR;
+      /** "You don't lose this mana as steps and phases end" for the rest of the turn (CR 500.5). */
+      keep?: 'untilEOT' }                                                                    // CR 106
   /**
    * CR 700.2. costs: an additional cost for each mode ("• {1} — Draw a card."), paid as the spell
    * is cast for the modes chosen (CR 601.2b, 601.2f); null is a mode with none. freeIf: the mode
@@ -271,7 +273,9 @@ export type ConditionIR =
  */
 export interface TriggerIR {
   ev: 'enters' | 'dies' | 'leaves' | 'attacks' | 'blocks' | 'dealsDamage' | 'dealtDamage' | 'cast' | 'step'
-    | 'becomesTarget' | 'draws' | 'gainsLife' | 'mills' | 'tapped' | 'becomesBlocked' | 'untapped' | 'transforms';
+    | 'becomesTarget' | 'draws' | 'gainsLife' | 'mills' | 'tapped' | 'becomesBlocked' | 'untapped' | 'transforms'
+    /** A chapter of the Saga itself: its lore counters reached one of chapters (CR 714.2b). */
+    | 'chapter';
   filter?: ObjectFilter;
   step?: Step;
   whose?: 'your' | 'each' | 'opponent';
@@ -282,6 +286,8 @@ export interface TriggerIR {
   alone?: true;
   /** Damage events: what was dealt the damage ("deals combat damage to a creature"). */
   victim?: ObjectFilter;
+  /** For a chapter: the chapter numbers that have this ability ("II, III"). */
+  chapters?: number[];
   /** For a cast: only that player's nth spell of the turn ("your second spell each turn"). */
   nth?: number;
   /** For dies: only a creature dealt damage this turn by the source, or by what the source is attached to. */

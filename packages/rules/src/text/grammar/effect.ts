@@ -118,6 +118,20 @@ const each_ = opt(word('each'));
 
 const quoted: P<string> = tok((tk) => (tk.k === 'quote' ? tk.text : null));
 
+/** A quoted ability, read. */
+const quotedAbilities: P<AbilityIR[]> = (t, i, c) => {
+  const r = quoted(t, i, c);
+  if (!r) return null;
+  const nested = c.compileQuoted(r.v);
+  return nested.length === 0 ? null : { v: nested, i: r.i };
+};
+
+/** "You don't lose this mana until end of turn" (CR 500.5). */
+const keepMana = alt(
+  seq(alt(lit("you don't lose this mana"), lit('you do not lose this mana')), alt(lit('until end of turn'), lit('until the end of turn'), lit('until the end of the current turn'), lit('until the end of the turn'), lit('as steps and phases end this turn'))),
+  seq(lit('until end of turn'), opt(punct(',')), lit("you don't lose this mana as steps and phases end")),
+);
+
 /** A granted keyword as an ability (CR 702), parameters kept. */
 export function kwAbility(k: KeywordRead): AbilityIR {
   const { kw, ...extra } = k;
@@ -155,6 +169,8 @@ const pump: P<Steps> = longest(
     (more ? [{ op: 'pump', what, p, t: tg, dur }, { op: 'grant', what: { t: 'it' }, abilities: more[2], dur }] : [{ op: 'pump', what, p, t: tg, dur }]) as Steps),
   map(seq(duration, punct(','), objectRef, each_, word('gain', 'gains'), granted), ([dur, , what, , , abilities]) => one({ op: 'grant', what, abilities, dur })),
   map(seq(objectRef, each_, word('gain', 'gains'), granted, duration), ([what, , , abilities, dur]) => one({ op: 'grant', what, abilities, dur })),
+  // "~ gains "{T}: Add {G}."" with no duration: from then on (CR 611.2a). Only said of the card itself.
+  map(seq(lit('~'), word('gains'), quotedAbilities), ([, , abilities]) => one({ op: 'grant', what: { t: 'self' }, abilities, dur: 'permanent' })),
 );
 
 const verbRef = (verb: string, op: 'destroy' | 'exile' | 'tap' | 'untap' | 'counter'): P<Steps> =>
@@ -305,6 +321,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   manaStep, draw, simplePlayerCards(['discard', 'discards'], 'discard'), simplePlayerCards(['mill', 'mills'], 'mill'), scry,
   life(['gain', 'gains'], 'gainLife'), life(['lose', 'loses'], 'loseLife'), damage, create, counters, pump,
   verbRef('destroy', 'destroy'), verbRef('exile', 'exile'), verbRef('tap', 'tap'), verbRef('untap', 'untap'), verbRef('counter', 'counter'),
+  map(seq(objectRef, lit('becomes tapped')), ([what]) => one({ op: 'tap', what })),
   zoneMoves, sacrifice, fight, control, search, shuffle, attach, goad, playerSacrifices, oneShotRule, transform,
 );
 
@@ -386,7 +403,7 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
     // "... can't be blocked this turn and gains flying": the object of the clause before goes on ("it").
     const verb = t[i];
     const before = steps[steps.length - 1];
-    if (before && ['rule', 'pump', 'grant', 'tap', 'untap', 'counters'].includes(before.op) && verb && verb.k === 'word' && ['gains', 'gets', 'gain', 'get', 'loses'].includes(verb.w)) {
+    if (before && ['rule', 'pump', 'grant', 'tap', 'untap', 'counters'].includes(before.op) && verb && verb.k === 'word' && ['gains', 'gets', 'gain', 'get', 'loses', 'becomes'].includes(verb.w)) {
       const it: Token = { k: 'word', w: 'it', raw: 'it', from: verb.from, to: verb.from };
       const t2 = [...t.slice(0, i), it, ...t.slice(i)];
       const r2 = clause(t2, i, c);
@@ -522,6 +539,11 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
       const r = delayedWhen(t, u, c);
       if (!r || r.i !== e) continue;
       out.steps.push({ op: 'delayed', when: r.v, body: { steps: chain(text, toks, s, u, c) } });
+      return;
+    }
+    const kept = keepMana(t, s, c);
+    if (kept && kept.i === e && last && last.op === 'addMana' && !last.keep) {
+      out.steps[out.steps.length - 1] = { ...last, keep: 'untilEOT' };
       return;
     }
     const r = restriction(t, s, c);
