@@ -59,6 +59,8 @@ export class Hand {
     setText(this.mulligan, me && me.mulligans > 0 ? `Mulligan (${me.mulligans})` : 'Mulligan');
     this.mulligan.disabled = !view.started;
     this.reveal.disabled = view.hand.length === 0;
-    setChildren(bar, [this.title, this.summary, ...(owed > 0 ? [this.owed] : []), this.spacer, this.mulligan, this.reveal]);
+    // A rules game asks about mulligans itself (the question above the hand).
+    const tools = ui.rules ? [this.reveal] : [this.mulligan, this.reveal];
+    setChildren(bar, [this.title, this.summary, ...(owed > 0 ? [this.owed] : []), this.spacer, ...tools]);
   }
 }

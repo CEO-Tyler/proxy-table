@@ -1,0 +1,138 @@
+// The rules controller against a stand-in room: what it sends, and what it does with each message of
+// the protocol (views, events, refusals, undo), including kinds of events it does not know.
+import type { GameEvent } from '@proxytable/rules';
+import { describe, expect, it } from 'vitest';
+import { fakeRules, flush, obj, prompt, rulesPlayer, seatView } from '../../testing/rulesKit.js';
+import { FLASH_MS } from './controller.js';
+
+const STOPS = { own: [], opponents: [], onOpponentStack: true, whenAttacked: true, skipWhenNothingToDo: false, autoCommanderToCommand: false, passUntil: null };
+const ev = (seq: number, e: object): GameEvent => ({ seq, vis: { k: 'public' }, e }) as unknown as GameEvent;
+
+describe('the rules controller', () => {
+  it('sends actions with the version of the view they were chosen on', () => {
+    const f = fakeRules(seatView({ v: 12 }));
+    f.controller.act({ t: 'pass' });
+    expect(f.sent).toEqual([{ t: 'rules', action: { t: 'pass' }, v: 12 }]);
+  });
+
+  it('labels the big button Pass, OK or Cancel', () => {
+    expect(fakeRules(seatView()).controller.primaryAction()?.label).toBe('Pass');
+    expect(fakeRules(seatView({ myPrompt: prompt({ k: 'yesNo', text: 'Draw?' }, { k: 'yesNo', yes: false }) })).controller.primaryAction()?.label).toBe('OK');
+    const unpayable = prompt({ k: 'pay', cost: { parts: [] }, plan: null }, { k: 'pay', plan: null });
+    expect(fakeRules(seatView({ myPrompt: unpayable })).controller.primaryAction()).toEqual({ action: { t: 'cancel' }, label: 'Cancel' });
+    expect(fakeRules(seatView({ myActions: [] })).controller.primaryAction()).toBeNull();
+  });
+
+  it('shows a refusal and sends its fix with "Do it anyway"', () => {
+    const f = fakeRules(seatView({ v: 4 }));
+    const fix = { t: 'fix' as const, op: { op: 'move' as const, obj: 'h1', to: 'battlefield' as const, pos: 'top' as const, controller: 0, tapped: false } };
+    f.controller.act({ t: 'playLand', obj: 'h1', face: 'front' }, { x: 10, y: 20 });
+    f.receive({ t: 'rulesRefused', reason: 'You have already played a land this turn.', v: 4, fix });
+    expect(f.controller.refusal).toEqual({ reason: 'You have already played a land this turn.', fix, stale: false, anchor: { x: 10, y: 20 } });
+    f.controller.doItAnyway();
+    expect(f.sent.at(-1)).toEqual({ t: 'rules', action: fix, v: 4 });
+    expect(f.controller.refusal).toBeNull();
+  });
+
+  it('takes the view in a stale refusal and says the table changed', () => {
+    const f = fakeRules(seatView({ v: 4 }));
+    f.controller.act({ t: 'pass' });
+    const fresh = seatView({ v: 6, players: [rulesPlayer(0, { life: 12 }), rulesPlayer(1)] });
+    f.receive({ t: 'rulesRefused', reason: 'The game moved on.', v: 6, stale: true, view: fresh });
+    expect(f.controller.view).toBe(fresh);
+    expect(f.controller.refusal).toMatchObject({ stale: true, fix: null });
+    // A new view does not clear the stale notice by itself; the player dismisses it.
+    f.controller.dismissRefusal();
+    expect(f.controller.refusal).toBeNull();
+  });
+
+  it('offers undo after its own action, not after a draw or someone else\'s action, and resets after rulesUndone', () => {
+    const f = fakeRules(seatView({ v: 4 }));
+    f.controller.act({ t: 'fix', op: { op: 'life', seat: 0, set: 30 } });
+    f.receive({ t: 'rulesEvents', events: [ev(10, { k: 'life', seat: 0, from: 40, to: 30 })], lines: [] });
+    f.receive({ t: 'rulesView', view: seatView({ v: 5 }), v: 5 });
+    expect(f.controller.undoable).toBe(true);
+    f.controller.undo();
+    expect(f.sent.at(-1)).toEqual({ t: 'undo' });
+    f.receive({ t: 'rulesUndone', seat: 0, v: 4 });
+    expect([f.controller.undoable, f.controller.lastSeq]).toEqual([false, -1]);
+
+    f.receive({ t: 'rulesView', view: seatView({ v: 4 }), v: 4 });
+    f.controller.act({ t: 'pass' });
+    f.receive({ t: 'rulesEvents', events: [ev(10, { k: 'draw', seat: 0, n: 1 })], lines: [] });
+    f.receive({ t: 'rulesView', view: seatView({ v: 5 }), v: 5 });
+    expect(f.controller.undoable).toBe(false);
+
+    f.receive({ t: 'rulesView', view: seatView({ v: 6 }), v: 6 });
+    expect(f.controller.undoable).toBe(false);
+  });
+
+  it('counts commander tax from casts and takes a cancelled cast back', () => {
+    const f = fakeRules(seatView({ command: [obj('c0', 'Captain Ilsa Vane', { zone: 'command', card: '0/captain ilsa vane' })] }));
+    f.receive({ t: 'rulesEvents', events: [ev(1, { k: 'zone', from: 'command', to: 'stack', old: 'c0', new: 's1', card: '0/captain ilsa vane', seat: 0 })], lines: [] });
+    expect(f.controller.tax.get('0/captain ilsa vane')).toBe(2);
+    f.receive({ t: 'rulesEvents', events: [ev(2, { k: 'cancelled', seat: 0, obj: 's1' })], lines: [] });
+    expect(f.controller.tax.get('0/captain ilsa vane')).toBe(0);
+  });
+
+  it('flashes what an event touched, for a while, also for kinds it does not know', () => {
+    const f = fakeRules(seatView());
+    f.receive({ t: 'rulesEvents', events: [ev(1, { k: 'somethingNew', obj: 'a1', target: { player: 1 } })], lines: ['Something new happened.'] });
+    expect(f.controller.flashing('a1')).toBe(true);
+    expect(f.controller.seatFlashing(1)).toBe(true);
+    expect(f.controller.lastSeq).toBe(1);
+    f.advance(FLASH_MS + 1);
+    expect(f.controller.flashing('a1')).toBe(false);
+  });
+
+  it('plays the attacked sound when a creature attacks the viewer', () => {
+    const f = fakeRules(seatView());
+    const sounds: string[][] = [];
+    f.controller.onSound = (s) => sounds.push(s);
+    f.receive({ t: 'rulesEvents', events: [ev(1, { k: 'attack', obj: 'b1', target: { player: 1 } }), ev(2, { k: 'attack', obj: 'b2', target: { player: 0 } })], lines: [] });
+    expect(sounds).toEqual([['attacked']]);
+  });
+
+  it('passes until end of turn: sets the stop, then passes on the next view', async () => {
+    const view = seatView({ v: 7, players: [rulesPlayer(0, { stops: STOPS }), rulesPlayer(1)] });
+    const f = fakeRules(view);
+    f.controller.passUntil('endOfTurn');
+    expect(f.sent).toEqual([{ t: 'rules', action: { t: 'setStops', stops: { ...STOPS, passUntil: { k: 'endOfTurn', turn: 3 } } }, v: 7 }]);
+    f.receive({ t: 'rulesView', view: { ...view, v: 8 }, v: 8 });
+    await flush();
+    expect(f.sent.at(-1)).toEqual({ t: 'rules', action: { t: 'pass' }, v: 8 });
+  });
+
+  it('answers for an away player with rulesActFor', () => {
+    const f = fakeRules(seatView());
+    f.controller.actFor(1);
+    expect(f.sent).toEqual([{ t: 'rulesActFor', seat: 1 }]);
+  });
+
+  it('lets a spectator send nothing', () => {
+    const f = fakeRules(seatView({ viewer: null, myActions: [] }), { spectator: true });
+    expect(f.controller.act({ t: 'pass' })).toBe(false);
+    expect(f.controller.undo()).toBe(false);
+    expect(f.controller.actFor(1)).toBe(false);
+    expect(f.sent).toEqual([]);
+    expect(f.controller.notice).toBe('Spectators can only watch.');
+  });
+
+  it('turns the manual controls into actions, room messages or a notice', () => {
+    const f = fakeRules(seatView({ battlefield: [obj('a1', 'Plains')] }));
+    f.controller.sendManual({ t: 'tap', iid: 'a1', tapped: true });
+    f.controller.sendManual({ t: 'chat', text: 'hello' });
+    f.controller.sendManual({ t: 'passTurn' });
+    expect(f.sent).toEqual([{ t: 'rules', action: { t: 'fix', op: { op: 'tap', obj: 'a1', tapped: true } }, v: 5 }, { t: 'chat', text: 'hello' }]);
+    expect(f.controller.notice).toContain('Pass');
+  });
+
+  it('remembers clicks on the table as picks for the prompt', () => {
+    const p = prompt({ k: 'targets', reqs: [{ what: 'any', min: 1, max: 1, text: 'any target' }], legal: [[{ player: 1 }, { obj: 'b1' }]] }, { k: 'targets', chosen: [[{ player: 1 }]] });
+    const f = fakeRules(seatView({ myPrompt: p, battlefield: [obj('b1', 'Grave Whisperer', { owner: 1 })] }));
+    expect(f.controller.pickObject('b1')).toBe(true);
+    expect(f.controller.pickObject('zzz')).toBe(false);
+    f.controller.primary();
+    expect(f.sent.at(-1)).toEqual({ t: 'rules', action: { t: 'answer', prompt: 'p1', answer: { k: 'targets', chosen: [[{ obj: 'b1' }]] } }, v: 5 });
+  });
+});

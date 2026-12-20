@@ -5,4 +5,5 @@ import './layout/feature.js';
 import '../audio/register.js';
 import './attackControl.js';
 import '../playmat/index.js';
+import './rules/feature.js';
 export {};

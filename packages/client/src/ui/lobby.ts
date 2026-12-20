@@ -3,6 +3,10 @@
 import type { CardIndex } from '../data/cardIndex.js';
 import { connect, serverUrl } from '../net/connection.js';
 import { createRoomClient, type RoomClient } from '../net/roomClient.js';
+import type { OverrideFile } from '@proxytable/rules';
+import { deckCardData } from '../net/rulesCards.js';
+import { adaptView, deckRefs } from './rules/adapter.js';
+import { RulesController } from './rules/controller.js';
 import { noteSend } from '../net/serverBus.js';
 import { browserStrings, createSeatStore, type SavedSession } from '../net/seatStore.js';
 import { h } from './dom.js';
@@ -39,6 +43,8 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
   let atTable = false;
   let deck: DeckSelection | null = null;
   let playerName = '';
+  /** The rules game being shown, in a room played with the rules engine. */
+  let rulesGame: RulesController | null = null;
   const banner = createNetBanner(document.body, { retry: () => client?.retry(), leave: () => leave() });
 
   function closeTable(): void {
@@ -62,8 +68,9 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
         error,
         leftRoom,
         onJoin: (request: JoinRequest) => {
+          if (request.spectate) return join(request.room, '', null, { spectate: true });
           prefer(NAME_KEY, request.name);
-          join(request.room, request.name, request.deck);
+          join(request.room, request.name, request.deck, request.mode ? { mode: request.mode } : {});
         },
       }),
     );
@@ -81,6 +88,8 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
       room,
       page: location,
       deck,
+      spectator: client?.spectator === true,
+      onOverrides: (file) => void client?.send({ t: 'rulesOverrides', file: file as OverrideFile | null }),
       onStart: () => client?.send({ t: 'start' }),
       onDeck: (selection) => {
         deck = selection;
@@ -104,36 +113,53 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
       drop();
       return showJoin(last, status.text);
     }
-    if (view?.started) {
+    const rulesView = client.rules.view;
+    // A rules game is drawn once the engine's first view is in (it follows the start's state).
+    if (view?.started && (view.settings.mode !== 'rules' || rulesView)) {
       waiting = null;
       atTable = true;
-      renderTable(view, {
+      let shown = view;
+      let rules: RulesController | undefined;
+      if (view.settings.mode === 'rules' && rulesView) {
+        rulesGame ??= new RulesController(client, { card: (name) => index.byName.get(name) });
+        rules = rulesGame;
+        const mine = rulesView.viewer === null ? [] : [...(deck?.summary.cards ?? [])];
+        shown = adaptView(view, rulesView, { refs: deckRefs(rulesView.viewer, mine), tax: rules.tax, commanderSeats: rules.commanderSeats });
+      }
+      renderTable(shown, {
         index,
         overrides,
         root,
         send: (m) => void (client ? client.send(m) : noteSend(false)),
-        title: `Room ${room}`,
+        title: client.spectator ? `Watching room ${room}` : `Room ${room}`,
+        ...(rules ? { rules } : {}),
         onLeave: () => {
-          if (window.confirm('Leave this game? Your seat is kept: join the same room with the same name to return.')) leave();
+          const why = client?.spectator
+            ? 'Stop watching this game?'
+            : rules
+              ? 'Leave this game? Your seat is kept: join the same room with the same name to return. While you are away the game answers for you after a while. To give up for good, use Concede.'
+              : 'Leave this game? Your seat is kept: join the same room with the same name to return.';
+          if (window.confirm(why)) leave();
         },
       });
       return;
     }
     // Still before the start.
     if (!waiting) showWaitingRoom(room);
-    waiting!.update(view, status.state === 'joined');
+    waiting!.update(view, status.state === 'joined', client.rules);
     if (client.notice !== null) waiting!.showNotice(client.notice);
   }
 
-  function join(room: string, name: string, selection: DeckSelection | null): void {
+  function join(room: string, name: string, selection: DeckSelection | null, how: { mode?: 'rules'; spectate?: true } = {}): void {
     drop();
     deck = selection;
     playerName = name;
-    remember(room);
+    if (!how.spectate) remember(room);
     client = createRoomClient(
-      connect(serverUrl(location), room, name, { seats }),
+      connect(serverUrl(location), room, name, { seats, ...how }),
       deck ? deckChoice(deck.summary, deck.commanders) : null,
       seats,
+      { cardData: (d) => deckCardData(d, index).cards },
     );
     client.onChange(render);
     client.onError((text) => (atTable ? tableNotice(text, root) : waiting?.showError(text)));
@@ -143,6 +169,8 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
 
   /** Forgets the connection and the room to return to. In a game the seat key stays; a lobby seat is given up. */
   function drop(): void {
+    rulesGame?.destroy();
+    rulesGame = null;
     client?.leave();
     client = null;
     seats.clearSession();
