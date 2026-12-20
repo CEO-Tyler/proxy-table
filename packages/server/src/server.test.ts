@@ -218,6 +218,15 @@ describe('rooms and play over websockets', () => {
     expect(d.msgs.some((m) => m.t === 'state')).toBe(false);
   });
 
+  it('relays an attack declaration as a cue to both players', async () => {
+    const { a, b } = await startedPair(await boot());
+    const [from, to] = a.view.turn!.activeSeat === 0 ? [a, b] : [b, a];
+    from.send({ t: 'attack', seat: to.seat });
+    const cue = { t: 'cue', cue: 'attack', from: from.seat, to: to.seat };
+    for (const c of [a, b]) await c.until(() => c.msgs.some((m) => m.t === 'cue'), 'the attack cue');
+    for (const c of [a, b]) expect(c.msgs.filter((m) => m.t === 'cue')).toEqual([cue]);
+  });
+
   it('carries a transform to the other player', async () => {
     const { a, b } = await startedPair(await boot());
     a.send({ t: 'move', iid: a.view.hand[0]!.iid, to: 'battlefield' });

@@ -15,6 +15,7 @@ import type {
   Zone,
 } from '@proxytable/shared';
 import { LIMITS, PHASES, PUBLIC_ZONES, ZONES } from '@proxytable/shared';
+import { declareAttack } from './attack.js';
 import { seatToReclaim } from './reclaim.js';
 import { closeGap } from './seatShift.js';
 import { changeSettings, initialSettings, settingsFor, type ChosenSettings } from './settings.js';
@@ -416,6 +417,13 @@ export class Game {
         this.log(`${this.name(seat)} moves to ${target}`);
         return true;
       }
+      case 'attack': {
+        const result = declareAttack(seat, m.seat, this.turn().activeSeat, this.seats.length);
+        if ('refused' in result) throw new Refused(result.refused);
+        this.log(`${this.name(seat)} declares an attack on ${this.name(result.to)}`);
+        this.broadcastCue({ t: 'cue', cue: 'attack', from: seat, to: result.to });
+        return false;
+      }
       case 'passTurn':
         this.passTurn(seat);
         return true;
@@ -768,6 +776,12 @@ export class Game {
     if (this.logLines.length > LOG_KEEP) this.logLines.splice(0, this.logLines.length - LOG_KEEP);
     this.seats.forEach((s, i) => {
       if (s.connected) this.outbox.get(i)?.push({ t: 'log', text });
+    });
+  }
+
+  private broadcastCue(message: ServerMsg): void {
+    this.seats.forEach((s, i) => {
+      if (s.connected) this.outbox.get(i)?.push(message);
     });
   }
 

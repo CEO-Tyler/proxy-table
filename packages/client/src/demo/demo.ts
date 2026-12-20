@@ -1,6 +1,7 @@
 // Demo mode (`?demo` on the Vite dev server): the whole table with invented cards and no server.
 // You are seat 0. From the console, `proxyTableDemo.send(1, {...})` acts as another player.
 import type { CardRef, ClientMsg } from '@proxytable/shared';
+import { emitServerMessage } from '../net/serverBus.js';
 import { Overrides, renderTable, tableNotice, type TableContext } from '../ui/table.js';
 import { demoIndex } from './demoCards.js';
 import { createDemoGame, DEMO_SEAT } from './demoGame.js';
@@ -44,7 +45,10 @@ export function startDemo(root: HTMLElement, options: { lobby?: boolean } = {}):
   const render = (): void => {
     const messages = game.takeMessages(DEMO_SEAT);
     renderTable(game.viewFor(DEMO_SEAT), context);
-    for (const m of messages) if (m.t === 'error') tableNotice(m.text, root);
+    for (const m of messages) {
+      if (m.t === 'error') tableNotice(m.text, root);
+      emitServerMessage(m, () => false);
+    }
   };
   const act = (seat: number, msg: ClientMsg): void => {
     game.applyMessage(seat, msg);

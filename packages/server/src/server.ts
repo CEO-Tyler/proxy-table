@@ -104,6 +104,7 @@ const CLIENT_TYPES: Record<ClientMsg['t'], true> = {
   undo: true,
   chat: true,
   die: true,
+  attack: true,
 };
 
 function secureRandom(): number {
