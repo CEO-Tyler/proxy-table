@@ -3,7 +3,7 @@
 import type { SeatView } from '@proxytable/rules';
 import { afterEach, describe, expect, it } from 'vitest';
 import { demoIndex } from '../../demo/demoCards.js';
-import { asElement, asFake, FakeElement } from '../../testing/fakeDom.js';
+import { asElement, FakeElement } from '../../testing/fakeDom.js';
 import { fakeRules, obj, objRules, prompt, roomOf, rulesPlayer, seatView } from '../../testing/rulesKit.js';
 import { fireOnDocument, playerSummary, useFakeDom } from '../../testing/tableKit.js';
 import { closeMenu } from '../menus.js';
@@ -162,6 +162,6 @@ describe('the rules table', () => {
     expect(t.root.textContent).toContain('You are watching');
     expect(t.root.button('Pass').disabled).toBe(true);
     expect(t.root.button('Fix…').disabled).toBe(true);
-    asFake(asElement(t.root));
+    expect(t.root.button('Concede').disabled).toBe(true);
   });
 });

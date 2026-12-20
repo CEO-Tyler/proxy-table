@@ -101,7 +101,7 @@ describe('the waiting room of a rules room', () => {
     const { root } = room(1);
     expect(text(root)).toContain('This room plays with the rules engine');
     expect(text(root)).toContain('Ann');
-    expect(text(root)).toContain('100 cards: 80 read fully, 15 partly, 5 by hand');
+    expect(text(root)).toContain('100 different cards: 80 read fully, 15 partly, 5 by hand');
     expect(text(root)).toContain('no deck yet');
   });
 

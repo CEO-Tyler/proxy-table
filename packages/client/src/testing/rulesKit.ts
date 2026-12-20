@@ -9,6 +9,7 @@ import type { Ui } from '../ui/uiTypes.js';
 import { demoIndex } from '../demo/demoCards.js';
 import { FIXTURE_DECKS } from '../demo/fixtures.js';
 import { LocalRulesRoom, seededRng } from '../demo/localRulesRoom.js';
+import { defaultMove, fixtureDeck } from '../demo/rulesDemo.js';
 import { deckCardData } from '../net/rulesCards.js';
 import type { ClientOut } from '../net/rulesTypes.js';
 import { createRoomClient, type RoomClient } from '../net/roomClient.js';
@@ -29,6 +30,8 @@ export function recordSends(conn: { send(m: ClientOut): boolean }): ClientOut[] 
   return sent;
 }
 
+export { fixtureDeck };
+
 export const NAMES = ['Ann', 'Bob', 'Cat', 'Dan'];
 const DECK_FILES = Object.keys(FIXTURE_DECKS);
 
@@ -44,16 +47,6 @@ export interface Seat {
   conn: ReturnType<LocalRulesRoom['connect']>;
   /** Every message this seat's client sent, oldest first. */
   sent: ClientOut[];
-}
-
-/** The deck message and choice for a fixture deck. */
-export function fixtureDeck(i: number) {
-  const index = demoIndex();
-  const file = DECK_FILES[i % DECK_FILES.length]!;
-  const list = FIXTURE_DECKS[file]!;
-  const summary = summarizeDeck(file, list, index);
-  const commanders = list.entries.filter((e) => e.zone === 'commander').map(cardRefForEntry);
-  return deckChoice(summary, commanders);
 }
 
 /** n seated players in a rules room, each with a fixture deck sent (card data first). */
@@ -77,12 +70,6 @@ export async function rulesWorld(n = 2, seed = 7) {
   const view = (seat: number): SeatView => seats[seat]!.client.rules.view!;
   /** The seat the game waits on first. */
   const waited = (): number => view(0).waiting[0]!.seat;
-  /** The simple move a client would make: the prompt's default, cancel an unpayable cost, else pass. */
-  const defaultMove = (v: SeatView): Action | null => {
-    const p = v.myPrompt;
-    if (p) return p.body.k === 'pay' && p.body.plan === null ? { t: 'cancel' } : { t: 'answer', prompt: p.id, answer: p.default };
-    return v.myActions.find((h) => h.action.t === 'pass')?.action ?? null;
-  };
   /** Plays every seat's default move until cond holds for seat 0's view. */
   const playUntil = async (cond: (v: SeatView) => boolean, max = 400): Promise<void> => {
     for (let i = 0; i < max; i++) {

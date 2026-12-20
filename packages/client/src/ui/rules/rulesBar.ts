@@ -21,6 +21,8 @@ export class RulesBar {
   private readonly stopPassing: HTMLButtonElement;
   private readonly undo: HTMLButtonElement;
   private readonly fix: HTMLButtonElement;
+  /** Buttons a spectator cannot use. */
+  private readonly playersOnly: HTMLButtonElement[] = [];
 
   constructor(private readonly ui: () => Ui) {
     this.steps.append(...this.stepEls);
@@ -43,7 +45,11 @@ export class RulesBar {
       'Undo',
     );
     this.fix = h('button.btn.small', { type: 'button', title: 'Put anything right by hand (logged for everyone)', onclick: () => void openFixPanel(rules()) }, 'Fix…');
-    const tool = (label: string, title: string, onclick: () => void): HTMLButtonElement => h('button.btn.ghost.small', { type: 'button', title, onclick }, label);
+    const tool = (label: string, title: string, onclick: () => void): HTMLButtonElement => {
+      const b = h('button.btn.ghost.small', { type: 'button', title, onclick }, label);
+      this.playersOnly.push(b);
+      return b;
+    };
     const die = (sides: number) => (): void => this.ui().send({ t: 'die', sides });
     const tools = h(
       'div.tools',
@@ -120,5 +126,6 @@ export class RulesBar {
     this.endTurn.title = canPass ? 'Pass now and keep passing until this turn ends' : 'Keep passing until this turn ends';
     this.undo.hidden = !rules.undoable;
     this.fix.disabled = rules.spectator;
+    for (const b of this.playersOnly) b.disabled = rules.spectator;
   }
 }

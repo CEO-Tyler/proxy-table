@@ -138,7 +138,14 @@ export class CardElements {
       this.ui().send({ t: 'tap', iid: m.card.iid, tapped: !m.card.tapped });
     });
     el.addEventListener('dblclick', (e) => {
-      if (this.ui().rules) return;
+      if (this.ui().rules) {
+        // A rules game: double-click plays a card from hand or the command zone, as a drag would.
+        const m = this.meta.get(el);
+        if (!m || !m.mine || (m.zone !== 'hand' && m.zone !== 'command')) return;
+        e.stopPropagation();
+        this.ui().send({ t: 'move', iid: m.card.iid, to: 'battlefield' });
+        return;
+      }
       const m = this.meta.get(el);
       const to = m ? doubleClickTarget(m.slot, m.zone, m.mine) : null;
       if (!m || to === null) return;

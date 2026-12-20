@@ -1,6 +1,7 @@
 // The rules game's parts of the table, as a table feature (nothing at a manual table): the dock with
 // the stack and the question being asked, refusals with "Do it anyway", who has priority and whom
 // the game waits for on each player's area, clicks and right-clicks on players, the Space key.
+import './rules.css';
 import type { StackItemView } from '@proxytable/rules';
 import { h, setChildren } from '../dom.js';
 import { isMenuOpen, openMenu } from '../menus.js';
@@ -90,6 +91,12 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   const wired = new WeakSet<object>();
 
+  // Where the player last pressed: a refusal of a drag, a menu or a key shows there.
+  let lastPoint: { x: number; y: number } | null = null;
+  const onPointer = (e: PointerEvent): void => {
+    lastPoint = { x: e.clientX, y: e.clientY };
+  };
+  document.addEventListener('pointerdown', onPointer, true);
   const offChange = rules.onChange(() => ui.rerender());
   rules.onSound = (slots) => audio().play(slots as SlotId[]);
 
@@ -139,7 +146,7 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
     );
     toast.hidden = false;
     const a = r.anchor;
-    place(toast, a && 'el' in a ? a.el : a, parts.turnBar);
+    place(toast, a && 'el' in a ? a.el : (a ?? lastPoint), parts.turnBar);
   };
 
   const decoratePlayers = (): void => {
@@ -178,7 +185,10 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
       if (rp && rp.status !== 'playing') bits.push(rp.status === 'left' ? 'left the game' : 'lost');
       if (view.turn.priority === p.seat) bits.push('priority');
       const head = p.seat === ui.view.seat ? el.querySelector('.me-panel') : el.querySelector('.opp-head');
-      if (head && bits.length > 0) head.append(h('span.r-pstat', null, bits.join(' · ')));
+      if (head) {
+        for (let old = head.querySelector('.r-pstat'); old; old = head.querySelector('.r-pstat')) old.remove();
+        if (bits.length > 0) head.append(h('span.r-pstat', null, bits.join(' · ')));
+      }
     }
   };
 
@@ -221,6 +231,7 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
       setStopsTarget(null);
       clearTimeout(noticeTimer);
       document.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onPointer, true);
       toast.remove();
       closeFixPanel();
     },

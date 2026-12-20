@@ -17,6 +17,8 @@ interface Peer {
   /** The last of each standing message sent, as JSON, so an unchanged one is not sent again. */
   sent: Map<string, string>;
   open: boolean;
+  /** Its seat (or spectator) message went out: a socket gets nothing before it. */
+  ready: boolean;
 }
 
 /** A small seeded generator, so a test's game is the same every run. */
@@ -47,7 +49,7 @@ export class LocalRulesRoom {
 
   /** Seats a player (or a spectator) and returns their connection, already joined. */
   connect(name: string, options: { spectate?: boolean; seatKey?: string } = {}): Connection & { seat: number | null; drop(): void } {
-    const peer: Peer = { seat: null, listeners: new Set(), sent: new Map(), open: true };
+    const peer: Peer = { seat: null, listeners: new Set(), sent: new Map(), open: true, ready: false };
     let status: ConnectionStatus = { state: 'joined' };
     const statusListeners = new Set<(s: ConnectionStatus) => void>();
     const room = this;
@@ -100,6 +102,7 @@ export class LocalRulesRoom {
     this.peers.push(peer);
     if (options.spectate) {
       queueMicrotask(() => {
+        peer.ready = true;
         this.deliver(peer, { t: 'spectator' });
         this.sendState(peer);
       });
@@ -108,6 +111,7 @@ export class LocalRulesRoom {
       if ('error' in joined) throw new Error(joined.error);
       peer.seat = joined.seat;
       queueMicrotask(() => {
+        peer.ready = true;
         this.deliver(peer, { t: 'seat', seatKey: joined.seatKey, seat: joined.seat });
         this.broadcast();
       });
@@ -165,13 +169,13 @@ export class LocalRulesRoom {
   /** What every connection is owed now, in the server's order. */
   broadcast(): void {
     for (const peer of [...this.peers]) {
-      if (peer.seat === null) continue;
+      if (peer.seat === null || !peer.ready) continue;
       for (const m of this.game.takeAllMessages(peer.seat)) this.deliver(peer, m);
       this.sendState(peer);
     }
     const watched = this.game.takeSpectatorMessages();
     for (const peer of this.peers) {
-      if (peer.seat !== null) continue;
+      if (peer.seat !== null || !peer.ready) continue;
       for (const m of watched) this.deliver(peer, m);
       this.sendState(peer);
     }

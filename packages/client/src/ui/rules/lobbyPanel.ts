@@ -1,6 +1,7 @@
 // A rules room's part of the waiting room: that the room plays with the rules engine, how the engine
 // reads each player's deck (in numbers for everyone, card by card for the deck's owner), and the
 // host's card-reading file.
+import './rules.css';
 import type { PlayerView, RulesCardReport } from '@proxytable/shared';
 import { h, setChildren, setText } from '../dom.js';
 import type { RulesRoomState } from '../../net/roomClient.js';
@@ -114,7 +115,7 @@ export function createRulesLobby(onOverrides: (file: unknown | null) => void): R
             null,
             h('span.seat-name', null, seat.name),
             ' ',
-            seat.hasDeck ? seat.cards + ' cards: ' + seat.full + ' read fully, ' + seat.partly + ' partly, ' + seat.none + ' by hand' : 'no deck yet',
+            seat.hasDeck ? seat.cards + ' different cards: ' + seat.full + ' read fully, ' + seat.partly + ' partly, ' + seat.none + ' by hand' : 'no deck yet',
           ),
         ),
       );

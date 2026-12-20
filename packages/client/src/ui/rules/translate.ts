@@ -80,6 +80,8 @@ export function translateManual(msg: ClientMsg, view: SeatView, ctx: TranslateCo
       if (msg.to === 'battlefield' && from) {
         const play = playFor(view.myActions, msg.iid);
         if (play) return { kind: 'action', action: play };
+        // No legal play listed: try it anyway, so the game says why not and offers "Do it anyway".
+        if (from.rules) return { kind: 'action', action: from.rules.types.includes('land') ? { t: 'playLand', obj: msg.iid, face: 'front' } : { t: 'cast', obj: msg.iid, face: 'front' } };
       }
       return fix({ op: 'move', obj: msg.iid, to: msg.to, pos: msg.index === -1 ? 'bottom' : 'top', controller: null, tapped: false });
     }

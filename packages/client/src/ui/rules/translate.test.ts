@@ -2,12 +2,12 @@
 // or nothing with a reason.
 import type { ClientMsg } from '@proxytable/shared';
 import { describe, expect, it } from 'vitest';
-import { obj, rulesPlayer, seatView } from '../../testing/rulesKit.js';
+import { obj, objRules, rulesPlayer, seatView } from '../../testing/rulesKit.js';
 import { translateManual } from './translate.js';
 
 const view = seatView({
   players: [rulesPlayer(0, { life: 30, commanderDamage: { '1/old rootmother': 4 } }), rulesPlayer(1)],
-  hand: [obj('h1', 'Forest', { zone: 'hand' }), obj('h2', 'Dawn Recruit', { zone: 'hand' })],
+  hand: [obj('h1', 'Forest', { zone: 'hand' }), obj('h2', 'Dawn Recruit', { zone: 'hand', rules: objRules('Dawn Recruit') }), obj('h3', 'Mystery', { zone: 'hand' })],
   command: [obj('c0', 'Captain Ilsa Vane', { zone: 'command', card: '0/captain ilsa vane' })],
   battlefield: [obj('a1', 'Plains')],
   myActions: [
@@ -21,7 +21,8 @@ const fix = (op: object) => ({ kind: 'action', action: { t: 'fix', op } });
 describe('translating the manual controls', () => {
   it.each<[string, ClientMsg, unknown]>([
     ['a land dragged onto the battlefield is played', { t: 'move', iid: 'h1', from: 'hand', to: 'battlefield', index: 0 } as ClientMsg, { kind: 'action', action: { t: 'playLand', obj: 'h1', face: 'front' } }],
-    ['a card with no legal play is moved by a fix', { t: 'move', iid: 'h2', from: 'hand', to: 'battlefield', index: 0 } as ClientMsg, fix({ op: 'move', obj: 'h2', to: 'battlefield', pos: 'top', controller: null, tapped: false })],
+    ['a card with no legal play is tried anyway, so the game says why', { t: 'move', iid: 'h2', from: 'hand', to: 'battlefield', index: 0 } as ClientMsg, { kind: 'action', action: { t: 'cast', obj: 'h2', face: 'front' } }],
+    ['a card the view has no reading for is moved by a fix', { t: 'move', iid: 'h3', from: 'hand', to: 'battlefield', index: 0 } as ClientMsg, fix({ op: 'move', obj: 'h3', to: 'battlefield', pos: 'top', controller: null, tapped: false })],
     ['to the bottom of the library', { t: 'move', iid: 'a1', from: 'battlefield', to: 'library', index: -1 } as ClientMsg, fix({ op: 'move', obj: 'a1', to: 'library', pos: 'bottom', controller: null, tapped: false })],
     ['tap', { t: 'tap', iid: 'a1', tapped: true } as ClientMsg, fix({ op: 'tap', obj: 'a1', tapped: true })],
     ['life', { t: 'life', delta: -3 } as ClientMsg, fix({ op: 'life', seat: 0, set: 27 })],

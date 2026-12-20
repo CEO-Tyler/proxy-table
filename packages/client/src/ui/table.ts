@@ -142,6 +142,7 @@ class Table {
       this.chat.element,
     );
     const main = h('main.table', null, this.oppRow, this.turnBar.element, this.own.element);
+    main.classList.toggle('rules-game', ctx.rules !== undefined);
     const ptRoot = h('div.pt-root', null, main, side, this.overlays.element, datalist);
     root.replaceChildren(ptRoot);
     this.features = createFeatures(
