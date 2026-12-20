@@ -58,6 +58,8 @@ export interface ServerOptions {
   maxMessageBytes?: number;
   /** Most playmat picture text held for all rooms together. Default 64 MiB. */
   maxPlaymatBytes?: number;
+  /** Most playmat picture text one room may hold. Default: four of the largest pictures (about 1.4 MB). */
+  maxPlaymatBytesPerRoom?: number;
   /** Per-socket limit: `burst` messages at once, refilled at `perSecond`. Default 30/s, burst 60. */
   rateLimit?: { perSecond?: number; burst?: number };
   /** Recent bad or over-limit messages tolerated per socket before it is closed (1008). Default 20. */
@@ -206,7 +208,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     maxRooms: opts.maxRooms ?? 500,
     seatGraceMs: opts.seatGraceMs ?? 60_000,
     makeGame: () => new Game({ rng }),
-    playmatBudget: new PlaymatBudget(opts.maxPlaymatBytes),
+    playmatBudget: new PlaymatBudget(opts.maxPlaymatBytes, opts.maxPlaymatBytesPerRoom),
     timers,
   });
   const roomCreates = new SlidingWindowLimit(opts.maxRoomCreatesPerMinute ?? 10, 60_000, now);

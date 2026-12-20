@@ -200,6 +200,8 @@ export class RoomRegistry {
   /** A connection left. If nobody is connected any more, the room starts its countdown. */
   release(room: Room): void {
     if (this.disposed || room.connected > 0) return;
+    // Nobody is left to see the pictures; whoever comes back sends their own again.
+    room.playmats.clear();
     this.cancelIdle(room);
     room.emptySince = (this.opts.now ?? Date.now)();
     const ttlMs = !room.started ? this.opts.unstartedTtlMs : room.seats <= 1 ? (this.opts.soloTtlMs ?? this.opts.ttlMs) : this.opts.ttlMs;
