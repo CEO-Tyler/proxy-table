@@ -163,6 +163,8 @@ export type StepIR =
    * to and by what (side 'both'); to and by everything when what is absent.
    */
   | { op: 'prevent'; combat?: true; what?: Ref; side?: 'to' | 'by' | 'both' }
+  /** "Flip a coin. If you win the flip, ... If you lose the flip, ...": the controller flips (CR 705). */
+  | { op: 'flip'; win?: EffectIR; lose?: EffectIR }
   /** Any number of permanents and players with counters get one more of each kind they have. */
   | { op: 'proliferate' }                                                                 // CR 701.34
   | { op: 'goad'; what: Ref }                                                             // CR 701.15

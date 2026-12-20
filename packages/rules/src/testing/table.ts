@@ -161,6 +161,8 @@ export const TEXT_CARDS: readonly (readonly [name: string, type: string, cost: s
   ['Tide', 'Sorcery', '{P}', '', 'Proliferate.'],
   ['Fog', 'Instant', '{P}', '', 'Prevent all combat damage that would be dealt this turn.'],
   ['Hold', 'Instant', '{P}', '', 'Prevent all combat damage that would be dealt to and dealt by target creature this turn.'],
+  ['Gambler', 'Creature — Human', '{1}{P}', '1/1', '{1}: Flip a coin. If you win the flip, you gain 3 life. If you lose the flip, you lose 1 life.'],
+  ['Digger', 'Creature — Dwarf', '{1}{P}', '1/1', 'Whenever you mill one or more land cards, you gain 2 life.\n{1}: Mill three cards.'],
   ['Battery', 'Artifact', '{1}', '', "{T}: Add {P}. You don't lose this mana until end of turn."],
 ];
 
@@ -176,16 +178,16 @@ export function textCards(seat: Seat): CardSpec[] {
 
 /**
  * The deck the random games play: the stock deck and the cards written as text, with one more land
- * for every four of those and one more plain creature for every six, so that games with many
- * spells still have attackers and blockers.
+ * for every three of those and a plain creature for every two, so that games with many spells still have
+ * attackers and blockers in their few turns.
  */
 export function playDeck(seat: Seat): CardSpec[] {
   const c = COLORS[seat % COLORS.length] as (typeof COLORS)[number];
   const guard = (): CardSpec => creature(c.word + ' Guard ' + seat, '{' + c.pip + '}', 1, 3);
   return [
     ...stockDeck(seat),
-    ...Array.from({ length: Math.round(TEXT_CARDS.length * 0.25) }, () => basic(c.land)),
-    ...Array.from({ length: Math.round(TEXT_CARDS.length / 6) }, guard),
+    ...Array.from({ length: Math.round(TEXT_CARDS.length * 0.3) }, () => basic(c.land)),
+    ...Array.from({ length: Math.round(TEXT_CARDS.length / 2) }, guard),
     ...textCards(seat),
   ];
 }

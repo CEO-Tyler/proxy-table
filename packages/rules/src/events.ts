@@ -70,6 +70,8 @@ export type EventBody =
   | { k: 'left'; seat: Seat; why: LossReason }
   | { k: 'gameOver'; winners: Seat[]; draw: boolean }
   | { k: 'shuffle'; seat: Seat }
+  /** A player flipped a coin for a spell or ability (CR 705); won: they won the flip. */
+  | { k: 'coin'; seat: Seat; won: boolean }
   | { k: 'reveal'; to: Seat[] | 'all'; objs: ObjId[] }
   /** A spell or ability on the stack, cast or put there complete, has these targets (CR 115.1, 601.2c, 603.3d). */
   | { k: 'target'; obj: ObjId; controller: Seat; targets: Target[] }

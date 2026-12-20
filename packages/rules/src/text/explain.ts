@@ -368,6 +368,7 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     case 'modal': return one(modalHead(s) + '\n' + s.modes.map((m, i) => '• ' + (s.costs ? (s.costs[i] ? costText(s.costs[i] as CostIR) : '{0}') + ' — ' : '') + cap(effectText(m)) + '.').join('\n'));
     case 'delayed': return one(chainText(s.body.steps));
     case 'proliferate': return one('proliferate');
+    case 'flip': return one('flip a coin' + (s.win ? '. If you win the flip, ' + chainText(s.win.steps) : '') + (s.lose ? '. If you lose the flip, ' + chainText(s.lose.steps) : ''));
     case 'prevent': return one('prevent all ' + (s.combat ? 'combat ' : '') + 'damage that would be dealt this turn'
       + (s.what ? (s.side === 'to' ? ' to ' : s.side === 'by' ? ' by ' : ' to and dealt by ') + refText(s.what) : ''));
     case 'playerSacrifices': return one(PLAYER_WORDS[s.who] + ' sacrifices ' + (s.n === 1 ? aFilter(s.filter) : amountText(s.n) + ' ' + filterText(s.filter, true)));
@@ -489,6 +490,7 @@ function triggerText(w: TriggerIR): string {
       if (f?.nameIsSelf) return 'When you cast ~';
       if (w.nth !== undefined) return 'Whenever ' + whoseP + ' ' + (w.whose === 'your' ? 'cast your ' : 'casts their ') + (['first', 'second', 'third', 'fourth'][w.nth - 1] ?? 'first') + ' spell each turn';
       return 'Whenever ' + whoseP + ' ' + (w.whose === 'your' ? 'cast' : 'casts') + ' ' + (f ? article(filterText({ ...f, zone: 'stack' })) : 'a spell');
+    case 'mills': return 'Whenever ' + whoseP + ' ' + (w.whose === 'your' ? 'mill' : 'mills') + ' one or more ' + filterText({ ...(f ?? {}), zone: 'library' }, true);
     case 'draws': return 'Whenever ' + whoseP + ' ' + (w.whose === 'your' ? 'draw' : 'draws') + ' a card';
     case 'gainsLife': return 'Whenever ' + whoseP + ' ' + (w.whose === 'your' ? 'gain' : 'gains') + ' life';
     case 'step': {

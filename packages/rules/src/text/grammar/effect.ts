@@ -85,6 +85,7 @@ const create: P<Steps> = alt(
   map(seq(word('create', 'creates'), lit("a token that's a copy of"), objectRef), ([, , r]) =>
     one({ op: 'token', spec: { colors: [], supertypes: [], types: [], subtypes: [], abilities: [], copyOf: r }, n: 1 })),
   map(word('proliferate'), () => one({ op: 'proliferate' })),
+  map(lit('flip a coin'), () => one({ op: 'flip' })),
   map(word('investigate'), () => one({ op: 'token', spec: { colors: [], supertypes: [], types: ['artifact'], subtypes: ['Clue'], abilities: [], predefined: 'Clue' }, n: 1 })),
 );
 
@@ -519,6 +520,11 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     if (didNot !== null && continues((l) => (l.op === 'pay' && !l.otherwise ? { ...l, otherwise: body(didNot) } : l.op === 'may' && !l.ifYouDont ? { ...l, ifYouDont: body(didNot) } : null))) return;
     const reflexive = at(t, s, whenYouDo, c);
     if (reflexive !== null && continues((l) => (l.op === 'may' && !l.ifYouDo && !l.whenYouDo ? { ...l, whenYouDo: body(reflexive) } : l.op === 'pay' && !l.then ? { ...l, then: body(reflexive) } : null))) return;
+    // What follows a coin flip (CR 705).
+    const won = at(t, s, seq(lit('if you win the flip'), opt(punct(','))), c);
+    if (won !== null && continues((l) => (l.op === 'flip' && !l.win ? { ...l, win: body(won) } : null))) return;
+    const lost = at(t, s, seq(lit('if you lose the flip'), opt(punct(','))), c);
+    if (lost !== null && continues((l) => (l.op === 'flip' && !l.lose ? { ...l, lose: body(lost) } : null))) return;
     const else_ = at(t, s, otherwise, c);
     if (else_ !== null && last && last.op === 'if' && !last.otherwise) { out.steps[out.steps.length - 1] = { ...last, otherwise: body(else_) }; return; }
     // "If <condition>, ..." and "Then, if <condition>, ..." inside an effect (CR 608.2c).

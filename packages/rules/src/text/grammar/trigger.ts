@@ -102,6 +102,12 @@ const playerEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
   map(seq(whoseWord, word('cast', 'casts', 'play', 'plays'), word('your', 'their'), ordinal, word('spell'), alt(lit('each turn'), lit('in a turn'), lit('of a turn'), lit('of the turn'), lit('this turn'))),
     ([w, , , nth]) => ({ ev: 'cast' as const, whose: w, nth })),
   map(seq(whoseWord, word('draw', 'draws'), lit('a card')), ([w]) => ({ ev: 'draws' as const, whose: w })),
+  // "you mill one or more land cards": once for the cards milled together (CR 603.2c, 701.17).
+  map(seq(whoseWord, word('mill', 'mills'), lit('one or more'), filterPhrase), ([w, , , f]) => {
+    if (!f.plural) return null;
+    const { zone: _zone, ...kind } = f.f;
+    return { ev: 'mills' as const, whose: w, oneOrMore: true as const, ...(Object.keys(kind).length > 0 ? { filter: kind } : {}) };
+  }),
   map(seq(whoseWord, word('gain', 'gains'), word('life')), ([w]) => ({ ev: 'gainsLife' as const, whose: w })),
 );
 

@@ -37,6 +37,9 @@ export const TYPOS: readonly TypoRule[] = [
   // "A: Sacrifice ~: effect": two colons for one cost (CR 602.1a).
   re('^((?:\\{[^}]+\\}\\s*,?\\s*)+):\\s*((?:sacrifice|discard|pay|remove|exile) [^:.]{1,60}):', '$1, $2:', 'loose wording'),
   re(',\\s*$', '', 'stray comma'),
+  // A quoted ability that ends its sentence, and the next sentence: ...with "~ can't block." Activate only ...
+  re('\\.(")\\s+(?=(?:Activate|This ability)\\b)', '.$1. ', 'missing period'),
+  re('\\blands cards\\b', 'land cards', 'spelling'),
   // "Draw a card, then discard.": a card (CR 701.9a).
   re('\\bthen discard(?=\\s*[.,)]|\\s*$)', 'then discard a card', 'missing words'),
   // CR 702.111b: this is what menace means.

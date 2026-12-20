@@ -631,3 +631,29 @@ describe('prevention for a turn (CR 615.1)', () => {
     expect(tokens(g, 'Test Bear')).toBe(1);
   });
 });
+
+describe('coin flips (CR 705) and milling triggers', () => {
+  it('"Flip a coin. If you win the flip, ... If you lose the flip, ...": one of the two happens, by the seeded generator', () => {
+    const gambler = card('Test Gambler', 'Creature — Human', '{1}{R}', '{1}: Flip a coin. If you win the flip, you gain 3 life. If you lose the flip, you lose 1 life.', '1/1');
+    card('Test Tosser', 'Creature — Human', '{1}{R}', 'When Test Tosser enters, flip a coin. If you win the flip, create two Food tokens.', '1/1');
+    const seen = new Set<number>();
+    for (let seed = 1; seed <= 12; seed++) {
+      const t = playTable({ battlefield: [[gambler], []], seed });
+      const ev = t.activate(0, 'Test Gambler', abilityOf(t, 'Test Gambler'));
+      const coin = ev.find((e) => e.e.k === 'coin');
+      if (!coin || coin.e.k !== 'coin') throw new Error('no coin');
+      expect(t.life(0)).toBe(coin.e.won ? 43 : 39);
+      seen.add(t.life(0));
+    }
+    expect([...seen].sort()).toStrictEqual([39, 43]);
+  });
+
+  it('"Whenever you mill one or more land cards": once for the cards milled together, and only for that kind', () => {
+    const digger = card('Test Digger', 'Creature — Dwarf', '{1}{B}', 'Whenever you mill one or more land cards, you gain 2 life.\n{1}: Mill three cards.', '1/1');
+    const t = playTable({ battlefield: [[digger], []], libraries: [[basic('Swamp'), basic('Swamp'), bear, ogre, ogre, ogre], []], shuffle: false, draw: 0 });
+    t.activate(0, 'Test Digger', abilityOf(t, 'Test Digger'));
+    const first = t.life(0);
+    t.activate(0, 'Test Digger', abilityOf(t, 'Test Digger'));
+    expect([first, t.life(0)].sort()).toStrictEqual([42, 42]);
+  });
+});

@@ -136,6 +136,7 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
       if (e.draw || e.winners.length === 0) return 'The game is a draw.';
       return e.winners.map(who).join(' and ') + (e.winners.length === 1 ? ' wins' : ' win') + ' the game.';
     case 'shuffle': return who(e.seat) + ' shuffles their library.';
+    case 'coin': return who(e.seat) + ' flips a coin and ' + (e.won ? 'wins' : 'loses') + ' the flip.';
     case 'reveal': {
       const what = e.to === 'all' ? e.objs.map(obj).join(', ') : count(e.objs.length, 'card');
       return 'Revealed ' + (e.to === 'all' ? 'to everyone' : 'to ' + e.to.map(who).join(' and ')) + ': ' + what + '.';

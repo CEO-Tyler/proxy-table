@@ -129,8 +129,8 @@ export const IR_GAPS: readonly IrGap[] = [
   {
     id: 'random-and-choice',
     spell: true,
-    what: 'Random results (coin flips, dice, "at random") and "your choice of" grants.',
-    example: 'Flip a coin. If you win the flip, draw two cards.',
+    what: 'Random results other than a coin flip (dice, "at random") and "your choice of" grants. "Flip a coin. If you win the flip, ..." is read.',
+    example: 'Roll a six-sided die. Draw that many cards.',
     survey: 13,
     compiledAs: 'partial or unread',
   },
