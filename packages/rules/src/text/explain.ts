@@ -99,6 +99,7 @@ function suffixes(f: ObjectFilter, many: boolean): string[] {
   if (f.toughness) out.push('with toughness ' + f.toughness[1] + (CMP_WORDS[f.toughness[0]] ?? ''));
   if (f.manaValue) out.push('with mana value ' + f.manaValue[1] + (CMP_WORDS[f.manaValue[0]] ?? ''));
   if (f.keyword) out.push('with ' + KEYWORDS[f.keyword].name.toLowerCase());
+  if (f.not?.keyword) out.push('without ' + KEYWORDS[f.not.keyword].name.toLowerCase());
   if (f.zone === 'graveyard') out.push(f.controller === 'you' ? 'in your graveyard' : 'in a graveyard');
   if (f.zone === 'hand' && f.controller === 'you') out.push('in your hand');
   return out;
@@ -333,9 +334,10 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       return one(base + ' ' + amountText(s.n) + ' life' + amountTail(s.n));
     }
     case 'counters':
+      if (s.remove && s.all) return one('remove all ' + (s.kind === '*' ? '' : s.kind + ' ') + 'counters from ' + refText(s.on));
       if (s.remove) return one('remove ' + (s.n === 1 ? 'a' : amountText(s.n)) + ' ' + s.kind + ' ' + (s.n === 1 ? 'counter' : 'counters') + ' from ' + refText(s.on));
       return one('put ' + (s.n === 1 || amountTail(s.n) !== '' ? 'a' : countText(s.n)) + ' ' + s.kind + ' ' + (s.n === 1 || amountTail(s.n) !== '' ? 'counter' : 'counters') + ' on ' + refText(s.on) + amountTail(s.n));
-    case 'token': return one((s.under && s.under !== 'you' ? PLAYER_WORDS[s.under] + ' creates ' : 'create ') + tokenText(s.spec, s.n, s.tapped, s.attacking));
+    case 'token': return one((s.under && s.under !== 'you' ? (s.under === 'targetPlayer' ? 'target player' : s.under === 'targetOpponent' ? 'target opponent' : PLAYER_WORDS[s.under]) + ' creates ' : 'create ') + tokenText(s.spec, s.n, s.tapped, s.attacking));
     case 'pump': {
       const verb = false ? 'get' : 'gets';
       const each = perEach(s.p, s.t);
@@ -365,6 +367,7 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     case 'may': return one((IMPERATIVE.test(chainText(s.body.steps)) ? 'you may ' : 'you may have ') + chainText(s.body.steps) + (s.ifYouDo ? '. If you do, ' + chainText(s.ifYouDo.steps) : '') + (s.whenYouDo ? '. When you do, ' + chainText(s.whenYouDo.steps) : '') + (s.ifYouDont ? ". If you don't, " + chainText(s.ifYouDont.steps) : ''));
     case 'modal': return one(modalHead(s) + '\n' + s.modes.map((m, i) => '• ' + (s.costs ? (s.costs[i] ? costText(s.costs[i] as CostIR) : '{0}') + ' — ' : '') + cap(effectText(m)) + '.').join('\n'));
     case 'delayed': return one(chainText(s.body.steps));
+    case 'proliferate': return one('proliferate');
     case 'playerSacrifices': return one(PLAYER_WORDS[s.who] + ' sacrifices ' + (s.n === 1 ? aFilter(s.filter) : amountText(s.n) + ' ' + filterText(s.filter, true)));
     case 'pay': {
       const head = s.who === 'you' ? 'you may pay ' + costText(s.cost) : PLAYER_WORDS[s.who] + ' may pay ' + costText(s.cost);
@@ -615,7 +618,9 @@ function changeText(m: StaticIR, many: boolean): string {
       case 'cantAttack': return "can't attack";
       case 'cantBlock': return "can't block";
       case 'cantBeBlocked': return "can't be blocked";
-      case 'cantBeBlockedBy': return "can't be blocked by " + filterText(r.by, true);
+      case 'cantBeBlockedBy':
+        if (r.by.not && Object.keys(r.by).length === 1 && Object.keys(r.by.not).length > 1) return "can't be blocked except by " + filterText(r.by.not, true);
+        return "can't be blocked by " + filterText(r.by, true);
       case 'mustAttack': return many ? 'attack each combat if able' : 'attacks each combat if able';
       case 'mustBlock': return many ? 'block each combat if able' : 'blocks each combat if able';
       case 'doesntUntap': return many ? "don't untap during your untap step" : "doesn't untap during your untap step";
@@ -628,6 +633,12 @@ function changeText(m: StaticIR, many: boolean): string {
     return (many ? 'get ' : 'gets ') + ptText(power) + '/' + ptText(toughness);
   }
   if (m.modify.k === 'addAbilities') return (many ? 'have ' : 'has ') + grantedText(m.modify.abilities);
+  // CR 205.1b: "is a Wizard in addition to its other types".
+  if (m.modify.k === 'addTypes') {
+    const words = [...m.modify.types.map((t) => t.charAt(0).toUpperCase() + t.slice(1)), ...m.modify.subtypes].join(' ');
+    return (many ? 'are ' : 'is ' + (/^[AEIOU]/.test(words) ? 'an ' : 'a ')) + words + (many ? 's' : '') + ' in addition to ' + (many ? 'their' : 'its') + ' other types';
+  }
+  if (m.modify.k === 'addColors') return (many ? 'are ' : 'is ') + list(m.modify.colors.map((c) => COLOR_NAMES[c]), 'and') + ' in addition to ' + (many ? 'their' : 'its') + ' other colors';
   return 'change';
 }
 

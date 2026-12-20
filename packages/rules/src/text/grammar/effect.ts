@@ -78,13 +78,13 @@ const damage: P<Steps> = longest(
 const create: P<Steps> = alt(
   // "its controller creates ...", "each opponent creates ...": the token is theirs (CR 111.2).
   map(seq(opt(who), word('create', 'creates'), tokenPhrase), ([p, , r]) => {
-    if (p === 'targetPlayer' || p === 'targetOpponent') return null;
     const s: StepIR = { op: 'token', spec: r.spec, n: r.n, ...(p !== undefined && p !== 'you' ? { under: p } : {}), ...(r.tapped ? { tapped: true as const } : {}), ...(r.attacking ? { attacking: true as const } : {}) };
     return one(s);
   }),
   // "a token that's a copy of target creature" (CR 707.2, 111.10).
   map(seq(word('create', 'creates'), lit("a token that's a copy of"), objectRef), ([, , r]) =>
     one({ op: 'token', spec: { colors: [], supertypes: [], types: [], subtypes: [], abilities: [], copyOf: r }, n: 1 })),
+  map(word('proliferate'), () => one({ op: 'proliferate' })),
   map(word('investigate'), () => one({ op: 'token', spec: { colors: [], supertypes: [], types: ['artifact'], subtypes: ['Clue'], abilities: [], predefined: 'Clue' }, n: 1 })),
 );
 
@@ -96,6 +96,8 @@ const counters: P<Steps> = alt(
     const q = withForEach(n, each);
     return q === null ? null : one({ op: 'counters', kind, n: q, on });
   }),
+  map(seq(lit('remove all'), opt(counterKind), word('counters'), word('from'), objectRef), ([, kind, , , on]) =>
+    one({ op: 'counters', kind: kind ?? '*', n: 0, on, remove: true, all: true })),
   map(seq(word('remove'), count, counterKind, word('counter', 'counters'), word('from'), objectRef), ([, n, kind, , , on]) =>
     one({ op: 'counters', kind, n, on, remove: true })),
 );

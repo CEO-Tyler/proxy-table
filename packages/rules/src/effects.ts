@@ -447,6 +447,7 @@ function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
       return 'next';
     }
     case 'playerSacrifices': return playerSacrifices(run, step, answers);
+    case 'proliferate': return proliferate(run, answers);
     case 'returnToHand':
       memo.them = moveAll(run, objectsOf(run, step.what).filter((id) => getObject(state, id).zone !== 'stack' || id !== run.obj.id), 'hand', 'effect');
       return 'next';
@@ -477,6 +478,15 @@ function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
       return 'next';
     }
     case 'counters': {
+      if (step.remove && step.all) {
+        const ids = objectsOf(run, step.on);
+        for (const id of ids) {
+          const held = getObject(state, id).counters;
+          for (const kind of Object.keys(held)) if (step.kind === '*' || kind === step.kind) changeCounters(state, { obj: id }, kind, -(held[kind] ?? 0));
+        }
+        if (ids.length > 0) memo.them = ids;
+        return 'next';
+      }
       const n = whole(quantity(run, step.n));
       if (n === null) return MANUAL('Put or remove the counters (the engine could not work out how many).');
       const ids = objectsOf(run, step.on);
@@ -684,7 +694,7 @@ function describe(e: EffectIR): string {
     draw: 'draw', discard: 'discard', mill: 'mill', scry: 'scry', surveil: 'surveil', gainLife: 'gain life', loseLife: 'lose life',
     damage: 'deal damage', destroy: 'destroy', exile: 'exile', sacrifice: 'sacrifice', playerSacrifices: 'sacrifice', returnToHand: 'return to hand',
     move: 'move a card', tap: 'tap', untap: 'untap', counters: 'put or remove counters', token: 'create a token', pump: 'change power and toughness',
-    grant: 'grant an ability', control: 'gain control', fight: 'fight', goad: 'goad', search: 'search a library', shuffle: 'shuffle', addMana: 'add mana',
+    grant: 'grant an ability', control: 'gain control', fight: 'fight', proliferate: 'proliferate', goad: 'goad', search: 'search a library', shuffle: 'shuffle', addMana: 'add mana',
     modal: 'choose a mode', may: 'an optional part', delayed: 'something later', attach: 'attach', counter: 'counter a spell', pay: 'pay a cost',
     dig: 'look at the top cards of a library', impulse: 'exile the top cards of a library', rule: 'change what a permanent may do', transform: 'transform', if: 'check a condition',
   };
@@ -867,6 +877,47 @@ function playerSacrifices(run: Run, step: Extract<StepIR, { op: 'playerSacrifice
   return 'next';
 }
 
+/** CR 701.34a: the controller chooses any number of permanents and players that have counters; each gets one more of each kind it has. */
+function proliferate(run: Run, answers: readonly Answer[] | null): Out {
+  const { state, memo } = run;
+  const kinds = (c: Record<string, number>): string[] => Object.keys(c).filter((k) => (c[k] ?? 0) > 0);
+  if (!answers) {
+    const from = state.zones.battlefield.filter((id) => kinds(getObject(state, id).counters).length > 0);
+    const seats = state.players.filter((p) => isPlaying(state, p.seat) && (p.poison > 0 || kinds(p.counters).length > 0)).map((p) => p.seat);
+    memo.scr = { from, seats };
+    const prompts: Prompt[] = [];
+    if (from.length > 0) {
+      prompts.push(makePrompt(state, {
+        seat: run.you, for: run.obj.id, title: 'proliferating',
+        body: { k: 'chooseObjects', from, min: 0, max: from.length, text: 'Choose the permanents that get one more of each kind of counter they have.' },
+        default: { k: 'chooseObjects', objs: [] },
+      }));
+    }
+    for (const seat of seats) {
+      prompts.push(makePrompt(state, {
+        seat: run.you, for: run.obj.id, title: 'proliferating',
+        body: { k: 'yesNo', text: 'Does the player in seat ' + (seat + 1) + ' get one more of each kind of counter they have?' }, default: { k: 'yesNo', yes: false },
+      }));
+    }
+    if (prompts.length > 0) return askFor(run, prompts);
+    return 'next';
+  }
+  const asked = memo.scr as { from: ObjId[]; seats: Seat[] };
+  const offset = asked.from.length > 0 ? 1 : 0;
+  const chosen = offset === 1 ? [...new Set(chosenOf([...answers], 0))].filter((id) => asked.from.includes(id) && findObject(state, id) !== undefined) : [];
+  for (const id of chosen) for (const kind of kinds(getObject(state, id).counters)) changeCounters(state, { obj: id }, kind, 1);
+  asked.seats.forEach((seat, k) => {
+    const a = answers[offset + k];
+    if (a?.k !== 'yesNo' || !a.yes) return;
+    const p = state.players[seat];
+    if (!p) return;
+    if (p.poison > 0) changeCounters(state, { player: seat }, 'poison', 1);
+    for (const kind of kinds(p.counters)) changeCounters(state, { player: seat }, kind, 1);
+  });
+  memo.them = chosen;
+  return 'next';
+}
+
 // --- tokens ----------------------------------------------------------------------------------
 
 function statOf(run: Run, q: Quantity | undefined): StatValue | null {
@@ -909,7 +960,7 @@ function makeTokens(run: Run, step: Extract<StepIR, { op: 'token' }>): Out {
   const def = tokenDefOf(run, step.spec);
   if (n === null || !def) return MANUAL('Create the token' + (step.spec.name ? ' (' + step.spec.name + ')' : '') + ': the engine could not work out what it is or how many.');
   const made: ObjId[] = [];
-  for (const seat of players(run, step.under ?? 'you')) {
+  for (const seat of players(run, step.under ?? 'you', step.underRef)) {
     const room = Math.max(0, MAX_BATTLEFIELD - state.zones.battlefield.length);
     let attacking: Target | null = null;
     if (step.attacking && state.turn.combat && state.turn.active === seat) {

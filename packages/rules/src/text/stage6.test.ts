@@ -540,3 +540,63 @@ describe('Sagas (CR 714)', () => {
     expect(t.sc.state.players[0]?.pool.length).toBe(0);
   });
 });
+
+describe('small wordings: counters off, evasion, types added, tokens for a target player', () => {
+  it('"Remove all -1/-1 counters from target creature" and "remove all counters from ~"', () => {
+    const balm = card('Test Balm', 'Instant', '{W}', 'Remove all -1/-1 counters from target creature.');
+    const husk = card('Test Husk', 'Creature — Golem', '{3}', '{1}: Remove all counters from Test Husk.', '4/4');
+    const t = playTable({ hands: [[balm], []], battlefield: [[bear, husk], []] });
+    const bearObj = t.sc.state.objects[t.sc.id('Test Bear')];
+    const huskObj = t.sc.state.objects[t.sc.id('Test Husk')];
+    if (!bearObj || !huskObj) throw new Error('missing');
+    bearObj.counters = { '-1/-1': 1, charge: 2 };
+    huskObj.counters = { charge: 2, stun: 1 };
+    t.cast(0, 'Test Balm', aimAt(['Test Bear']));
+    t.activate(0, 'Test Husk', abilityOf(t, 'Test Husk'));
+    expect([t.sc.state.objects[t.sc.id('Test Bear')]?.counters, t.sc.state.objects[t.sc.id('Test Husk')]?.counters]).toStrictEqual([{ charge: 2 }, {}]);
+  });
+
+  it('"can\'t be blocked except by creatures with flying", "deals 1 damage to each creature without flying"', () => {
+    const glider = card('Test Glider', 'Creature — Bird', '{1}{U}', "Test Glider can't be blocked except by creatures with flying.", '1/1');
+    const hawk = card('Test Hawk', 'Creature — Bird', '{1}{W}', 'Flying', '1/1');
+    const t = playTable({ battlefield: [[glider], [bear, hawk]] });
+    expect(() => fight(t, [['Test Glider', 1]], [['Test Bear', 'Test Glider']])).toThrow(/cannot block/);
+    const air = playTable({ battlefield: [[glider], [bear, hawk]] });
+    fight(air, [['Test Glider', 1]], [['Test Hawk', 'Test Glider']]);
+    expect(air.life(1)).toBe(40);
+    const quake = card('Test Quake', 'Sorcery', '{R}', 'Test Quake deals 3 damage to each creature without flying.');
+    const q = playTable({ hands: [[quake], []], battlefield: [[bear], [hawk]] });
+    q.cast(0, 'Test Quake');
+    expect([tokens(q, 'Test Bear'), tokens(q, 'Test Hawk')]).toStrictEqual([0, 1]);
+  });
+
+  it('"is a Wizard in addition to its other types", "is green in addition to its other colors", "as long as it has a counter on it"', () => {
+    const hat = card('Test Hat', 'Enchantment — Aura', '{U}', 'Enchant creature\nEnchanted creature gets +1/+1 and is a Wizard in addition to its other types.');
+    card('Test Cap', 'Artifact — Equipment', '{1}', 'Equipped creature gets +1/+1 and is a Wizard in addition to its other types.\nEquip {1}');
+    const moss = card('Test Moss', 'Enchantment — Aura', '{G}', 'Enchant creature\nEnchanted creature gets +1/+1 and is green in addition to its other colors.');
+    const duel = card('Test Duelist', 'Creature — Human', '{1}{R}', 'Test Duelist has first strike as long as it has a +1/+1 counter on it.', '2/2');
+    const t = playTable({ hands: [[moss, hat], []], battlefield: [[bear, duel], []] });
+    t.cast(0, 'Test Hat', aimAt(['Test Duelist']));
+    t.cast(0, 'Test Moss', aimAt(['Test Duelist']));
+    const d = chars(t.sc.state, t.sc.lib, t.sc.id('Test Duelist'));
+    expect([d.subtypes.includes('Wizard'), d.subtypes.includes('Human'), d.colors, d.power, d.keywords.includes('firstStrike')]).toStrictEqual([true, true, ['R', 'G'], 4, false]);
+    const obj = t.sc.state.objects[t.sc.id('Test Duelist')];
+    if (obj) obj.counters = { '+1/+1': 1 };
+    expect(chars(t.sc.state, t.sc.lib, t.sc.id('Test Duelist')).keywords.includes('firstStrike')).toBe(true);
+  });
+
+  it('"Target opponent creates a Treasure token": theirs, and the player is a target', () => {
+    const gift = card('Test Gift', 'Sorcery', '{G}', 'Target opponent creates a Treasure token.');
+    const t = playTable({ hands: [[gift], []] });
+    t.cast(0, 'Test Gift', aimAt([1]));
+    expect([tokens(t, 'Treasure', 1), tokens(t, 'Treasure', 0)]).toStrictEqual([1, 0]);
+  });
+
+  it('proliferate: the chosen permanents get one more of each kind of counter (CR 701.34)', () => {
+    const tide = card('Test Tide', 'Sorcery', '{U}', 'Proliferate.');
+    const t = playTable({ hands: [[tide], []], battlefield: [[bear], [ogre]] });
+    for (const name of ['Test Bear', 'Test Ogre']) { const o = t.sc.state.objects[t.sc.id(name)]; if (o) o.counters = { '+1/+1': 1, charge: 2 }; }
+    t.cast(0, 'Test Tide', (p, tt) => (p.body.k === 'chooseObjects' ? { k: 'chooseObjects', objs: [tt.sc.id('Test Bear')] } : undefined));
+    expect([t.sc.state.objects[t.sc.id('Test Bear')]?.counters, t.sc.state.objects[t.sc.id('Test Ogre')]?.counters]).toStrictEqual([{ '+1/+1': 2, charge: 3 }, { '+1/+1': 1, charge: 2 }]);
+  });
+});

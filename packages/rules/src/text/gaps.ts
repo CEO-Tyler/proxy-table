@@ -70,8 +70,8 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'keyword-actions',
-    what: 'Keyword actions with no step: proliferate, explore, connive, amass, populate, adapt and similar (CR 701). Transform has a step.',
-    example: 'Whenever ~ attacks, proliferate.',
+    what: 'Keyword actions with no step: explore, connive, amass, populate, adapt and similar (CR 701). Transform has a step.',
+    example: 'Whenever ~ attacks, explore.',
     survey: 10,
     compiledAs: 'partial: manual step',
   },

@@ -148,12 +148,18 @@ export type StepIR =
   | { op: 'transform'; what: Ref }
   /** "If <condition>, ... Otherwise, ..." inside an effect (CR 608.2c). */
   | { op: 'if'; cond: ConditionIR; then: EffectIR; otherwise?: EffectIR }
-  | { op: 'counters'; kind: string; n: Quantity; on: Ref; remove?: true }                 // CR 122
-  | { op: 'token'; spec: TokenSpec; n: Quantity; under?: PlayerRef; tapped?: true; attacking?: true }   // CR 111
+  | { op: 'counters'; kind: string; n: Quantity; on: Ref; remove?: true;
+      /** With remove: every counter of the kind, whatever n says; kind '*' is every kind ("remove all counters"). */
+      all?: true }                                                                        // CR 122
+  | { op: 'token'; spec: TokenSpec; n: Quantity; under?: PlayerRef; tapped?: true; attacking?: true;
+      /** The targeted player of under ("target player creates ..."), like whoRef. */
+      underRef?: Ref }                                                                    // CR 111
   | { op: 'pump'; what: Ref; p: Quantity; t: Quantity; dur: Duration }
   | { op: 'grant'; what: Ref; abilities: AbilityIR[]; dur: Duration }
   | { op: 'control'; what: Ref; dur: Duration }
   | { op: 'fight'; a: Ref; b: Ref }                                                       // CR 701.14
+  /** Any number of permanents and players with counters get one more of each kind they have. */
+  | { op: 'proliferate' }                                                                 // CR 701.34
   | { op: 'goad'; what: Ref }                                                             // CR 701.15
   | { op: 'search'; who: PlayerRef; filter: ObjectFilter; to: ZoneName; n: Quantity; reveal?: true; tapped?: true }   // CR 701.23
   | { op: 'shuffle'; who: PlayerRef }                                                     // CR 701.24

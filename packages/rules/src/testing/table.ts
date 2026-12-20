@@ -153,6 +153,12 @@ export const TEXT_CARDS: readonly (readonly [name: string, type: string, cost: s
   ['Scout', 'Creature — Human', '{1}{P}', '1/1', 'When ~ enters, muster. (Draw a card, then discard a card. If you discard a nonland card this way, create a 1/1 white Soldier creature token.)'],
   ['Veil', 'Instant', '{P}', '', "Target creature can't be blocked this turn and gains lifelink until end of turn."],
   ['Tale', 'Enchantment — Saga', '{1}{P}', '', 'I — Create a 1/1 green Saproling creature token.\nII, III — You gain 2 life.'],
+  ['Balm', 'Instant', '{P}', '', 'Remove all -1/-1 counters from target creature.'],
+  ['Glider', 'Creature — Bird', '{1}{P}', '1/1', "~ can't be blocked except by creatures with flying."],
+  ['Quake', 'Sorcery', '{2}{P}', '', '~ deals 1 damage to each creature without flying.'],
+  ['Hat', 'Enchantment — Aura', '{P}', '', 'Enchant creature\nEnchanted creature gets +1/+1 and is a Wizard in addition to its other types.'],
+  ['Gift', 'Sorcery', '{P}', '', 'Target opponent creates a Treasure token.'],
+  ['Tide', 'Sorcery', '{P}', '', 'Proliferate.'],
   ['Battery', 'Artifact', '{1}', '', "{T}: Add {P}. You don't lose this mana until end of turn."],
 ];
 
@@ -166,10 +172,10 @@ export function textCards(seat: Seat): CardSpec[] {
   });
 }
 
-/** The deck the random games play: the stock deck, the cards written as text, and one more land for every four of those. */
+/** The deck the random games play: the stock deck, the cards written as text, and one more land for every five of those. */
 export function playDeck(seat: Seat): CardSpec[] {
   const c = COLORS[seat % COLORS.length] as (typeof COLORS)[number];
-  return [...stockDeck(seat), ...Array.from({ length: Math.round(TEXT_CARDS.length * 0.25) }, () => basic(c.land)), ...textCards(seat)];
+  return [...stockDeck(seat), ...Array.from({ length: Math.round(TEXT_CARDS.length * 0.2) }, () => basic(c.land)), ...textCards(seat)];
 }
 
 export function playDecks(players: number): CardSpec[][] {

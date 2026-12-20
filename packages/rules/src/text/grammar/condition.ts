@@ -51,6 +51,12 @@ const aboutSelf: P<ConditionIR> = alt<P<ConditionIR>[]>(
   map(seq(lit('~ has'), hasA), ([, filter]) => ({ c: 'is' as const, what: SELF, filter })),
 );
 
+/** "~ has first strike as long as it has a +1/+1 counter on it": in a static ability "it" is the card. */
+const aboutSelfAsIt: P<ConditionIR> = alt<P<ConditionIR>[]>(
+  map(seq(lit('it has'), atLeast, counterKind, onIt), ([, n, kind]) => ({ c: 'compare' as const, a: { countersOn: SELF, kind }, cmp: n[0], b: n[1] })),
+  map(seq(lit('it has'), word('a', 'an'), counterKind, onIt), ([, , kind]) => ({ c: 'compare' as const, a: { countersOn: SELF, kind }, cmp: '>=' as const, b: 1 })),
+);
+
 const itWords: P<Ref> = alt<P<Ref>[]>(
   map(seq(word('that'), word('creature', 'card', 'permanent', 'spell', 'land', 'artifact', 'token')), () => IT),
   map(lit('enchanted (creature|permanent|land|artifact)'), () => ({ t: 'enchanted' as const })),
@@ -130,4 +136,4 @@ export const effectCondition: P<ConditionIR> = alt(condition, aboutIt);
 /** "if <condition>" or "as long as <condition>". */
 export const ifCond: P<ConditionIR> = map(seq(word('if'), condition), ([, c]) => c);
 export const effectIf: P<ConditionIR> = map(seq(word('if'), effectCondition), ([, c]) => c);
-export const asLongAs: P<ConditionIR> = map(seq(lit('as long as'), condition), ([, c]) => c);
+export const asLongAs: P<ConditionIR> = map(seq(lit('as long as'), alt(condition, aboutSelfAsIt)), ([, c]) => c);

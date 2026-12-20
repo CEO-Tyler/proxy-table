@@ -296,7 +296,12 @@ function numberTargets(body: AbilityBody): AbilityBody {
       case 'counters': return { ...s, on: ref(s.on) };
       case 'fight': { const a = ref(s.a); return { ...s, a, b: ref(s.b) }; }
       case 'attach': { const what = ref(s.what); return { ...s, what, to: ref(s.to) }; }
-      case 'token': return s.spec.copyOf ? { ...s, spec: { ...s.spec, copyOf: ref(s.spec.copyOf) } } : s;
+      case 'token': {
+        const copied = s.spec.copyOf ? { ...s, spec: { ...s.spec, copyOf: ref(s.spec.copyOf) } } : s;
+        if (copied.under !== 'targetPlayer' && copied.under !== 'targetOpponent') return copied;
+        const w = who<{ who: PlayerRef; whoRef?: Ref }>({ who: copied.under });
+        return w.whoRef ? { ...copied, underRef: w.whoRef } : copied;
+      }
       case 'may': return drop({ ...s, body: steps(s.body), ifYouDo: opt(s.ifYouDo), whenYouDo: opt(s.whenYouDo), ifYouDont: opt(s.ifYouDont) });
       case 'modal': return { ...s, modes: s.modes.map(steps) };
       case 'delayed': return { ...s, body: steps(s.body) };
