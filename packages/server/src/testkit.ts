@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach } from 'vitest';
 import { WebSocket, type ClientOptions } from 'ws';
-import type { CardRef, ClientMsg, PlayerView, ServerMsg } from '@proxytable/shared';
+import type { AnyClientMsg, AnyServerMsg, CardRef, ClientMsg, PlayerView } from '@proxytable/shared';
 import { ManualClock } from './clock.js';
 import { Game } from './game.js';
 import { RoomRegistry, type Peer, type RegistryOptions, type Room } from './rooms.js';
@@ -41,13 +41,13 @@ export function tempDir(prefix: string): string {
   return dir;
 }
 
-const isReply = (m: ServerMsg) => m.t === 'seat' || m.t === 'error';
+const isReply = (m: AnyServerMsg) => m.t === 'seat' || m.t === 'error';
 let syncs = 0;
 
 /** A websocket client that keeps every frame it receives, raw and parsed. */
 export class TestClient {
   readonly frames: string[] = [];
-  readonly msgs: ServerMsg[] = [];
+  readonly msgs: AnyServerMsg[] = [];
   closeInfo: { code: number; reason: string } | null = null;
   seat = -1;
   seatKey = '';
@@ -57,7 +57,7 @@ export class TestClient {
     ws.on('message', (data, isBinary) => {
       const text = isBinary ? '<binary>' : data.toString();
       this.frames.push(text);
-      this.msgs.push(JSON.parse(text) as ServerMsg);
+      this.msgs.push(JSON.parse(text) as AnyServerMsg);
       this.wake();
     });
     ws.on('close', (code, reason) => {
@@ -107,9 +107,9 @@ export class TestClient {
   }
 
   /** Sends a join and resolves with the `seat` or `error` reply (after the first state, when seated). */
-  async join(room: unknown, name: string, seatKey?: unknown): Promise<ServerMsg> {
+  async join(room: unknown, name: string, seatKey?: unknown, extra: Record<string, unknown> = {}): Promise<AnyServerMsg> {
     const mark = this.msgs.length;
-    this.send({ t: 'join', room, name, ...(seatKey === undefined ? {} : { seatKey }) });
+    this.send({ t: 'join', room, name, ...(seatKey === undefined ? {} : { seatKey }), ...extra });
     await this.until(() => this.msgs.slice(mark).some(isReply), 'a reply to join');
     const reply = this.msgs.slice(mark).find(isReply)!;
     if (reply.t === 'seat') {
@@ -129,8 +129,8 @@ export class TestClient {
     throw new Error('no state received yet');
   }
 
-  of<T extends ServerMsg['t']>(t: T, since = 0): Extract<ServerMsg, { t: T }>[] {
-    return this.msgs.slice(since).filter((m): m is Extract<ServerMsg, { t: T }> => m.t === t);
+  of<T extends AnyServerMsg['t']>(t: T, since = 0): Extract<AnyServerMsg, { t: T }>[] {
+    return this.msgs.slice(since).filter((m): m is Extract<AnyServerMsg, { t: T }> => m.t === t);
   }
 
   errorsSince(mark = 0): string[] {
@@ -232,9 +232,9 @@ export function registry(over: Partial<RegistryOptions> = {}): { reg: RoomRegist
 
 /** A fake connection that records what it is sent. */
 export function peer() {
-  const got: ServerMsg[] = [];
-  const of = <T extends ServerMsg['t']>(t: T) => got.filter((m): m is Extract<ServerMsg, { t: T }> => m.t === t);
-  const p: Peer & { got: ServerMsg[]; of: typeof of; view(): PlayerView } = {
+  const got: AnyServerMsg[] = [];
+  const of = <T extends AnyServerMsg['t']>(t: T) => got.filter((m): m is Extract<AnyServerMsg, { t: T }> => m.t === t);
+  const p: Peer & { got: AnyServerMsg[]; of: typeof of; view(): PlayerView } = {
     got,
     of,
     send: (m) => void got.push(m),
@@ -262,7 +262,7 @@ export function drop(room: Room, p: Peer): void {
   room.broadcast();
 }
 
-export function act(room: Room, p: Peer, msg: ClientMsg): void {
+export function act(room: Room, p: Peer, msg: AnyClientMsg): void {
   room.game.applyMessage(room.seatOf(p), msg);
   room.broadcast();
 }

@@ -1,0 +1,58 @@
+// What the room's Game asks of a rules-engine host (game/rules/host.ts). Kept apart from the host so
+// that game.ts, which the browser demo also runs, never imports the engine: a rules room gets its
+// host from the factory the server passes in (GameOptions.rulesHost).
+import type { RulesServerMsg } from '@proxytable/shared';
+import type { GameState } from './state.js';
+
+/** Who the engine waits for, for the away and turn timers (rulesClock.ts). */
+export interface RulesWaiting {
+  /** The table version the wait belongs to; a timer for an older one does nothing. */
+  v: number;
+  /** Seats the game waits on that have a default answer. */
+  seats: number[];
+  /** 0: off. */
+  absentMs: number;
+  turnMs: number;
+}
+
+/**
+ * One rules room's engine. Methods that refuse throw game/state.ts Refused (the message becomes an
+ * `error` for the sender) unless they say otherwise; they queue what each seat is sent in g.outbox.
+ */
+export interface RulesHost {
+  /** `rulesCards`: a chunk of the seat's card data (lobby). */
+  cards(seat: number, m: Record<string, unknown>): void;
+  /** Before a `deck` is accepted: every card it names has card data. */
+  checkDeck(seat: number, m: Record<string, unknown>): void;
+  /** After a `deck` was accepted: read the deck for the compile report. */
+  deckChanged(seat: number): void;
+  /** `rulesOverrides` (seat 0, lobby). Answers with rulesOverridesResult; never throws. */
+  overrides(seat: number, m: Record<string, unknown>): void;
+  /** `start`: builds the card library and the engine's game. */
+  start(): void;
+  /** `rules`: one engine action. A refusal is a rulesRefused for the sender; never throws. */
+  act(seat: number, m: Record<string, unknown>): void;
+  /** `undo` in a rules room. */
+  undo(seat: number): void;
+  /** `rulesActFor`: the default for a disconnected seat, now. */
+  actFor(seat: number, m: Record<string, unknown>): void;
+  /** The seat's player leaves for good: they concede. False when there was nothing to concede. */
+  leave(seat: number): boolean;
+  /** A lobby seat was freed; later seats move down one. */
+  removeSeat(seat: number): void;
+  /**
+   * The messages that describe the room as it is now for this seat (null: a spectator): the
+   * summary, the seat's own compile report, its view. The room sends each one again only when it changed.
+   */
+  standing(seat: number | null): RulesServerMsg[];
+  /** What spectators are to be sent since the last call (public events and lines). */
+  takeSpectatorMessages(): RulesServerMsg[];
+  /** For the timers; null when the game is not waiting on anyone it may answer for. */
+  waiting(): RulesWaiting | null;
+  /** A timer fired: give the seat's default answer if the table is still at v. True when something was applied. */
+  timeout(seat: number, v: number, present: boolean): boolean;
+  /** The room is closing: drop the cards, the library and the game. */
+  close(): void;
+}
+
+export type RulesHostFactory = (g: GameState) => RulesHost;
