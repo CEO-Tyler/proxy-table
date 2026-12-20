@@ -124,12 +124,15 @@ describe('resolving (CR 608)', () => {
     expect(t.sc.find('Blank Rite').zone).toBe('graveyard');
   });
 
-  it('an understood effect still resolves by hand in Stage 1: there is no executor for it', () => {
+  it('an understood effect is carried out by the engine: nobody is asked anything', () => {
     const t = table({ hands: [[dart], []], battlefield: [[], [bear]] });
     cast(t, 0, 'Test Dart');
     aim(t, 0);
-    passAround(t);
-    expect(t.sc.state.pending?.prompts[0]).toMatchObject({ seat: 0, body: { k: 'resolveByHand', text: 'Test Dart deals 1 damage to target creature.' } });
+    const events = passAround(t);
+    expect(t.sc.state.pending).toBeNull();
+    expect(kinds(events, 'damage').map((ev) => ev.e)).toMatchObject([{ to: { obj: t.sc.id('Test Bear') }, n: 1, combat: false }]);
+    expect(t.sc.find('Test Bear').damage).toBe(1);
+    expect(t.sc.find('Test Dart').zone).toBe('graveyard');
   });
 
   it.each<[string, CardSpec, boolean, boolean | null, string[]]>([
@@ -231,7 +234,7 @@ describe('targets on resolution (CR 608.2b)', () => {
 
   it.each<[string, (state: GameState) => void]>([
     ['the target is still there', () => {}],
-    ['the target changed in a way Stage 1 does not look at (damage)', (s) => { for (const o of Object.values(s.objects)) if (o.zone === 'battlefield') o.damage = 1; }],
+    ['the target changed in a way targeting does not look at (damage)', (s) => { for (const o of Object.values(s.objects)) if (o.zone === 'battlefield') o.damage = 1; }],
   ])('resolves when %s', (_name, change) => {
     const t = table({ hands: [[dart], []], battlefield: [[], [bear]] });
     cast(t, 0, 'Test Dart');
@@ -239,7 +242,8 @@ describe('targets on resolution (CR 608.2b)', () => {
     change(t.sc.state);
     const events = passAround(t);
     expect(kinds(events, 'fizzled')).toHaveLength(0);
-    expect(t.sc.state.pending?.prompts[0]?.body.k).toBe('resolveByHand');
+    expect(kinds(events, 'resolve')).toHaveLength(1);
+    expect(kinds(events, 'damage')).toHaveLength(1);
   });
 
   it('the same card back on the battlefield is a new object, not the target (CR 400.7)', () => {

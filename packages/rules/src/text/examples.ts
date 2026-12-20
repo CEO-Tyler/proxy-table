@@ -95,7 +95,7 @@ export const EXAMPLES: readonly Example[] = [
   { text: 'Counter target spell.', spell: true, read: one('spell') },
   // Degrading cleanly: unread words are kept, targets are never guessed
   { text: 'Whenever ~ attacks, draw a card and wibble a widget.', read: one('triggered', 'partial') },
-  { text: 'When ~ enters, each opponent sacrifices a creature.', read: one('triggered', 'partial') },
+  { text: 'When ~ enters, each opponent sacrifices a creature.', read: one('triggered') },
   { text: 'When ~ enters, glorp target creature.', read: one('triggered', 'none') },
   { text: 'When ~ enters, exile target creature an opponent controls until ~ leaves the battlefield.', read: one('triggered', 'none') },
   { text: 'The lanterns hum softly.', read: one('unread', 'none') },

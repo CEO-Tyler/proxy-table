@@ -9,6 +9,7 @@ import type { RulesSettings, Seat } from '../state.js';
 import { seedFrom } from '../rng.js';
 import type { Table } from './harness.js';
 import type { BasicLandType, CardSpec } from './scenario.js';
+import { written } from './play.js';
 import { artifact, basic, commander, creature, instant, libraryOf, sorcery } from './scenario.js';
 
 /** The library and the newGame setup for one list of cards per seat (commanders marked with commander()). */
@@ -89,14 +90,78 @@ export function stockDeck(seat: Seat): CardSpec[] {
 }
 
 /**
- * Decks for the hidden-information property: the stock deck's shapes, but every card has a
+ * Invented cards WRITTEN AS RULES TEXT, one line each: type line, cost, power/toughness, text
+ * ("~" is the card's own name, "{P}" its colour's mana symbol). The text compiler reads them as
+ * it reads a player's deck, so the random games of the property tests carry out real effects:
+ * searching and looking at libraries, revealing, discarding, paying, targets, statics, Auras,
+ * Equipment, keywords, replacement effects and delayed triggers.
+ */
+export const TEXT_CARDS: readonly (readonly [name: string, type: string, cost: string, pt: string, text: string])[] = [
+  ['Tutor', 'Sorcery', '{1}{P}', '', 'Search your library for a creature card, reveal it, put it into your hand, then shuffle.'],
+  ['Ramp', 'Sorcery', '{1}{P}', '', 'Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.'],
+  ['Sift', 'Sorcery', '{P}', '', 'Look at the top three cards of your library. Put one of them into your hand and the rest on the bottom of your library in any order.'],
+  ['Dowse', 'Sorcery', '{1}{P}', '', 'Look at the top four cards of your library. You may reveal a creature card from among them and put it into your hand. Put the rest on the bottom of your library in a random order.'],
+  ['Rush', 'Sorcery', '{P}', '', 'Exile the top card of your library. You may play it this turn.'],
+  ['Omen', 'Instant', '{P}', '', 'Scry 2, then draw a card.'],
+  ['Loot', 'Instant', '{P}', '', 'Draw two cards, then discard a card.'],
+  ['Mindrot', 'Sorcery', '{1}{P}', '', 'Target opponent discards a card unless that player pays {2}.'],
+  ['Crumble', 'Sorcery', '{1}{P}', '', 'Each player mills two cards.'],
+  ['Bolt', 'Instant', '{P}', '', '~ deals 3 damage to any target.'],
+  ['Flashfire', 'Sorcery', '{P}', '', '~ deals 2 damage to any target.\nFlashback {2}{P}'],
+  ['Doom', 'Instant', '{1}{P}', '', 'Destroy target creature.'],
+  ['Gust', 'Instant', '{P}', '', "Return target creature to its owner's hand."],
+  ['Denial', 'Instant', '{1}{P}', '', 'Counter target spell unless its controller pays {2}.'],
+  ['Frost', 'Instant', '{P}', '', "Tap target creature. It doesn't untap during its controller's next untap step."],
+  ['Kindle', 'Sorcery', '{P}', '', 'Create a 1/1 red Elemental creature token with haste. Sacrifice it at the beginning of the next end step.'],
+  ['Brawl', 'Sorcery', '{1}{P}', '', 'Target creature you control fights target creature you don\'t control.'],
+  ['Choice', 'Instant', '{1}{P}', '', 'Choose one —\n• Draw a card.\n• Target creature gets +2/+2 until end of turn.\n• Create a Treasure token.'],
+  ['Reaper', 'Creature — Horror', '{2}{P}', '2/2', 'When ~ enters, each opponent sacrifices a creature.'],
+  ['Forager', 'Creature — Elf', '{1}{P}', '1/1', 'When ~ enters, you may pay {1}. If you do, create a Treasure token.'],
+  ['Warden', 'Creature — Soldier', '{1}{P}', '2/2', 'Ward {1}'],
+  ['Ghost', 'Creature — Spirit', '{1}{P}', '1/1', 'Hexproof\nIf ~ would die, exile it instead.'],
+  ['Revenant', 'Creature — Zombie', '{2}{P}', '2/2', 'Undying'],
+  ['Monk', 'Creature — Monk', '{1}{P}', '1/2', 'Prowess'],
+  ['Blight', 'Creature — Rat', '{1}{P}', '1/1', 'Infect'],
+  ['Drifter', 'Creature — Bird', '{3}{P}', '3/3', 'Flying\nCycling {1}'],
+  ['Captain', 'Creature — Soldier', '{2}{P}', '2/2', 'Other Soldiers you control get +1/+1 and have vigilance.'],
+  ['Martyr', 'Creature — Soldier', '{P}', '1/1', 'When ~ dies, you gain life equal to its power.'],
+  ['Mugger', 'Creature — Rogue', '{1}{P}', '2/1', 'Whenever ~ deals combat damage to a player, that player discards a card.'],
+  ['Pyro', 'Creature — Shaman', '{2}{P}', '2/2', 'When ~ enters, you may discard a card. When you do, ~ deals 2 damage to any target.'],
+  ['Blade', 'Artifact — Equipment', '{1}', '', 'Equipped creature gets +2/+1 and has trample.\nWhenever equipped creature deals combat damage to a player, draw a card.\nEquip {1}'],
+  ['Weight', 'Enchantment — Aura', '{P}', '', 'Enchant creature\nEnchanted creature gets -2/-1.'],
+  ['Banner', 'Enchantment', '{1}{P}', '', 'Creatures you control have haste.\nWhenever you attack, you gain 1 life.'],
+  ['Glade', 'Land', '', '', '~ enters tapped unless you control two or more other lands.\n{T}: Add {P}.'],
+];
+
+/** The text cards of a seat, compiled; names carry the colour word and the seat as the stock deck's do. */
+export function textCards(seat: Seat): CardSpec[] {
+  const c = COLORS[seat % COLORS.length] as (typeof COLORS)[number];
+  return TEXT_CARDS.map(([name, type, cost, pt, text]) => {
+    const full = c.word + ' ' + name + ' ' + seat;
+    const fill = (s: string): string => s.replaceAll('{P}', '{' + c.pip + '}');
+    return written(full, type, fill(cost), fill(text).replaceAll('~', full), pt === '' ? {} : { pt });
+  });
+}
+
+/** The deck the random games play: the stock deck, ten more lands, and the cards written as text. */
+export function playDeck(seat: Seat): CardSpec[] {
+  const c = COLORS[seat % COLORS.length] as (typeof COLORS)[number];
+  return [...stockDeck(seat), ...Array.from({ length: 10 }, () => basic(c.land)), ...textCards(seat)];
+}
+
+export function playDecks(players: number): CardSpec[][] {
+  return Array.from({ length: players }, (_, seat) => playDeck(seat));
+}
+
+/**
+ * Decks for the hidden-information property: the play deck's shapes (the cards written as text too), but every card has a
  * name of its own, 'S<seat>-C<nnn>', so that a name seen anywhere identifies one physical card.
  * No name is a prefix of another, and the hyphen keeps a random id from ever looking like one;
  * SECRET_NAME finds them in any text, whatever its case.
  */
 export function secretDeck(seat: Seat): CardSpec[] {
   const c = COLORS[seat % COLORS.length] as (typeof COLORS)[number];
-  return stockDeck(seat).map((spec, i) => {
+  return playDeck(seat).map((spec, i) => {
     const name = 'S' + seat + '-C' + String(i).padStart(3, '0');
     if (spec.card.typeLine.startsWith('Basic Land')) return basic(c.land, name);
     return { ...spec, card: { ...spec.card, name } };

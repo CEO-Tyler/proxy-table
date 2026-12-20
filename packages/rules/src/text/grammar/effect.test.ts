@@ -45,7 +45,9 @@ describe('effect clauses (CR 701)', () => {
     ['search your library for a basic land card, put it onto the battlefield tapped', [{ op: 'search', who: 'you', filter: { types: ['land'], supertypes: ['basic'] }, to: 'battlefield', n: 1, tapped: true }]],
     ['shuffle', [{ op: 'shuffle', who: 'you' }]],
     ['goad target creature', [{ op: 'goad', what: T1 }]],
-    ['each player sacrifices a creature', null],
+    ['each player sacrifices a creature', [{ op: 'playerSacrifices', who: 'eachPlayer', filter: { types: ['creature'] }, n: 1 }]],
+    ["target creature can't block this turn", [{ op: 'rule', what: T1, rule: 'cantBlock', dur: 'untilEOT' }]],
+    ['transform ~', [{ op: 'transform', what: { t: 'self' } }]],
     ['ponder the orb', null],
   ])('%s', (text, expected) => expect(parseWith(clause, text)).toStrictEqual(expected));
 });

@@ -17,6 +17,7 @@ import type { CardLibrary } from './library.js';
 import type { Leaving } from './multiplayer.js';
 import { eliminatePlayers } from './multiplayer.js';
 import type { Answer, AnswerOf, Prompt } from './prompts.js';
+import { protectedFrom } from './rules.js';
 import type { Derived, GameObject, GameState, MoveCause, MoveRequest, ObjId, Seat, Task, TaskOf, ZoneName } from './state.js';
 import {
   apnapOrder, findObject, hasKeyword, hasSubtype, hasSupertype, hasType, isCommander, isPlaying, makeMoveRequest,
@@ -76,6 +77,8 @@ function attachmentLegal(state: GameState, d: Derived, byId: ReadonlyMap<ObjId, 
     // Without enchant data (Stage 1 does not read text) anything that exists is accepted:
     // the engine does not throw away what it cannot read.
     if (!enchant) return verdict(true);
+    // CR 702.16c: a permanent with protection from the Aura's quality can't be enchanted by it.
+    if (protectedFrom(state, host, d)) return verdict(false);
     if (enchant.filter) return verdict(matchesSimple(enchant.filter, host, d));
     return verdict(!(arg.includes('player') || arg.includes('opponent')));
   }
@@ -89,7 +92,8 @@ function attachmentLegal(state: GameState, d: Derived, byId: ReadonlyMap<ObjId, 
     if ('player' in to) return verdict(false);
     const host = byId.get(to.obj);
     if (!host || host.id === d.id) return verdict(false);
-    if (equipment) return verdict(!hasType(d, 'creature') && hasType(host, 'creature'));
+    // CR 702.16d: nor equipped by an Equipment it has protection from.
+    if (equipment) return verdict(!hasType(d, 'creature') && hasType(host, 'creature') && !protectedFrom(state, host, d));
     return verdict(hasType(host, 'land'));
   }
   // CR 704.5p: anything else attached becomes unattached.

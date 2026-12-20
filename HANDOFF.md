@@ -58,6 +58,16 @@ its public API, the protocol as built and where the next stages start are in sec
 `RULES_PROPERTY_RUNS=300 npm test` is the long run. Its golden replay is
 `packages/rules/src/__snapshots__/golden.txt`: change it only on purpose.
 
+The engine now carries out effects itself (Stages 4 and 5 of the plan): an understood spell or
+ability resolves without the table doing it by hand, a partly understood one asks only for the part
+that was not read, and anything else still resolves by hand. Targets, hexproof, protection and
+ward, static abilities read from permanents, Equipment and Auras, the commoner keywords,
+replacement effects such as "enters tapped", and triggers that look back are in. What runs, what
+does not and what was simplified on purpose is under "Stage 4 and Stage 5" in section 6 of
+docs/RULES-ENGINE.md; what card text still cannot say is listed in
+`packages/rules/src/text/gaps.ts`. The host also gets `eventsFor` (the events a seat may be sent),
+`setupEvents`, `checkDeck` and `isAutomatic` from `packages/rules/src/index.ts`.
+
 ## Map
 
 - `packages/shared`: pure logic (Cockatrice XML, mana costs and sources, affordability, decks,

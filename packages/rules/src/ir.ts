@@ -39,6 +39,8 @@ export const STAGE1_KEYWORDS = [
 export const STAGE4_KEYWORDS = [
   'hexproof', 'shroud', 'ward', 'protection', 'flash', 'equip', 'enchant', 'partner', 'partnerWith',
   'prowess', 'undying', 'persist', 'crew', 'cascade',
+  // Added with the executors: toxic takes n; cycling and flashback take a cost.
+  'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'infect', 'wither', 'toxic', 'cycling', 'flashback', 'devoid', 'exalted',
 ] as const;
 export const KEYWORD_IDS: readonly KeywordId[] = [...STAGE1_KEYWORDS, ...STAGE4_KEYWORDS];
 export type Stage1Keyword = (typeof STAGE1_KEYWORDS)[number];
@@ -64,9 +66,14 @@ export type AbilityIR = { conf: Confidence; span: Span; why?: string } & (
    * timing and once per turn. zone: where it can be activated from; the battlefield when absent.
    */
   | { kind: 'activated'; cost: CostIR; effect: EffectIR; mana: boolean; loyalty?: number;
-      timing: 'instant' | 'sorcery'; limit?: 'oncePerTurn'; zone?: ZoneName }
-  /** "When / Whenever / At" (CR 113.3c, 603). ifCond is an intervening "if" (CR 603.4). */
-  | { kind: 'triggered'; when: TriggerIR; ifCond?: ConditionIR; optional: boolean; effect: EffectIR }
+      timing: 'instant' | 'sorcery'; limit?: 'oncePerTurn'; zone?: ZoneName;
+      /** "Activate only if ..." (CR 602.5): the ability cannot be activated while this does not hold. */
+      cond?: ConditionIR }
+  /**
+   * "When / Whenever / At" (CR 113.3c, 603). ifCond is an intervening "if" (CR 603.4). limit:
+   * "This ability triggers only once each turn" (CR 603.2h).
+   */
+  | { kind: 'triggered'; when: TriggerIR; ifCond?: ConditionIR; optional: boolean; effect: EffectIR; limit?: 'oncePerTurn' }
   /** A static ability (CR 113.3d, 604). zone: where it works; the battlefield when absent. */
   | { kind: 'static'; mods: StaticIR[]; cond?: ConditionIR; zone?: ZoneName }
   /** A static ability that makes a replacement effect: enters tapped, with counters, "instead" (CR 614). */
@@ -109,9 +116,36 @@ export interface EffectIR { steps: StepIR[] }
 
 export type StepIR =
   | { op: 'damage'; n: Quantity; to: Ref; from?: Ref }                                   // CR 120
-  | { op: 'destroy' | 'exile' | 'tap' | 'untap' | 'sacrifice' | 'returnToHand' | 'counter'; what: Ref }   // CR 701
-  | { op: 'draw' | 'discard' | 'mill' | 'scry' | 'surveil'; who: PlayerRef; n: Quantity }
-  | { op: 'gainLife' | 'loseLife'; who: PlayerRef; n: Quantity }                          // CR 119
+  | { op: 'destroy' | 'exile' | 'tap' | 'untap' | 'sacrifice' | 'returnToHand'; what: Ref }   // CR 701
+  /** CR 701.6. unless: "unless its controller pays ..." (CR 118.12): that player may pay to stop it. */
+  | { op: 'counter'; what: Ref; unless?: CostIR }
+  /**
+   * whoRef, on every instruction with a who: the player as a reference when a word of PlayerRef
+   * is not enough ("target opponent" is a target with its requirement; who then says 'targetPlayer'
+   * or 'targetOpponent' for the reader).
+   */
+  | { op: 'draw' | 'discard' | 'mill' | 'scry' | 'surveil'; who: PlayerRef; whoRef?: Ref; n: Quantity }
+  | { op: 'gainLife' | 'loseLife'; who: PlayerRef; whoRef?: Ref; n: Quantity }            // CR 119
+  /** "Each opponent sacrifices a creature": the player chooses what (CR 701.21). */
+  | { op: 'playerSacrifices'; who: PlayerRef; whoRef?: Ref; filter: ObjectFilter; n: Quantity }
+  /**
+   * A payment inside an effect (CR 118.12). The player may pay cost: if they do, then is carried
+   * out, otherwise otherwise is ("you may pay {2}. If you do, ..."; "... unless that player pays {1}").
+   */
+  | { op: 'pay'; who: PlayerRef; whoRef?: Ref; cost: CostIR; then?: EffectIR; otherwise?: EffectIR }
+  /**
+   * Look at (reveal: show everyone) the top n cards of a library; put up to take of them (matching
+   * filter, when given) into to, and the rest on the bottom, on top or into the graveyard (CR 701.20).
+   */
+  | { op: 'dig'; who: PlayerRef; n: Quantity; take: Quantity; filter?: ObjectFilter; to: 'hand' | 'battlefield'; rest: 'bottom' | 'top' | 'graveyard'; reveal?: true }
+  /** Exile the top n cards of a library; who may play them for the duration ("impulse draw"). */
+  | { op: 'impulse'; who: PlayerRef; n: Quantity; dur: 'untilEOT' | 'untilYourNextTurn' }
+  /** A rule change made by a resolving effect for a while (CR 611.2): "can't block this turn". */
+  | { op: 'rule'; what: Ref; rule: 'cantBlock' | 'cantAttack' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap'; dur: Duration | 'nextUntap' }
+  /** CR 701.27. */
+  | { op: 'transform'; what: Ref }
+  /** "If <condition>, ... Otherwise, ..." inside an effect (CR 608.2c). */
+  | { op: 'if'; cond: ConditionIR; then: EffectIR; otherwise?: EffectIR }
   | { op: 'counters'; kind: string; n: Quantity; on: Ref; remove?: true }                 // CR 122
   | { op: 'token'; spec: TokenSpec; n: Quantity; under?: PlayerRef; tapped?: true; attacking?: true }   // CR 111
   | { op: 'pump'; what: Ref; p: Quantity; t: Quantity; dur: Duration }
@@ -121,10 +155,11 @@ export type StepIR =
   | { op: 'goad'; what: Ref }                                                             // CR 701.15
   | { op: 'search'; who: PlayerRef; filter: ObjectFilter; to: ZoneName; n: Quantity; reveal?: true; tapped?: true }   // CR 701.23
   | { op: 'shuffle'; who: PlayerRef }                                                     // CR 701.24
-  | { op: 'move'; what: Ref; to: ZoneName; pos?: 'top' | 'bottom'; tapped?: true }        // any other zone change
+  | { op: 'move'; what: Ref; to: ZoneName; pos?: 'top' | 'bottom'; tapped?: true; transformed?: true; under?: 'you' | 'owner'; counters?: { kind: string; n: number } }   // any other zone change
   | { op: 'addMana'; choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; restriction?: SpendRestrictionIR }   // CR 106
   | { op: 'modal'; min: number; max: number; modes: EffectIR[] }                          // CR 700.2
-  | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR }
+  /** whenYouDo: a reflexive triggered ability (CR 603.12), put on the stack when the player did it. */
+  | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR; whenYouDo?: EffectIR }
   | { op: 'delayed'; when: TriggerIR; body: EffectIR }                                    // CR 603.7
   | { op: 'attach'; what: Ref; to: Ref }                                                  // CR 701.3
   /** One step the compiler could not read inside an otherwise read ability: makes it 'partial'. */
@@ -141,7 +176,11 @@ export type Ref =
   | { t: 'enchanted' | 'equipped' }            // what the source is attached to
   | { t: 'player'; p: PlayerRef };
 
-export type PlayerRef = 'you' | 'eachOpponent' | 'eachPlayer' | 'targetPlayer' | 'defendingPlayer' | 'controllerOfIt' | 'ownerOfIt';
+export type PlayerRef = 'you' | 'eachOpponent' | 'eachPlayer' | 'targetPlayer' | 'defendingPlayer' | 'controllerOfIt' | 'ownerOfIt'
+  /** The player the trigger event or the previous instruction was about (the 'player' binding). */
+  | 'thatPlayer'
+  /** A player target restricted to opponents; the step's whoRef carries the requirement. */
+  | 'targetOpponent';
 
 export type Comparison = '<' | '<=' | '=' | '>=' | '>' | '!=';
 
@@ -154,6 +193,9 @@ export type Comparison = '<' | '<=' | '=' | '>=' | '>' | '!=';
 export interface ObjectFilter {
   types?: CardType[];
   subtypes?: string[];
+  /** Every one of these card types and subtypes at once ("artifact creature", "Human Soldier"). */
+  allTypes?: CardType[];
+  allSubtypes?: string[];
   supertypes?: Supertype[];
   colors?: Color[];
   colorless?: true;
@@ -203,11 +245,17 @@ export type ConditionIR =
  */
 export interface TriggerIR {
   ev: 'enters' | 'dies' | 'leaves' | 'attacks' | 'blocks' | 'dealsDamage' | 'dealtDamage' | 'cast' | 'step'
-    | 'becomesTarget' | 'draws' | 'gainsLife' | 'mills' | 'tapped';
+    | 'becomesTarget' | 'draws' | 'gainsLife' | 'mills' | 'tapped' | 'becomesBlocked' | 'untapped' | 'transforms';
   filter?: ObjectFilter;
   step?: Step;
   whose?: 'your' | 'each' | 'opponent';
   combat?: true;
+  /** "Whenever one or more ...": once for everything that happened at the same time (CR 603.2c). */
+  oneOrMore?: true;
+  /** "attacks alone": no other creature was declared as an attacker with it (CR 506.5). */
+  alone?: true;
+  /** The event is about the permanent the source is attached to ("equipped creature", "enchanted creature"). */
+  subject?: 'attached';
 }
 
 /** What a static ability does: a characteristic change in one layer (CR 613.1), or a rule change (CR 613.11). */
@@ -226,6 +274,10 @@ export type RuleModIR =
   | { k: 'costChange'; spells: ObjectFilter; who: PlayerRef; delta: CostSymbol[]; reduce: boolean }   // CR 601.2f
   | { k: 'maxHandSize'; who: PlayerRef; n: number | null }                              // CR 402.2; null is no maximum
   | { k: 'castFrom'; zone: ZoneName; cards: ObjectFilter; who: PlayerRef }
+  /** On the spell itself (the static ability's zone is 'stack'): CR 101.2, "can't be countered". */
+  | { k: 'cantBeCountered' }
+  /** On the spell itself: "As an additional cost to cast this spell, ..." (CR 601.2b, 601.2f). */
+  | { k: 'additionalCost'; cost: CostIR }
   | { k: 'manual'; text: string };
 
 /** What mana may be spent on (CR 106.6); manual is shown to the player and not enforced. */
@@ -265,7 +317,8 @@ export type ReplacementOutcome =
   | { k: 'skip' }                                      // CR 614.10
   | { k: 'manual'; text: string };
 
-export interface ReplacementIR { event: ReplacedEvent; match: EventFilter; apply: ReplacementOutcome; optional?: true }
+/** unless: the replacement does not apply while this holds ("enters tapped unless you control ...", CR 614.1c). */
+export interface ReplacementIR { event: ReplacedEvent; match: EventFilter; apply: ReplacementOutcome; optional?: true; unless?: ConditionIR }
 
 // ---------------------------------------------------------------------------------------------
 // Targets, tokens, durations
@@ -301,6 +354,8 @@ export interface TokenSpec {
   predefined?: string;
   /** A related token of the owner's database to take art and values from. */
   def?: DefKey;
+  /** "A token that's a copy of ...": the copiable values of that object (CR 707.2, 111.4). */
+  copyOf?: Ref;
 }
 
 /** How long a one-shot effect's continuous part lasts (CR 611.2a); state.EffectDuration is the stored form. */

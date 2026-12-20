@@ -21,11 +21,13 @@ import type { CardLibrary } from './library.js';
 import { faceOf, getDef } from './library.js';
 import { manaSources } from './mana.js';
 import { givePriority } from './priority.js';
+import { extraLandDrops, mayPlayFromExile, untargetable } from './rules.js';
 import type { CardType, CastStage, Derived, GameObject, GameState, ObjId, Seat, Target } from './state.js';
 import {
   cardOf, findObject, getObject, isCommander, isPlaying, isSummoningSick, livingSeats, makeMoveRequest, makeStackData, objectsIn,
   permanentsOf, sameTarget, task,
 } from './state.js';
+import { condition } from './triggers.js';
 import * as zones from './zones.js';
 
 const no = (reason: string): Refusal => ({ ok: false, reason, fix: null });
@@ -100,8 +102,12 @@ export function castProblem(state: GameState, lib: CardLibrary, seat: Seat, id: 
   if (busy !== null) return busy;
   const obj = findObject(state, id);
   if (!obj || obj.kind !== 'card' || obj.owner !== seat) return 'That is not a card you can cast.';
-  // From hand, or a commander from the command zone (CR 903.8).
-  if (!(obj.zone === 'hand' || (obj.zone === 'command' && isCommander(state, obj)))) return 'You can cast a card only from your hand, or your commander from the command zone.';
+  // From hand, a commander from the command zone (CR 903.8), a card with flashback from the
+  // graveyard (CR 702.34a), or a card an effect lets this player play from exile.
+  const elsewhere = (obj.zone === 'command' && isCommander(state, obj))
+    || (obj.zone === 'graveyard' && face === obj.face && chars(state, lib, id).keywords.includes('flashback'))
+    || (obj.zone === 'exile' && mayPlayFromExile(state, seat, id));
+  if (!(obj.zone === 'hand' || elsewhere)) return 'You can cast a card only from your hand, or your commander from the command zone.';
   const info = faceInfo(state, lib, obj, face);
   if (info === null) return 'That card has no such face.';
   // CR 305.9: a land is played, never cast.
@@ -116,7 +122,7 @@ export function playLandProblem(state: GameState, lib: CardLibrary, seat: Seat, 
   const busy = priorityProblem(state, seat);
   if (busy !== null) return busy;
   const obj = findObject(state, id);
-  if (!obj || obj.kind !== 'card' || obj.owner !== seat || obj.zone !== 'hand') return 'You can play a land only from your hand.';
+  if (!obj || obj.kind !== 'card' || obj.owner !== seat || !(obj.zone === 'hand' || (obj.zone === 'exile' && mayPlayFromExile(state, seat, id)))) return 'You can play a land only from your hand.';
   const info = faceInfo(state, lib, obj, face);
   if (info === null) return 'That card has no such face.';
   if (!info.types.includes('land')) return info.name + ' is not a land.';
@@ -124,7 +130,7 @@ export function playLandProblem(state: GameState, lib: CardLibrary, seat: Seat, 
   if (timing !== null) return timing;
   const player = state.players[seat];
   // CR 305.2: compare the lands played this turn with the number allowed.
-  if (!player || player.landsPlayed >= player.landDrops) return 'You have already played a land this turn.';
+  if (!player || player.landsPlayed >= player.landDrops + extraLandDrops(state, lib, seat)) return 'You have already played a land this turn.';
   return null;
 }
 
@@ -141,6 +147,7 @@ export function activateProblem(state: GameState, lib: CardLibrary, seat: Seat, 
   if (obj.zone !== (ability.zone ?? 'battlefield')) return 'That ability cannot be activated from there.';
   // CR 602.2: the controller of the source, or its owner where it has no controller.
   if ((obj.zone === 'battlefield' ? controllerOf(state, lib, obj) : obj.owner) !== seat) return 'You do not control that.';
+  if (ability.cond && condition(state, lib, ability.cond, { controller: seat, source: id }) === false) return 'That ability cannot be activated now: its condition does not hold.';
   if (ability.timing === 'sorcery' || ability.loyalty !== undefined) {
     // CR 602.5d, 606.3.
     const timing = sorcerySpeedProblem(state, seat, 'activate that');
@@ -173,6 +180,18 @@ export const startCast: CastingModule['startCast'] = (state, lib, seat, id, face
   const problem = castProblem(state, lib, seat, id, face);
   if (problem !== null) return no(problem);
   const card = getObject(state, id);
+  // CR 601.2b, 601.2h: an additional cost nobody could pay is refused at once, not after the rewind.
+  for (const a of chars(state, lib, id).abilities) {
+    if (a.ir.kind !== 'static') continue;
+    for (const m of a.ir.mods) {
+      if (!('rule' in m) || m.rule.k !== 'additionalCost') continue;
+      for (const part of m.rule.cost.parts) {
+        if (part.k === 'life' || part.k === 'removeCounters' || part.k === 'unread' || part.what.t === 'self') continue;
+        const n = typeof part.n === 'number' ? part.n : 1;
+        if (costs.candidatesFor(state, lib, seat, part, id).length < n) return no('You cannot pay the additional cost of that spell.');
+      }
+    }
+  }
   const info = faceInfo(state, lib, card, face) as FaceInfo;
   const from = card.zone;
 
@@ -313,6 +332,7 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
     case 'finish': {
       // CR 601.2i: the spell becomes cast, the ability activated.
       st.complete = true;
+      announceTargets(state, obj);
       if (st.kind === 'spell') {
         const card = cardOf(state, obj);
         // CR 903.8: each cast from the command zone raises the tax of that commander.
@@ -397,7 +417,12 @@ export function effectSteps(state: GameState, lib: CardLibrary, obj: GameObject)
   if (!st) return [];
   if (st.kind === 'spell') {
     const d = chars(state, lib, obj.id);
-    if (isPermanentSpell(d)) return [];
+    if (isPermanentSpell(d)) {
+      // CR 303.4a, 702.5a: an Aura spell targets what its enchant ability names; it enters
+      // attached to that (stack.ts, CR 608.3b).
+      if (!d.subtypes.includes('Aura')) return [];
+      return [{ op: 'attach', what: { t: 'self' }, to: { t: 'target', i: 0, req: auraTarget(d) } }];
+    }
     return d.abilities.flatMap((a) => (a.ir.kind === 'spell' ? a.ir.effect.steps : []));
   }
   const ability = st.ability;
@@ -428,6 +453,31 @@ export function targetReqs(steps: readonly StepIR[], modes: readonly number[]): 
   return [...found.keys()].sort((a, b) => a - b).map((i) => found.get(i) as TargetReq);
 }
 
+/** What an Aura spell targets (CR 702.5a). An Aura whose enchant line was not read may target any permanent. */
+function auraTarget(d: Derived): TargetReq {
+  const found = d.abilities.find((a) => a.ir.kind === 'keyword' && a.ir.kw === 'enchant')?.ir;
+  const enchant = found && found.kind === 'keyword' ? found : null;
+  const arg = (enchant?.arg ?? '').toLowerCase();
+  if (enchant && !enchant.filter && (arg.includes('player') || arg.includes('opponent'))) {
+    return { what: 'player', players: arg.includes('opponent') ? 'opponent' : 'any', min: 1, max: 1, text: enchant.span.text };
+  }
+  return { what: 'object', filter: enchant?.filter ?? {}, min: 1, max: 1, text: enchant ? enchant.span.text : 'what this Aura enchants' };
+}
+
+/** The source of a stack object as it is, or as it last was: the spell itself, or the ability's source (CR 113.7a). */
+export function sourceDerivedOf(state: GameState, lib: CardLibrary, obj: GameObject): Derived | null {
+  const st = obj.stack;
+  if (!st || st.kind === 'spell') return chars(state, lib, obj.id);
+  if (st.source !== null && findObject(state, st.source)) return chars(state, lib, st.source);
+  return st.sourceLki;
+}
+
+/** Says what a complete spell or ability targets (the 'target' event): "becomes the target" triggers and ward read it. */
+export function announceTargets(state: GameState, obj: GameObject): void {
+  const targets = (obj.stack?.targets ?? []).flat();
+  if (targets.length > 0) emit(state, 'public', { k: 'target', obj: obj.id, controller: obj.controller, targets: clone(targets) });
+}
+
 const compare = (a: number | null, [cmp, b]: [Comparison, number]): boolean => {
   if (a === null) return false;
   switch (cmp) {
@@ -444,6 +494,8 @@ const compare = (a: number | null, [cmp, b]: [Comparison, number]): boolean => {
 export function matchesFilter(state: GameState, d: Derived, f: ObjectFilter, you: Seat, source: ObjId | null): boolean {
   const lower = (list: readonly string[]): string[] => list.map((s) => s.toLowerCase());
   if (f.types && !f.types.some((x) => d.types.includes(x))) return false;
+  if (f.allTypes && !f.allTypes.every((x) => d.types.includes(x))) return false;
+  if (f.allSubtypes && !f.allSubtypes.every((x) => lower(d.subtypes).includes(x.toLowerCase()))) return false;
   if (f.subtypes && !f.subtypes.some((x) => lower(d.subtypes).includes(x.toLowerCase()))) return false;
   if (f.supertypes && !f.supertypes.some((x) => d.supertypes.includes(x))) return false;
   if (f.colors && !f.colors.some((x) => d.colors.includes(x))) return false;
@@ -475,8 +527,8 @@ function sourceOf(obj: GameObject): ObjId | null {
 /**
  * Whether target fits a requirement of the stack object right now (CR 115.1, 115.4, 608.2b).
  * An object must still exist (its id changes with every zone change, CR 400.7), a player must
- * still be in the game. req null: only that is checked. Hexproof, shroud, protection and ward
- * are Stage 4 (targets.ts).
+ * still be in the game. req null: only that is checked. Hexproof, shroud and protection are
+ * asked of rules.ts; ward is a triggered ability (builtin.ts).
  */
 export function isLegalTarget(state: GameState, lib: CardLibrary, obj: GameObject, req: TargetReq | null, target: Target): boolean {
   const you = obj.controller;
@@ -498,7 +550,9 @@ export function isLegalTarget(state: GameState, lib: CardLibrary, obj: GameObjec
   const d = chars(state, lib, it.id);
   // CR 115.4: "any target" is a creature, a planeswalker, a battle or a player.
   if (req.what === 'any' && !d.types.some((type) => type === 'creature' || type === 'planeswalker' || type === 'battle')) return false;
-  return matchesFilter(state, d, filter, you, sourceOf(obj));
+  if (!matchesFilter(state, d, filter, you, sourceOf(obj))) return false;
+  // CR 702.11b hexproof, 702.18a shroud, 702.16b protection from the spell or the ability's source.
+  return untargetable(state, d, you, sourceDerivedOf(state, lib, obj)) === null;
 }
 
 /** Everything a requirement of the stack object could target right now, objects in zone order, then players. */
@@ -520,6 +574,18 @@ export function targetCandidates(state: GameState, lib: CardLibrary, obj: GameOb
     }
   }
   return out;
+}
+
+/**
+ * Whether what a spell or ability would need to target is there (CR 601.2c): asked before a cast
+ * or an activation is offered, with the object as it would be on the stack. Of a modal effect
+ * the modes the default answer takes are looked at, so that what is offered can be carried through.
+ */
+function targetsThere(state: GameState, lib: CardLibrary, seat: Seat, as: GameObject): boolean {
+  const steps = effectSteps(state, lib, as);
+  const modal = steps.find((s) => s.op === 'modal');
+  const modes = modal && modal.op === 'modal' ? Array.from({ length: modal.min }, (_, i) => i) : [];
+  return targetReqs(steps, modes).every((req) => req.min === 0 || targetCandidates(state, lib, { ...as, controller: seat }, req).length >= req.min);
 }
 
 export const checkAnswer: CastingModule['checkAnswer'] = (state, lib, prompt, answer) => {
@@ -563,7 +629,12 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
 
   if (free) {
     hints.push({ action: { t: 'pass' }, obj: null, label: 'Pass' });
-    const cards = [...objectsIn(state, 'hand', seat), ...objectsIn(state, 'command').filter((o) => o.owner === seat && isCommander(state, o))];
+    const cards = [
+      ...objectsIn(state, 'hand', seat), ...objectsIn(state, 'command').filter((o) => o.owner === seat && isCommander(state, o)),
+      // CR 702.34a flashback; cards an effect lets this player play from exile.
+      ...objectsIn(state, 'graveyard', seat).filter((o) => chars(state, lib, o.id).keywords.includes('flashback')),
+      ...objectsIn(state, 'exile').filter((o) => mayPlayFromExile(state, seat, o.id)),
+    ];
     for (const card of cards) {
       const def = cardOf(state, card);
       const faces: ('front' | 'back')[] = def && getDef(lib, def.def).faces.length > 1 ? ['front', 'back'] : ['front'];
@@ -574,16 +645,26 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
           const info = faceInfo(state, lib, card, face) as FaceInfo;
           const tax = def && card.zone === 'command' ? commanderTax(state, def.key) : 0;
           const mana: CostSymbol[] = tax > 0 ? [...info.manaCost, { kind: 'generic', n: tax }] : [...info.manaCost];
-          if (costs.canPay(state, lib, seat, { mana, parts: [] }, card.id)) hints.push({ action: { t: 'cast', obj: card.id, face }, obj: card.id, label: 'Cast' });
+          const asSpell: GameObject = { ...card, face, controller: seat, stack: makeStackData({ kind: 'spell', text: info.text, confidence: info.confidence, castFrom: card.zone }) };
+          if (costs.canPay(state, lib, seat, { mana, parts: [] }, card.id) && (face === 'back' || targetsThere(state, lib, seat, asSpell))) {
+            hints.push({ action: { t: 'cast', obj: card.id, face }, obj: card.id, label: 'Cast' });
+          }
         }
       }
     }
-    for (const perm of controlledBy(state, lib, seat)) {
+    // Abilities of permanents, and of cards in hand that work from there (cycling, CR 702.29a).
+    for (const perm of [...controlledBy(state, lib, seat), ...objectsIn(state, 'hand', seat)]) {
       const d = chars(state, lib, perm.id);
       d.abilities.forEach((a, i) => {
         if (a.ir.kind !== 'activated' || a.ir.mana) return;
         if (activateProblem(state, lib, seat, perm.id, i) !== null) return;
-        if (costs.canPay(state, lib, seat, a.ir.cost, perm.id)) hints.push({ action: { t: 'activate', obj: perm.id, ability: i }, obj: perm.id, label: a.ir.span.text });
+        if (!costs.canPay(state, lib, seat, a.ir.cost, perm.id)) return;
+        // The ability as it would be on the stack: an object of its own, whose source is the permanent (CR 113.7a).
+        const asAbility: GameObject = {
+          ...perm, id: '', controller: seat,
+          stack: makeStackData({ kind: 'activated', source: perm.id, ability: a.ir, abilityIndex: i, text: a.ir.span.text, confidence: a.ir.conf }),
+        };
+        if (targetsThere(state, lib, seat, asAbility)) hints.push({ action: { t: 'activate', obj: perm.id, ability: i }, obj: perm.id, label: a.ir.span.text });
       });
     }
   }

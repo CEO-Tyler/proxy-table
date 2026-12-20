@@ -29,4 +29,14 @@ describe('no seat is ever shown a card hidden from it', () => {
     expect(steps).toBeGreaterThan(RUNS * ACTIONS * 0.6);
     expect(fixes).toBeGreaterThan(RUNS);
   }, 10_000 + RUNS * 3000);
+
+  // The same scan over the raw events of apply does fail: a public event can hold the id of a
+  // card that is hidden by the time it is sent (returned to a hand, named by a fix). So the scan
+  // can fail, and view.eventsFor is what makes it pass above.
+  it('the raw events of apply would give hidden ids away; eventsFor is what a seat is sent', () => {
+    const failures: string[] = [];
+    for (let i = 0; i < RUNS; i++) failures.push(...play({ seed: 2000 + i, actions: ACTIONS, player: MEDDLING, secret: true, rawEvents: true }).broken.hidden);
+    expect(failures.length).toBeGreaterThan(0);
+    expect(failures.every((f) => f.includes('is sent an event holding the id of a hidden card'))).toBe(true);
+  }, 10_000 + RUNS * 3000);
 });

@@ -15,6 +15,7 @@ import { clone } from '../clone.js';
 import type { AbilityIR, KeywordId } from '../ir.js';
 import { dataSpan, keywordAbility, tapForMana } from '../ir.js';
 import type { CardDef, CardLibrary, WireCard } from '../library.js';
+import type { DefInput } from '../library.js';
 import { defKey, faceValues, getDef, makeDef, makeLibrary, printedName } from '../library.js';
 import { newCardKey, newObjId, seedFrom, shuffle } from '../rng.js';
 import type {
@@ -31,6 +32,8 @@ export interface CardSpec {
   card: WireCard;
   extra: AbilityIR[];
   commander: boolean;
+  /** The other face of a transforming card (CR 712). */
+  back?: CardSpec;
 }
 
 export interface CardOpts {
@@ -71,6 +74,11 @@ function spec(name: string, cost: string, types: string, opts: CardOpts, more: P
     extra: [...keywords.map((kw) => keywordAbility(kw)), ...(opts.abilities ?? [])],
     commander: false,
   };
+}
+
+/** What library.makeDef needs for a test card, both faces. */
+export function defInput(owner: Seat | 'builtin', card: CardSpec): DefInput {
+  return card.back ? { owner, card: card.card, extra: card.extra, back: card.back.card, extraBack: card.back.extra } : { owner, card: card.card, extra: card.extra };
 }
 
 /** A creature: creature('Bear', '{1}{G}', 2, 2, { keywords: ['trample'], subtypes: ['Bear'] }). */
@@ -139,7 +147,7 @@ export function token(name: string, power: number, toughness: number, opts: Card
 
 /** The TokenDef of a token spec, as an effect would define it (CR 111.4). */
 export function tokenDefOf(card: CardSpec, owner: Seat | 'builtin' = 'builtin'): TokenDef {
-  const def = makeDef({ owner, card: card.card, extra: card.extra });
+  const def = makeDef(defInput(owner, card));
   return { values: clone(faceValues(def.faces[0] as CardDef['faces'][number])), def: null };
 }
 
@@ -237,7 +245,7 @@ export function expectInvariants(state: GameState, lib?: CardLibrary): void {
 
 /** The library for a set of cards per seat, without building a state. */
 export function libraryOf(cardsBySeat: readonly (readonly CardSpec[])[]): CardLibrary {
-  return makeLibrary(cardsBySeat.flatMap((cards, seat) => cards.map((c) => makeDef({ owner: seat, card: c.card, extra: c.extra }))));
+  return makeLibrary(cardsBySeat.flatMap((cards, seat) => cards.map((c) => makeDef(defInput(seat, c)))));
 }
 
 const isPlaced = (p: Placement): p is Placed => 'spec' in p;
@@ -266,7 +274,7 @@ export function scenario(opts: ScenarioOptions = {}): Scenario {
     const key = defKey(owner, card.card.name);
     if (!seen.has(key)) {
       seen.add(key);
-      defs.push(makeDef({ owner, card: card.card, extra: card.extra }));
+      defs.push(makeDef(defInput(owner, card)));
     }
     return key;
   };

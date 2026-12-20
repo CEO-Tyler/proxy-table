@@ -100,7 +100,22 @@ export const totalCost: CostsModule['totalCost'] = (state, lib, id) => {
   const x = sd.x ?? 0;
   let base: CostIR = { parts: [] };
   if (sd.kind === 'spell') {
-    if (obj.kind !== 'spellCopy') base = { mana: chars(state, lib, id).manaCost, parts: [] };
+    if (obj.kind !== 'spellCopy') {
+      const d = chars(state, lib, id);
+      base = { mana: d.manaCost, parts: [] };
+      // CR 702.34a, 118.9: cast from a graveyard, the flashback cost is paid rather than the mana cost.
+      const flashback = sd.castFrom === 'graveyard' ? d.abilities.find((a) => a.ir.kind === 'keyword' && a.ir.kw === 'flashback')?.ir : undefined;
+      if (flashback && flashback.kind === 'keyword' && flashback.cost) base = clone(flashback.cost);
+      // CR 601.2b, 601.2f: "as an additional cost to cast this spell".
+      for (const a of d.abilities) {
+        if (a.ir.kind !== 'static') continue;
+        for (const m of a.ir.mods) {
+          if (!('rule' in m) || m.rule.k !== 'additionalCost') continue;
+          const extra = m.rule.cost;
+          base = { ...base, mana: [...(base.mana ?? []), ...(extra.mana ?? [])], parts: [...base.parts, ...clone(extra.parts)] };
+        }
+      }
+    }
   } else if (sd.ability && (sd.ability.kind === 'activated' || (sd.ability.kind === 'keyword' && sd.ability.cost))) {
     base = sd.ability.kind === 'activated' ? sd.ability.cost : (sd.ability.cost as CostIR);
   }
@@ -150,7 +165,8 @@ function usable(state: GameState, lib: CardLibrary, seat: Seat, part: ObjectPart
 export function candidatesFor(state: GameState, lib: CardLibrary, seat: Seat, part: ObjectPart, source: ObjId | null): ObjId[] {
   if (part.what.t === 'self') return source !== null && usable(state, lib, seat, part, source, source, null) ? [source] : [];
   const zone = zoneOfPart(part);
-  const ids = [...zoneList(state, zone, seat)];
+  // A spell is not in hand any more when its costs are paid (CR 601.2a): it cannot be discarded to itself.
+  const ids = zoneList(state, zone, seat).filter((id) => zone !== 'hand' || id !== source);
   return ids.filter((id) => usable(state, lib, seat, part, source, id, (part.what as { filter: ObjectFilter }).filter));
 }
 

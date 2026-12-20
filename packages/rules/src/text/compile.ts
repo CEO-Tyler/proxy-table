@@ -5,7 +5,7 @@
 // phrase that was not understood makes it 'none' (targets are never guessed); a line nothing
 // reads is an 'unread' ability with its words kept.
 import type { Card } from '@proxytable/shared';
-import type { AbilityIR, CompiledCard, CompiledFace, Confidence, CostIR, CostPart, EffectIR, Ref, Span, StepIR } from '../ir.js';
+import type { AbilityIR, CompiledCard, CompiledFace, Confidence, CostIR, CostPart, EffectIR, PlayerRef, Ref, Span, StepIR } from '../ir.js';
 import { minConfidence } from '../ir.js';
 import { defKey } from '../library.js';
 import type { Seat } from '../state.js';
@@ -26,7 +26,7 @@ import { ifCond } from './grammar/condition.js';
 import { effectBody } from './grammar/effect.js';
 import type { KeywordRead } from './grammar/keyword.js';
 import { keywordRead } from './grammar/keyword.js';
-import { entersReplacement, entersTappedUnless, staticAbility } from './grammar/static.js';
+import { entersReplacement, entersTappedUnless, spellRule, staticAbility } from './grammar/static.js';
 import { trigger } from './grammar/trigger.js';
 import { KEYWORD_IDS } from '../ir.js';
 import { KEYWORDS } from '../keywords.js';
@@ -111,9 +111,9 @@ const NOT_A_KEYWORD = /\b(?:you|your|target|each|draw|add|create|deal|deals|gain
  * still a keyword list: the others are read, this one is left by hand.
  */
 export const OTHER_KEYWORDS: readonly string[] = [
-  'riot', 'devoid', 'horsemanship', 'melee', 'storm', 'kicker', 'multikicker', 'suspend', 'cycling', 'flashback', 'convoke',
-  'escape', 'spectacle', 'renown', 'ascend', 'vanishing', 'fading', 'rampage', 'bushido', 'exalted', 'afflict', 'annihilator',
-  'infect', 'toxic', 'wither', 'banding', 'flanking', 'shadow', 'fear', 'intimidate', 'skulk', 'evolve', 'extort', 'dethrone',
+  'riot', 'melee', 'storm', 'kicker', 'multikicker', 'suspend', 'convoke',
+  'escape', 'spectacle', 'renown', 'ascend', 'vanishing', 'fading', 'rampage', 'bushido', 'afflict', 'annihilator',
+  'banding', 'flanking', 'evolve', 'extort', 'dethrone',
   'mentor', 'training', 'myriad', 'battle cry', 'provoke', 'ninjutsu', 'bestow', 'dash', 'echo', 'emerge', 'entwine', 'evoke',
   'madness', 'morph', 'overload', 'prowl', 'replicate', 'retrace', 'splice', 'surge', 'transmute', 'unearth', 'buyback',
   'champion', 'changeling', 'delve', 'affinity', 'bloodthirst', 'cipher', 'conspire', 'cumulative upkeep', 'decayed', 'disturb',
@@ -183,9 +183,11 @@ export function manualTexts(a: AbilityIR): string[] {
   const steps = (e: EffectIR): void => { for (const s of e.steps) step(s); };
   const step = (s: StepIR): void => {
     if (s.op === 'manual') out.push(s.text);
-    else if (s.op === 'may') { steps(s.body); if (s.ifYouDo) steps(s.ifYouDo); }
+    else if (s.op === 'may') { steps(s.body); if (s.ifYouDo) steps(s.ifYouDo); if (s.whenYouDo) steps(s.whenYouDo); }
     else if (s.op === 'modal') for (const m of s.modes) steps(m);
     else if (s.op === 'delayed') steps(s.body);
+    else if (s.op === 'pay') { if (s.then) steps(s.then); if (s.otherwise) steps(s.otherwise); for (const p of s.cost.parts) if (p.k === 'unread') out.push(p.text); }
+    else if (s.op === 'if') { if (s.cond.c === 'manual') out.push(s.cond.text); steps(s.then); if (s.otherwise) steps(s.otherwise); }
     else if (s.op === 'grant') for (const n of s.abilities) out.push(...manualTexts(n));
     else if (s.op === 'token') for (const n of s.spec.abilities) out.push(...manualTexts(n));
     else if (s.op === 'addMana' && s.restriction?.k === 'manual') out.push(s.restriction.text);
@@ -221,8 +223,10 @@ export function confidenceOf(a: AbilityIR): Confidence {
     for (const s of e.steps) {
       if (s.op === 'grant') nested(s.abilities);
       else if (s.op === 'token') nested(s.spec.abilities);
-      else if (s.op === 'may') { walk(s.body); if (s.ifYouDo) walk(s.ifYouDo); }
+      else if (s.op === 'may') { walk(s.body); if (s.ifYouDo) walk(s.ifYouDo); if (s.whenYouDo) walk(s.whenYouDo); }
       else if (s.op === 'modal') s.modes.forEach(walk);
+      else if (s.op === 'delayed') walk(s.body);
+      else if (s.op === 'pay' || s.op === 'if') { if (s.then) walk(s.then); if (s.otherwise) walk(s.otherwise); }
     }
   };
   if (a.kind === 'spell' || a.kind === 'activated' || a.kind === 'triggered') walk(a.effect);
@@ -235,8 +239,26 @@ function numberTargets(body: AbilityBody): AbilityBody {
   let next = 0;
   const ref = (r: Ref): Ref => (r.t === 'target' ? { ...r, i: next++ } : r);
   const steps = (e: EffectIR): EffectIR => ({ steps: e.steps.map(step) });
+  const opt = (e: EffectIR | undefined): EffectIR | undefined => (e === undefined ? undefined : steps(e));
+  // "Target player draws ...", "target opponent discards ...": the player is a target like any
+  // other (CR 115.1). One phrase, one target: later steps about "target player" mean the same one.
+  let playerTarget: Ref | null = null;
+  const who = <T extends { who: PlayerRef; whoRef?: Ref }>(s: T): T => {
+    if (s.whoRef) return { ...s, whoRef: ref(s.whoRef) };
+    if (s.who !== 'targetPlayer' && s.who !== 'targetOpponent') return s;
+    if (playerTarget === null) {
+      const opponent = s.who === 'targetOpponent';
+      playerTarget = { t: 'target', i: next++, req: { what: 'player', players: opponent ? 'opponent' : 'any', min: 1, max: 1, text: opponent ? 'target opponent' : 'target player' } };
+    }
+    return { ...s, whoRef: playerTarget };
+  };
+  const drop = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
   const step = (s: StepIR): StepIR => {
     switch (s.op) {
+      case 'draw': case 'discard': case 'mill': case 'scry': case 'surveil': case 'gainLife': case 'loseLife': case 'playerSacrifices': return who(s);
+      case 'pay': { const w = who(s); return drop({ ...w, then: opt(s.then), otherwise: opt(s.otherwise) }); }
+      case 'if': return drop({ ...s, then: steps(s.then), otherwise: opt(s.otherwise) });
+      case 'rule': case 'transform': return { ...s, what: ref(s.what) };
       case 'damage': return s.from ? { ...s, from: ref(s.from), to: ref(s.to) } : { ...s, to: ref(s.to) };
       case 'destroy': case 'exile': case 'tap': case 'untap': case 'sacrifice': case 'returnToHand': case 'counter': case 'goad': case 'control':
         return { ...s, what: ref(s.what) };
@@ -244,7 +266,8 @@ function numberTargets(body: AbilityBody): AbilityBody {
       case 'counters': return { ...s, on: ref(s.on) };
       case 'fight': { const a = ref(s.a); return { ...s, a, b: ref(s.b) }; }
       case 'attach': { const what = ref(s.what); return { ...s, what, to: ref(s.to) }; }
-      case 'may': return s.ifYouDo ? { ...s, body: steps(s.body), ifYouDo: steps(s.ifYouDo) } : { ...s, body: steps(s.body) };
+      case 'token': return s.spec.copyOf ? { ...s, spec: { ...s.spec, copyOf: ref(s.spec.copyOf) } } : s;
+      case 'may': return drop({ ...s, body: steps(s.body), ifYouDo: opt(s.ifYouDo), whenYouDo: opt(s.whenYouDo) });
       case 'modal': return { ...s, modes: s.modes.map(steps) };
       case 'delayed': return { ...s, body: steps(s.body) };
       default: return s;
@@ -337,7 +360,8 @@ function readActivated(text: string, toks: readonly Token[], colon: number, c: P
   const mana = loyalty === undefined && steps.length > 0 && steps.every((s) => s.op === 'addMana') && !hasTarget(effect);
   const body: AbilityBody = { kind: 'activated', cost: pieces, effect, mana, timing: loyalty !== undefined || eff.sorcery ? 'sorcery' : 'instant' };
   if (loyalty !== undefined) return { ...body, loyalty, limit: 'oncePerTurn' };
-  return eff.oncePerTurn ? { ...body, limit: 'oncePerTurn' } : body;
+  const limited: AbilityBody = eff.oncePerTurn ? { ...body, limit: 'oncePerTurn' } : body;
+  return eff.cond ? { ...limited, cond: eff.cond } : limited;
 }
 
 const triggerHead = seq(trigger, opt(punct(',')), opt(seq(ifCond, opt(punct(',')))));
@@ -346,9 +370,18 @@ const triggerHead = seq(trigger, opt(punct(',')), opt(seq(ifCond, opt(punct(',')
 function readAbility(text: string, modes: readonly string[], f: FaceCtx, c: ParseCtx): { bodies: AbilityBody[]; why?: string } | null {
   const toks = lex(text);
   if (toks.length === 0) return null;
-  // Rules about casting the card itself (additional costs, CR 601.2b; "can't be countered") have no
-  // place in the IR yet: read none of it rather than mistake the cost for an effect.
+  // Rules about casting the card itself (additional costs, CR 601.2b; "can't be countered"): read
+  // whole or not at all, so a cost is never mistaken for an effect.
+  const casting = whole(spellRule)(toks, 0, c);
+  if (casting) return { bodies: [{ kind: 'static', mods: casting.v.mods }] };
   if (/^(?:as an additional cost to cast|~ can't be countered|this spell can't be countered)/i.test(text)) return null;
+  // "Whenever ~ enters or attacks": two events, so two abilities with the same effect (CR 603.2).
+  const two = /^(when(?:ever)? .+?) enters or attacks\b(.*)$/is.exec(text);
+  if (two) {
+    const a = readAbility(two[1] + ' enters' + two[2], modes, f, c);
+    const b = readAbility(two[1] + ' attacks' + two[2], modes, f, c);
+    if (a && b && a.bodies.length === 1 && b.bodies.length === 1 && a.bodies[0]?.kind === 'triggered' && b.bodies[0]?.kind === 'triggered') return { bodies: [a.bodies[0], b.bodies[0]] };
+  }
   // Fixed idioms first.
   for (const tpl of COMPILED_TEMPLATES) {
     const r = whole(tpl.p)(toks, 0, c);
@@ -365,7 +398,8 @@ function readAbility(text: string, modes: readonly string[], f: FaceCtx, c: Pars
     let steps = eff.steps;
     if (modes.length > 0) steps = [...steps.filter((s) => !(s.op === 'manual' && MODAL.test(s.text))), modalStep('choose one', modes, c)];
     const optional = steps.length === 1 && steps[0]?.op === 'may' && steps[0].who === 'you';
-    const body: AbilityBody = { kind: 'triggered', when, optional, effect: { steps } };
+    const plain: AbilityBody = { kind: 'triggered', when, optional, effect: { steps } };
+    const body: AbilityBody = eff.oncePerTurn ? { ...plain, limit: 'oncePerTurn' } : plain;
     return { bodies: [cond ? { ...body, ifCond: cond[0] } : body] };
   }
   // Activated (CR 602).

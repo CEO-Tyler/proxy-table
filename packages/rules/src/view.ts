@@ -11,6 +11,8 @@ import { chars, controllerOf } from './characteristics.js';
 import { clone } from './clone.js';
 import type { ActionHint, ObjectRulesView, ObjectView, PlayerView, ReadingView, StackItemView, ViewModule } from './contracts.js';
 import { legalActions, waitingOn } from './engine.js';
+import type { GameEvent } from './events.js';
+import { visibleTo } from './events.js';
 import type { Confidence } from './ir.js';
 import { minConfidence } from './ir.js';
 import type { CardLibrary, DefKey } from './library.js';
@@ -50,6 +52,50 @@ export function knownSource(state: GameState, obj: GameObject, seat: Seat | null
   if (lki.kind === 'ability') return null;
   const wasPublic = !lki.faceDown && !HIDDEN_ZONES.includes(lki.zone);
   return wasPublic || (now !== undefined && canSee(state, now, seat)) ? { key: lki.def ?? '', name: lki.name } : null;
+}
+
+/**
+ * The events a seat (null: a spectator) may be sent, safe to send: only the events visible to
+ * it (events.visibleTo), and in them no id of an object that is hidden from it now. A public
+ * event can name such an object: the new id of a card returned from a graveyard to a hand, a
+ * fix that names a hand card. The card was public when the event happened, so the event stays,
+ * but the id would let the seat follow the card inside the hidden zone, so it is blanked
+ * ('' in place of an id, null where the field allows it, dropped from a list of ids).
+ * state is the state after the action that made the events. Pure; the events are not changed.
+ */
+export function eventsFor(state: GameState, _lib: CardLibrary, seat: Seat | null, events: readonly GameEvent[]): GameEvent[] {
+  const viewer = viewerSeat(state, seat);
+  const hidden = new Set<string>();
+  for (const obj of Object.values(state.objects)) if (!canSee(state, obj, viewer)) hidden.add(obj.id);
+  const out: GameEvent[] = [];
+  for (const ev of events) {
+    if (!visibleTo(ev, viewer)) continue;
+    out.push(hidden.size === 0 ? ev : (scrub(ev, hidden, null) as GameEvent));
+  }
+  return out;
+}
+
+/** A copy of value without the hidden ids; the same value when it holds none. */
+function scrub(value: unknown, hidden: ReadonlySet<string>, key: string | null): unknown {
+  if (typeof value === 'string') return hidden.has(value) ? (key === 'new' ? null : '') : value;
+  if (typeof value !== 'object' || value === null) return value;
+  if (Array.isArray(value)) {
+    let changed = false;
+    const list: unknown[] = [];
+    for (const item of value) {
+      if (typeof item === 'string' && hidden.has(item)) { changed = true; continue; }
+      const next = scrub(item, hidden, null);
+      if (next !== item) changed = true;
+      list.push(next);
+    }
+    return changed ? list : value;
+  }
+  let copy: Record<string, unknown> | null = null;
+  for (const [k, v] of Object.entries(value)) {
+    const next = scrub(v, hidden, k);
+    if (next !== v) (copy ??= { ...(value as Record<string, unknown>) })[k] = next;
+  }
+  return copy ?? value;
 }
 
 /** A seat at the table, or null for anyone else. */

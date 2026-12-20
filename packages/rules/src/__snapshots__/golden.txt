@@ -186,7 +186,7 @@
      | Turn 4 (Elm): end step.
      events 3/3/3/3/3, seq 236; views f7e3bc2842151473 17f2efcefb9e834a 1d633ea840f8bf9b e9ffa02876448c2f 3d4f553192ae2594
 
-==== after 50 accepted actions: state c387e5cbca0218fd ====
+==== after 50 accepted actions: state 052d3d159ff8f256 ====
 Ash sees
   turn 4 (Elm), end, priority Ash; waiting on Ash has priority
   stack (top first): -
@@ -477,7 +477,7 @@ a spectator sees
 #100 Elm {"t":"pass"} -> ok
      events 1/1/1/1/1, seq 376; views ad9dc70f97c8f8b2 4118fe8a2ee099a5 7c22c56d79813b20 cf6b30ba9db7af22 a44e81aad155fc10
 
-==== after 100 accepted actions: state 65cf8a14bade9039 ====
+==== after 100 accepted actions: state 0d19201cbdbc6e03 ====
 Ash sees
   turn 8 (Elm), main1, priority Ash; waiting on Ash has priority
   stack (top first): Elm: Chalk Sentry 3 "vigilance, reach"
@@ -745,7 +745,7 @@ a spectator sees
      | Slag Trick 1 resolves.
      events 3/3/3/3/3, seq 491; views 79bd05e5ef19c6d3 74b1e533ffbba33e c4a4f7c4ed4a1bc8 df48438b0234c925 988440fcc53f7d0b
 
-==== after 150 accepted actions: state 2db6b991ed0a84bb ====
+==== after 150 accepted actions: state 1e6121cb44c4b464 ====
 Ash sees
   turn 10 (Bog), main1, priority Bog; waiting on Bog has priority
   stack (top first): Bog: Slag Relic 1
@@ -1041,7 +1041,7 @@ a spectator sees
      | Ash casts Moss Duelist 0.
      events 8/8/8/8/8, seq 639; views f92ea8aba259a6d4 fc5bb35061a5c44f bd68c59384a45f60 61561b54b9193283 003192c29433037c
 
-==== after 200 accepted actions: state f41daced27f0bcc8 ====
+==== after 200 accepted actions: state eb9f2ffa111d23f9 ====
 Ash sees
   turn 13 (Ash), main2, priority Ash; waiting on Ash has priority
   stack (top first): Ash: Moss Duelist 0 "doubleStrike"
@@ -1323,7 +1323,7 @@ a spectator sees
 #252 Elm {"t":"pass"} -> ok
      events 1/1/1/1/1, seq 764; views 9ede1981e2244f9b 9743fe6e9ba79ca0 ca07ea254375f12b 341d2cefa05a7077 12fef0c4dea6436e
 
-==== after 250 accepted actions: state 6050992428a0000e ====
+==== after 250 accepted actions: state 5374ba58bb931a4d ====
 Ash sees
   turn 15 (Dawn), combatDamage, priority Ash; waiting on Ash has priority
   stack (top first): Bog: Slag Mourner 1 "Whenever another creature dies, you gain 1 life."; Bog: Slag Mourner 1 "Whenever another creature dies, you gain 1 life."
@@ -1442,11 +1442,11 @@ a spectator sees
 #254 Ash {"t":"pass"} -> ok
      events 1/1/1/1/1, seq 767; views b3e1cc555a5e285d a48fde4ffd01ee71 a5869d0fd5edb22c ed4e586dea499fc9 2b0a7a20debb6e85
 #255 Bog {"t":"pass"} -> ok
-     events 1/1/1/1/1, seq 768; views c8e2ae3744217929 cdcf910f5084d1e4 33f6477b3d810d48 2d74c816f0755f6c 01bbbe1c48c97834
+     events 1/1/1/1/1, seq 768; views 15b66e6462b29f18 6f8fb4e022538fff 70e5f38ab3cdfe66 7203232ee23af05b 35c600e92c103262
 #256 Dawn {"t":"fix","op":{"op":"addAttacker","obj":"o7wbx1vucxd","target":{"player":0}}} -> ok
      | Dawn fixes the game: makes Plains attack Ash.
      | Plains attacks Ash.
-     events 2/2/2/2/2, seq 770; views cfa510f0f7cca94b 093a066d215a3454 72347ab98b78c1dc d5af983f17ab93c9 6b102f8981cec532
+     events 2/2/2/2/2, seq 770; views fc1d90685e1ca4a6 a83568d966f74556 596d2c5597bedc5c ec76e944ccb61cd1 cd77b0abede29d0c
 #257 Bog {"t":"answer","prompt":"peluvbndply","answer":{"k":"resolveByHand","done":true}} -> ok
      | An ability resolves.
      events 3/3/3/3/3, seq 773; views dfb5ca5db666ab2d 8877605e6d5b2e85 eb6e235a7804fc46 861c7ab2e44eda7e 553c2294d7504123
@@ -1457,7 +1457,7 @@ a spectator sees
 #260 Ash {"t":"pass"} -> ok
      events 1/1/1/1/1, seq 776; views eb2933763f6e7228 a00442d32bafc01a 0d42c8e65b129d6a 04b1167a446cac22 14e891e421dfb27b
 #261 Bog {"t":"pass"} -> ok
-     events 1/1/1/1/1, seq 777; views 2dc4b9468238b591 bee123da66c96d51 306c9c842aaf2dad a9a1033c84d43a71 38ee28375676dfed
+     events 1/1/1/1/1, seq 777; views b8aa03d0166fa763 b1ffa9240143aa80 3d37c8076b8c6585 f1c8c44f50b46540 e73a2d85f6d3830b
 #262 Bog {"t":"answer","prompt":"phsfzr84qes","answer":{"k":"resolveByHand","done":true}} -> ok
      | An ability resolves.
      | Turn 15 (Dawn): end of combat step.
@@ -1541,7 +1541,7 @@ a spectator sees
 #284 Bog {"t":"pass"} -> ok
      events 1/1/1/1/1, seq 841; views 56a1a62542c52f24 70a0898985ae1227 03a87777aad0e369 568f85244815ae68 1b8c97f8f56233aa
 #285 Dawn {"t":"pass"} -> ok
-     events 1/1/1/1/1, seq 842; views b91702ba44f0d205 cb3fb8bd22fca1f8 c1464062415c5db4 1efffe9548c1e986 c435310d621e8f14
+     events 1/1/1/1/1, seq 842; views ae5a34bdd5f22904 e39ab9a572181704 23b71d1f94c87322 1334842a30cd8f52 0ecd1215e47f1f5d
 #286 Bog {"t":"answer","prompt":"pjwpll5ig84","answer":{"k":"resolveByHand","done":true}} -> ok
      | An ability resolves.
      | Turn 16 (Elm): end of combat step.
@@ -1597,4 +1597,4 @@ a spectator sees
 #300 Ash {"t":"cast","obj":"oenp8tu1p1t","face":"front"} -> ok
      events 1/1/1/1/1, seq 885; views 8750c2e43eb63163 b717a8ad053a4978 14af646901b73be6 b28f0d4786b8c6db 1fa7440ab4e9614e
 
-final state 9244872f9165b3df, v 298, turn 17
+final state a104a1f0a6e85b43, v 298, turn 17

@@ -140,6 +140,8 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
       const what = e.to === 'all' ? e.objs.map(obj).join(', ') : count(e.objs.length, 'card');
       return 'Revealed ' + (e.to === 'all' ? 'to everyone' : 'to ' + e.to.map(who).join(' and ')) + ': ' + what + '.';
     }
+    case 'target': return e.targets.length === 0 ? null : capital(obj(e.obj)) + ' targets ' + e.targets.map(target).join(', ') + '.';
+    case 'transform': return capital(obj(e.obj)) + ' transforms.';
     case 'loop': return 'The engine stopped a loop: fix the board by hand, or end the game.';
     case 'fix': return who(e.seat) + ' fixes the game: ' + fixText(state, lib, e.op, who, obj, target) + '.';
   }

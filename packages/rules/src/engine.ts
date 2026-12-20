@@ -39,6 +39,16 @@ export const newGame: EngineModule['newGame'] = (lib, setup, seed) => {
   return state;
 };
 
+/**
+ * The events of setting a game up (CR 103: the shuffles, the opening hands, the first mulligan
+ * question), for a caller of newGame, which returns only the state: every event the state still
+ * remembers, oldest first. Call it on the state newGame returned, before any action; send each
+ * seat eventsFor(state, lib, seat, setupEvents(state)).
+ */
+export function setupEvents(state: GameState): GameEvent[] {
+  return eventsSince(state, 0);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Apply
 // ---------------------------------------------------------------------------------------------

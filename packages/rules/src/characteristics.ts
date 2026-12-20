@@ -2,16 +2,19 @@
 //
 // chars() starts from the copiable values (library.printedValues: a copy's values, a token's
 // definition, or the face of the card that is up; CR 613.1, 707.2), adds the intrinsic mana
-// abilities of basic land types (CR 305.6), then runs the layers. Nothing is cached: the draft
-// state changes many times within one state.v, so a cache could only be keyed by something as
-// expensive to compute as the result. The cost is one pass over state.effects per call; use
-// allChars to compute many objects with one pass.
+// abilities of basic land types (CR 305.6), then runs the layers. No characteristic is cached: the
+// draft state changes many times within one state.v, so a cache could only be keyed by something
+// as expensive to compute as the result. (statics.ts remembers which permanents have static
+// abilities, nothing more.) The cost is one pass over the effects per call; use allChars to
+// compute many objects with one pass.
 import type { CharacteristicsModule } from './contracts.js';
+import { expandKeywords } from './builtin.js';
 import { applyLayers, setCopiable } from './layers.js';
 import type { CardLibrary } from './library.js';
 import { printedValues } from './library.js';
 import type { CopiableValues, Derived, GameObject, GameState, ObjId, Seat } from './state.js';
 import { cardOf, getObject, isCommander, objectsIn } from './state.js';
+import { staticControl } from './statics.js';
 
 /** The values of an object that has none: an emblem, or an ability on the stack (CR 113.7a). */
 const NO_VALUES: CopiableValues = {
@@ -61,6 +64,8 @@ function baseDerived(state: GameState, lib: CardLibrary, obj: GameObject): Deriv
 export const chars: CharacteristicsModule['chars'] = (state, lib, id) => {
   const d = baseDerived(state, lib, getObject(state, id));
   applyLayers(state, lib, { [id]: d });
+  // CR 702: the abilities keywords stand for (ward, prowess, equip, ...), after the layers.
+  expandKeywords(d);
   return d;
 };
 
@@ -71,14 +76,14 @@ export const chars: CharacteristicsModule['chars'] = (state, lib, id) => {
  * through chars().controller. Off the battlefield it is GameObject.controller.
  */
 export function controllerOf(state: GameState, lib: CardLibrary, obj: GameObject): Seat {
-  if (obj.zone !== 'battlefield' || !state.effects.some((e) => e.layer === '2')) return obj.controller;
+  if (obj.zone !== 'battlefield' || !(state.effects.some((e) => e.layer === '2') || staticControl(state, lib))) return obj.controller;
   return chars(state, lib, obj.id).controller;
 }
 
 /** The permanents a seat controls now (controllerOf), in battlefield order. */
 export function controlledBy(state: GameState, lib: CardLibrary, seat: Seat): GameObject[] {
   const all = objectsIn(state, 'battlefield');
-  if (!state.effects.some((e) => e.layer === '2')) return all.filter((o) => o.controller === seat);
+  if (!(state.effects.some((e) => e.layer === '2') || staticControl(state, lib))) return all.filter((o) => o.controller === seat);
   return all.filter((o) => chars(state, lib, o.id).controller === seat);
 }
 
@@ -87,5 +92,6 @@ export const allChars: CharacteristicsModule['allChars'] = (state, lib, zone = '
   const base: Record<ObjId, Derived> = {};
   const out = objects.map((obj) => (base[obj.id] = baseDerived(state, lib, obj)));
   applyLayers(state, lib, base);
+  for (const d of out) expandKeywords(d);
   return out;
 };

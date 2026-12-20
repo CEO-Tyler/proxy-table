@@ -47,6 +47,16 @@ describe('random games through the public API: ' + RUNS * 2 + ' games of up to '
     expect(Math.max(...games().map((g) => g.table.state.turn.number))).toBeGreaterThan(3);
   });
 
+  it('the cards written as text are carried out by the engine: targets, searches, reveals, attachments', () => {
+    const count = (k: string): number => games().reduce((n, g) => n + g.events.filter((e) => e.e.k === k).length, 0);
+    const seen = Object.fromEntries(['target', 'shuffle', 'reveal', 'attach', 'created', 'trigger'].map((k) => [k, count(k)]));
+    // Every one of these comes only from an effect the engine executed itself (decks: testing/table.ts TEXT_CARDS).
+    for (const [k, n] of Object.entries(seen)) expect(n, k + ' events in ' + JSON.stringify(seen)).toBeGreaterThan(0);
+    // And most resolutions are no longer by hand.
+    const answers = (k: string): number => games().reduce((n, g) => n + g.steps.filter((s) => s.ok && s.action.t === 'answer' && s.action.answer.k === k).length, 0);
+    expect(answers('resolveByHand')).toBeLessThan(count('resolve') / 2);
+  });
+
   it('the invariants hold after every action', () => {
     expect(failures('invariants')).toStrictEqual([]);
   });

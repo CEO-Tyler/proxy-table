@@ -42,7 +42,7 @@ const adjective: P<Adj> = tok((tk) => {
 });
 
 /** One noun: a card type, a subtype, "permanent", "spell", "card", with "token"/"card"/"spell" after. */
-interface Noun { types: CardType[]; subtypes: string[]; zone?: ZoneName; token?: true; plural: boolean }
+interface Noun { types: CardType[]; subtypes: string[]; allTypes?: CardType[]; allSubtypes?: string[]; zone?: ZoneName; token?: true; plural: boolean }
 
 const typeWord: P<{ type: CardType; plural: boolean }> = tok((tk) => {
   if (tk.k !== 'word') return null;
@@ -63,8 +63,15 @@ const noun: P<Noun> = (t, i, c) => {
   const out: Noun = { types: [], subtypes: subs.v.map((s) => s.subtype), plural: subs.v.some((s) => s.plural) };
   const ty = typeWord(t, at, c);
   if (ty) { out.types.push(ty.v.type); out.plural ||= ty.v.plural; at = ty.i; }
-  // A second card type is "artifact creature": both at once, which a filter cannot say.
-  if (typeWord(t, at, c)) return null;
+  // A second card type is "artifact creature": both at once (allTypes).
+  const second = typeWord(t, at, c);
+  if (second) {
+    if (typeWord(t, second.i, c)) return null;
+    out.allTypes = [out.types[0] as CardType, second.v.type];
+    out.types = [];
+    out.plural ||= second.v.plural;
+    at = second.i;
+  }
   for (;;) {
     const k = kindWord(t, at, c);
     if (!k) break;
@@ -76,7 +83,8 @@ const noun: P<Noun> = (t, i, c) => {
   }
   if (at === i) return null;
   // Two subtypes in a row ("Human Soldier") mean both; the filter's list means either.
-  if (out.subtypes.length > 1) return null;
+  if (out.subtypes.length > 2) return null;
+  if (out.subtypes.length === 2) { out.allSubtypes = out.subtypes; out.subtypes = []; }
   return { v: out, i: at };
 };
 
@@ -93,6 +101,7 @@ const nounGroup: P<Noun> = map(many(noun, orJoin, 1), (input) => {
     ns = ns.map((n) => ({ ...n, ...(lastNoun.zone ? { zone: lastNoun.zone } : {}), ...(lastNoun.token ? { token: true as const } : {}) }));
   }
   const first = ns[0] as Noun;
+  if (ns.some((n) => n.allTypes !== undefined || n.allSubtypes !== undefined)) return null;
   const sameShape = ns.every((n) => n.types.length === first.types.length && n.subtypes.length === first.subtypes.length
     && n.zone === first.zone && n.token === first.token);
   if (!sameShape) return null;
@@ -177,6 +186,8 @@ export const filterPhrase: P<{ f: ObjectFilter; plural: boolean }> = (t, i, c) =
   const n = nouns.v;
   if (n.types.length > 0) f.types = n.types;
   if (n.subtypes.length > 0) f.subtypes = n.subtypes;
+  if (n.allTypes) f.allTypes = n.allTypes;
+  if (n.allSubtypes) f.allSubtypes = n.allSubtypes;
   if (n.token) {
     if (f.token === false) return null;
     f.token = true;
@@ -194,7 +205,7 @@ export const filterPhrase: P<{ f: ObjectFilter; plural: boolean }> = (t, i, c) =
 
 /** Fields in one fixed order, so equal filters are equal JSON. */
 export function sortFilter(f: ObjectFilter): ObjectFilter {
-  const order: (keyof ObjectFilter)[] = ['types', 'subtypes', 'supertypes', 'colors', 'colorless', 'not', 'controller', 'tapped',
+  const order: (keyof ObjectFilter)[] = ['types', 'subtypes', 'allTypes', 'allSubtypes', 'supertypes', 'colors', 'colorless', 'not', 'controller', 'tapped',
     'other', 'token', 'attacking', 'blocking', 'commander', 'keyword', 'power', 'toughness', 'manaValue', 'zone', 'nameIsSelf', 'name'];
   const out: Record<string, unknown> = {};
   for (const key of order) if (f[key] !== undefined) out[key] = key === 'not' ? sortFilter(f.not as ObjectFilter) : f[key];

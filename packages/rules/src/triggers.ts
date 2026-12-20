@@ -12,7 +12,8 @@
 // later in the batch is read from the last known information its zone event carries. Objects
 // that leave the battlefield with the same batch number on their zone events (one
 // zones.moveObjects call) left at the same time and see each other leave.
-import { ask, makePrompt, takeAnswer } from './agenda.js';
+import { ask, makePrompt, pushTask, takeAnswer, takeAnswers } from './agenda.js';
+import { announceTargets, effectSteps, targetCandidates, targetReqs } from './casting.js';
 import * as characteristics from './characteristics.js';
 import { clone } from './clone.js';
 import type { AnswerChecker, TriggersModule } from './contracts.js';
@@ -22,9 +23,9 @@ import type { AbilityOf, Comparison, ConditionIR, Confidence, ObjectFilter, Quan
 import { dataSpan, minConfidence } from './ir.js';
 import type { CardLibrary } from './library.js';
 import type { TriggerOption } from './prompts.js';
-import type { Binding, Derived, GameState, ObjId, PendingTrigger, Seat } from './state.js';
+import type { Binding, Derived, GameState, ObjId, PendingTrigger, Seat, Target, TaskOf } from './state.js';
 import {
-  apnapOrder, countersOn, findObject, hasKeyword, hasSubtype, hasSupertype, hasType, isPlaying, playerOf,
+  apnapOrder, countersOn, findObject, hasKeyword, hasSubtype, hasSupertype, hasType, isPlaying, makeMoveRequest, playerOf,
 } from './state.js';
 import { newId } from './rng.js';
 import * as zones from './zones.js';
@@ -34,7 +35,8 @@ import * as zones from './zones.js';
 // ---------------------------------------------------------------------------------------------
 
 /** Who and what an ability is evaluated for: its controller and its source (for "you", "another", "~"). */
-interface Ctx { controller: Seat; source: ObjId | null }
+/** lki: the source as it last was, for a source that is gone (CR 603.10a, 608.2h). */
+interface Ctx { controller: Seat; source: ObjId | null; lki?: Derived | null }
 
 function compare(a: number, cmp: Comparison, b: number): boolean {
   switch (cmp) {
@@ -51,7 +53,9 @@ function compare(a: number, cmp: Comparison, b: number): boolean {
 export function matchesFilter(state: GameState, f: ObjectFilter, d: Derived, ctx: Ctx): boolean {
   if (f.zone && d.zone !== f.zone) return false;
   if (f.types && !f.types.some((t) => hasType(d, t))) return false;
+  if (f.allTypes && !f.allTypes.every((t) => hasType(d, t))) return false;
   if (f.subtypes && !f.subtypes.some((s) => hasSubtype(d, s))) return false;
+  if (f.allSubtypes && !f.allSubtypes.every((s) => hasSubtype(d, s))) return false;
   if (f.supertypes && !f.supertypes.some((s) => hasSupertype(d, s))) return false;
   if (f.colors && !f.colors.some((c) => d.colors.includes(c))) return false;
   if (f.colorless && d.colors.length > 0) return false;
@@ -89,11 +93,12 @@ function quantity(state: GameState, lib: CardLibrary, q: Quantity, ctx: Ctx): nu
   if ('countersOn' in q) {
     if (q.countersOn.t !== 'self' || ctx.source === null) return null;
     const src = findObject(state, ctx.source);
-    return src ? countersOn(src, q.kind) : null;
+    return src ? countersOn(src, q.kind) : ctx.lki ? ctx.lki.counters[q.kind] ?? 0 : null;
   }
   if ('stat' in q) {
-    if (q.of.t !== 'self' || ctx.source === null || !findObject(state, ctx.source)) return null;
-    const d = characteristics.chars(state, lib, ctx.source);
+    if (q.of.t !== 'self' || ctx.source === null) return null;
+    if (!findObject(state, ctx.source) && !ctx.lki) return null;
+    const d = findObject(state, ctx.source) ? characteristics.chars(state, lib, ctx.source) : (ctx.lki as Derived);
     return q.stat === 'manaValue' ? d.manaValue : (q.stat === 'power' ? d.power : d.toughness);
   }
   return null;
@@ -191,9 +196,33 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
       const f = objFact('enters', b.obj);
       return f ? [f] : [];
     }
-    case 'attack': case 'block': case 'tap': {
-      const f = objFact(b.k === 'attack' ? 'attacks' : b.k === 'block' ? 'blocks' : 'tapped', b.obj);
+    case 'attack': {
+      const f = objFact('attacks', b.obj);
+      if (f && 'player' in b.target) f.bindings.defender = { player: b.target.player };
       return f ? [f] : [];
+    }
+    case 'block': {
+      const out: Fact[] = [];
+      const f = objFact('blocks', b.obj);
+      if (f) out.push(f);
+      // CR 509.3c: the attacker becomes blocked; collect keeps it to once per attacker.
+      const blocked = objFact('becomesBlocked', b.attacker);
+      if (blocked) out.push(blocked);
+      return out;
+    }
+    case 'tap': case 'untap': case 'transform': {
+      const f = objFact(b.k === 'tap' ? 'tapped' : b.k === 'untap' ? 'untapped' : 'transforms', b.obj);
+      return f ? [f] : [];
+    }
+    case 'target': {
+      // CR 603.2, 702.21a: each permanent that becomes a target, with what targets it.
+      const out: Fact[] = [];
+      for (const t of b.targets) {
+        if (!('obj' in t)) continue;
+        const subject = find(t.obj);
+        if (subject) out.push({ ...base, ev: 'becomesTarget', subject, player: b.controller, bindings: { it: { obj: t.obj }, targeter: { obj: b.obj } } });
+      }
+      return out;
     }
     case 'cast': {
       const subject = find(b.obj);
@@ -220,7 +249,6 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
     case 'step':
       return [{ ...base, ev: 'step', subject: null, player: b.active, step: b.step, bindings: { player: { player: b.active } } }];
     default:
-      // 'becomesTarget' has no event in Stage 1 (events.ts has no targeting event).
       return [];
   }
 }
@@ -229,6 +257,14 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
 export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ctx: Ctx): boolean {
   if (when.ev !== fact.ev) return false;
   if (when.combat && !fact.combat) return false;
+  // "Attacks alone" (CR 506.5): the only creature declared as an attacker.
+  if (when.alone && (state.turn.combat?.attackers.length ?? 0) !== 1) return false;
+  if (when.subject === 'attached') {
+    // "Whenever equipped creature / enchanted creature ...": what the source is attached to.
+    const src = ctx.source !== null ? findObject(state, ctx.source) : undefined;
+    const to = src ? src.attachedTo : ctx.lki?.attachedTo ?? null;
+    if (!fact.subject || !to || !('obj' in to) || to.obj !== fact.subject.id) return false;
+  }
   if (when.ev === 'step' && when.step !== undefined && when.step !== fact.step) return false;
   if (when.whose !== undefined) {
     if (fact.player === null || !whoseOk(when.whose, fact.player, ctx)) return false;
@@ -298,6 +334,7 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
   const runOf = (seq: number): number => runs.get(seq) ?? seq;
 
   let added = 0;
+  const once = new Set<string>();
   const add = (t: Omit<PendingTrigger, 'id'>): void => {
     state.pendingTriggers.push({ id: newTriggerId(state), ...t });
     added += 1;
@@ -311,8 +348,16 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
         c.d.abilities.forEach((a, index) => {
           if (a.ir.kind !== 'triggered') return;
           const ir = a.ir;
-          const ctx: Ctx = { controller: c.d.controller, source: c.d.id };
+          const ctx: Ctx = { controller: c.d.controller, source: c.d.id, lki: c.left !== null ? c.d : null };
           if (!isPlaying(state, ctx.controller) || !triggerMatches(state, ir.when, fact, ctx)) return;
+          // CR 603.2c: "one or more" and "becomes blocked" trigger once for the whole event.
+          if (ir.when.oneOrMore || fact.ev === 'becomesBlocked') {
+            const key = c.d.id + '/' + index + '/' + (fact.ev === 'becomesBlocked' ? fact.subject?.id ?? '' : e.e.k === 'zone' ? 'z' + e.e.batch : e.e.k);
+            if (once.has(key)) return;
+            once.add(key);
+          }
+          const limited = ir.limit === 'oncePerTurn' ? findObject(state, c.d.id) : undefined;
+          if (limited && limited.usedAbilities.includes(index)) return;
           // CR 603.4: an intervening "if" is checked now; one the engine cannot read triggers and is confirmed later.
           let confidence: Confidence = ir.conf;
           if (ir.ifCond) {
@@ -320,7 +365,9 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
             if (holds === false) return;
             if (holds === null) confidence = minConfidence(confidence, 'partial');
           }
-          for (let i = 0; i < fact.times; i++) {
+          // "This ability triggers only once each turn": remembered on the source like a once-a-turn activation.
+          if (limited) limited.usedAbilities.push(index);
+          for (let i = 0; i < (limited || ir.when.oneOrMore ? 1 : fact.times); i++) {
             add({
               controller: ctx.controller, source: c.d.id, sourceLki: clone(c.d), ability: clone(ir), abilityIndex: index,
               delayed: null, builtin: null, event: e.seq, bindings: clone(fact.bindings), confidence, text: ir.span.text,
@@ -376,6 +423,77 @@ function putOne(state: GameState, lib: CardLibrary, t: PendingTrigger): void {
     sourceLki: t.sourceLki,
   });
   emit(state, 'public', { k: 'trigger', obj: id, controller: t.controller });
+  chooseTargets(state, lib, { k: 'custom', module: 'triggers', name: 'targets', stage: 0, memo: { obj: id, inline: true } });
+}
+
+/**
+ * The choices a triggered ability needs as it is put on the stack (CR 603.3c-d): its modes,
+ * then its targets. Runs at once when nothing has to be asked; otherwise it comes back as a
+ * custom task. An ability that needs a target and has none to choose is removed (CR 603.3d).
+ * memo.phase: absent at the start, then 'modes' or 'targets' while that answer is awaited.
+ */
+export function chooseTargets(state: GameState, lib: CardLibrary, t: TaskOf<'custom'>): void {
+  const id = typeof t.memo.obj === 'string' ? t.memo.obj : null;
+  const obj = id === null ? undefined : findObject(state, id);
+  const phase = t.memo.phase === 'modes' || t.memo.phase === 'targets' ? t.memo.phase : null;
+  const answers = phase !== null && t.stage > 0 && state.pending ? takeAnswers(state).answers : null;
+  const st = obj?.stack;
+  if (!obj || !st || obj.zone !== 'stack') return;
+  if (state.pending) {
+    // Somebody else is being asked (several triggers at once): wait beneath that question.
+    state.agenda.splice(Math.max(0, state.agenda.length - 1), 0, { ...t, stage: 0, memo: { obj: obj.id } });
+    return;
+  }
+  const steps = effectSteps(state, lib, obj);
+  const again = (next: 'modes' | 'targets'): TaskOf<'custom'> => ({ ...t, stage: 1, memo: { obj: obj.id, phase: next } });
+  // Called while triggers are still being put on the stack: a question waits for its own task.
+  const later = (): boolean => {
+    if (t.memo.inline !== true) return false;
+    pushTask(state, { ...t, stage: 0, memo: { obj: obj.id } });
+    return true;
+  };
+  if (phase === 'modes' && answers) {
+    const a = answers[0];
+    if (a?.k === 'modes') st.modes = [...new Set(a.modes)].sort((x, y) => x - y);
+  } else if (phase !== 'targets') {
+    const modal = steps.find((s) => s.op === 'modal');
+    if (modal && modal.op === 'modal' && st.modes.length === 0 && modal.modes.length > 0) {
+      const min = Math.min(modal.min, modal.modes.length);
+      if (later()) return;
+      ask(state, makePrompt(state, {
+        seat: obj.controller, for: obj.id, title: 'choosing modes',
+        body: { k: 'modes', min, max: Math.min(modal.max, modal.modes.length), texts: modal.modes.map((_, i) => 'Mode ' + (i + 1)) },
+        default: { k: 'modes', modes: modal.modes.slice(0, min).map((_, i) => i) },
+      }), again('modes'));
+      return;
+    }
+  }
+  if (phase === 'targets' && answers) {
+    const a = answers[0];
+    if (a?.k === 'targets') st.targets = a.chosen;
+    announceTargets(state, obj);
+    return;
+  }
+  const reqs = targetReqs(steps, st.modes);
+  if (reqs.length === 0) return;
+  const legal = reqs.map((req) => targetCandidates(state, lib, obj, req));
+  if (reqs.some((req, i) => (legal[i] as Target[]).length < req.min)) {
+    // CR 603.3d: no legal choice for a target it requires: the ability is removed from the stack.
+    zones.moveObject(state, lib, makeMoveRequest(obj.id, 'graveyard', 'effect'));
+    return;
+  }
+  if (reqs.every((req, i) => (legal[i] as Target[]).length === req.min)) {
+    // No choice to make.
+    st.targets = legal.map((l) => l.map((x) => ({ ...x })));
+    announceTargets(state, obj);
+    return;
+  }
+  if (later()) return;
+  ask(state, makePrompt(state, {
+    seat: obj.controller, for: obj.id, title: 'choosing targets',
+    body: { k: 'targets', reqs, legal },
+    default: { k: 'targets', chosen: reqs.map((req, i) => (legal[i] as Target[]).slice(0, req.min)) },
+  }), again('targets'));
 }
 
 /** The ordering prompt for one seat's triggers, default: the order they triggered. */

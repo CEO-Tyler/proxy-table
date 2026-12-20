@@ -136,7 +136,9 @@ function dispatch(state: GameState, lib: CardLibrary, t: Task): void {
     case 'casting': return casting.continueCast(state, lib, t as TaskOf<'cast'>);
     case 'costs': return costs.runTask(state, lib, t as TaskOf<'pay'>);
     case 'stack': return stack.resolveTop(state, lib, t as TaskOf<'resolveTop'>);
-    case 'triggers': return triggers.runTask(state, lib, t as TaskOf<'putTriggers'>);
+    case 'triggers':
+      // The custom task is a triggered ability's choice of modes and targets (CR 603.3c-d).
+      return t.k === 'custom' ? triggers.chooseTargets(state, lib, t) : triggers.runTask(state, lib, t as TaskOf<'putTriggers'>);
     case 'sba': return sba.runTask(state, lib, t as TaskOf<'sbaChoice'>);
     case 'zones': return zones.runTask(state, lib, t as TaskOf<'move'>);
     case 'priority': return runTask(state, lib, t as TaskOf<'loopStopped'>);

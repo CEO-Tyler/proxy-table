@@ -9,11 +9,11 @@ import { describe as logLine } from '../log.js';
 import { isAnswerShape } from '../prompts.js';
 import type { GameObject, GameState, Seat } from '../state.js';
 import { invariants } from '../state.js';
-import { viewFor } from '../view.js';
+import { eventsFor, viewFor } from '../view.js';
 import type { Table } from './harness.js';
 import { Dice, randomMove } from './player.js';
 import type { PlayerOptions } from './player.js';
-import { newTable, SECRET_NAME, secretDecks, stockDecks } from './table.js';
+import { newTable, playDecks, SECRET_NAME, secretDecks } from './table.js';
 
 export interface Step { seat: Seat; action: Action; ok: boolean }
 export type Property = 'invariants' | 'defaults' | 'control' | 'offered' | 'seqs' | 'hidden';
@@ -46,6 +46,8 @@ export interface PlayOptions {
   player: PlayerOptions;
   /** Use decks of uniquely named cards and check every view, event and log line against the oracle. */
   secret: boolean;
+  /** Scan the raw events of apply for hidden ids instead of what eventsFor gives a seat: shows that the scan can fail. */
+  rawEvents?: boolean;
   /** A clock in ms, to time each apply; the package itself has none. */
   now?: () => number;
 }
@@ -65,7 +67,7 @@ const namesIn = (text: string): string[] => (text.match(SECRET_NAME) ?? []).map(
 
 /** The decks a game of this kind starts from. */
 export function decksFor(players: number, secret: boolean) {
-  return secret ? secretDecks(players) : stockDecks(players);
+  return secret ? secretDecks(players) : playDecks(players);
 }
 
 /** Plays one random game, checking after every action. A broken property is recorded, not thrown. */
@@ -159,6 +161,12 @@ export function play(o: PlayOptions): Game {
           if (ev.vis !== 'public' && (v === null || !ev.vis.includes(v))) continue;
           leak('a ' + ev.e.k + ' event', JSON.stringify(ev));
           if (v === null) leak('the log line of a ' + ev.e.k + ' event', logLine(state, lib, ev, names) ?? '');
+        }
+        // No handle on a hidden card in what the seat is sent of the events either (view.eventsFor).
+        const sent = JSON.stringify(o.rawEvents ? r.events.filter((ev) => ev.vis === 'public' || (v !== null && ev.vis.includes(v))) : eventsFor(state, lib, v, r.events));
+        leak('the events it is sent', sent);
+        for (const obj of Object.values(state.objects)) {
+          if (!oracleSees(obj, v) && sent.includes('"' + obj.id + '"')) fail('hidden', who + ' is sent an event holding the id of a hidden card in a ' + obj.zone);
         }
         // One viewer's whole view per action, in turn, and everyone's every tenth: a view
         // that leaks goes on leaking until the card moves.

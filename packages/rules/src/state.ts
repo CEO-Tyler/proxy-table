@@ -528,7 +528,8 @@ export interface ContinuousEffect {
   duration: EffectDuration;
   /** The turn it was created on. */
   createdTurn: number;
-  origin: 'resolved' | 'fix';
+  /** static: derived from a static ability of a permanent (never stored in GameState.effects). */
+  origin: 'resolved' | 'fix' | 'static';
 }
 
 /** A replacement or prevention effect that is not derived from a static ability (CR 614, 615). */
@@ -546,6 +547,22 @@ export interface ReplacementEffect {
   /** May apply to the same event again: only the commander rule (CR 903.9b, an exception to 614.5). */
   repeatable: boolean;
   duration: EffectDuration;
+  createdTurn: number;
+}
+
+/**
+ * A rule change made by a resolved effect for a while (CR 611.2, 613.11): "target creature can't
+ * block this turn", "it doesn't untap during its controller's next untap step", "you may play
+ * the exiled card this turn". objs is fixed when the effect begins (CR 611.2c).
+ */
+export interface RuleEffect {
+  id: string;
+  rule: 'cantBlock' | 'cantAttack' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap' | 'mayPlay';
+  objs: ObjId[];
+  /** Who made it; for 'mayPlay', who may play the cards. */
+  controller: Seat;
+  /** nextUntap: ends once the untap step it speaks of has passed. */
+  duration: EffectDuration | 'nextUntap';
   createdTurn: number;
 }
 
@@ -754,6 +771,8 @@ export interface GameState {
   /** From resolved spells and abilities and from fixes; effects of static abilities are derived. */
   effects: ContinuousEffect[];
   replacements: ReplacementEffect[];
+  /** Rule changes from resolved effects; those of static abilities are derived (rules.ts). */
+  ruleEffects: RuleEffect[];
   delayed: DelayedTrigger[];
   /** Triggered, not yet on the stack (CR 603.3). */
   pendingTriggers: PendingTrigger[];
@@ -817,6 +836,7 @@ export function makeState(seats: number, rng: RngState, settings: RulesSettings 
     },
     effects: [],
     replacements: [],
+    ruleEffects: [],
     delayed: [],
     pendingTriggers: [],
     agenda: [],

@@ -3,13 +3,18 @@
 // shapes (numbers, mana and names replaced by placeholders, so a report names no card). The
 // report is returned, never printed: the package has no console (purity.node.test.ts).
 import type { Card } from '@proxytable/shared';
+import { isAutomatic } from '../effects.js';
 import type { AbilityIR, Confidence, EffectIR, StepIR } from '../ir.js';
 import type { OverrideFile } from '../overrides.js';
 import type { CompileOptions } from './compile.js';
 import { compileCard, learnKeywords, manualTexts } from './compile.js';
 import { KNOWN_SUBTYPES, RULES_WORDS, singular, titleCase } from './grammar/vocab.js';
 
-export interface CoverageCounts { cards: number; abilities: number; byConf: Record<Confidence, number>; cardsFull: number; cardsWithText: number; cardsWithTextFull: number }
+export interface CoverageCounts {
+  cards: number; abilities: number; byConf: Record<Confidence, number>; cardsFull: number; cardsWithText: number; cardsWithTextFull: number;
+  /** Abilities the engine carries out entirely by itself (effects.isAutomatic), and cards made only of those. */
+  automatic: number; cardsAutomatic: number; cardsWithTextAutomatic: number;
+}
 
 export interface CoverageReport extends CoverageCounts {
   perSet: Record<string, CoverageCounts>;
@@ -23,7 +28,7 @@ export interface CoverageReport extends CoverageCounts {
   errors: number;
 }
 
-const zero = (): CoverageCounts => ({ cards: 0, abilities: 0, byConf: { understood: 0, partial: 0, none: 0 }, cardsFull: 0, cardsWithText: 0, cardsWithTextFull: 0 });
+const zero = (): CoverageCounts => ({ cards: 0, abilities: 0, byConf: { understood: 0, partial: 0, none: 0 }, cardsFull: 0, cardsWithText: 0, cardsWithTextFull: 0, automatic: 0, cardsAutomatic: 0, cardsWithTextAutomatic: 0 });
 
 /** A wording with its particulars replaced: numbers N, mana {M}, quoted text "Q", names NAME. */
 export function shapeOf(text: string): string {
@@ -104,6 +109,9 @@ export function coverage(cards: readonly { set: string; card: Card }[], override
       const full = abilities.every((a) => a.conf === 'understood');
       if (full) target.cardsFull++;
       if (abilities.length > 0) { target.cardsWithText++; if (full) target.cardsWithTextFull++; }
+      const auto = abilities.filter(isAutomatic).length;
+      target.automatic += auto;
+      if (auto === abilities.length) { target.cardsAutomatic++; if (abilities.length > 0) target.cardsWithTextAutomatic++; }
     }
     for (const a of abilities) {
       if (a.conf !== 'none') for (const f of featuresOf(a)) report.features[f] = (report.features[f] ?? 0) + 1;
@@ -129,7 +137,8 @@ const pct = (n: number, d: number): string => (d === 0 ? '-' : ((100 * n) / d).t
 function countsLine(name: string, c: CoverageCounts): string {
   return name + ': ' + c.cards + ' cards, ' + c.abilities + ' abilities; understood ' + pct(c.byConf.understood, c.abilities)
     + ', partial ' + pct(c.byConf.partial, c.abilities) + ', none ' + pct(c.byConf.none, c.abilities)
-    + '; cards fully understood ' + pct(c.cardsFull, c.cards) + ' (with text: ' + pct(c.cardsWithTextFull, c.cardsWithText) + ')';
+    + '; cards fully understood ' + pct(c.cardsFull, c.cards) + ' (with text: ' + pct(c.cardsWithTextFull, c.cardsWithText) + ')'
+    + '; automatic at the table: abilities ' + pct(c.automatic, c.abilities) + ', cards ' + pct(c.cardsAutomatic, c.cards) + ' (with text: ' + pct(c.cardsWithTextAutomatic, c.cardsWithText) + ')';
 }
 
 /** The report as text, for a test to print. */

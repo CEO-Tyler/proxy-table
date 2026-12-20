@@ -56,13 +56,14 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `typeLine.ts` | Parses `typeLine`/`mainType`/`pt`/`loyalty` into supertypes, types and subtypes ("Legendary Creature — Bird Witch", "Basic Land — Mountain") | 205, 208, 209 |
 | `zones.ts` | `moveObject()`: new object on every zone change, LKI capture, hidden-zone id refresh, library top/bottom, tokens ceasing to exist | 400-408, 400.7, 111.8 |
 | `characteristics.ts` | `chars(state, lib, id)`: copiable values, intrinsic basic-land mana abilities, then layers. `controllerOf` and `controlledBy` are how every module asks who controls a permanent now (`GameObject.controller` is only the base, before layer 2). Any cache must be unobservable: the draft changes many times within one action while `state.v` stays the same, so `v` alone is not a cache key | 109.3, 613, 305.6 |
-| `layers.ts` | Layers 1-7d pipeline, timestamps, CDAs first in each layer (`ContinuousEffect.cda`), dependency hook (613.8 is flagged, not solved). Effects come from `state.effects`; statics read from permanents are Stage 5 | 613.1-613.8 |
-| `continuous.ts` (Stage 5, not written; today `turn.ts` `expire` ends effects) | Effect registry, durations, expiry at step/turn boundaries; statics produced from permanents | 604, 611, 500.4-500.5, 514.2 |
-| `replacement.ts` (Stage 5, not written; the commander's 903.9b choice lives in `zones.ts`) | Event-application funnel, replacement and prevention, 616.1 ordering prompt, 614.5 once-only (except 903.9b) | 614, 615, 616 |
+| `layers.ts` | Layers 1-7d pipeline, timestamps, CDAs first in each layer (`ContinuousEffect.cda`), dependency hook (613.8 is flagged, not solved). Effects come from `state.effects` and, each time, from the static abilities of permanents (`statics.ts`) | 613.1-613.8 |
+| `statics.ts` | The continuous effects of static abilities, derived from the permanents on the battlefield every time characteristics are asked for (nothing is stored): anthems, keyword grants, "equipped/enchanted creature", control, colour; conditions and counts are read from copiable values. Durations of one-shot effects end in `turn.ts` `expire` | 604, 611.3, 613 |
+| `rules.ts` | What rule-changing effects allow (613.11): can't attack/block/be blocked, must attack, doesn't untap, extra land drops, hand size, "may play it this turn", hexproof/shroud/protection (`untargetable`, `protectedFrom`), who may block whom (`mayBlock`) | 613.11, 702.11, 702.16, 702.18, 509.1b |
+| `replace.ts` | The replacement effects the engine applies itself: enters tapped / with counters (also "unless ..." and other permanents' "enter tapped"), "would die, exile it instead". Damage prevention is in `damage.ts`; the commander's 903.9b choice in `zones.ts`. All applicable ones are applied in timestamp order; the 616.1 choice is not asked | 614, 615 |
 | `events.ts` | `GameEvent` union, a ring of the last 512 with per-event visibility. `seq` only ever goes up, also through a cancel. Events are never changed once emitted, so a draft shares them with the state it came from | 603.2, 603.10 |
 | `turn.ts` | Steps, turn-based actions, land drop count, skipping the first draw, cleanup discard, extra cleanup | 500-514, 703, 103.8 |
 | `priority.ts` | `advance`, the only driver: agenda, turn-based actions, the SBA/trigger loop, auto-pass by stops (silent), the loop guard. `moveOn` is the one place a round of passes becomes "resolve the top" or "end the step" | 117, 733 |
-| `stack.ts` | Stack objects, resolve top, target recheck on resolution, countering, manual items. In Stage 1 anything with an effect resolves by hand | 405, 608, 701.6 |
+| `stack.ts` | Stack objects, resolve top, target recheck on resolution (fizzle, 608.2b), intervening "if" recheck, countering, Auras entering attached, flashback exile, manual items; effects are carried out by `effects.ts` | 405, 608, 701.6 |
 | `casting.ts` | 601.2a-i as a resumable sequence; 602 activation; play land (116.2a); cancel (734) | 601, 602, 116, 305, 734 |
 | `costs.ts` | Cost model and payment: mana, {T}/{Q}, sacrifice, discard, life, counters, exile | 118, 107.3 (X) |
 | `mana.ts` | Mana pool with restrictions, mana abilities outside the stack, emptying between steps | 106, 605 |
@@ -71,8 +72,9 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `keywords.ts` | Data table of keyword abilities: evasion, combat damage, static rule hooks | 702 |
 | `sba.ts` | 704.5a-z (the supported subset) and 704.6c/d; loop until stable | 704, 104.3 |
 | `triggers.ts` | Matches events to triggers, intervening "if", APNAP ordering prompt, delayed triggers | 603 |
-| `effects/*.ts` (Stage 4, not written) | One executor per IR op (`damage.ts`, `zone.ts`, `draw.ts`, `tokens.ts`, `counters.ts`, `life.ts`, `control.ts`, `search.ts`, …) | 610, 701, 120-122 |
-| `targets.ts` (Stage 4, not written; Stage 1 target legality is in `casting.ts`) | Target requirements, legal candidates, hexproof/shroud/protection checks | 115, 702.11, 702.16, 702.18 |
+| `effects.ts` | The executor: one case per IR op, run from `stack.ts` as a resumable task that may ask mid-resolution; partial readings run what was read and ask by hand for the rest, in order; counterspells and payments inside effects; `isAutomatic(ability)` | 608.2, 610, 701, 118.12 |
+| `damage.ts` | Dealing damage, shared by combat and effects: protection and static prevention, infect, wither, toxic, deathtouch, lifelink, commander damage, planeswalkers | 120, 702.2, 702.15, 702.90 |
+| `builtin.ts` | The predefined tokens (Treasure, Food, Clue, Blood, Gold, Map) and the abilities keywords stand for (prowess, exalted, undying, persist, ward, equip, cycling) | 111.10, 702 |
 | `prompts.ts` | `Prompt`, `PromptBody`, `PromptGroup`, `Answer` types (one answer shape per prompt kind) and `isAnswerShape`, the structural check. Legality is `answers.ts` | 101.4, 601.2 |
 | `actions.ts` | `Action` and `FixOp` unions, types only (the version check and dispatch are in `engine.ts`) | 117.1 |
 | `commander.ts` | Setup, tax, 903.9b replacement, 704.6d SBA, commander damage, legality warnings, partner | 903, 702.124 |
@@ -373,8 +375,8 @@ Specific procedures:
 ### 2.6 "Resolve by hand"
 
 When a stack object resolves and its confidence is:
-- **understood:** it resolves automatically. Every automatic outcome is logged and can be corrected with fix.
-- **partly understood:** the controller gets `confirmReading` first. It shows `explain(IR)` in plain English ("Deals 2 damage to target tapped creature") with **Apply** and **Resolve by hand**. A room setting "trust partly understood readings" can skip the confirmation.
+- **understood:** it resolves automatically (`effects.ts`). Every automatic outcome is logged and can be corrected with fix. A step whose amount or object the engine cannot work out at that moment falls back to a by-hand prompt for that step alone.
+- **partly understood:** the steps that were read are carried out, and each part that was not is asked by hand, in order, with only that part's words in the prompt. When nothing in the effect itself is by hand (the reading is partial for another reason) the controller gets `confirmReading` first, with **Apply** and **Resolve by hand**; the room setting "trust partly understood readings" skips that confirmation.
 - **not understood:** the controller gets `resolveByHand`. While it is pending:
   - the controller may use the manual verbs on any **public** object, logged as "resolving X by hand: …";
   - they may hand the next part to another player ("Ask Bob to act"), for example a discard from Bob's hand, which stays Bob's hidden zone;
@@ -523,8 +525,8 @@ These sit beside `packages/client/src/ui/overrides.ts` (mana overrides) and use 
 |---|---|
 | **1 (as data, no text)** | flying, reach (702.9/702.17), haste (702.10), vigilance (702.20), first strike, double strike (702.7/702.4), deathtouch (702.2), lifelink (702.15), trample (702.19), menace (702.111), defender (702.3), indestructible (702.12) |
 | **2 (compiler slice 1)** | the same words recognised from text; mana abilities; "enters tapped"; "can't block" / "can't be blocked" |
-| **4** | hexproof (702.11), shroud (702.18), ward (702.21, as a trigger), protection (702.16 DEBT), flash (702.8), equip (702.6), enchant (702.5), partner and "partner with" (702.124), prowess (702.108), undying (702.93), persist (702.79), crew (702.122), cascade (702.85); actions create/destroy/exile/sacrifice/discard/draw/mill/scry/surveil/fight/goad/investigate/proliferate/search/shuffle/tap/untap/counter/reveal (701.x) |
-| **6** | storm (702.40), kicker (702.33), flashback (702.34), cycling (702.29), convoke (702.51), toxic/infect (702.164/702.90), transform (701.27 + 712) |
+| **4 (done)** | hexproof (702.11), shroud (702.18), ward (702.21, as a trigger), protection (702.16 DEBT), flash (702.8), equip (702.6), enchant (702.5), partner and "partner with" (702.124), prowess (702.108), undying (702.93), persist (702.79); also fear (702.36), intimidate (702.13), skulk (702.118), shadow (702.28), horsemanship (702.31), infect (702.90), wither (702.80), toxic (702.164), exalted (702.83), devoid (702.114), flashback (702.34), cycling (702.29), transform (701.27); actions create/destroy/exile/sacrifice/discard/draw/mill/scry/surveil/fight/goad/investigate/search/shuffle/tap/untap/counter/reveal (701.x) |
+| **6** | crew (702.122) and cascade (702.85) (named by the reader, carried out by hand), storm (702.40), kicker (702.33), convoke (702.51), proliferate (701.34) |
 | **Manual permanently** | banding, phasing, morph/disguise/manifest/cloak (708, 701.40/701.58), mutate, companion (needs a sideboard: excluded), dungeons, the Ring, attractions, day/night, sticker cards, subgames, meld (713: transform by hand) |
 
 ### 3.5 Tokens
@@ -832,31 +834,76 @@ Each answer is logged: "Bob is away: the game gave their default answer (choosin
 
 **Dependencies:** Stage 1 and Stage 2, plus the owner decisions in §0.
 
-### Stage 4: Targets, one-shot effects, triggers, tokens (L)
+### Stage 4 and Stage 5: the engine carries out effects itself (done)
 
-**Goal:** most "When/Whenever/At …" lines and instants/sorceries run automatically.
+Built together: an understood spell or ability now resolves without anybody touching the table, and
+a partly understood one asks only for the part that was not read.
 
-**Files:** `targets.ts`, `effects/*`, full `triggers.ts` (delayed and intervening "if"), `templates/{triggers,effects,modal,tokens}.ts`, built-in tokens.
+**What runs automatically**
 
-**Work items in parallel:** one per effect family (damage and life; zones; draw, discard, mill and scry; tokens and counters; control, fight and goad; search). Each pairs its executor file with its template file.
+- **Every IR op has an executor** (`effects.ts`, one table-driven test per op in `effects.test.ts`):
+  draw, discard, mill, scry, surveil, look at the top N and take some (`dig`), exile the top N and
+  play them for a while (`impulse`), gain and lose life, damage (any target, each opponent, each
+  creature; shared with combat in `damage.ts`), tokens (described in text, the predefined Treasure,
+  Food, Clue, Blood, Gold and Map, a copy of an object), counters, destroy, exile, sacrifice
+  (also "each opponent sacrifices", chosen by that player), return to hand, battlefield or
+  library, tap, untap, pump and grant until end of turn (layer effects with timestamps), gain
+  control, fight, goad, add mana, search a library (only the searcher is shown it; then shuffle),
+  shuffle, attach, transform, counter (also "unless its controller pays"), pay inside an effect,
+  one-shot rule changes ("can't block this turn", "doesn't untap during its controller's next
+  untap step"), "may", "if you do", "when you do" (reflexive, 603.12), "if ..., otherwise ...",
+  modal, delayed triggers, and `manual` (asked by hand, only that part).
+- **Resolution** follows 608.2: an illegal target is skipped, a spell or ability whose targets are
+  all illegal does nothing (608.2b), an intervening "if" is checked again (603.4). A resolution
+  can ask in the middle and is resumed from the agenda; a fix while it waits asks again.
+- **Targets** for spells, activated abilities and triggered abilities (chosen as the trigger is put
+  on the stack; with no legal target it is removed, 603.3d): "up to N", "another", players,
+  "any target". Hexproof, shroud and protection decide legality; ward is a triggered
+  counter-unless-pay. A cast or an activation is offered only when its targets are there.
+- **Static abilities** are read from the permanents on the battlefield each time (`statics.ts`):
+  anthems and keyword grants with filters, "equipped creature" and "enchanted creature", control,
+  colour, cost changes, can't attack / block / be blocked, attacks each combat, doesn't untap,
+  extra land drops, hand size, "can't be countered", additional costs to cast.
+- **Replacement effects** (`replace.ts`, `damage.ts`): enters tapped (also "unless" a condition),
+  enters with counters, other permanents' "enter tapped", "would die, exile it instead", static
+  damage prevention.
+- **Attachments:** equip at sorcery speed, moving Equipment, Aura spells that target and enter
+  attached (303.4), falling off (704.5m, 704.5n, and by protection 702.16c-d).
+- **Keywords:** the list in §3.4. Two commanders with partner are accepted at setup.
+- **Triggers:** leaves-the-battlefield and dies triggers look back with last known information
+  (603.10), "one or more" fires once per batch, "attacks alone", "becomes blocked", "whenever you
+  attack", the attached creature as subject, "triggers only once each turn", reflexive triggers.
+- **The text reader** reaches all of the above; `text/pipeline.test.ts` plays each addition from an
+  invented card's text to the game state, and the random games of the property tests play 34
+  invented cards written as text (`testing/table.ts` `TEXT_CARDS`). `text/gaps.ts` lists what the
+  IR or the reader still lacks. The coverage report (`text/coverage.ts`) also counts the abilities
+  the engine carries out entirely by itself (`isAutomatic`).
 
-**Tests:** template examples; scripted fixture scenarios per effect; the target recheck at resolution (608.2b); the hidden-information property extended to search, scry and discard prompts; coverage rises on the real-data report.
+**What still resolves by hand:** anything read as `none`; the manual steps of a partial reading;
+a step whose amount cannot be worked out; dividing damage among targets (601.2d); crew, cascade,
+kicker, storm, convoke; explore on the Map token; sagas; copying spells; the choices listed in
+`text/gaps.ts`. A static or replacement ability the reader did not understand is ignored by the
+engine and applied with fix, as before.
 
-**Dependencies:** Stages 1 and 2; it ships to players through Stage 3.
+**Simplified on purpose** (correct the table with fix when it matters):
 
-### Stage 5: Static abilities, layers, attachments, replacements (L-XL)
-
-**Goal:** anthems and lords, "Equipped/Enchanted creature gets…", equip and enchant (702.6/702.5) with 704.5m/n, pump and grant until end of turn, control change (layer 2), type and colour changes (layers 4/5), "enters with counters", "if ~ would die, exile it instead", prevention (615), the 616.1 ordering prompt, and 613.8 dependency limited to the documented cases.
-
-**Work items in parallel:**
-- **5a:** the `layers.ts` pipeline plus CR example tables.
-- **5b:** `continuous.ts` durations and expiry.
-- **5c:** `replacement.ts`.
-- **5d:** templates for statics, equipment and auras.
-
-**Tests:** layer tables from CR 613 examples; property "order of application is independent of effect insertion order except by timestamp"; replacement tables; scripted equipment and aura scenarios.
-
-**Dependencies:** Stage 4.
+- 613.8 dependency is not solved: effects in one layer apply in timestamp order. A static
+  ability's condition and "for each" count are read from copiable values and counters, not from
+  other continuous effects; a static ability granted by another effect is not seen as a source.
+- 616.1: when several replacement effects apply to one event, all are applied in timestamp order
+  and the affected player is not asked. 615: prevention is all-or-N per hit from static
+  abilities; shields that are used up are not modelled, and no step creates one.
+- 118.12: a payment inside an effect is yes or no; the engine pays with its own mana plan and the
+  first candidates for anything to be chosen.
+- 701.15: goad only forces the attack; "a player other than" is not enforced.
+- 701.20e, 701.22: after scry, surveil and `dig` the cards not moved keep their order.
+- 601.2c: "another target" and the same object chosen for two requirements are not checked across
+  requirements. 603.12 after a payment ("when you do" following "you may pay") is carried out as
+  "if you do": its targets are chosen with the ability's.
+- 707.2: a token copy takes the printed values of the object (not other copy effects on it).
+- 701.23: a card revealed by a search stays known to everyone while it is in the hand.
+- 603.8 state triggers are not implemented. 603.3d: a triggered ability's single legal target is
+  chosen without asking.
 
 ### Stage 6: Breadth, trust, polish (ongoing, about M per batch)
 
