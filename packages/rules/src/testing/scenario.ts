@@ -8,7 +8,8 @@
 //   const bear = sc.find('Bear');
 //   expectInvariants(sc.state, sc.lib);
 //
-// Nothing here uses the engine modules, so it works while they are still stubs.
+// Nothing here uses the engine modules: a scenario is built directly, so a unit test of one
+// module does not depend on the others to set its stage.
 import type { Color } from '@proxytable/shared';
 import { clone } from '../clone.js';
 import type { AbilityIR, KeywordId } from '../ir.js';

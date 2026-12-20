@@ -17,14 +17,16 @@ describe('no seat is ever shown a card hidden from it', () => {
   it('holds over ' + RUNS + ' random games of up to ' + ACTIONS + ' actions with fixes mixed in', () => {
     const failures: string[] = [];
     let fixes = 0;
+    let steps = 0;
     for (let i = 0; i < RUNS; i++) {
       const g = play({ seed: 2000 + i, actions: ACTIONS, player: MEDDLING, secret: true });
       failures.push(...g.broken.hidden);
       fixes += (g.kinds.fix ?? 0) - (g.kinds.fixRefused ?? 0);
-      // The game went somewhere: there was something to hide and something to show.
-      expect(g.steps.length, 'seed ' + g.seed).toBeGreaterThan(50);
+      steps += g.steps.length;
     }
     expect(failures).toStrictEqual([]);
+    // The games went somewhere (a fix can end one early): there was something to hide and to show.
+    expect(steps).toBeGreaterThan(RUNS * ACTIONS * 0.6);
     expect(fixes).toBeGreaterThan(RUNS);
   }, 10_000 + RUNS * 3000);
 });

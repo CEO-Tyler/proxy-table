@@ -87,9 +87,11 @@
 // Players
 // 23. CR 704.5i applies as written: a planeswalker with no loyalty goes to the graveyard.
 //     There is no switch and no exemption (owner decision, 2026-12-20).
-// 24. When a player leaves, their unanswered prompts get the prompts' defaults so the waiting
-//     task can go on (every task tolerates an answer from a player who is out), and a cast or
-//     payment whose object is gone is dropped with its prompt [multiplayer.ts].
+// 24. Nobody waits for a player who is out of the game. When a player leaves, their unanswered
+//     prompts get the prompts' defaults so the waiting task can go on (every task tolerates
+//     an answer from a player who is out), and a cast or payment whose object is gone is
+//     dropped with its prompt [multiplayer.ts]; a question asked of one later is answered
+//     with its default at once [agenda.ask].
 // 25. payCost names the stack object it pays for (forObj): spending restrictions are checked
 //     against it (CR 106.6). There is no hidden "the cast in progress" default.
 import type { Color } from '@proxytable/shared';
@@ -177,11 +179,6 @@ export const PROMPT_OWNER: Readonly<Partial<Record<PromptKind, ModuleName>>> = {
   blockers: 'combat',
   assignDamage: 'combat',
 };
-
-/** What every stub throws until its owner writes it. */
-export function notImplemented(name: string, item: string): never {
-  throw new Error(name + ': not implemented (Stage 1 item ' + item + ')');
-}
 
 // ---------------------------------------------------------------------------------------------
 // A: zones, view, log, fix

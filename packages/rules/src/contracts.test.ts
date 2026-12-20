@@ -4,7 +4,7 @@ import * as casting from './casting.js';
 import * as characteristics from './characteristics.js';
 import * as combat from './combat.js';
 import * as commander from './commander.js';
-import { MODULE_ITEM, notImplemented, PROMPT_OWNER, TASK_OWNER, type ModuleName, type Modules } from './contracts.js';
+import { MODULE_ITEM, PROMPT_OWNER, TASK_OWNER, type ModuleName, type Modules } from './contracts.js';
 import * as costs from './costs.js';
 import * as engine from './engine.js';
 import * as fix from './fix.js';
@@ -96,9 +96,6 @@ describe('the module contracts', () => {
     }
   });
 
-  it('notImplemented names the function and the item', () => {
-    expect(() => notImplemented('zones.moveObject', 'A')).toThrow('zones.moveObject: not implemented (Stage 1 item A)');
-  });
 });
 
 describe('the keyword table (CR 702)', () => {

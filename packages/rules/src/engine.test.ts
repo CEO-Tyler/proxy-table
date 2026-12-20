@@ -115,7 +115,7 @@ describe('newGame (CR 103)', () => {
       expect(engine.waitingOn(t.state)[0]?.seat).toBe(seat);
       finals.push(d.answerDefault(seat).final);
     }
-    // The fake announces the mulligans when the last player has decided.
+    // The mulligans are announced when the last player has decided, and that shows hidden cards.
     expect(finals).toStrictEqual([false, false, false, true]);
     expect(t.state).toMatchObject({ stage: 'playing', turn: { number: 1, active: 3, step: 'main1', priority: 3 } });
     // Four players: nobody skips the first draw (CR 103.8c).

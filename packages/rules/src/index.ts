@@ -8,9 +8,8 @@
 //   if (r.ok) state = r.state; else show(r.reason, r.fix);
 //   send(seat, viewFor(state, lib, seat));               // the only way information leaves
 //
-// The functions are placeholders until Stage 1 is built: each throws "not implemented" from the
-// stub module named here, and starts working when that module's owner (items A-F of
-// docs/RULES-ENGINE.md section 6) fills it in. Nothing in this file needs to change for that.
+// Stage 1 (docs/RULES-ENGINE.md section 6) is built: whole games run through these functions.
+// The engine does not read card text yet; abilities reach it as data in CardDef.extra.
 
 // Types, state helpers and data builders (item 1a, the contract).
 export * from './state.js';

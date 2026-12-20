@@ -135,15 +135,15 @@ function damage(sc: Scenario, choose?: (p: Prompt) => Answer | null): Prompt[] {
   const asked: Prompt[] = [];
   if (combat.needsFirstStrikeStep(sc.state, sc.lib)) {
     asked.push(...damageStep(sc, true, choose));
-    fakeSBA(sc);
+    runSBAs(sc);
   }
   asked.push(...damageStep(sc, false, choose));
-  fakeSBA(sc);
+  runSBAs(sc);
   return asked;
 }
 
 /** The real state-based actions (CR 704.5g-h among them), once, as priority.ts would run them. */
-function fakeSBA(sc: Scenario): void {
+function runSBAs(sc: Scenario): void {
   performSBAs(sc.state, sc.lib);
   expectInvariants(sc.state, sc.lib);
 }
@@ -384,7 +384,7 @@ describe('combat damage basics', () => {
     damageStep(sc, false);
     expect([dmg(sc, 'Raider'), dmg(sc, 'Guard')]).toStrictEqual([3, 2]);
     expect(life(sc, 1)).toBe(40);
-    fakeSBA(sc);
+    runSBAs(sc);
     expect([onField(sc, 'Raider'), onField(sc, 'Guard')]).toStrictEqual([false, false]);
   });
 
@@ -453,7 +453,7 @@ describe('each keyword alone', () => {
     damageStep(sc, true);
     expect(combatOf(sc)).toMatchObject({ firstStrikeStep: true, dealtFirstStrike: [sc.id('Duelist')] });
     expect(dmg(sc, 'Guard')).toBe(2);
-    fakeSBA(sc);
+    runSBAs(sc);
     damageStep(sc, false);
     expect(onField(sc, 'Guard')).toBe(false);
     expect(dmg(sc, 'Duelist')).toBe(0);
@@ -485,7 +485,7 @@ describe('each keyword alone', () => {
     damageStep(sc, false);
     expect(sc.find('Giant').deathtouched).toBe(true);
     expect(dmg(sc, 'Giant')).toBe(1);
-    fakeSBA(sc);
+    runSBAs(sc);
     expect([onField(sc, 'Viper'), onField(sc, 'Giant')]).toStrictEqual([false, false]);
   });
 
