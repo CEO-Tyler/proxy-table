@@ -730,6 +730,18 @@ describe('seats and reconnects', () => {
     expect(server.roomCount()).toBe(0);
   });
 
+  it('close() leaves no timer behind, also for lobby seats whose sockets it closes', async () => {
+    const { server, clock } = await bootClocked({ pingIntervalMs: 30_000 });
+    const a = await TestClient.connect(server);
+    const b = await TestClient.connect(server);
+    await TestClient.connect(server); // never joins: its join timer is running
+    await a.join('ABCD', 'Ann');
+    await b.join('ABCD', 'Bob');
+    expect(clock.pending).toBeGreaterThan(0);
+    await server.close();
+    expect(clock.pending).toBe(0);
+  });
+
   it('close() disconnects clients, frees the port and may be called twice', async () => {
     const server = await boot();
     const c = await TestClient.connect(server);
@@ -934,6 +946,24 @@ describe('room and connection limits', () => {
     await syncThrough(joined, joined, 'still here');
     expect(joined.ws.readyState).toBe(WebSocket.OPEN); // its timer was cancelled by the join
     await eventually(() => server.stats().sockets === 1, 'the idle socket to be gone');
+  });
+
+  it('gives a socket whose join was refused a fresh joinTimeoutMs to try again', async () => {
+    const { server, clock } = await bootClocked({ joinTimeoutMs: 10_000 });
+    const c = await TestClient.connect(server);
+    clock.advance(9_000);
+    expect(await c.join('ab1d', 'Ann')).toMatchObject({ t: 'error' }); // refused: bad code
+    clock.advance(9_000); // 18 s after connecting, 9 s after the refusal
+    expect(await c.join('ABCD', 'Ann')).toMatchObject({ t: 'seat', seat: 0 });
+    clock.advance(60_000);
+    await syncThrough(c, c, 'seated');
+    expect(c.closeInfo).toBeNull();
+
+    // A refusal is not a way to stay unjoined for ever: the new window runs out too.
+    const d = await TestClient.connect(server);
+    expect(await d.join('ab1d', 'Dee')).toMatchObject({ t: 'error' });
+    clock.advance(10_000);
+    expect((await d.closed()).code).toBe(4000);
   });
 
   it('caps open sockets per address: the excess gets an error and a close, and room frees up when one leaves', async () => {

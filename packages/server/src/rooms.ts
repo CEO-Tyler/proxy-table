@@ -78,9 +78,9 @@ export class Room {
     return true;
   }
 
-  /** Stops the seat countdowns, for a room that is going away. */
+  /** Stops the seat countdowns for good, for a room that is going away. */
   dispose(): void {
-    this.grace.clear();
+    this.grace.dispose();
     this.playmats.clear();
   }
 

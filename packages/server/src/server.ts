@@ -160,7 +160,7 @@ class Conn implements Peer {
   strikes = 0;
   lastStrikeAt = 0;
 
-  /** Fires if the socket has not joined a room in time; cleared by the join or the close. */
+  /** Fires if the socket has not joined a room in time; cleared by the join or the close, restarted by a refused join. */
   joinTimer: TimerId | undefined;
 
   constructor(
@@ -262,7 +262,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const room = conn.room;
     if (!room) {
       if (type !== 'join') return abuse(conn, 'Join a room first.');
-      return join(conn, msg as Record<string, unknown>);
+      join(conn, msg as Record<string, unknown>);
+      // Refused: the old countdown is spent; a fresh one gives the player time to try another room.
+      if (!conn.room) armJoinTimer(conn);
+      return;
     }
     if (type === 'leave') return leave(conn, room);
     if (type === 'playmat') {
@@ -326,6 +329,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     room.broadcast(conn);
   }
 
+  /** (Re)starts the countdown for a socket that has not joined a room yet. */
+  function armJoinTimer(conn: Conn): void {
+    timers.clearTimeout(conn.joinTimer);
+    conn.joinTimer = undefined;
+    if (joinTimeoutMs <= 0) return;
+    conn.joinTimer = timers.setTimeout(() => {
+      conn.send({ t: 'error', text: 'You must join a room right after connecting.' });
+      closeSocket(conn.ws, CLOSE_JOIN_TIMEOUT, 'Join timeout');
+    }, joinTimeoutMs);
+  }
+
   function onClose(conn: Conn): void {
     conns.delete(conn);
     timers.clearTimeout(conn.joinTimer);
@@ -355,12 +369,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     socketsByAddress.set(address, open + 1);
     const conn = new Conn(ws, new TokenBucket(perSecond, burst, now), address, new PlaymatSocket(now));
     conns.add(conn);
-    if (joinTimeoutMs > 0) {
-      conn.joinTimer = timers.setTimeout(() => {
-        conn.send({ t: 'error', text: 'You must join a room right after connecting.' });
-        closeSocket(ws, CLOSE_JOIN_TIMEOUT, 'Join timeout');
-      }, joinTimeoutMs);
-    }
+    armJoinTimer(conn);
     ws.on('pong', () => {
       conn.alive = true;
     });

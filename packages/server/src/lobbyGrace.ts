@@ -7,6 +7,7 @@ import { realTimers, type TimerId, type Timers } from './clock.js';
  */
 export class LobbyGrace {
   private readonly countdowns = new Map<string, TimerId>();
+  private disposed = false;
 
   constructor(
     private readonly graceMs: number,
@@ -23,7 +24,7 @@ export class LobbyGrace {
       this.countdowns.delete(seatKey);
     }
     for (const seatKey of due) {
-      if (this.countdowns.has(seatKey)) continue;
+      if (this.disposed || this.countdowns.has(seatKey)) continue;
       const timer = this.timers.setTimeout(() => {
         this.countdowns.delete(seatKey);
         this.expired(seatKey);
@@ -34,5 +35,11 @@ export class LobbyGrace {
 
   clear(): void {
     this.sync([], false);
+  }
+
+  /** Stops every countdown for good: the room is going away, and later syncs start none. */
+  dispose(): void {
+    this.clear();
+    this.disposed = true;
   }
 }
