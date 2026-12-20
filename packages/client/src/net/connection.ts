@@ -10,7 +10,8 @@
 // take minutes. So the connection also reconnects on its own when the computer wakes up: when its own
 // timer finds a long gap between ticks, when the tab comes back after a long time hidden, and when
 // the browser says it is online again. No message is added to the protocol: a reconnect is a join.
-import type { ClientMsg, ServerMsg } from '@proxytable/shared';
+import type { ClientMsg, RoomMode, ServerMsg } from '@proxytable/shared';
+import { isKnownMessageType, isRulesMessage, type ClientOut, type ServerIn } from './rulesTypes.js';
 import { createSeatStore, type SeatStore } from './seatStore.js';
 
 const CLOSE_ABUSE = 1008;
@@ -53,10 +54,14 @@ export interface Connection {
   readonly status: ConnectionStatus;
   /** True when the last join sent a kept seat key and the server answered with a different one: the old seat is gone. */
   readonly replacedSeat: boolean;
+  /** Watching a rules room without a seat (the join had spectate: true). */
+  readonly spectator: boolean;
   /** True when it went out. While not seated nothing is sent, queued or replayed later. */
-  send(m: ClientMsg): boolean;
-  /** Every message from the server. Returns an unsubscribe function. */
+  send(m: ClientOut): boolean;
+  /** Every message of the manual protocol (protocol.ts ServerMsg). Returns an unsubscribe function. */
   onMessage(cb: (m: ServerMsg) => void): () => void;
+  /** Every message from the server, a rules room's included. Returns an unsubscribe function. */
+  onAnyMessage(cb: (m: ServerIn) => void): () => void;
   onStatus(cb: (status: ConnectionStatus) => void): () => void;
   /** Connect now: skips a wait, or tries again after a refusal or a takeover. */
   retry(): void;
@@ -71,6 +76,10 @@ export interface ConnectionDeps {
   seats?: Pick<SeatStore, 'seatKey' | 'setSeatKey'>;
   /** Calls `wake` when the computer or the network may just have come back. Returns a stop function. Default: the browser's visibility and online events. */
   watchWake?: (wake: () => void) => () => void;
+  /** How a room this join creates is played (ignored by the server for a room that exists). */
+  mode?: RoomMode;
+  /** Watch a rules room instead of taking a seat. */
+  spectate?: boolean;
 }
 
 /** The game server is whoever served the page (the dev server forwards `/ws` to it). */
@@ -110,12 +119,11 @@ function browserWake(wake: () => void): () => void {
   };
 }
 
-function parseMessage(data: unknown): ServerMsg | null {
+function parseMessage(data: unknown): ServerIn | null {
   if (typeof data !== 'string') return null;
   try {
     const value: unknown = JSON.parse(data);
-    const type = (value as { t?: unknown } | null)?.t;
-    return type === 'state' || type === 'log' || type === 'error' || type === 'seat' || type === 'playmat' || type === 'cue' ? (value as ServerMsg) : null;
+    return isKnownMessageType((value as { t?: unknown } | null)?.t) ? (value as ServerIn) : null;
   } catch {
     return null;
   }
@@ -124,7 +132,8 @@ function parseMessage(data: unknown): ServerMsg | null {
 export function connect(url: string, room: string, name: string, deps: ConnectionDeps = {}): Connection {
   const createSocket = deps.createSocket ?? ((to: string) => new WebSocket(to) as unknown as SocketLike);
   const seats = deps.seats ?? createSeatStore();
-  const messageListeners = new Set<(m: ServerMsg) => void>();
+  const messageListeners = new Set<(m: ServerIn) => void>();
+  const spectate = deps.spectate === true;
   const statusListeners = new Set<(s: ConnectionStatus) => void>();
 
   let status: ConnectionStatus = { state: 'connecting' };
@@ -166,9 +175,14 @@ export function connect(url: string, room: string, name: string, deps: Connectio
     // Each handler checks that its socket is still the current one: a replaced socket is ignored.
     ws.onopen = () => {
       if (ws !== socket) return;
+      if (spectate) {
+        ws.send(JSON.stringify({ t: 'join', room, name: '', spectate: true } satisfies ClientMsg));
+        return;
+      }
       const seatKey = seats.seatKey(room);
       keySent = seatKey;
-      ws.send(JSON.stringify({ t: 'join', room, name, ...(seatKey === undefined ? {} : { seatKey }) } satisfies ClientMsg));
+      const mode = deps.mode === undefined ? {} : { mode: deps.mode };
+      ws.send(JSON.stringify({ t: 'join', room, name, ...mode, ...(seatKey === undefined ? {} : { seatKey }) } satisfies ClientMsg));
     };
     ws.onmessage = (event) => {
       if (ws !== socket) return;
@@ -182,8 +196,15 @@ export function connect(url: string, room: string, name: string, deps: Connectio
     ws.onerror = () => {}; // a close always follows
   }
 
-  function receive(message: ServerMsg, ws: SocketLike): void {
-    if (message.t === 'seat') {
+  function receive(message: ServerIn, ws: SocketLike): void {
+    if (message.t === 'spectator') {
+      // Watching: seated without a seat key, so nothing is kept for a later visit.
+      clearTimeout(refusedTimer);
+      refusal = null;
+      seated = true;
+      seatedAt = Date.now();
+      setStatus({ state: 'joined' });
+    } else if (message.t === 'seat') {
       clearTimeout(refusedTimer);
       refusal = null;
       replacedSeat = keySent !== undefined && keySent !== message.seatKey;
@@ -197,6 +218,18 @@ export function connect(url: string, room: string, name: string, deps: Connectio
       refusedTimer = setTimeout(() => ws.close(1000), REFUSED_GRACE_MS);
     }
     for (const cb of [...messageListeners]) cb(message);
+  }
+
+  /** Manual-protocol listeners get only the messages they know. */
+  function onMessage(cb: (m: ServerMsg) => void): () => void {
+    return onAnyMessage((m) => {
+      if (!isRulesMessage(m)) cb(m);
+    });
+  }
+
+  function onAnyMessage(cb: (m: ServerIn) => void): () => void {
+    messageListeners.add(cb);
+    return () => void messageListeners.delete(cb);
   }
 
   function lost(code: number): void {
@@ -246,15 +279,14 @@ export function connect(url: string, room: string, name: string, deps: Connectio
     get replacedSeat() {
       return replacedSeat;
     },
+    spectator: spectate,
     send(m) {
       if (!socket || !seated) return false;
       socket.send(JSON.stringify(m));
       return true;
     },
-    onMessage(cb) {
-      messageListeners.add(cb);
-      return () => void messageListeners.delete(cb);
-    },
+    onMessage,
+    onAnyMessage,
     onStatus(cb) {
       statusListeners.add(cb);
       return () => void statusListeners.delete(cb);

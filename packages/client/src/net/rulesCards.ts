@@ -1,0 +1,104 @@
+// The rules data of a deck's cards, as a rules room wants it before the deck (rulesProtocol.ts
+// RulesCard): name, text, type line, cost, P/T, loyalty, layout and links, from the player's own
+// card database. No art and no printings. Back faces and the tokens a card makes go too, so the
+// engine can read them. Sent in chunks that each fit one message.
+import { RULES_LIMITS, type Card, type CardRef, type RulesCard } from '@proxytable/shared';
+import { flipTarget } from '../ui/viewModel.js';
+
+export interface CardSource {
+  findCard(ref: CardRef): Card | undefined;
+  byName: ReadonlyMap<string, Card>;
+}
+
+/**
+ * Most characters of card JSON in one rulesCards message. The server takes 64 KiB per message;
+ * a character can take up to three bytes, so this stays well under.
+ */
+export const CHUNK_BYTES = 20 * 1024;
+const MAX_LINE = 200;
+const MAX_RELATED = 30;
+
+const clip = (s: string, n: number): string => (s.length > n ? s.slice(0, n) : s);
+
+/** One card face as the engine reads it. `name` overrides the database name (the deck's spelling). */
+export function toRulesCard(card: Card, extra: { name?: string; transform?: string | null } = {}): RulesCard {
+  const out: RulesCard = {
+    name: clip(extra.name ?? card.name, MAX_LINE),
+    text: clip(card.text ?? '', RULES_LIMITS.maxCardText),
+    typeLine: clip(card.typeLine ?? '', MAX_LINE),
+    mainType: clip(card.mainType ?? '', MAX_LINE),
+    manaCost: clip(card.manaCost ?? '', 100),
+    colors: [...(card.colors ?? [])],
+    colorIdentity: [...(card.colorIdentity ?? [])],
+    layout: clip(card.layout || 'normal', 40),
+    side: card.side === 'back' ? 'back' : 'front',
+    isToken: card.isToken === true,
+    related: card.related.filter((r) => r.attach !== 'transform').map((r) => clip(r.name, MAX_LINE)).slice(0, MAX_RELATED),
+  };
+  if (card.pt) out.pt = clip(card.pt, 20);
+  if (card.loyalty) out.loyalty = clip(card.loyalty, 20);
+  if (extra.transform) out.transform = clip(extra.transform, MAX_LINE);
+  return out;
+}
+
+/** A card the player's database does not have: sent with no text, so the deck can still be played (by hand). */
+export function stubCard(name: string): RulesCard {
+  return { name: clip(name, MAX_LINE), text: '', typeLine: '', mainType: '', manaCost: '', colors: [], colorIdentity: [], layout: 'normal', side: 'front', isToken: false, related: [] };
+}
+
+/**
+ * Every card entry a deck needs: each distinct card (commanders first), its other face, and the
+ * tokens it makes (with theirs). missing: deck cards this database does not have (sent as stubs).
+ */
+export function deckCardData(deck: { cards: readonly CardRef[]; commanders: readonly CardRef[] }, index: CardSource): { cards: RulesCard[]; missing: string[] } {
+  const out = new Map<string, RulesCard>();
+  const missing: string[] = [];
+  const key = (name: string): string => name.trim().toLowerCase().replace(/\s+/g, ' ');
+  const add = (card: Card, name?: string): void => {
+    const k = key(name ?? card.name);
+    if (out.has(k)) return;
+    const back = card.side === 'back' ? null : flipTarget(card, index.byName as ReadonlyMap<string, Card>);
+    out.set(k, toRulesCard(card, { ...(name ? { name } : {}), transform: back }));
+    if (back !== null) {
+      const face = index.byName.get(back);
+      if (face && !out.has(key(face.name))) out.set(key(face.name), toRulesCard({ ...face, side: 'back' }));
+    }
+  };
+  for (const ref of [...deck.commanders, ...deck.cards]) {
+    if (out.has(key(ref.name))) continue;
+    const card = index.findCard(ref) ?? index.byName.get(ref.name);
+    if (!card) {
+      missing.push(ref.name);
+      out.set(key(ref.name), stubCard(ref.name));
+      continue;
+    }
+    add(card, ref.name);
+  }
+  // The tokens the deck's cards make, one level down (a token naming another token is rare).
+  for (const entry of [...out.values()]) {
+    for (const name of entry.related) {
+      const token = index.byName.get(name);
+      if (token && !out.has(key(token.name))) add(token);
+    }
+  }
+  return { cards: [...out.values()].slice(0, RULES_LIMITS.maxCardsPerSeat), missing };
+}
+
+/** Splits card entries into groups whose JSON stays under `budget` bytes (one message each). */
+export function chunkCards(cards: readonly RulesCard[], budget = CHUNK_BYTES): RulesCard[][] {
+  const chunks: RulesCard[][] = [];
+  let current: RulesCard[] = [];
+  let size = 0;
+  for (const card of cards) {
+    const n = JSON.stringify(card).length + 1;
+    if (current.length > 0 && size + n > budget) {
+      chunks.push(current);
+      current = [];
+      size = 0;
+    }
+    current.push(card);
+    size += n;
+  }
+  if (current.length > 0 || chunks.length === 0) chunks.push(current);
+  return chunks;
+}
