@@ -46,6 +46,22 @@ export function isFinalEvent(e: GameEvent): boolean {
  * views) cannot hear: the engine gives a card a new id when it changes zones, so a creature dying
  * or being exiled, and an instant or sorcery being cast, look like nothing to them.
  */
+/**
+ * The commander tax the view carries (newer engines: players[].commanderTax, in generic mana, CR 903.8);
+ * null when no player has it, so the client falls back to counting casts.
+ */
+export function viewTax(view: SeatView | null): Map<string, number> | null {
+  if (!view) return null;
+  let out: Map<string, number> | null = null;
+  for (const p of view.players) {
+    const tax = (p as { commanderTax?: unknown }).commanderTax;
+    if (!tax || typeof tax !== 'object') continue;
+    out ??= new Map();
+    for (const [k, n] of Object.entries(tax as Record<string, unknown>)) if (typeof n === 'number' && Number.isFinite(n) && n >= 0) out.set(k, n);
+  }
+  return out;
+}
+
 export function soundFor(e: GameEvent): 'destroyed' | 'exiled' | 'instant' | 'sorcery' | null {
   const b = e.e as { k: string; from?: string; to?: string; lki?: { types?: string[] } | null };
   if (b.k !== 'zone') return null;
@@ -166,8 +182,13 @@ export class RulesController {
     return this.seats;
   }
 
-  /** Commander tax in mana by card key, counted from the casts this client saw (the view does not carry it). */
+  /**
+   * Commander tax in mana by card key: from the view when the engine sends it (players[].commanderTax),
+   * else counted from the casts this client saw.
+   */
   get tax(): ReadonlyMap<string, number> {
+    const fromView = viewTax(this.view);
+    if (fromView) return fromView;
     return new Map([...this.castsFromCommand].map(([k, n]) => [k, 2 * n]));
   }
 
@@ -317,7 +338,10 @@ export class RulesController {
     const out = translateManual(msg, view, {
       ...this.translateContext,
       commanderOf: (seat) => [...this.commanderSeats].find(([, s]) => s === seat)?.[0] ?? null,
-      casts: (key) => this.castsFromCommand.get(key) ?? 0,
+      casts: (key) => {
+        const tax = viewTax(this.view)?.get(key);
+        return tax === undefined ? (this.castsFromCommand.get(key) ?? 0) : Math.round(tax / 2);
+      },
     });
     if (out.kind === 'action') return this.act(out.action, anchor);
     if (out.kind === 'room') {

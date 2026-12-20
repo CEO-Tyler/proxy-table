@@ -116,6 +116,25 @@ describe('the rules controller', () => {
     expect(f.controller.tax.get('0/captain ilsa vane')).toBe(0);
   });
 
+  it('takes commander tax from the view when the engine sends it, over its own count', () => {
+    const cmd = [obj('c0', 'Captain Ilsa Vane', { zone: 'command', card: '0/captain ilsa vane' })];
+    const f = fakeRules(seatView({ command: cmd }));
+    f.receive({ t: 'rulesEvents', events: [ev(1, { k: 'zone', from: 'command', to: 'stack', old: 'c0', new: 's1', card: '0/captain ilsa vane', seat: 0 })], lines: [] });
+    expect(f.controller.tax.get('0/captain ilsa vane')).toBe(2);
+    const players = [{ ...rulesPlayer(0), commanderTax: { '0/captain ilsa vane': 4 } }, rulesPlayer(1)];
+    f.receive({ t: 'rulesView', view: seatView({ v: 6, command: cmd, players: players as never }), v: 6 });
+    expect(f.controller.tax.get('0/captain ilsa vane')).toBe(4);
+  });
+
+  it('lets a coin flip, or any event kind it does not know, pass without a sound', () => {
+    const f = fakeRules(seatView());
+    const heard: unknown[] = [];
+    f.controller.onSound = (s) => heard.push(s);
+    f.receive({ t: 'rulesEvents', events: [ev(1, { k: 'coin', seat: 0, won: true } as never)], lines: ['Ann wins the flip.'] });
+    expect(heard).toEqual([]);
+    expect(f.controller.lastSeq).toBe(1);
+  });
+
   it('flashes what an event touched, for a while, also for kinds it does not know', () => {
     const f = fakeRules(seatView());
     f.receive({ t: 'rulesEvents', events: [ev(1, { k: 'somethingNew', obj: 'a1', target: { player: 1 } })], lines: ['Something new happened.'] });
