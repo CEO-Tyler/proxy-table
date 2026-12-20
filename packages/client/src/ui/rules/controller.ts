@@ -203,21 +203,7 @@ export class RulesController {
 
   /** The legal actions for one object (play, cast, abilities, mana). */
   hintsFor(id: string): ActionHint[] {
-    const hints = (this.view?.myActions ?? []).filter((h) => h.obj === id && h.action.t !== 'pass' && h.action.t !== 'cancel');
-    return hints.filter((h) => !this.backFaceNotCastable(h));
-  }
-
-  /**
-   * A transforming (or meld) card is cast or played front face up only (CR 712.11, 712.12 lets only a
-   * modal double-faced card use its back face). The engine offers the back face of any two-faced
-   * card, so those offers are left out here; "Fix" still puts any card anywhere.
-   */
-  private backFaceNotCastable(h: ActionHint): boolean {
-    const a = h.action;
-    if ((a.t !== 'cast' && a.t !== 'playLand') || a.face !== 'back' || h.obj === null) return false;
-    const name = this.object(h.obj)?.def?.name;
-    const layout = name ? this.cardData(name)?.layout : undefined;
-    return layout === 'transform' || layout === 'meld';
+    return (this.view?.myActions ?? []).filter((h) => h.obj === id && h.action.t !== 'pass' && h.action.t !== 'cancel');
   }
 
   /** The prompt being answered, with what the player has picked so far. */

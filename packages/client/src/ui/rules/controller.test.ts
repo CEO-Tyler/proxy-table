@@ -47,20 +47,19 @@ describe('the rules controller', () => {
     expect(f.controller.refusal).toBeNull();
   });
 
-  it('does not offer the back face of a transforming card, but does of any other two-faced card', () => {
+  it('offers for a card exactly what the engine offers: which face may be cast is the engine\'s call (CR 712.8)', () => {
     const hand = [obj('h1', 'Moonrise Pup', { zone: 'hand' }), obj('h2', 'River Door', { zone: 'hand' })];
     const myActions = [
       { action: { t: 'cast' as const, obj: 'h1', face: 'front' as const }, obj: 'h1', label: 'Cast' },
-      { action: { t: 'cast' as const, obj: 'h1', face: 'back' as const }, obj: 'h1', label: 'Cast' },
+      { action: { t: 'cast' as const, obj: 'h2', face: 'front' as const }, obj: 'h2', label: 'Cast' },
       { action: { t: 'playLand' as const, obj: 'h2', face: 'back' as const }, obj: 'h2', label: 'Play' },
+      { action: { t: 'pass' as const }, obj: null, label: 'Pass' },
     ];
     const f = fakeRulesLink(seatView({ hand, myActions }));
     const layouts: Record<string, string> = { 'Moonrise Pup': 'transform', 'River Door': 'modal_dfc' };
     const c = new RulesController(f.link, { card: (name) => ({ layout: layouts[name] }) as Card });
     expect(c.hintsFor('h1').map((h) => h.action)).toEqual([{ t: 'cast', obj: 'h1', face: 'front' }]);
-    expect(c.hintsFor('h2')).toHaveLength(1);
-    // Without the card database nothing is left out.
-    expect(fakeRules(seatView({ hand, myActions })).controller.hintsFor('h1')).toHaveLength(2);
+    expect(c.hintsFor('h2').map((h) => h.action)).toEqual([{ t: 'cast', obj: 'h2', face: 'front' }, { t: 'playLand', obj: 'h2', face: 'back' }]);
   });
 
   it('plays a sound for a creature dying or exiled and for an instant or sorcery cast', () => {
