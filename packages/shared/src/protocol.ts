@@ -1,6 +1,8 @@
 // Wire protocol between the Proxy Table client and server. Types and constants only, so it is
 // safe to import in the browser as well as in Node.
 
+import type { Playmat } from './playmat.js';
+
 export type Zone = 'library' | 'hand' | 'battlefield' | 'graveyard' | 'exile' | 'command';
 export const ZONES: readonly Zone[] = ['library', 'hand', 'battlefield', 'graveyard', 'exile', 'command'];
 
@@ -70,7 +72,13 @@ export type ClientMsg =
   | { t: 'hideRevealed' }
   | { t: 'undo' }
   | { t: 'chat'; text: string }
-  | { t: 'die'; sides: number };
+  | { t: 'die'; sides: number }
+  /**
+   * Your playmat (see playmat.ts), sent after every join and on every change; it is not part of the
+   * game. `mat` left out keeps what the server has, null removes it. `hideOthers` false asks for the
+   * other players' mats: the server sends them all, then every change.
+   */
+  | { t: 'playmat'; mat?: Playmat | null; hideOthers: boolean };
 
 export interface GameSettings {
   startingLife: number;
@@ -180,4 +188,9 @@ export type ServerMsg =
   | { t: 'state'; view: PlayerView }
   | { t: 'log'; text: string }
   | { t: 'error'; text: string }
-  | { t: 'seat'; seatKey: string; seat: number };
+  | { t: 'seat'; seatKey: string; seat: number }
+  /**
+   * Another seat's playmat; null: it has none now. `removed`: the seat was freed before the start,
+   * so later seats' mats move down one with their players.
+   */
+  | { t: 'playmat'; seat: number; mat: Playmat | null; removed?: true };

@@ -3,8 +3,9 @@
 // and fan-out of per-seat views.
 import http from 'node:http';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
-import type { ClientMsg, ServerMsg } from '@proxytable/shared';
+import { PLAYMAT_LIMITS, type ClientMsg, type ServerMsg } from '@proxytable/shared';
 import { Game } from './game.js';
+import { PlaymatBudget, PlaymatSocket } from './playmats.js';
 import { SlidingWindowLimit, TokenBucket } from './rateLimit.js';
 import { Room, RoomRegistry, type Peer } from './rooms.js';
 import { createAssetHandler, createStaticHandler } from './staticFiles.js';
@@ -41,8 +42,10 @@ export interface ServerOptions {
   maxRoomCreatesPerMinute?: number;
   /** Clock for the rate limits and strike forgiveness (milliseconds); tests inject a fake. Default Date.now. */
   now?: () => number;
-  /** Largest accepted message in bytes. Default 64 KiB. */
+  /** Largest accepted message in bytes (`playmat` has its own, larger limit). Default 64 KiB. */
   maxMessageBytes?: number;
+  /** Most playmat picture text held for all rooms together. Default 64 MiB. */
+  maxPlaymatBytes?: number;
   /** Per-socket limit: `burst` messages at once, refilled at `perSecond`. Default 30/s, burst 60. */
   rateLimit?: { perSecond?: number; burst?: number };
   /** Recent bad or over-limit messages tolerated per socket before it is closed (1008). Default 20. */
@@ -76,6 +79,8 @@ const HARD_LIMIT_FACTOR = 16;
 /** A client that lets this much pile up unread is dropped instead of buffered forever. */
 const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 const MAX_SEAT_KEY_LENGTH = 100;
+/** How JSON.stringify starts a playmat message; only such a frame may exceed maxMessageBytes. */
+const PLAYMAT_PREFIX = Buffer.from('{"t":"playmat",');
 
 /** Every ClientMsg type; the Record type makes the compiler flag one that is added but missing here. */
 const CLIENT_TYPES: Record<ClientMsg['t'], true> = {
@@ -104,6 +109,7 @@ const CLIENT_TYPES: Record<ClientMsg['t'], true> = {
   undo: true,
   chat: true,
   die: true,
+  playmat: true,
 };
 
 function secureRandom(): number {
@@ -146,6 +152,7 @@ class Conn implements Peer {
     readonly ws: WebSocket,
     readonly bucket: TokenBucket,
     readonly address: string,
+    readonly playmat: PlaymatSocket,
   ) {}
 
   send(msg: ServerMsg): void {
@@ -183,6 +190,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     maxRooms: opts.maxRooms ?? 500,
     seatGraceMs: opts.seatGraceMs ?? 60_000,
     makeGame: () => new Game({ rng }),
+    playmatBudget: new PlaymatBudget(opts.maxPlaymatBytes),
   });
   const roomCreates = new SlidingWindowLimit(opts.maxRoomCreatesPerMinute ?? 10, 60_000, now);
   const socketsByAddress = new Map<string, number>();
@@ -193,7 +201,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       ? createAssetHandler(opts.staticAssets)
       : notFound;
   const httpServer = http.createServer(webClient);
-  const wss = new WebSocketServer({ server: httpServer, maxPayload: maxMessageBytes * HARD_LIMIT_FACTOR });
+  const wss = new WebSocketServer({ server: httpServer, maxPayload: Math.max(maxMessageBytes * HARD_LIMIT_FACTOR, PLAYMAT_LIMITS.maxMessageBytes) });
   wss.on('error', () => {}); // listen failures reach the caller through httpServer below
   const conns = new Set<Conn>();
 
@@ -214,7 +222,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (!conn.bucket.take()) return abuse(conn, 'Too many messages; slow down.');
     if (isBinary) return abuse(conn, 'Messages must be JSON text.');
     const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
-    if (bytes.length > maxMessageBytes) return abuse(conn, `Message too large (limit ${maxMessageBytes} bytes).`);
+    // Only `playmat`, which carries a picture, may be larger; it is recognised before anything is parsed.
+    const oversize = bytes.length > maxMessageBytes;
+    const tooLarge = `Message too large (limit ${maxMessageBytes} bytes).`;
+    if (oversize && (bytes.length > PLAYMAT_LIMITS.maxMessageBytes || !bytes.subarray(0, PLAYMAT_PREFIX.length).equals(PLAYMAT_PREFIX))) {
+      return abuse(conn, tooLarge);
+    }
 
     let msg: unknown;
     try {
@@ -225,6 +238,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) return abuse(conn, 'Malformed message.');
     const type = (msg as { t?: unknown }).t;
     if (typeof type !== 'string' || !Object.hasOwn(CLIENT_TYPES, type)) return abuse(conn, 'Unknown message type.');
+    if (oversize && type !== 'playmat') return abuse(conn, tooLarge); // a second `t` key later in the text
 
     const room = conn.room;
     if (!room) {
@@ -232,6 +246,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return join(conn, msg as Record<string, unknown>);
     }
     if (type === 'leave') return leave(conn, room);
+    if (type === 'playmat') {
+      const refused = room.playmats.receive(room.seatOf(conn), conn, msg as Record<string, unknown>);
+      if (refused) (refused.abuse ? abuse : reply)(conn, refused.error);
+      return;
+    }
     // From here Game validates every field itself; it refuses (and reports) rather than throws.
     room.game.applyMessage(room.seatOf(conn), msg as ClientMsg);
     room.broadcast();
@@ -314,7 +333,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return;
     }
     socketsByAddress.set(address, open + 1);
-    const conn = new Conn(ws, new TokenBucket(perSecond, burst, now), address);
+    const conn = new Conn(ws, new TokenBucket(perSecond, burst, now), address, new PlaymatSocket(now));
     conns.add(conn);
     if (joinTimeoutMs > 0) {
       conn.joinTimer = setTimeout(() => {
