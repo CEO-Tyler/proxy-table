@@ -15,9 +15,10 @@ import { changeSettings, initialSettings } from './settings.js';
 import { restoreFace, transform } from './transform.js';
 import * as v from './validate.js';
 import { clearCounters, enterHidden, forget, hide, isPublic, label, newCard, ownCard, setFaceDown } from './game/cards.js';
+import { draw, drawQuiet, HAND_SIZE, libraryHandlers, shuffleLibrary } from './game/library.js';
 import { broadcastCue, disconnect, error, join, log, name, removeSeat, takeMessages, type JoinResult } from './game/seats.js';
 import { viewFor } from './game/view.js';
-import { currentTurn, emptyZones, player, randomInt, Refused, settings, type GameState, type PlayerState } from './game/state.js';
+import { currentTurn, emptyZones, player, randomInt, Refused, settings, type GameState } from './game/state.js';
 
 export type { JoinResult } from './game/seats.js';
 
@@ -36,9 +37,6 @@ export interface GameOptions {
  */
 const FINAL = new Set(['start', 'mulligan', 'shuffle']);
 
-const HAND_SIZE = 7;
-/** A reveal or mill names this many cards and counts the rest. */
-const LOG_NAMES = 10;
 const VALUE_LIMIT = 1_000_000;
 const TAX_STEP = 2;
 const DRAW_INDEX = PHASES.indexOf('Draw');
@@ -49,12 +47,6 @@ function bump(rec: Record<string, number>, key: string, delta: number): void {
   const next = Math.max(-VALUE_LIMIT, Math.min(VALUE_LIMIT, current + delta));
   if (next === 0) delete rec[key];
   else rec[key] = next;
-}
-
-/** The first few card names, then "and N more". */
-function nameList(cards: readonly { ref: CardRef }[]): string {
-  const named = cards.slice(0, LOG_NAMES).map((c) => c.ref.name).join(', ');
-  return cards.length > LOG_NAMES ? `${named} and ${cards.length - LOG_NAMES} more` : named;
 }
 
 /** The library a deck starts with: a commander also listed among the cards leaves it. */
@@ -154,7 +146,8 @@ export class Game {
       case 'die': {
         if (!v.intIn(m.sides, LIMITS.minDieSides, LIMITS.maxDieSides)) throw new Refused('A die needs 2 to 1000 sides.');
         const roll = 1 + randomInt(this.g, m.sides);
-        log(this.g, 
+        log(
+          this.g,
           m.sides === 2
             ? `${name(this.g, seat)} flips a coin: ${roll === 1 ? 'heads' : 'tails'}`
             : `${name(this.g, seat)} rolls a d${m.sides}: ${roll}`,
@@ -180,84 +173,25 @@ export class Game {
     if (!this.g.table.started) throw new Refused('The game has not started yet.');
     const p = player(this.g, seat);
     switch (m.t) {
-      case 'draw': {
-        if (!v.intIn(m.n, 1, LIMITS.maxDraw)) throw new Refused('Draw 1 to 20 cards.');
-        this.draw(seat, m.n);
-        return true;
-      }
-      case 'mulligan': {
-        const hand = p.zones.hand.splice(0);
-        for (const card of hand) {
-          forget(p, card.iid);
-          enterHidden(this.g, card);
-        }
-        p.zones.library.push(...hand);
-        this.shuffleLibrary(p);
-        p.mulligans += 1;
-        p.owedBottom = p.mulligans;
-        log(this.g, `${name(this.g, seat)} mulligans (mulligan ${p.mulligans}: draws 7, puts ${p.mulligans} on the bottom)`);
-        this.drawQuiet(p, HAND_SIZE);
-        return true;
-      }
+      case 'draw':
+        return libraryHandlers.draw(this.g, seat, m);
+      case 'mulligan':
+        return libraryHandlers.mulligan(this.g, seat);
       case 'shuffle':
-        this.shuffleLibrary(p);
-        log(this.g, `${name(this.g, seat)} shuffles their library`);
-        return true;
+        return libraryHandlers.shuffle(this.g, seat);
       case 'move':
         this.move(seat, m);
         return true;
-      case 'look': {
-        const size = p.zones.library.length;
-        const n = m.n === 'all' ? size : m.n;
-        if (!v.intIn(n, 1, size)) throw new Refused(`Look at 1 to ${size} cards (or 'all').`);
-        p.looking = p.zones.library.slice(0, n).map((c) => c.iid);
-        this.g.showedHidden = true;
-        log(this.g, 
-          m.n === 'all'
-            ? `${name(this.g, seat)} searches their library`
-            : `${name(this.g, seat)} looks at the top ${n === 1 ? 'card' : `${n} cards`} of their library`,
-        );
-        return true;
-      }
+      case 'look':
+        return libraryHandlers.look(this.g, seat, m);
       case 'closeLook':
-        // Nothing to close is no action, so it leaves the undo step (maybe another player's) alone.
-        if (p.looking.length === 0) return false;
-        p.looking = [];
-        return true;
-      case 'mill': {
-        const size = p.zones.library.length;
-        if (m.to !== 'graveyard' && m.to !== 'exile') throw new Refused('Mill to graveyard or exile.');
-        if (!v.intIn(m.n, 1, size)) throw new Refused(`Mill 1 to ${size} cards.`);
-        const milled = p.zones.library.splice(0, m.n);
-        for (const card of milled) {
-          forget(p, card.iid);
-          card.faceDown = false;
-        }
-        p.zones[m.to].push(...milled);
-        this.g.showedHidden = true;
-        log(this.g, `${name(this.g, seat)} mills ${nameList(milled)} to ${m.to}`);
-        return true;
-      }
-      case 'reveal': {
-        if (!Array.isArray(m.iids) || m.iids.length === 0 || m.iids.length > LIMITS.maxReveal) {
-          throw new Refused('Reveal 1 to 100 cards.');
-        }
-        const cards = m.iids.map((id) => {
-          const found = ownCard(this.g, seat, id);
-          if (found.zone !== 'hand' && found.zone !== 'library') {
-            throw new Refused('Only cards in your hand or that you are looking at can be revealed.');
-          }
-          return found.card;
-        });
-        for (const c of cards) if (!p.revealed.includes(c.iid)) p.revealed.push(c.iid);
-        this.g.showedHidden = true;
-        log(this.g, `${name(this.g, seat)} reveals ${nameList(cards)}`);
-        return true;
-      }
+        return libraryHandlers.closeLook(this.g, seat);
+      case 'mill':
+        return libraryHandlers.mill(this.g, seat, m);
+      case 'reveal':
+        return libraryHandlers.reveal(this.g, seat, m);
       case 'hideRevealed':
-        if (p.revealed.length === 0) return false;
-        p.revealed = [];
-        return true;
+        return libraryHandlers.hideRevealed(this.g, seat);
       case 'tap': {
         if (typeof m.tapped !== 'boolean') throw new Refused('Malformed tap.');
         const { card } = ownCard(this.g, seat, m.iid);
@@ -384,8 +318,8 @@ export class Game {
       p.owedBottom = 0;
       p.looking = [];
       p.revealed = [];
-      this.shuffleLibrary(p);
-      this.drawQuiet(p, HAND_SIZE);
+      shuffleLibrary(this.g, p);
+      drawQuiet(this.g, p, HAND_SIZE);
     });
     const first = randomInt(this.g, this.g.table.players.length);
     this.g.table.started = true;
@@ -420,7 +354,7 @@ export class Game {
     if (PHASES.indexOf(target) >= DRAW_INDEX && !this.g.table.drewThisTurn) {
       this.g.table.drewThisTurn = true;
       const skip = turn.number === 1 && settings(this.g).skipFirstDraw;
-      if (settings(this.g).autoDraw && !skip) this.draw(turn.activeSeat, 1);
+      if (settings(this.g).autoDraw && !skip) draw(this.g, turn.activeSeat, 1);
     }
     turn.phase = target;
   }
@@ -475,37 +409,6 @@ export class Game {
     const shown = isPublic(to) && !card.faceDown ? label(this.g, card, to) : before;
     const where = to === 'library' ? (at === 0 ? 'the top of their library' : at === dest.length - 1 ? 'the bottom of their library' : 'their library') : to;
     if (from !== to) log(this.g, `${name(this.g, seat)} moves ${shown} from ${from} to ${where}`);
-  }
-
-  private draw(seat: number, n: number): void {
-    const p = player(this.g, seat);
-    const drawn = this.drawQuiet(p, n);
-    if (drawn < n) log(this.g, `${name(this.g, seat)} tries to draw from an empty library`);
-    if (drawn > 0) log(this.g, `${name(this.g, seat)} draws ${drawn === 1 ? 'a card' : `${drawn} cards`}`);
-  }
-
-  private drawQuiet(p: PlayerState, n: number): number {
-    let drawn = 0;
-    while (drawn < n) {
-      const card = p.zones.library.shift();
-      if (!card) break;
-      hide(this.g, p, card);
-      p.zones.hand.push(card);
-      drawn += 1;
-    }
-    if (drawn > 0) this.g.showedHidden = true;
-    return drawn;
-  }
-
-  /** Fisher-Yates with the injected RNG. Ends any look and un-reveals library cards. */
-  private shuffleLibrary(p: PlayerState): void {
-    const lib = p.zones.library;
-    p.looking = [];
-    p.revealed = p.revealed.filter((id) => p.zones.hand.some((c) => c.iid === id));
-    for (let i = lib.length - 1; i > 0; i--) {
-      const j = randomInt(this.g, i + 1);
-      [lib[i], lib[j]] = [lib[j]!, lib[i]!];
-    }
   }
 
   // ---- undo --------------------------------------------------------------------------------

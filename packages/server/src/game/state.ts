@@ -64,6 +64,9 @@ export interface GameState {
 
 export class Refused extends Error {}
 
+/** Applies one message from a seat; true when the table changed (an undoable action). */
+export type Handler = (g: GameState, seat: number, m: Record<string, unknown>) => boolean;
+
 export function emptyZones(): Record<Zone, CardState[]> {
   return { library: [], hand: [], battlefield: [], graveyard: [], exile: [], command: [] };
 }
