@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket, type ClientOptions } from 'ws';
 import type { CardRef, PlayerView, ServerMsg } from '@proxytable/shared';
+import { ManualClock } from './clock.js';
 import { startServer, type RunningServer, type ServerOptions } from './server.js';
 
 // ---- harness ---------------------------------------------------------------------------------
@@ -26,6 +27,15 @@ async function boot(opts: Partial<ServerOptions> = {}): Promise<RunningServer> {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * A server whose clock and timers move only when the test says: no timing test depends on load.
+ * Pings are off unless asked for, since one advance can span several ping intervals.
+ */
+async function bootClocked(opts: Partial<ServerOptions> = {}): Promise<{ server: RunningServer; clock: ManualClock }> {
+  const clock = new ManualClock();
+  return { server: await boot({ now: clock.now, timers: clock, pingIntervalMs: 0, ...opts }), clock };
+}
 
 const isReply = (m: ServerMsg) => m.t === 'seat' || m.t === 'error';
 
@@ -424,21 +434,22 @@ describe('bad input never reaches the game', () => {
   });
 
   it('rate limits per socket: extra messages get an error and are dropped', async () => {
-    const server = await boot({ rateLimit: { perSecond: 1, burst: 3 }, maxStrikes: 1000 });
+    const { server, clock } = await bootClocked({ rateLimit: { perSecond: 1, burst: 3 }, maxStrikes: 1000 });
     const a = await TestClient.connect(server);
     const b = await TestClient.connect(server);
-    await a.join('ABCD', 'Ann'); // one token spent
+    await a.join('ABCD', 'Ann'); // one token spent, two left: the clock stands still, so none come back
     await b.join('ABCD', 'Bob');
 
     const mark = a.msgs.length;
     for (let i = 0; i < 10; i++) a.send({ t: 'chat', text: `spam ${i}` });
-    await a.until(() => a.errorsSince(mark).length >= 7, 'rate limit errors');
-    await sleep(100);
+    await a.until(() => a.errorsSince(mark).length === 8, 'rate limit errors');
+    await b.until(() => b.msgs.filter((m) => m.t === 'log' && /Ann: spam/.test(m.text)).length === 2, 'the two that fit');
     expect(a.errorsSince(mark).every((e) => /slow down/i.test(e))).toBe(true);
-    const delivered = b.msgs.filter((m) => m.t === 'log' && /Ann: spam/.test(m.text)).length;
-    expect(delivered).toBeGreaterThanOrEqual(1);
-    expect(delivered).toBeLessThanOrEqual(3);
-    expect(delivered + a.errorsSince(mark).length).toBe(10);
+
+    // A second later one token has come back.
+    clock.advance(1000);
+    await syncThrough(a, b, 'refilled');
+    expect(a.errorsSince(mark)).toHaveLength(8);
   });
 
   it('counts every click of a very fast burst under the default limits', async () => {
@@ -457,7 +468,7 @@ describe('bad input never reaches the game', () => {
     expect((await c.closed()).code).toBe(1008);
 
     // Flooding past the rate limit counts as abuse too.
-    const strict = await boot({ rateLimit: { perSecond: 1, burst: 3 }, maxStrikes: 5 });
+    const { server: strict } = await bootClocked({ rateLimit: { perSecond: 1, burst: 3 }, maxStrikes: 5 });
     const flood = await TestClient.connect(strict);
     await flood.join('ABCD', 'Ann');
     for (let i = 0; i < 40; i++) flood.send({ t: 'chat', text: `flood ${i}` });
@@ -465,12 +476,12 @@ describe('bad input never reaches the game', () => {
   });
 
   it('forgives old strikes: only sustained abuse closes the socket', async () => {
-    const server = await boot({ maxStrikes: 3, strikeForgiveMs: 100 });
+    const { server, clock } = await bootClocked({ maxStrikes: 3, strikeForgiveMs: 100 });
     const c = await TestClient.connect(server);
     c.ws.send('not json');
     c.ws.send('not json'); // two strikes, one short of closing
     await c.until(() => c.msgs.length === 2, 'two errors');
-    await sleep(350); // both forgiven by now
+    clock.advance(350); // both forgiven by now
     c.ws.send('not json');
     c.ws.send('not json');
     await c.until(() => c.msgs.length === 4, 'two more errors');
@@ -577,12 +588,12 @@ describe('seats and reconnects', () => {
   });
 
   it('keeps the seat of a player who leaves a started game', async () => {
-    const server = await boot({ seatGraceMs: 30 });
+    const { server, clock } = await bootClocked({ seatGraceMs: 30_000 });
     const { a, b } = await startedPair(server);
     b.send({ t: 'leave' });
     b.ws.close();
     await a.until(() => a.view.players[1]!.connected === false, 'Bob shown as disconnected');
-    await sleep(100);
+    clock.advance(10 * 30_000);
     await syncThrough(a, a, 'still two');
     expect(a.view.players).toHaveLength(2);
 
@@ -591,42 +602,58 @@ describe('seats and reconnects', () => {
   });
 
   it('frees a lobby seat whose socket closed, after seatGraceMs', async () => {
-    const server = await boot({ seatGraceMs: 50 });
+    const { server, clock } = await bootClocked({ seatGraceMs: 60_000 });
     const a = await TestClient.connect(server);
     const b = await TestClient.connect(server);
     await a.join('ROOM', 'Ann');
     await b.join('ROOM', 'Bob');
     await a.until(() => a.view.players.length === 2, 'two players');
     b.ws.close();
+    await a.until(() => a.view.players[1]?.connected === false, 'Bob shown as disconnected'); // the countdown is running
+    clock.advance(60_000 - 1);
+    await syncThrough(a, a, 'not yet');
+    expect(a.view.players).toHaveLength(2);
+    clock.advance(1);
     await a.until(() => a.view.players.length === 1, "Bob's seat freed");
     expect(a.msgs.some((m) => m.t === 'log' && m.text === 'Bob left')).toBe(true);
   });
 
   it('terminates a client that stops answering pings and shows its seat as disconnected', async () => {
-    const server = await boot({ pingIntervalMs: 40 });
+    const { server, clock } = await bootClocked({ pingIntervalMs: 30_000 });
     const mute = await TestClient.connect(server, { autoPong: false });
     const live = await TestClient.connect(server);
     await mute.join('ABCD', 'Ann');
     await live.join('ABCD', 'Bob');
+
+    const pinged = new Promise((resolve) => live.ws.once('ping', resolve));
+    clock.advance(30_000); // every socket is pinged
+    await pinged;
+    // The live client answered with a pong at once. The server's answer to a ping of its own, sent
+    // after that pong, proves the server has read the pong (a ping does not count as being alive).
+    await new Promise((resolve) => {
+      live.ws.once('pong', resolve);
+      live.ws.ping();
+    });
+    expect(mute.closeInfo).toBeNull();
+
+    clock.advance(30_000); // the silent one missed a whole interval
+    expect((await mute.closed()).code).toBe(1006);
     await live.until(() => live.view.players[0]!.connected === false, 'the silent client dropped');
     expect(live.view.players[1]!.connected).toBe(true); // the one that answers pings stays
-    expect((await mute.closed()).code).toBe(1006);
+    expect(live.ws.readyState).toBe(WebSocket.OPEN);
   });
 
   it('deletes a room once every seat has been disconnected for roomTtlMs', async () => {
-    const server = await boot({ roomTtlMs: 400 });
+    const { server, clock } = await bootClocked({ roomTtlMs: 60_000 }); // a lobby: unstartedRoomTtlMs is capped at this
     const a = await TestClient.connect(server);
     await a.join('ABCD', 'Ann');
     expect(server.roomCount()).toBe(1);
-    const left = Date.now();
     a.ws.close();
-    await a.closed();
-    await sleep(60);
+    await eventually(() => server.stats().emptyRooms === 1, 'the room to be empty');
+    clock.advance(60_000 - 1);
     expect(server.roomCount()).toBe(1); // not yet
-    const deadline = Date.now() + 3000;
-    while (server.roomCount() > 0 && Date.now() < deadline) await sleep(20);
+    clock.advance(1);
     expect(server.roomCount()).toBe(0);
-    expect(Date.now() - left).toBeGreaterThanOrEqual(380);
 
     // The same code starts a fresh room afterwards (the old seat key means nothing).
     const again = await TestClient.connect(server);
@@ -637,29 +664,30 @@ describe('seats and reconnects', () => {
   });
 
   it('keeps a room while anyone is connected and when its players return in time', async () => {
-    const server = await boot({ roomTtlMs: 300 });
+    const TTL = 60_000;
+    // The seats are held longer than the room, so the lobby keeps both of them throughout.
+    const { server, clock } = await bootClocked({ roomTtlMs: TTL, unstartedRoomTtlMs: TTL, seatGraceMs: 10 * TTL });
     const a = await TestClient.connect(server);
     const b = await TestClient.connect(server);
     await a.join('ABCD', 'Ann');
     await b.join('ABCD', 'Bob');
 
     a.ws.close(); // Bob is still there
-    await a.closed();
-    await sleep(450);
+    await b.until(() => b.view.players[0]!.connected === false, 'Ann shown as disconnected');
+    clock.advance(2 * TTL);
     expect(server.roomCount()).toBe(1);
 
     b.ws.close(); // now the room is empty, and the clock starts
-    await b.closed();
-    await sleep(120);
+    await eventually(() => server.stats().emptyRooms === 1, 'the room to be empty');
+    clock.advance(TTL / 2);
     const back = await TestClient.connect(server);
     expect(await back.join('ABCD', 'Ann', a.seatKey)).toMatchObject({ t: 'seat', seat: 0 });
-    await sleep(450); // would have expired by now if the clock had not been cancelled
+    clock.advance(2 * TTL); // would have expired by now if the clock had not been cancelled
     expect(server.roomCount()).toBe(1);
 
     back.ws.close();
-    await back.closed();
-    const deadline = Date.now() + 3000;
-    while (server.roomCount() > 0 && Date.now() < deadline) await sleep(20);
+    await eventually(() => server.stats().emptyRooms === 1, 'the room to be empty again');
+    clock.advance(TTL);
     expect(server.roomCount()).toBe(0);
   });
 
@@ -766,25 +794,30 @@ describe('static files', () => {
 
 describe('room and connection limits', () => {
   it('deletes an empty lobby after unstartedRoomTtlMs, but a started game only after roomTtlMs', async () => {
-    const server = await boot({ roomTtlMs: 1500, unstartedRoomTtlMs: 150 });
+    const MIN = 60_000;
+    const { server, clock } = await bootClocked({ roomTtlMs: 30 * MIN, unstartedRoomTtlMs: 2 * MIN });
     const { a, b } = await startedPair(server, 'GAME');
     const lobby = await TestClient.connect(server);
     await lobby.join('LOBB', 'Cy');
     expect(server.roomCount()).toBe(2);
 
-    const left = Date.now();
     a.ws.close();
     b.ws.close();
     lobby.ws.close();
-    await eventually(() => server.roomCount() === 1, 'the empty lobby to be deleted');
-    expect(Date.now() - left).toBeGreaterThanOrEqual(130);
+    await eventually(() => server.stats().emptyRooms === 2, 'both rooms to be empty');
+    clock.advance(2 * MIN - 1);
+    expect(server.roomCount()).toBe(2);
+    clock.advance(1);
+    expect(server.roomCount()).toBe(1); // the lobby went
     // The started game is still there: its player can come back.
     const back = await TestClient.connect(server);
     expect(await back.join('GAME', 'Ann', a.seatKey)).toMatchObject({ t: 'seat', seat: 0, seatKey: a.seatKey });
     back.ws.close();
-    const closedAt = Date.now();
-    await eventually(() => server.roomCount() === 0, 'the started game to be deleted', 5000);
-    expect(Date.now() - closedAt).toBeGreaterThanOrEqual(1400);
+    await eventually(() => server.stats().emptyRooms === 1, 'the game to be empty again');
+    clock.advance(30 * MIN - 1);
+    expect(server.roomCount()).toBe(1);
+    clock.advance(1);
+    expect(server.roomCount()).toBe(0);
   });
 
   it('at maxRooms, a new room evicts the oldest empty unstarted one and the join succeeds', async () => {
@@ -825,16 +858,24 @@ describe('room and connection limits', () => {
   });
 
   it('closes a socket that has not joined within joinTimeoutMs (4000) and leaves joined ones alone', async () => {
-    const server = await boot({ joinTimeoutMs: 300 });
+    const { server, clock } = await bootClocked({ joinTimeoutMs: 10_000 });
     const idle = await TestClient.connect(server);
     const joined = await TestClient.connect(server);
     await joined.join('ABCD', 'Ann');
 
+    clock.advance(10_000 - 1);
+    // Still open: the server still answers it (a closing socket's messages are ignored).
+    idle.send({ t: 'draw', n: 1 });
+    await idle.until(() => idle.msgs.length === 1, 'an answer');
+    expect(idle.closeInfo).toBeNull();
+
+    clock.advance(1);
     expect((await idle.closed()).code).toBe(4000);
     expect(idle.msgs.at(-1)).toMatchObject({ t: 'error', text: expect.stringMatching(/join/i) });
-    await sleep(150);
+    clock.advance(10 * 10_000);
+    await syncThrough(joined, joined, 'still here');
     expect(joined.ws.readyState).toBe(WebSocket.OPEN); // its timer was cancelled by the join
-    expect(server.stats().sockets).toBe(1);
+    await eventually(() => server.stats().sockets === 1, 'the idle socket to be gone');
   });
 
   it('caps open sockets per address: the excess gets an error and a close, and room frees up when one leaves', async () => {

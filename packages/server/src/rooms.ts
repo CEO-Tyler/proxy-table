@@ -2,6 +2,7 @@
 // free an abandoned lobby seat and delete a room nobody has been connected to for a while. No
 // sockets here: a Peer is anything that can be sent a ServerMsg.
 import type { ServerMsg } from '@proxytable/shared';
+import { realTimers, type TimerId, type Timers } from './clock.js';
 import type { Game } from './game.js';
 import { LobbyGrace } from './lobbyGrace.js';
 import { PlaymatBudget, RoomPlaymats } from './playmats.js';
@@ -16,7 +17,7 @@ export interface Peer {
 export class Room {
   /** seat -> its live connection. A seat with no entry is disconnected. */
   private readonly peers = new Map<number, Peer>();
-  idleTimer: ReturnType<typeof setTimeout> | undefined;
+  idleTimer: TimerId | undefined;
 
   /** Frees disconnected seats while no game is running. */
   private readonly grace: LobbyGrace;
@@ -28,11 +29,16 @@ export class Room {
     readonly game: Game,
     seatGraceMs: number,
     playmatBudget = new PlaymatBudget(),
+    timers: Timers = realTimers,
   ) {
     this.playmats = new RoomPlaymats(playmatBudget, this.peers);
-    this.grace = new LobbyGrace(seatGraceMs, (seatKey) => {
-      if (this.free(game.seatOfKey(seatKey))) this.broadcast();
-    });
+    this.grace = new LobbyGrace(
+      seatGraceMs,
+      (seatKey) => {
+        if (this.free(game.seatOfKey(seatKey))) this.broadcast();
+      },
+      timers,
+    );
   }
 
   get connected(): number {
@@ -109,6 +115,8 @@ export interface RegistryOptions {
   makeGame: () => Game;
   /** Shared by every room; default: one of the default size per room. */
   playmatBudget?: PlaymatBudget;
+  /** Default: the real timers. */
+  timers?: Timers;
 }
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -116,8 +124,11 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 export class RoomRegistry {
   private readonly rooms = new Map<string, Room>();
   private disposed = false;
+  private readonly timers: Timers;
 
-  constructor(private readonly opts: RegistryOptions) {}
+  constructor(private readonly opts: RegistryOptions) {
+    this.timers = opts.timers ?? realTimers;
+  }
 
   get size(): number {
     return this.rooms.size;
@@ -140,7 +151,7 @@ export class RoomRegistry {
    */
   create(code: string): Room | null {
     if (this.rooms.size >= this.opts.maxRooms && !this.evictOldestEmptyLobby()) return null;
-    const room = new Room(code, this.opts.makeGame(), this.opts.seatGraceMs, this.opts.playmatBudget);
+    const room = new Room(code, this.opts.makeGame(), this.opts.seatGraceMs, this.opts.playmatBudget, this.timers);
     this.rooms.set(code, room);
     return room;
   }
@@ -162,11 +173,10 @@ export class RoomRegistry {
     if (this.disposed || room.connected > 0) return;
     this.cancelIdle(room);
     const ttlMs = room.started ? this.opts.ttlMs : this.opts.unstartedTtlMs;
-    room.idleTimer = setTimeout(() => {
+    room.idleTimer = this.timers.setTimeout(() => {
       room.idleTimer = undefined;
       if (room.connected === 0 && this.rooms.get(room.code) === room) this.discard(room);
     }, Math.min(ttlMs, MAX_TIMER_MS));
-    room.idleTimer.unref();
   }
 
   /** Stops every countdown (server shutdown). */
@@ -190,7 +200,7 @@ export class RoomRegistry {
   }
 
   private cancelIdle(room: Room): void {
-    if (room.idleTimer) clearTimeout(room.idleTimer);
+    this.timers.clearTimeout(room.idleTimer);
     room.idleTimer = undefined;
   }
 }

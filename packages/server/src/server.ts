@@ -4,6 +4,7 @@
 import http from 'node:http';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { PLAYMAT_LIMITS, type ClientMsg, type ServerMsg } from '@proxytable/shared';
+import { realTimers, type TimerId, type Timers } from './clock.js';
 import { Game } from './game.js';
 import { PlaymatBudget, PlaymatSocket } from './playmats.js';
 import { SlidingWindowLimit, TokenBucket } from './rateLimit.js';
@@ -42,6 +43,11 @@ export interface ServerOptions {
   maxRoomCreatesPerMinute?: number;
   /** Clock for the rate limits and strike forgiveness (milliseconds); tests inject a fake. Default Date.now. */
   now?: () => number;
+  /**
+   * Timers for the join timeout, pings, seat grace and room lifetimes; tests inject a ManualClock
+   * (with its `now`) so nothing depends on how busy the machine is. Default: the real ones.
+   */
+  timers?: Timers;
   /** Largest accepted message in bytes (`playmat` has its own, larger limit). Default 64 KiB. */
   maxMessageBytes?: number;
   /** Most playmat picture text held for all rooms together. Default 64 MiB. */
@@ -147,7 +153,7 @@ class Conn implements Peer {
   lastStrikeAt = 0;
 
   /** Fires if the socket has not joined a room in time; cleared by the join or the close. */
-  joinTimer: ReturnType<typeof setTimeout> | undefined;
+  joinTimer: TimerId | undefined;
 
   constructor(
     readonly ws: WebSocket,
@@ -184,6 +190,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const burst = opts.rateLimit?.burst ?? perSecond * 2;
   const pingIntervalMs = opts.pingIntervalMs ?? 30_000;
   const rng = opts.rng ?? secureRandom;
+  const timers = opts.timers ?? realTimers;
 
   const registry = new RoomRegistry({
     ttlMs: roomTtlMs,
@@ -192,6 +199,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     seatGraceMs: opts.seatGraceMs ?? 60_000,
     makeGame: () => new Game({ rng }),
     playmatBudget: new PlaymatBudget(opts.maxPlaymatBytes),
+    timers,
   });
   const roomCreates = new SlidingWindowLimit(opts.maxRoomCreatesPerMinute ?? 10, 60_000, now);
   const socketsByAddress = new Map<string, number>();
@@ -297,7 +305,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     // A seat key that is already connected means a refresh or a second tab: the newest one wins.
     room.attach(joined.seat, conn)?.evict();
     conn.room = room;
-    clearTimeout(conn.joinTimer);
+    timers.clearTimeout(conn.joinTimer);
     registry.activate(room);
 
     // The joiner gets its key and a full state; the join log line is already in that state's log.
@@ -309,7 +317,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   function onClose(conn: Conn): void {
     conns.delete(conn);
-    clearTimeout(conn.joinTimer);
+    timers.clearTimeout(conn.joinTimer);
     const open = (socketsByAddress.get(conn.address) ?? 1) - 1;
     if (open > 0) socketsByAddress.set(conn.address, open);
     else socketsByAddress.delete(conn.address);
@@ -337,11 +345,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const conn = new Conn(ws, new TokenBucket(perSecond, burst, now), address, new PlaymatSocket(now));
     conns.add(conn);
     if (joinTimeoutMs > 0) {
-      conn.joinTimer = setTimeout(() => {
+      conn.joinTimer = timers.setTimeout(() => {
         conn.send({ t: 'error', text: 'You must join a room right after connecting.' });
         closeSocket(ws, CLOSE_JOIN_TIMEOUT, 'Join timeout');
       }, joinTimeoutMs);
-      conn.joinTimer.unref();
     }
     ws.on('pong', () => {
       conn.alive = true;
@@ -372,7 +379,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // Half-open sockets (a laptop lid closed, wifi gone) never send a close frame; pings find them.
   const pinger =
     pingIntervalMs > 0
-      ? setInterval(() => {
+      ? timers.setInterval(() => {
           for (const conn of conns) {
             if (!conn.alive) {
               conn.ws.terminate();
@@ -383,11 +390,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
         }, pingIntervalMs)
       : undefined;
-  pinger?.unref();
 
   let closing: Promise<void> | undefined;
   async function shutdown(): Promise<void> {
-    if (pinger) clearInterval(pinger);
+    timers.clearInterval(pinger);
     registry.dispose();
     for (const ws of wss.clients) ws.close(1001, 'Server shutting down');
     const force = setTimeout(() => {
