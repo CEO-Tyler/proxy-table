@@ -36,7 +36,7 @@ import type { AbilityBody } from './templates/table.js';
 import { COMPILED_TEMPLATES } from './templates/table.js';
 
 /** Bumped whenever the same text may compile differently. */
-export const COMPILER_VERSION = 1;
+export const COMPILER_VERSION = 2;
 
 /**
  * Definitions of keywords the engine does not know, learned from reminder text on the cards
