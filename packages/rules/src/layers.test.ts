@@ -17,7 +17,7 @@ function effects(sc: Scenario) {
   return (spec: Spec): ContinuousEffect => {
     n += 1;
     const e: ContinuousEffect = {
-      id: 'fx' + n, timestamp: 100 + n, source: null, controller: 0, duration: 'permanent',
+      id: 'fx' + n, timestamp: 100 + n, source: null, controller: 0, cda: false, duration: 'permanent',
       createdTurn: sc.state.turn.number, origin: 'resolved', ...spec,
     };
     sc.state.effects.push(e);
@@ -541,7 +541,7 @@ describe('property: the order of application depends only on layer and timestamp
     }
     const made: ContinuousEffect[] = stamps.map((timestamp, i) => {
       const who = pick(4) === 3 ? { filter: { types: ['creature' as const] } } : on(ids[pick(3)] as ObjId);
-      const base = { id: 'p' + i, timestamp, source: null, controller: 0, duration: 'permanent' as const, createdTurn: 3, origin: 'resolved' as const, affected: who };
+      const base = { id: 'p' + i, timestamp, source: null, controller: 0, cda: false, duration: 'permanent' as const, createdTurn: 3, origin: 'resolved' as const, affected: who };
       switch (pick(8)) {
         case 0: return { ...base, layer: '7b', modify: setPT(pick(5), pick(5)) };
         case 1: return { ...base, layer: '7b', modify: setPT(pick(5), null) };

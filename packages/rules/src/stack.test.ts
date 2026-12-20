@@ -1,6 +1,5 @@
-// Resolving and removing stack objects (CR 405, 608, 701.6), with the neighbours' modules faked (testing/fakesB.ts).
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkAnswer } from './casting.js';
+// Resolving and removing stack objects (CR 405, 608, 701.6), driven through engine.apply with every module real.
+import { describe, expect, it } from 'vitest';
 import * as engine from './engine.js';
 import type { GameEvent } from './events.js';
 import type { AbilityIR, Confidence, TargetReq } from './ir.js';
@@ -8,26 +7,9 @@ import { dataSpan, keywordAbility } from './ir.js';
 import { removeFromStack, resolveTop } from './stack.js';
 import type { GameState, ObjId, Seat } from './state.js';
 import { getObject, isSummoningSick, makeMoveRequest, stackTop, task } from './state.js';
-import { driver, everyoneStopsEverywhere, resetFakes, script, wire, zones as fakeZones } from './testing/fakesB.js';
+import { driver, everyoneStopsEverywhere } from './testing/harness.js';
 import { artifact, creature, instant, scenario, sorcery, type CardSpec, type ScenarioOptions } from './testing/scenario.js';
-
-vi.mock('./answers.js', async () => (await import('./testing/fakesB.js')).answers);
-vi.mock('./characteristics.js', async () => (await import('./testing/fakesB.js')).characteristics);
-vi.mock('./combat.js', async () => (await import('./testing/fakesB.js')).combat);
-vi.mock('./commander.js', async () => (await import('./testing/fakesB.js')).commander);
-vi.mock('./costs.js', async () => (await import('./testing/fakesB.js')).costs);
-vi.mock('./fix.js', async () => (await import('./testing/fakesB.js')).fix);
-vi.mock('./mana.js', async () => (await import('./testing/fakesB.js')).mana);
-vi.mock('./mulligan.js', async () => (await import('./testing/fakesB.js')).mulligan);
-vi.mock('./multiplayer.js', async () => (await import('./testing/fakesB.js')).multiplayer);
-vi.mock('./sba.js', async () => (await import('./testing/fakesB.js')).sba);
-vi.mock('./triggers.js', async () => (await import('./testing/fakesB.js')).triggers);
-vi.mock('./zones.js', async () => (await import('./testing/fakesB.js')).zones);
-
-beforeEach(() => {
-  resetFakes();
-  wire({ checkTargets: checkAnswer, removeFromStack });
-});
+import * as zones from './zones.js';
 
 const anyTarget: TargetReq = { what: 'any', min: 1, max: 1, text: 'any target' };
 const targetCreature: TargetReq = { what: 'object', filter: { types: ['creature'] }, min: 1, max: 1, text: 'target creature' };
@@ -47,10 +29,11 @@ const dart = instant('Test Dart', '{R}', { abilities: [spellText('Test Dart deal
 const pinger = creature('Test Pinger', '{R}', 1, 1, { abilities: [ability('{0}: This deals 1 damage to any target.', 'understood', [{ op: 'damage', n: 1, to: { t: 'target', i: 0, req: anyTarget } }])] });
 const thinker = creature('Test Thinker', '{U}', 1, 1, { abilities: [ability('{0}: Probably nothing.', 'partial')] });
 
+/** Every seat stops everywhere and has mana of every colour floating, so that a cast is paid by the proposed plan. */
 function table(opts: ScenarioOptions = {}) {
-  const sc = scenario(opts);
+  const sc = scenario({ pools: Array.from({ length: opts.players ?? 2 }, () => 'WWUUBBRRGG'), ...opts });
   everyoneStopsEverywhere(sc.state);
-  return { sc, d: driver(engine, sc) };
+  return { sc, d: driver(sc) };
 }
 type T = ReturnType<typeof table>;
 
@@ -62,9 +45,20 @@ function passAround(t: T): GameEvent[] {
   for (let i = 0; i < n; i++) events = t.d.pass(t.sc.state.turn.priority as Seat).events;
   return events;
 }
+/** Pays with the proposed plan when the cost is being asked for. */
+const pay = (t: T): void => {
+  const prompt = t.sc.state.pending?.prompts[0];
+  if (prompt?.body.k === 'pay') t.d.answerDefault(prompt.seat);
+};
 const cast = (t: T, seat: Seat, name: string): ObjId => {
   t.d.act(seat, { t: 'cast', obj: t.sc.id(name), face: 'front' });
+  pay(t);
   return (stackTop(t.sc.state) as NonNullable<ReturnType<typeof stackTop>>).id;
+};
+/** Takes the default targets, then pays. */
+const aim = (t: T, seat: Seat): void => {
+  t.d.answerDefault(seat);
+  pay(t);
 };
 
 describe('resolving (CR 608)', () => {
@@ -133,7 +127,7 @@ describe('resolving (CR 608)', () => {
   it('an understood effect still resolves by hand in Stage 1: there is no executor for it', () => {
     const t = table({ hands: [[dart], []], battlefield: [[], [bear]] });
     cast(t, 0, 'Test Dart');
-    t.d.answerDefault(0);
+    aim(t, 0);
     passAround(t);
     expect(t.sc.state.pending?.prompts[0]).toMatchObject({ seat: 0, body: { k: 'resolveByHand', text: 'Test Dart deals 1 damage to target creature.' } });
   });
@@ -178,7 +172,7 @@ describe('resolving (CR 608)', () => {
 
   it('a manual stack item resolves by hand and then is gone', () => {
     const t = table();
-    const id = fakeZones.createStackAbility(t.sc.state, t.sc.lib, { kind: 'manual', controller: 1, source: null, ability: null, abilityIndex: null, text: 'Typed by a player.', confidence: 'none', bindings: {} });
+    const id = zones.createStackAbility(t.sc.state, t.sc.lib, { kind: 'manual', controller: 1, source: null, ability: null, abilityIndex: null, text: 'Typed by a player.', confidence: 'none', bindings: {}, sourceLki: null });
     passAround(t);
     expect(t.sc.state.pending?.prompts[0]).toMatchObject({ seat: 1, body: { k: 'resolveByHand', obj: id, text: 'Typed by a player.' } });
     t.d.answerDefault(1);
@@ -205,13 +199,13 @@ describe('resolving (CR 608)', () => {
 
 describe('targets on resolution (CR 608.2b)', () => {
   const gone = (t: T, name: string): void => {
-    fakeZones.moveObject(t.sc.state, t.sc.lib, makeMoveRequest(t.sc.id(name), 'graveyard', 'destroy'));
+    zones.moveObject(t.sc.state, t.sc.lib, makeMoveRequest(t.sc.id(name), 'graveyard', 'destroy'));
   };
 
   it('a spell whose only target is gone does not resolve: it is put into the graveyard', () => {
     const t = table({ hands: [[dart], []], battlefield: [[], [bear]] });
     const id = cast(t, 0, 'Test Dart');
-    t.d.answerDefault(0);
+    aim(t, 0);
     expect(getObject(t.sc.state, id).stack?.targets).toStrictEqual([[{ obj: t.sc.id('Test Bear') }]]);
     gone(t, 'Test Bear');
     const events = passAround(t);
@@ -227,6 +221,7 @@ describe('targets on resolution (CR 608.2b)', () => {
     t.d.act(0, { t: 'activate', obj: t.sc.id('Test Pinger'), ability: 0 });
     const prompt = t.sc.state.pending!.prompts[0]!;
     t.d.act(0, { t: 'answer', prompt: prompt.id, answer: { k: 'targets', chosen: [[{ player: 2 }]] } });
+    pay(t);
     const id = stackTop(t.sc.state)!.id;
     t.d.act(2, { t: 'concede' });
     const events = passAround(t);
@@ -240,7 +235,7 @@ describe('targets on resolution (CR 608.2b)', () => {
   ])('resolves when %s', (_name, change) => {
     const t = table({ hands: [[dart], []], battlefield: [[], [bear]] });
     cast(t, 0, 'Test Dart');
-    t.d.answerDefault(0);
+    aim(t, 0);
     change(t.sc.state);
     const events = passAround(t);
     expect(kinds(events, 'fizzled')).toHaveLength(0);
@@ -250,10 +245,10 @@ describe('targets on resolution (CR 608.2b)', () => {
   it('the same card back on the battlefield is a new object, not the target (CR 400.7)', () => {
     const t = table({ hands: [[dart], []], battlefield: [[], [bear]] });
     cast(t, 0, 'Test Dart');
-    t.d.answerDefault(0);
+    aim(t, 0);
     const bearId = t.sc.id('Test Bear');
-    const moved = fakeZones.moveObject(t.sc.state, t.sc.lib, makeMoveRequest(bearId, 'exile', 'effect'));
-    if (moved.k === 'moved' && moved.obj) fakeZones.moveObject(t.sc.state, t.sc.lib, makeMoveRequest(moved.obj, 'battlefield', 'effect'));
+    const moved = zones.moveObject(t.sc.state, t.sc.lib, makeMoveRequest(bearId, 'exile', 'effect'));
+    if (moved.k === 'moved' && moved.obj) zones.moveObject(t.sc.state, t.sc.lib, makeMoveRequest(moved.obj, 'battlefield', 'effect'));
     expect(t.sc.find('Test Bear').zone).toBe('battlefield');
     expect(kinds(passAround(t), 'fizzled')).toHaveLength(1);
   });
@@ -292,9 +287,9 @@ describe('removeFromStack (CR 701.6, 608.2b)', () => {
   });
 
   it('taking away a spell that is still being cast drops the rest of the cast', () => {
-    script.payMode = 'prompt';
     const t = table({ hands: [[bear], []] });
-    const id = cast(t, 0, 'Test Bear');
+    t.d.act(0, { t: 'cast', obj: t.sc.id('Test Bear'), face: 'front' });
+    const id = stackTop(t.sc.state)!.id;
     expect(t.sc.state.casting?.obj).toBe(id);
     expect(t.sc.state.pending?.prompts[0]?.body.k).toBe('pay');
     t.d.act(1, { t: 'fix', op: { op: 'removeStackItem', obj: id, to: 'graveyard' } });

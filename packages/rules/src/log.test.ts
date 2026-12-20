@@ -9,10 +9,6 @@ import { commander, creature, scenario, token } from './testing/scenario.js';
 import type { Scenario } from './testing/scenario.js';
 import { draw, moveObject, shuffleLibrary } from './zones.js';
 
-vi.mock('./characteristics.js', async () => (await import('./testing/mocksA.js')).characteristicsMock);
-vi.mock('./combat.js', async () => (await import('./testing/mocksA.js')).combatMock);
-vi.mock('./stack.js', async () => (await import('./testing/mocksA.js')).stackMockWith(await import('./zones.js')));
-vi.mock('./engine.js', async () => (await import('./testing/mocksA.js')).engineMock);
 
 const NAMES = ['Ann', 'Ben', 'Cy'];
 const bear = creature('Bear', '{1}{G}', 2, 2);

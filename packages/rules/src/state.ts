@@ -253,8 +253,17 @@ export interface GameObject {
   revealedTo: Seat[] | 'all';
   /** Present exactly while the object is on the stack. */
   stack: StackData | null;
-  /** Choices made as the permanent entered ("choose a color", CR 614.12c), by a name the ability uses. */
+  /**
+   * Choices made as the permanent entered ("choose a color", CR 614.12c), by a name the ability
+   * uses. Card data only: the engine's own per-object marks are typed fields (commanderStays).
+   */
   chosen: Record<string, Json>;
+  /**
+   * CR 704.6d, 903.9a: the owner of this commander, in a graveyard or in exile, chose to leave
+   * it there, so the state-based action does not ask again for this object. A new object (any
+   * zone change, CR 400.7) starts false.
+   */
+  commanderStays: boolean;
   /** Indexes (into Derived.abilities) of once-per-turn abilities already activated this turn (CR 606.3, 602.5b). */
   usedAbilities: number[];
 }
@@ -404,8 +413,19 @@ export interface PlayerState {
 
 export interface CombatAttacker {
   id: ObjId;
-  /** The player, planeswalker or battle attacked (CR 508.1b). */
-  target: Target;
+  /**
+   * The player, planeswalker or battle attacked (CR 508.1b). null: it attacks nothing, because
+   * the planeswalker it attacked was removed from combat (CR 506.4c). It is still an attacking
+   * creature and may be blocked, but deals no combat damage while unblocked (CR 510.1b) and
+   * none past its blockers with trample (CR 702.19f).
+   */
+  target: Target | null;
+  /**
+   * The defending player for this attacker (CR 506.2, 508.5, 802.2a): the player attacked, or
+   * the controller of the planeswalker attacked as it was declared. It stays when target
+   * becomes null (CR 508.5): that player's creatures are the ones that may block it.
+   */
+  defender: Seat;
   /** Blockers, in the order they were declared. */
   blockedBy: ObjId[];
   /** Stays true once blocked, even if every blocker leaves (CR 509.1h). */
@@ -413,7 +433,12 @@ export interface CombatAttacker {
 }
 export interface CombatBlocker { id: ObjId; blocking: ObjId[] }
 
-/** Present from the beginning of combat to the end of combat step (CR 506.1). */
+/**
+ * Present from the beginning of combat to the end of combat step (CR 506.1). OWNER: turn.ts
+ * creates it (makeCombat) as the beginning of combat step starts and sets it to null as the end
+ * of combat step ends; combat.ts fills it in and only creates one itself when a fix jumped
+ * straight into a combat step. Everything else reads it or goes through combat.ts.
+ */
 export interface CombatState {
   attackers: CombatAttacker[];
   blockers: CombatBlocker[];
@@ -495,6 +520,11 @@ export interface ContinuousEffect {
   /** locked: the set fixed when the effect began (CR 611.2c). filter: re-evaluated every time. */
   affected: { locked: ObjId[] } | { filter: ObjectFilter };
   modify: Modification;
+  /**
+   * From a characteristic-defining ability (CR 604.3): within its layer it applies before every
+   * effect that is not (CR 613.3). A setPT from a CDA belongs to layer 7a.
+   */
+  cda: boolean;
   duration: EffectDuration;
   /** The turn it was created on. */
   createdTurn: number;
@@ -522,6 +552,11 @@ export interface ReplacementEffect {
 /** A delayed triggered ability (CR 603.7). */
 export interface DelayedTrigger {
   id: string;
+  /**
+   * GameState.eventSeq when it was created: only events with seq at or after this can trigger
+   * it (CR 603.7a: it does not look back), and it orders delayed triggers made in one action.
+   */
+  created: number;
   controller: Seat;
   source: ObjId | null;
   when: TriggerIR;
@@ -823,8 +858,14 @@ export function makeObject(init: {
     revealedTo: [],
     stack: null,
     chosen: {},
+    commanderStays: false,
     usedAbilities: [],
   };
+}
+
+/** A combat with nothing declared (CR 506.1); see CombatState for who creates and ends it. */
+export function makeCombat(): CombatState {
+  return { attackers: [], blockers: [], attackersDeclared: false, blockersDeclared: false, firstStrikeStep: false, dealtFirstStrike: [] };
 }
 
 export function emptyPaid(): PaidRecord {
@@ -1181,7 +1222,8 @@ export function invariants(state: GameState, lib?: CardLibrary): string[] {
     const attacking = new Set(turn.combat.attackers.map((a) => a.id));
     const blocking = new Set(turn.combat.blockers.map((b) => b.id));
     for (const a of turn.combat.attackers) {
-      targetOk(a.target, 'attacker ' + a.id + ' target');
+      if (a.target !== null) targetOk(a.target, 'attacker ' + a.id + ' target');
+      if (!seatOk(a.defender)) say('attacker ' + a.id + ' has defender ' + a.defender + ' out of range');
       for (const b of a.blockedBy) if (!blocking.has(b)) say('attacker ' + a.id + ' is blocked by ' + b + ', which is not a blocker');
     }
     for (const b of turn.combat.blockers) {

@@ -4,12 +4,9 @@ import { dataSpan, tapForMana } from './ir.js';
 import { planPayment, planPaymentWith, maxAffordableX } from './payment.js';
 import type { AbilityOf } from './ir.js';
 import { printedName } from './library.js';
-import { costOf, putOnStack } from './testing/mocksC.js';
+import { costOf, putOnStack } from './testing/harness.js';
 import { artifact, basic, creature, expectInvariants, land, placed, scenario, sorcery, type Placement, type Scenario } from './testing/scenario.js';
 
-vi.mock('./characteristics.js', async () => (await import('./testing/mocksC.js')).characteristicsMock);
-vi.mock('./commander.js', async () => (await import('./testing/mocksC.js')).commanderMock);
-vi.mock('./zones.js', async () => (await import('./testing/mocksC.js')).zonesMock);
 
 // Invented cards: every name here is made up for the tests.
 const forest = (n: number): Placement => basic('Forest', 'Forest ' + n);

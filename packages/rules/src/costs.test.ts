@@ -1,20 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import { openPrompts, recordAnswer } from './agenda.js';
 import { findNonJson, hashState } from './clone.js';
-import { canPay, canPayFor, checkAnswer, payCost, payCostFor, runTask, totalCost } from './costs.js';
+import { canPay, canPayFor, checkAnswer, payCost, runTask, totalCost } from './costs.js';
 import type { AbilityIR, CostIR, CostPart } from './ir.js';
 import { dataSpan, tapForMana } from './ir.js';
 import { activateManaAbility } from './mana.js';
 import type { Answer } from './prompts.js';
 import { task, type TaskOf } from './state.js';
-import { costOf, putAbilityOnStack, putOnStack } from './testing/mocksC.js';
+import { costOf, putAbilityOnStack, putOnStack } from './testing/harness.js';
 import {
   artifact, basic, commander, creature, expectInvariants, placed, scenario, sorcery, type Placement, type Scenario,
 } from './testing/scenario.js';
 
-vi.mock('./characteristics.js', async () => (await import('./testing/mocksC.js')).characteristicsMock);
-vi.mock('./commander.js', async () => (await import('./testing/mocksC.js')).commanderMock);
-vi.mock('./zones.js', async () => (await import('./testing/mocksC.js')).zonesMock);
 
 const forest = (n: number): Placement => basic('Forest', 'Forest ' + n);
 const cub = creature('Cub', '{1}{G}', 1, 1);
@@ -124,7 +121,7 @@ describe('payCost: the parts of a cost', () => {
 
   it('taps the source for {T}', () => {
     const sc = table([bearTap()]);
-    const out = payCost(sc.state, sc.lib, 0, { tap: true, parts: [] }, sc.id('Pit Bear'), { plan: null, x: null, chosen: [] });
+    const out = payCost(sc.state, sc.lib, 0, { tap: true, parts: [] }, sc.id('Pit Bear'), { plan: null, x: null, chosen: [] }, null);
     expect(out).toMatchObject({ ok: true, paid: { tapped: [sc.id('Pit Bear')] } });
     expect(sc.find('Pit Bear').status.tapped).toBe(true);
     expectInvariants(sc.state, sc.lib);
@@ -137,27 +134,27 @@ describe('payCost: the parts of a cost', () => {
   ])('refuses {T} for %s, and changes nothing', (_name, make, name, text) => {
     const sc = make();
     const before = hashState(sc.state);
-    const out = payCost(sc.state, sc.lib, 0, { tap: true, parts: [] }, sc.id(name), { plan: null, x: null, chosen: [] });
+    const out = payCost(sc.state, sc.lib, 0, { tap: true, parts: [] }, sc.id(name), { plan: null, x: null, chosen: [] }, null);
     expect(out).toMatchObject({ ok: false, reason: expect.stringContaining(text) });
     expect(hashState(sc.state)).toBe(before);
   });
 
   it('refuses {T} when there is no source', () => {
     const sc = table([]);
-    expect(payCost(sc.state, sc.lib, 0, { tap: true, parts: [] }, null, { plan: null, x: null, chosen: [] })).toMatchObject({ ok: false });
+    expect(payCost(sc.state, sc.lib, 0, { tap: true, parts: [] }, null, { plan: null, x: null, chosen: [] }, null)).toMatchObject({ ok: false });
   });
 
   it('untaps the source for {Q}, only when it is tapped', () => {
     const sc = table([bearTap({ tapped: true })]);
-    expect(payCost(sc.state, sc.lib, 0, { untap: true, parts: [] }, sc.id('Pit Bear'), { plan: null, x: null, chosen: [] })).toMatchObject({ ok: true });
+    expect(payCost(sc.state, sc.lib, 0, { untap: true, parts: [] }, sc.id('Pit Bear'), { plan: null, x: null, chosen: [] }, null)).toMatchObject({ ok: true });
     expect(sc.find('Pit Bear').status.tapped).toBe(false);
-    expect(payCost(sc.state, sc.lib, 0, { untap: true, parts: [] }, sc.id('Pit Bear'), { plan: null, x: null, chosen: [] })).toMatchObject({ ok: false });
+    expect(payCost(sc.state, sc.lib, 0, { untap: true, parts: [] }, sc.id('Pit Bear'), { plan: null, x: null, chosen: [] }, null)).toMatchObject({ ok: false });
   });
 
   it('sacrifices the source itself', () => {
     const sc = table([bearTap()]);
     const id = sc.id('Pit Bear');
-    const out = payCost(sc.state, sc.lib, 0, { parts: [{ k: 'sacrifice', what: { t: 'self' }, n: 1 }] }, id, { plan: null, x: null, chosen: [[]] });
+    const out = payCost(sc.state, sc.lib, 0, { parts: [{ k: 'sacrifice', what: { t: 'self' }, n: 1 }] }, id, { plan: null, x: null, chosen: [[]] }, null);
     expect(out).toMatchObject({ ok: true, paid: { sacrificed: [id] } });
     expect(sc.state.objects[id]).toBeUndefined();
     expect(sc.all('Pit Bear')[0]!.zone).toBe('graveyard');
@@ -180,7 +177,7 @@ describe('payCost: the parts of a cost', () => {
     it.each(cases)('pays: $name', ({ part: p, chosen, check }) => {
       const sc = world();
       const ids = chosen.map((n) => sc.id(n));
-      const out = payCost(sc.state, sc.lib, 0, { parts: [p] }, null, { plan: null, x: null, chosen: [ids] });
+      const out = payCost(sc.state, sc.lib, 0, { parts: [p] }, null, { plan: null, x: null, chosen: [ids] }, null);
       expect(out.ok, out.ok ? '' : out.reason).toBe(true);
       if (out.ok) check(sc, out.paid);
       expectInvariants(sc.state, sc.lib);
@@ -198,7 +195,7 @@ describe('payCost: the parts of a cost', () => {
       const sc = world();
       if (name.startsWith('a tapped')) sc.find('Goat').status.tapped = true;
       const before = hashState(sc.state);
-      const out = payCost(sc.state, sc.lib, 0, { parts: [p] }, null, { plan: null, x: null, chosen: [chosen.map((n) => sc.id(n, n === 'Their Goat' ? { owner: 1 } : {}))] });
+      const out = payCost(sc.state, sc.lib, 0, { parts: [p] }, null, { plan: null, x: null, chosen: [chosen.map((n) => sc.id(n, n === 'Their Goat' ? { owner: 1 } : {}))] }, null);
       expect(out).toMatchObject({ ok: false, reason: expect.stringContaining(text) });
       expect(hashState(sc.state)).toBe(before);
     });
@@ -206,9 +203,9 @@ describe('payCost: the parts of a cost', () => {
 
   it('pays life, announced to all, and refuses more than the player has (CR 118.3, 119.4)', () => {
     const sc = table([], { life: 5 });
-    expect(payCost(sc.state, sc.lib, 0, { parts: [{ k: 'life', n: 6 }] }, null, { plan: null, x: null, chosen: [[]] })).toMatchObject({ ok: false });
+    expect(payCost(sc.state, sc.lib, 0, { parts: [{ k: 'life', n: 6 }] }, null, { plan: null, x: null, chosen: [[]] }, null)).toMatchObject({ ok: false });
     expect(sc.state.players[0]!.life).toBe(5);
-    const out = payCost(sc.state, sc.lib, 0, { parts: [{ k: 'life', n: 5 }] }, null, { plan: null, x: null, chosen: [[]] });
+    const out = payCost(sc.state, sc.lib, 0, { parts: [{ k: 'life', n: 5 }] }, null, { plan: null, x: null, chosen: [[]] }, null);
     expect(out).toMatchObject({ ok: true, paid: { life: 5 } });
     expect(sc.state.players[0]!.life).toBe(0);
     expect(sc.state.events.at(-1)!.e).toStrictEqual({ k: 'life', seat: 0, delta: -5, cause: 'payment' });
@@ -218,22 +215,22 @@ describe('payCost: the parts of a cost', () => {
     const sc = table([placed(artifact('Battery', '{1}'), { counters: { charge: 2 } })]);
     const id = sc.id('Battery');
     const part: CostPart = { k: 'removeCounters', kind: 'charge', n: 2 };
-    expect(payCost(sc.state, sc.lib, 0, { parts: [{ ...part, n: 3 }] }, id, { plan: null, x: null, chosen: [[]] })).toMatchObject({ ok: false });
-    expect(payCost(sc.state, sc.lib, 0, { parts: [part] }, id, { plan: null, x: null, chosen: [[]] })).toMatchObject({ ok: true });
+    expect(payCost(sc.state, sc.lib, 0, { parts: [{ ...part, n: 3 }] }, id, { plan: null, x: null, chosen: [[]] }, null)).toMatchObject({ ok: false });
+    expect(payCost(sc.state, sc.lib, 0, { parts: [part] }, id, { plan: null, x: null, chosen: [[]] }, null)).toMatchObject({ ok: true });
     expect(sc.find('Battery').counters).toStrictEqual({});
     expectInvariants(sc.state, sc.lib);
   });
 
   it('refuses a part it could not read', () => {
     const sc = table([]);
-    expect(payCost(sc.state, sc.lib, 0, { parts: [{ k: 'unread', text: 'Do a handstand' }] }, null, { plan: null, x: null, chosen: [[]] })).toMatchObject({ ok: false, reason: expect.stringContaining('by hand') });
+    expect(payCost(sc.state, sc.lib, 0, { parts: [{ k: 'unread', text: 'Do a handstand' }] }, null, { plan: null, x: null, chosen: [[]] }, null)).toMatchObject({ ok: false, reason: expect.stringContaining('by hand') });
   });
 
   it('uses X for the number of a part', () => {
     const sc = table([], { life: 10 });
     const cost: CostIR = { parts: [{ k: 'life', n: { x: true } }] };
-    expect(payCost(sc.state, sc.lib, 0, cost, null, { plan: null, x: null, chosen: [[]] })).toMatchObject({ ok: false });
-    expect(payCost(sc.state, sc.lib, 0, cost, null, { plan: null, x: 4, chosen: [[]] })).toMatchObject({ ok: true, paid: { life: 4 } });
+    expect(payCost(sc.state, sc.lib, 0, cost, null, { plan: null, x: null, chosen: [[]] }, null)).toMatchObject({ ok: false });
+    expect(payCost(sc.state, sc.lib, 0, cost, null, { plan: null, x: 4, chosen: [[]] }, null)).toMatchObject({ ok: true, paid: { life: 4 } });
   });
 });
 
@@ -245,7 +242,7 @@ describe('payCost: mana (CR 601.2g-h)', () => {
     const cost = costOf('{1}{G}');
     const mark = sc.state.eventSeq;
     const plan = { taps: ['Forest 1', 'Forest 2'].map((n) => ({ source: sc.id(n), ability: 0, produce: ['G' as const] })), fromPool: [0, 1], life: 0, x: null };
-    const out = payCost(sc.state, sc.lib, 0, cost, null, { ...none, plan });
+    const out = payCost(sc.state, sc.lib, 0, cost, null, { ...none, plan }, null);
     expect(out).toMatchObject({ ok: true });
     expect(out.ok && out.paid.mana.map((u) => u.type)).toStrictEqual(['G', 'G']);
     expect(sc.state.players[0]!.pool).toStrictEqual([]);
@@ -256,7 +253,7 @@ describe('payCost: mana (CR 601.2g-h)', () => {
 
   it('spends from the pool as it stands when there is no plan, and leaves the rest', () => {
     const sc = table([], { pool: 'GGW' });
-    const out = payCost(sc.state, sc.lib, 0, costOf('{1}{G}'), null, { ...none, plan: null });
+    const out = payCost(sc.state, sc.lib, 0, costOf('{1}{G}'), null, { ...none, plan: null }, null);
     expect(out).toMatchObject({ ok: true });
     expect(sc.state.players[0]!.pool).toHaveLength(1);
     expect(out.ok && out.paid.mana).toHaveLength(2);
@@ -265,10 +262,10 @@ describe('payCost: mana (CR 601.2g-h)', () => {
   it('refuses a pool that cannot pay, and a plan that pays too much or too little', () => {
     const sc = table([forest(1), forest(2)], { pool: 'G' });
     const before = hashState(sc.state);
-    expect(payCost(sc.state, sc.lib, 0, costOf('{1}{G}'), null, { ...none, plan: null })).toMatchObject({ ok: false, reason: expect.stringContaining('pool') });
+    expect(payCost(sc.state, sc.lib, 0, costOf('{1}{G}'), null, { ...none, plan: null }, null)).toMatchObject({ ok: false, reason: expect.stringContaining('pool') });
     const cost = costOf('{G}');
-    expect(payCost(sc.state, sc.lib, 0, cost, null, { ...none, plan: { taps: [], fromPool: [], life: 0, x: null } })).toMatchObject({ ok: false });
-    expect(payCost(sc.state, sc.lib, 0, cost, null, { ...none, plan: { taps: [{ source: sc.id('Forest 1'), ability: 0, produce: ['G'] }], fromPool: [0, 1], life: 0, x: null } }))
+    expect(payCost(sc.state, sc.lib, 0, cost, null, { ...none, plan: { taps: [], fromPool: [], life: 0, x: null } }, null)).toMatchObject({ ok: false });
+    expect(payCost(sc.state, sc.lib, 0, cost, null, { ...none, plan: { taps: [{ source: sc.id('Forest 1'), ability: 0, produce: ['G'] }], fromPool: [0, 1], life: 0, x: null } }, null))
       .toMatchObject({ ok: false, reason: expect.stringContaining('exactly') });
     expect(hashState(sc.state)).toBe(before);
   });
@@ -286,7 +283,7 @@ describe('payCost: mana (CR 601.2g-h)', () => {
         ? { taps: [], fromPool: [4], life: 0, x: null }
         : { taps: [{ source: sc.id('Forest 1'), ability: 0, produce: ['G' as const] }], fromPool: [0], life: 0, x: null };
     const before = hashState(sc.state);
-    expect(payCost(sc.state, sc.lib, 0, costOf('{G}'), null, { ...none, plan })).toMatchObject({ ok: false, reason: expect.stringContaining(text) });
+    expect(payCost(sc.state, sc.lib, 0, costOf('{G}'), null, { ...none, plan }, null)).toMatchObject({ ok: false, reason: expect.stringContaining(text) });
     expect(hashState(sc.state)).toBe(before);
   });
 
@@ -294,17 +291,17 @@ describe('payCost: mana (CR 601.2g-h)', () => {
     const sc = table([creature('Pit Bear', '{G}', 1, 1, { abilities: [tapForMana('G')] })]);
     const id = sc.id('Pit Bear');
     const plan = { taps: [{ source: id, ability: 0, produce: ['G' as const] }], fromPool: [0], life: 0, x: null };
-    expect(payCost(sc.state, sc.lib, 0, costOf('{G}', [], { tap: true }), id, { ...none, plan })).toMatchObject({ ok: false, reason: expect.stringContaining('twice') });
+    expect(payCost(sc.state, sc.lib, 0, costOf('{G}', [], { tap: true }), id, { ...none, plan }, null)).toMatchObject({ ok: false, reason: expect.stringContaining('twice') });
   });
 
   it('pays Phyrexian life with the plan, and X from the choices', () => {
     const sc = table([forest(1), forest(2), forest(3)], { life: 10 });
     const planned = (cost: CostIR, x: number | null) => sc.state && canPayFor(sc.state, sc.lib, 0, cost, null, null, x);
     expect(planned(costOf('{X}{G/P}'), 3)).toBe(true);
-    const out = payCost(sc.state, sc.lib, 0, costOf('{G/P}'), null, { ...none, plan: { taps: [], fromPool: [], life: 2, x: null } });
+    const out = payCost(sc.state, sc.lib, 0, costOf('{G/P}'), null, { ...none, plan: { taps: [], fromPool: [], life: 2, x: null } }, null);
     expect(out).toMatchObject({ ok: true, paid: { life: 2 } });
     expect(sc.state.players[0]!.life).toBe(8);
-    expect(payCost(sc.state, sc.lib, 0, costOf('{X}'), null, { ...none, plan: null })).toMatchObject({ ok: false, reason: expect.stringContaining('X') });
+    expect(payCost(sc.state, sc.lib, 0, costOf('{X}'), null, { ...none, plan: null }, null)).toMatchObject({ ok: false, reason: expect.stringContaining('X') });
   });
 
   it('spends restricted mana only for what it allows (CR 106.6)', () => {
@@ -314,9 +311,9 @@ describe('payCost: mana (CR 601.2g-h)', () => {
     putOnStack(sc.state, sc.id('Brew'));
     const cost = costOf('{G}');
     const before = hashState(sc.state);
-    expect(payCostFor(sc.state, sc.lib, 0, cost, null, { ...none, plan: null }, sc.id('Brew'))).toMatchObject({ ok: false });
+    expect(payCost(sc.state, sc.lib, 0, cost, null, { ...none, plan: null }, sc.id('Brew'))).toMatchObject({ ok: false });
     expect(hashState(sc.state)).toBe(before);
-    expect(payCostFor(sc.state, sc.lib, 0, cost, null, { ...none, plan: null }, sc.id('Cub'))).toMatchObject({ ok: true });
+    expect(payCost(sc.state, sc.lib, 0, cost, null, { ...none, plan: null }, sc.id('Cub'))).toMatchObject({ ok: true });
   });
 
   it('is all or nothing: a part that fails stops the mana and the taps too', () => {
@@ -324,9 +321,9 @@ describe('payCost: mana (CR 601.2g-h)', () => {
     const cost: CostIR = { mana: costOf('{G}').mana as never, parts: [{ k: 'sacrifice', what: { t: 'choose', filter: { types: ['creature'] } }, n: 1 }] };
     const plan = { taps: [{ source: sc.id('Forest 1'), ability: 0, produce: ['G' as const] }], fromPool: [0], life: 0, x: null };
     const before = hashState(sc.state);
-    expect(payCost(sc.state, sc.lib, 0, cost, null, { plan, x: null, chosen: [[]] })).toMatchObject({ ok: false });
+    expect(payCost(sc.state, sc.lib, 0, cost, null, { plan, x: null, chosen: [[]] }, null)).toMatchObject({ ok: false });
     expect(hashState(sc.state)).toBe(before);
-    expect(payCost(sc.state, sc.lib, 0, cost, null, { plan, x: null, chosen: [[sc.id('Goat')]] })).toMatchObject({ ok: true });
+    expect(payCost(sc.state, sc.lib, 0, cost, null, { plan, x: null, chosen: [[sc.id('Goat')]] }, null)).toMatchObject({ ok: true });
     expect(sc.find('Forest 1').status.tapped).toBe(true);
     expectInvariants(sc.state, sc.lib);
   });

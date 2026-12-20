@@ -10,8 +10,8 @@
 // before it. collect() runs after a whole action, so it rebuilds that from the events: an
 // object that entered later in the batch did not see earlier events, and an object that left
 // later in the batch is read from the last known information its zone event carries. Objects
-// that leave the battlefield in one run of zone events (zones.moveObjects emits them back to
-// back) left at the same time and see each other leave.
+// that leave the battlefield with the same batch number on their zone events (one
+// zones.moveObjects call) left at the same time and see each other leave.
 import { ask, makePrompt, takeAnswer } from './agenda.js';
 import * as characteristics from './characteristics.js';
 import { clone } from './clone.js';
@@ -24,7 +24,7 @@ import type { CardLibrary } from './library.js';
 import type { TriggerOption } from './prompts.js';
 import type { Binding, Derived, GameState, ObjId, PendingTrigger, Seat } from './state.js';
 import {
-  apnapOrder, countersOn, findObject, getObject, hasKeyword, hasSubtype, hasSupertype, hasType, isPlaying, playerOf,
+  apnapOrder, countersOn, findObject, hasKeyword, hasSubtype, hasSupertype, hasType, isPlaying, playerOf,
 } from './state.js';
 import { newId } from './rng.js';
 import * as zones from './zones.js';
@@ -139,7 +139,7 @@ interface Candidate {
   d: Derived;
   /** seq of the event that put it onto the battlefield in this batch; -1: it was there before. */
   entered: number;
-  /** For an object that left: the seq of its zone event and the first seq of the simultaneous run it belongs to. */
+  /** For an object that left: the seq of its zone event and the batch number of the simultaneous move it belongs to. */
   left: { seq: number; run: number } | null;
 }
 
@@ -247,18 +247,14 @@ export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ct
 function candidates(state: GameState, lib: CardLibrary, events: readonly GameEvent[]): { pool: Candidate[]; runs: Map<number, number> } {
   const entered = new Map<ObjId, number>();
   const left = new Map<ObjId, { seq: number; run: number; lki: Derived }>();
+  // Objects that leave together (one zones.moveObjects call) share the event's batch number.
   const runs = new Map<number, number>();
-  let run = -1;
-  let prevWasLeave = false;
   for (const e of events) {
     const b = e.e;
-    const isLeave = b.k === 'zone' && b.from === 'battlefield' && b.to !== 'battlefield';
-    if (isLeave) {
-      if (!prevWasLeave) run = e.seq;
-      runs.set(e.seq, run);
-      left.set(b.old, { seq: e.seq, run, lki: b.lki });
+    if (b.k === 'zone' && b.from === 'battlefield' && b.to !== 'battlefield') {
+      runs.set(e.seq, b.batch);
+      left.set(b.old, { seq: e.seq, run: b.batch, lki: b.lki });
     }
-    prevWasLeave = isLeave;
     if (b.k === 'zone' && b.to === 'battlefield' && b.new !== null) entered.set(b.new, e.seq);
     if (b.k === 'created' && b.zone === 'battlefield') entered.set(b.obj, e.seq);
   }
@@ -298,7 +294,7 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
     if (d) return d;
     return findObject(state, id) ? characteristics.chars(state, lib, id) : null;
   };
-  // The first seq of the run of simultaneous leave events each leave event belongs to.
+  // The batch number of each leave event.
   const runOf = (seq: number): number => runs.get(seq) ?? seq;
 
   let added = 0;
@@ -335,6 +331,8 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
       // Delayed triggered abilities (CR 603.7); one without a duration triggers once (603.7b).
       for (const dt of [...state.delayed]) {
         const ctx: Ctx = { controller: dt.controller, source: dt.source };
+        // CR 603.7a: a delayed trigger does not see what happened before it was created.
+        if (e.seq < dt.created) continue;
         if (!isPlaying(state, ctx.controller) || !triggerMatches(state, dt.when, fact, ctx)) continue;
         const ability: AbilityOf<'triggered'> = {
           kind: 'triggered', conf: dt.confidence, span: dataSpan(dt.text), when: clone(dt.when), optional: false, effect: clone(dt.effect),
@@ -375,10 +373,8 @@ function putOne(state: GameState, lib: CardLibrary, t: PendingTrigger): void {
     text: t.text,
     confidence: t.confidence,
     bindings: clone(t.bindings),
+    sourceLki: t.sourceLki,
   });
-  // StackAbilityInit has no field for the source's last known information: fill it in here.
-  const stack = getObject(state, id).stack;
-  if (stack && stack.sourceLki === null && t.sourceLki !== null) stack.sourceLki = clone(t.sourceLki);
   emit(state, 'public', { k: 'trigger', obj: id, controller: t.controller });
 }
 

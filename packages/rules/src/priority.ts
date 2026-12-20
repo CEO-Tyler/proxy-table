@@ -20,7 +20,7 @@ import * as mulligan from './mulligan.js';
 import * as sba from './sba.js';
 import * as stack from './stack.js';
 import type { GameState, Seat, Task, TaskOf } from './state.js';
-import { findObject, isPlaying, livingSeats, nextSeat, stackTop, task, yieldKey } from './state.js';
+import { isPlaying, livingSeats, nextSeat, stackTop, task, yieldKey } from './state.js';
 import * as triggers from './triggers.js';
 import * as turn from './turn.js';
 import * as zones from './zones.js';
@@ -49,6 +49,8 @@ export const advance: PriorityModule['advance'] = (state, lib) => {
   // (and the hashes seen) start again. A game where everybody auto-passes therefore runs on
   // across turns, and ends by itself when a library runs out (CR 704.5b).
   let rounds = 0;
+  const holderBefore = state.turn.priority;
+  const seqBefore = state.eventSeq;
   let where = stepKey(state);
   const seen = new Set<string>();
 
@@ -99,9 +101,13 @@ export const advance: PriorityModule['advance'] = (state, lib) => {
       continue;
     }
     if (autoPass(state, lib, holder)) {
-      pass(state, lib, holder);
+      // An automatic pass leaves no event (events.ts): the log and the cues skip it.
+      passQuietly(state, holder);
       continue;
     }
+    // The game now waits for this player. Said once per change: when the holder is new, or
+    // when anything happened on the way here.
+    if (holder !== holderBefore || state.eventSeq !== seqBefore) emit(state, 'public', { k: 'priority', seat: holder });
     return;
   }
 };
@@ -151,21 +157,26 @@ export const givePriority: PriorityModule['givePriority'] = (state, seat) => {
     return;
   }
   state.turn.priority = to;
-  emit(state, 'public', { k: 'priority', seat: to });
 };
 
 export const pass: PriorityModule['pass'] = (state, _lib, seat) => {
   emit(state, 'public', { k: 'pass', seat });
+  passQuietly(state, seat);
+};
+
+function passQuietly(state: GameState, seat: Seat): void {
   if (!state.turn.passes.includes(seat)) state.turn.passes.push(seat);
   moveOn(state, seat);
-};
+}
 
 /**
  * After from passed (or left): priority goes to the next player in turn order who has not yet
  * passed (CR 117.3d); when every player still in the game has passed in succession, the top of
- * the stack resolves or the step ends (CR 117.4, 405.5).
+ * the stack resolves or the step ends (CR 117.4, 405.5). The one place that queues 'resolveTop'
+ * (always { phase: 'check', step: 0 }) and 'endStep' for a round of passes: multiplayer.ts calls
+ * it too when the player holding priority leaves the game.
  */
-function moveOn(state: GameState, from: Seat): void {
+export function moveOn(state: GameState, from: Seat): void {
   const t = state.turn;
   // Passes of players who have left since do not count, and are not waited for.
   t.passes = t.passes.filter((s) => isPlaying(state, s));
@@ -180,7 +191,6 @@ function moveOn(state: GameState, from: Seat): void {
   let to = nextSeat(state, from);
   for (let i = 0; i < state.seats && t.passes.includes(to); i++) to = nextSeat(state, to);
   t.priority = to;
-  emit(state, 'public', { k: 'priority', seat: to });
 }
 
 /** Event kinds that are part of every round of passing: they do not end a "pass until something changes". */
@@ -230,8 +240,9 @@ function autoPass(state: GameState, lib: CardLibrary, seat: Seat): boolean {
   }
 
   if (!stop) return true;
-  // Opt-in, and it leaks: pass when there is nothing the seat could do but pass.
-  if (stops.skipWhenNothingToDo && !casting.playableActions(state, lib, seat).some((h) => h.action.t !== 'pass')) return true;
+  // Opt-in, and it leaks: pass when there is nothing the seat could do but pass. Mana abilities
+  // do not count: mana with nothing to spend it on is nothing to do.
+  if (stops.skipWhenNothingToDo && !casting.playableActions(state, lib, seat).some((h) => h.action.t !== 'pass' && h.action.t !== 'manaAbility')) return true;
   return false;
 }
 
@@ -239,8 +250,7 @@ function autoPass(state: GameState, lib: CardLibrary, seat: Seat): boolean {
 function isAttacked(state: GameState, seat: Seat): boolean {
   const fight = state.turn.combat;
   if (!fight) return false;
-  return fight.attackers.some((a) =>
-    'player' in a.target ? a.target.player === seat : findObject(state, a.target.obj)?.controller === seat);
+  return fight.attackers.some((a) => a.defender === seat);
 }
 
 // ---------------------------------------------------------------------------------------------

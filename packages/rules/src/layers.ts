@@ -219,12 +219,15 @@ interface Prepared {
   suspect: boolean;
 }
 
-const byTimestamp = (a: Prepared, b: Prepared): number => a.e.timestamp - b.e.timestamp || (a.e.id < b.e.id ? -1 : a.e.id > b.e.id ? 1 : 0);
+/** CR 613.3: characteristic-defining abilities first, then timestamp order (CR 613.7), ties by id. */
+const byTimestamp = (a: Prepared, b: Prepared): number =>
+  Number(b.e.cda) - Number(a.e.cda) || a.e.timestamp - b.e.timestamp || (a.e.id < b.e.id ? -1 : a.e.id > b.e.id ? 1 : 0);
 
 /**
- * The active effects by layer (index in LAYERS), each list in timestamp order (CR 613.7), ties
- * broken by id so the order never depends on how effects are stored. Layer 7a holds the
- * characteristic-defining abilities, so they come before 7b by layer (CR 613.3, 613.4a).
+ * The active effects by layer (index in LAYERS): those from characteristic-defining abilities
+ * first (ContinuousEffect.cda, CR 613.3), then timestamp order (CR 613.7), ties broken by id so
+ * the order never depends on how effects are stored. A setPT with cda is filed under layer 7a
+ * whatever its layer field says (CR 613.4a).
  *
  * suspect: an effect whose filter reads a characteristic that a LATER effect of the same layer
  * writes. The rules would apply it after that later effect (CR 613.8b), timestamp order does not.
@@ -235,7 +238,8 @@ function planEffects(state: GameState): Prepared[][] {
   const plan: Prepared[][] = LAYERS.map(() => []);
   for (const e of state.effects) {
     if (!effectActive(state, e)) continue;
-    const list = plan[LAYERS.indexOf(e.layer)];
+    const layer: Layer = e.cda && e.modify.k === 'setPT' ? '7a' : e.layer;
+    const list = plan[LAYERS.indexOf(layer)];
     if (list) list.push({ e, reads: 'filter' in e.affected ? readsOf(e.affected.filter) : 0, writes: writesOf(e.modify), suspect: false });
   }
   for (const list of plan) {

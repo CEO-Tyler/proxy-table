@@ -9,7 +9,7 @@
 import { ask, makePrompt, takeAnswer } from './agenda.js';
 import { chars } from './characteristics.js';
 import { clone } from './clone.js';
-import { removeFromCombat } from './combat.js';
+import { defenderFor, removeFromCombat } from './combat.js';
 import type { MoveResult, StackAbilityInit, ZonesModule } from './contracts.js';
 import type { Visibility } from './events.js';
 import { emit } from './events.js';
@@ -154,7 +154,7 @@ function cleanCounters(counters: Record<string, number>): Record<string, number>
 }
 
 /** The move itself, with the last known information already taken. */
-function carryOut(state: GameState, req: MoveRequest, lki: Derived, batch: ReadonlySet<ObjId>): MoveResult {
+function carryOut(state: GameState, req: MoveRequest, lki: Derived, batch: ReadonlySet<ObjId>, batchNo: number): MoveResult {
   const old = findObject(state, req.obj);
   if (!old) return { k: 'gone' };
   const from = old.zone;
@@ -211,7 +211,7 @@ function carryOut(state: GameState, req: MoveRequest, lki: Derived, batch: Reado
   if (card) card.obj = created ? created.id : null;
 
   emit(state, moveVisibility(state, old, created), {
-    k: 'zone', from, to, old: old.id, new: created ? created.id : null, card: old.card, seat: old.owner, cause: req.cause, lki,
+    k: 'zone', from, to, old: old.id, new: created ? created.id : null, card: old.card, seat: old.owner, cause: req.cause, lki, batch: batchNo,
   });
   return { k: 'moved', old: old.id, obj: created ? created.id : null, to };
 }
@@ -223,7 +223,7 @@ function lastKnown(state: GameState, lib: CardLibrary, id: ObjId): Derived {
 
 function moveOne(
   state: GameState, lib: CardLibrary, req: MoveRequest, lki: Derived | null, batch: ReadonlySet<ObjId>,
-  memo: MoveMemo | null, queueAt: { index: number } | null,
+  memo: MoveMemo | null, queueAt: { index: number } | null, batchNo: number = state.eventSeq,
 ): MoveResult {
   const obj = findObject(state, req.obj);
   if (!obj) return { k: 'gone' };
@@ -236,7 +236,7 @@ function moveOne(
       return { k: 'deferred' };
     }
   }
-  return carryOut(state, req, lki ?? lastKnown(state, lib, obj.id), batch);
+  return carryOut(state, req, lki ?? lastKnown(state, lib, obj.id), batch, batchNo);
 }
 
 export const moveObject: ZonesModule['moveObject'] = (state, lib, request) =>
@@ -247,10 +247,12 @@ export const moveObjects: ZonesModule['moveObjects'] = (state, lib, requests) =>
   const lkis = requests.map((r) => (findObject(state, r.obj) ? lastKnown(state, lib, r.obj) : null));
   const batch = new Set(requests.map((r) => r.obj));
   const queueAt = { index: -1 };
+  // One batch number for the whole call (events.ts): the seq its first event gets.
+  const batchNo = state.eventSeq;
   return requests.map((req, i) => {
     // Deferred commanders queue in request order beneath whatever waits for answers.
     if (queueAt.index < 0 && state.pending) queueAt.index = state.agenda.length - 1;
-    const result = moveOne(state, lib, req, lkis[i] ?? null, batch, null, state.pending ? queueAt : null);
+    const result = moveOne(state, lib, req, lkis[i] ?? null, batch, null, state.pending ? queueAt : null, batchNo);
     return result;
   });
 };
@@ -259,7 +261,7 @@ export const moveObjects: ZonesModule['moveObjects'] = (state, lib, requests) =>
 // Tokens and stack abilities
 // ---------------------------------------------------------------------------------------------
 
-export const createToken: ZonesModule['createToken'] = (state, _lib, def, controller, opts) => {
+export const createToken: ZonesModule['createToken'] = (state, lib, def, controller, opts) => {
   const ids: ObjId[] = [];
   const taken = idTaken(state);
   for (let i = 0; i < opts.n; i++) {
@@ -273,7 +275,8 @@ export const createToken: ZonesModule['createToken'] = (state, _lib, def, contro
     state.zones.battlefield.push(obj.id);
     // CR 508.4: put onto the battlefield attacking; it was never declared, so no 'attack' event.
     if (opts.attacking && state.turn.combat) {
-      state.turn.combat.attackers.push({ id: obj.id, target: clone(opts.attacking), blockedBy: [], blocked: false });
+      const defender = defenderFor(state, lib, opts.attacking);
+      if (defender !== null) state.turn.combat.attackers.push({ id: obj.id, target: clone(opts.attacking), defender, blockedBy: [], blocked: false });
     }
     emit(state, 'public', { k: 'created', obj: obj.id, zone: 'battlefield', controller });
     ids.push(obj.id);
@@ -292,7 +295,7 @@ export const createStackAbility: ZonesModule['createStackAbility'] = (state, lib
     confidence: init.confidence,
     source: init.source,
     // CR 113.7a: the ability exists independently of its source, so it keeps the source as it was.
-    sourceLki: source ? lastKnown(state, lib, source.id) : null,
+    sourceLki: init.sourceLki ? clone(init.sourceLki) : source ? lastKnown(state, lib, source.id) : null,
     ability: init.ability ? clone(init.ability) : null,
     abilityIndex: init.abilityIndex,
     bindings: clone(init.bindings),
@@ -389,6 +392,7 @@ export const runTask: ZonesModule['runTask'] = (state, lib, t) => {
   const seat = memo.seat;
   // The rest of an interrupted draw (CR 121.2), and one public event for what was drawn.
   const drewThis = result.k === 'moved' && result.to === 'hand' && req.cause === 'draw' ? 1 : 0;
-  const more = memo ? drawCards(state, lib, seat, memo.thenDraw).length : 0;
+  // A player who left meanwhile draws nothing more (CR 800.4a).
+  const more = playerOf(state, seat).status === 'playing' ? drawCards(state, lib, seat, memo.thenDraw).length : 0;
   if (drewThis + more > 0) emit(state, 'public', { k: 'draw', seat, n: drewThis + more });
 };

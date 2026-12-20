@@ -72,7 +72,7 @@ describe('invariants: sound states', () => {
     emit(s, 'public', { k: 'step', step: 'main1', turn: 4, active: 0 });
     emit(s, [0], { k: 'draw', seat: 0, n: 1 });
     s.turn.combat = {
-      attackers: [{ id: sc.id('Bear'), target: { player: 1 }, blockedBy: [sc.id('Owl', { zone: 'battlefield' })], blocked: true }],
+      attackers: [{ id: sc.id('Bear'), target: { player: 1 }, defender: 1, blockedBy: [sc.id('Owl', { zone: 'battlefield' })], blocked: true }],
       blockers: [{ id: sc.id('Owl', { zone: 'battlefield' }), blocking: [sc.id('Bear')] }],
       attackersDeclared: true, blockersDeclared: true, firstStrikeStep: false, dealtFirstStrike: [],
     };
@@ -105,7 +105,7 @@ describe('invariants: each kind of breakage is reported', () => {
     ['a card with a token definition', (_s, sc) => { obj(sc, 'Bear').tokenDef = obj(sc, 'Sprite').tokenDef; }, /of kind card has a tokenDef/],
     ['an unknown def, when the library is given', (_s, sc) => { sc.card('Bear', 0).def = '0/nothing'; }, /unknown def 0\/nothing/],
     ['two effects with one id', (s) => {
-      const effect = { id: 'e1', layer: '7c' as const, timestamp: 0, source: null, controller: 0, affected: { locked: [] }, modify: { k: 'switchPT' as const }, duration: 'untilEOT' as const, createdTurn: 1, origin: 'fix' as const };
+      const effect = { id: 'e1', layer: '7c' as const, timestamp: 0, source: null, controller: 0, affected: { locked: [] }, modify: { k: 'switchPT' as const }, cda: false, duration: 'untilEOT' as const, createdTurn: 1, origin: 'fix' as const };
       s.effects.push(effect, { ...effect });
     }, /two effects share the id e1/],
     // Stack.
@@ -154,7 +154,7 @@ describe('invariants: each kind of breakage is reported', () => {
     ['attached to something off the battlefield', (_s, sc) => { obj(sc, 'Sword').attachedTo = { obj: sc.id('Rat') }; }, /attached to something off the battlefield/],
     ['attached to a seat out of range', (_s, sc) => { obj(sc, 'Sword').attachedTo = { player: 4 }; }, /attachedTo names seat 4 out of range/],
     ['an attacker that is not on the battlefield', (s, sc) => {
-      s.turn.combat = { attackers: [{ id: sc.id('Rat'), target: { player: 1 }, blockedBy: [], blocked: false }], blockers: [], attackersDeclared: true, blockersDeclared: false, firstStrikeStep: false, dealtFirstStrike: [] };
+      s.turn.combat = { attackers: [{ id: sc.id('Rat'), target: { player: 1 }, defender: 1, blockedBy: [], blocked: false }], blockers: [], attackersDeclared: true, blockersDeclared: false, firstStrikeStep: false, dealtFirstStrike: [] };
     }, /combat lists .* not on the battlefield/],
     ['a blocker blocking a non-attacker', (s, sc) => {
       s.turn.combat = { attackers: [], blockers: [{ id: sc.id('Owl', { zone: 'battlefield' }), blocking: [sc.id('Bear')] }], attackersDeclared: true, blockersDeclared: true, firstStrikeStep: false, dealtFirstStrike: [] };

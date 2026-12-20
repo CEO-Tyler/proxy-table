@@ -197,10 +197,10 @@ describe('tokens, copies, abilities and emblems', () => {
 
 describe('purity', () => {
   const effectsOn = (sc: ReturnType<typeof scenario>, id: string): ContinuousEffect[] => [
-    { id: 'a', layer: '7c', timestamp: 1, source: null, controller: 0, affected: { locked: [id] }, modify: { k: 'addPT', power: 1, toughness: 1 }, duration: 'permanent', createdTurn: 1, origin: 'resolved' },
-    { id: 'b', layer: '6', timestamp: 2, source: null, controller: 0, affected: { filter: { types: ['creature'] } }, modify: { k: 'addAbilities', abilities: [keywordAbility('haste')] }, duration: 'permanent', createdTurn: 1, origin: 'resolved' },
-    { id: 'c', layer: '4', timestamp: 3, source: null, controller: 0, affected: { filter: { types: ['land'] } }, modify: { k: 'setTypes', supertypes: null, types: null, subtypes: ['Island'] }, duration: 'permanent', createdTurn: 1, origin: 'resolved' },
-    { id: 'd', layer: '5', timestamp: 4, source: null, controller: sc.state.seats - 1, affected: { filter: {} }, modify: { k: 'addColors', colors: ['R'] }, duration: 'permanent', createdTurn: 1, origin: 'resolved' },
+    { id: 'a', layer: '7c', timestamp: 1, source: null, controller: 0, affected: { locked: [id] }, modify: { k: 'addPT', power: 1, toughness: 1 }, cda: false, duration: 'permanent', createdTurn: 1, origin: 'resolved' },
+    { id: 'b', layer: '6', timestamp: 2, source: null, controller: 0, affected: { filter: { types: ['creature'] } }, modify: { k: 'addAbilities', abilities: [keywordAbility('haste')] }, cda: false, duration: 'permanent', createdTurn: 1, origin: 'resolved' },
+    { id: 'c', layer: '4', timestamp: 3, source: null, controller: 0, affected: { filter: { types: ['land'] } }, modify: { k: 'setTypes', supertypes: null, types: null, subtypes: ['Island'] }, cda: false, duration: 'permanent', createdTurn: 1, origin: 'resolved' },
+    { id: 'd', layer: '5', timestamp: 4, source: null, controller: sc.state.seats - 1, affected: { filter: {} }, modify: { k: 'addColors', colors: ['R'] }, cda: false, duration: 'permanent', createdTurn: 1, origin: 'resolved' },
   ];
 
   it('chars and allChars change neither the state nor the library (both deep-frozen)', () => {
@@ -224,7 +224,7 @@ describe('purity', () => {
     expect(chars(sc.state, sc.lib, id).power).toBe(2);
     obj.counters['+1/+1'] = 1;
     expect(chars(sc.state, sc.lib, id).power).toBe(3);
-    sc.state.effects.push({ id: 'z', layer: '7c', timestamp: 9, source: null, controller: 0, affected: { locked: [id] }, modify: { k: 'addPT', power: 2, toughness: 0 }, duration: 'permanent', createdTurn: 1, origin: 'resolved' });
+    sc.state.effects.push({ id: 'z', layer: '7c', timestamp: 9, source: null, controller: 0, affected: { locked: [id] }, modify: { k: 'addPT', power: 2, toughness: 0 }, cda: false, duration: 'permanent', createdTurn: 1, origin: 'resolved' });
     expect(chars(sc.state, sc.lib, id).power).toBe(5);
     sc.state.effects = [];
     obj.status.tapped = true;
@@ -247,7 +247,7 @@ describe('purity', () => {
 describe('allChars', () => {
   it('gives every object of the zone in zone order, equal to chars one by one', () => {
     const sc = scenario({ players: 3, battlefield: [[creature('Bear', '{1}{G}', 2, 2), basic('Forest')], [creature('Drake', '{2}{U}', 1, 3)], []], hands: [[instant('Zap', '{R}')], [], [sorcery('Burn', '{R}')]] });
-    sc.state.effects.push({ id: 'z', layer: '7c', timestamp: 9, source: null, controller: 1, affected: { filter: { types: ['creature'], controller: 'you' } }, modify: { k: 'addPT', power: 1, toughness: 1 }, duration: 'permanent', createdTurn: 1, origin: 'resolved' });
+    sc.state.effects.push({ id: 'z', layer: '7c', timestamp: 9, source: null, controller: 1, affected: { filter: { types: ['creature'], controller: 'you' } }, modify: { k: 'addPT', power: 1, toughness: 1 }, cda: false, duration: 'permanent', createdTurn: 1, origin: 'resolved' });
     const all = allChars(sc.state, sc.lib);
     expect(all.map((d) => d.name)).toStrictEqual(['Bear', 'Forest', 'Drake']);
     expect(all).toStrictEqual(sc.state.zones.battlefield.map((id) => chars(sc.state, sc.lib, id)));

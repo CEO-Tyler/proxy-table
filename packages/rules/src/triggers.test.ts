@@ -5,15 +5,12 @@ import type { AbilityIR, ConditionIR, TriggerIR } from './ir.js';
 import { dataSpan } from './ir.js';
 import type { Seat, TaskOf } from './state.js';
 import { makeMoveRequest, task } from './state.js';
-import { expectDefaultsValid } from './testing/mocksE.js';
+import { expectDefaultsValid } from './testing/harness.js';
 import type { Scenario } from './testing/scenario.js';
 import { artifact, creature, expectInvariants, placed, scenario } from './testing/scenario.js';
 import * as triggers from './triggers.js';
 import * as zones from './zones.js';
 
-vi.mock('./zones.js', async () => (await import('./testing/mocksE.js')).zonesMock);
-vi.mock('./characteristics.js', async () => (await import('./testing/mocksE.js')).characteristicsMock);
-vi.mock('./combat.js', async () => (await import('./testing/mocksE.js')).combatMock);
 
 /** A triggered ability given as data. */
 function trig(text: string, when: TriggerIR, ifCond?: ConditionIR): AbilityIR {
@@ -138,7 +135,7 @@ describe('collecting triggered abilities (CR 603.2)', () => {
 
   it('a delayed trigger fires once and is removed (CR 603.7b); one with a duration stays', () => {
     const sc = scenario({ players: 3 });
-    const base = { controller: 1, source: null, bindings: {}, duration: 'permanent' as const, confidence: 'none' as const, effect: { steps: [] } };
+    const base = { created: 0, controller: 1, source: null, bindings: {}, duration: 'permanent' as const, confidence: 'none' as const, effect: { steps: [] } };
     sc.state.delayed.push(
       { ...base, id: 'd1', when: { ev: 'step', step: 'end' }, once: true, text: 'At the beginning of the next end step, something.' },
       { ...base, id: 'd2', when: { ev: 'step', step: 'end' }, once: false, text: 'At the beginning of each end step this turn, something.' },
@@ -216,7 +213,7 @@ describe('putting triggers on the stack (CR 603.3b)', () => {
     const p = openPrompts(sc.state, 1)[0]!;
     expect(p.body.k).toBe('orderTriggers');
     expect(p.default).toStrictEqual({ k: 'orderTriggers', order: ids });
-    expectDefaultsValid(sc.state, sc.lib, triggers.checkAnswer);
+    expectDefaultsValid(sc.state, sc.lib);
     expect(recordAnswer(sc.state, 1, p.id, p.default)).toBeNull();
     runPut(sc);
     expect(stackControllers(sc)).toStrictEqual([0, 1, 1]);
@@ -235,7 +232,7 @@ describe('putting triggers on the stack (CR 603.3b)', () => {
     expect(stackControllers(sc)).toStrictEqual([2]);
     let p = openPrompts(sc.state)[0]!;
     expect(p.seat).toBe(3);
-    expectDefaultsValid(sc.state, sc.lib, triggers.checkAnswer);
+    expectDefaultsValid(sc.state, sc.lib);
     const reversed = [...Object.keys(s3)].reverse();
     expect(triggers.checkAnswer(sc.state, sc.lib, p, { k: 'orderTriggers', order: reversed.slice(1) })).toMatch(/each once/);
     expect(recordAnswer(sc.state, 3, p.id, { k: 'orderTriggers', order: reversed })).toBeNull();
@@ -243,7 +240,7 @@ describe('putting triggers on the stack (CR 603.3b)', () => {
     // Seat 0 has none; seat 1 is asked.
     p = openPrompts(sc.state)[0]!;
     expect(p.seat).toBe(1);
-    expectDefaultsValid(sc.state, sc.lib, triggers.checkAnswer);
+    expectDefaultsValid(sc.state, sc.lib);
     const order1 = (p.default as { order: string[] }).order;
     expect(recordAnswer(sc.state, 1, p.id, p.default)).toBeNull();
     runPut(sc);

@@ -186,6 +186,11 @@ export interface StackAbilityInit {
   text: string;
   confidence: Confidence;
   bindings: Record<string, Binding>;
+  /**
+   * The source as it was when the ability triggered (CR 603.10: a leaves-the-battlefield
+   * trigger's source is already gone). null: zones takes it from the source as it is now.
+   */
+  sourceLki: Derived | null;
 }
 
 /** Everything one seat may see. Built only by view.viewFor: the engine's single exit for information. */
@@ -549,9 +554,11 @@ export interface CostsModule {
    * Refusal the state is untouched. Carries out plan.taps through mana.activateManaAbility,
    * spends mana (honouring restrictions, CR 106.6), pays life, taps or untaps the source
    * (source is the object whose {T} is meant), and moves sacrificed, discarded and exiled
-   * objects through zones. Returns what was paid.
+   * objects through zones. forObj is the spell or ability on the stack being paid for: spending
+   * restrictions are checked against it (CR 106.6); null for a cost tied to no stack object,
+   * which only unrestricted mana can pay. Returns what was paid.
    */
-  payCost(state: GameState, lib: CardLibrary, seat: Seat, cost: CostIR, source: ObjId | null, choices: PaymentChoices): { ok: true; paid: PaidRecord } | Refusal;
+  payCost(state: GameState, lib: CardLibrary, seat: Seat, cost: CostIR, source: ObjId | null, choices: PaymentChoices, forObj: ObjId | null): { ok: true; paid: PaidRecord } | Refusal;
   /** Whether the seat could pay the cost now, by any means (the planner finds a way). No state change. */
   canPay(state: GameState, lib: CardLibrary, seat: Seat, cost: CostIR, source: ObjId | null): boolean;
   /**

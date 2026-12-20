@@ -14,8 +14,8 @@ import type { CardLibrary } from './library.js';
 import { emptyPools } from './mana.js';
 import { givePriority } from './priority.js';
 import { performSBAs } from './sba.js';
-import type { CombatState, EffectDuration, GameState, Seat, Step, TaskOf } from './state.js';
-import { apnapOrder, findObject, isPlaying, makeMoveRequest, nextSeat, objectsIn, playerOf, STEPS, task, zoneList } from './state.js';
+import type { EffectDuration, GameState, Seat, Step, TaskOf } from './state.js';
+import { findObject, isPlaying, makeCombat, makeMoveRequest, nextSeat, objectsIn, playerOf, STEPS, task, zoneList } from './state.js';
 import { collect } from './triggers.js';
 import * as zones from './zones.js';
 
@@ -53,16 +53,16 @@ function performTurnBasedActions(state: GameState, lib: CardLibrary, step: Step)
       return;
     case 'beginCombat':
       // CR 506.1: the combat phase begins; combat.ts fills this in.
-      t.combat = newCombat();
+      t.combat = makeCombat();
       return;
     case 'declareAttackers':
       // CR 508.1.
-      if (t.combat === null) t.combat = newCombat();
+      if (t.combat === null) t.combat = makeCombat();
       if (active !== null) pushTask(state, task({ k: 'declareAttackers' }));
       return;
     case 'declareBlockers': {
       // CR 509.1; each defending player declares in APNAP order (CR 802.4).
-      const defenders = defendingSeats(state);
+      const defenders = combat.defendingPlayers(state);
       if (defenders.length > 0) pushTask(state, task({ k: 'declareBlockers', defenders }));
       return;
     }
@@ -85,9 +85,6 @@ function performTurnBasedActions(state: GameState, lib: CardLibrary, step: Step)
   }
 }
 
-function newCombat(): CombatState {
-  return { attackers: [], blockers: [], attackersDeclared: false, blockersDeclared: false, firstStrikeStep: false, dealtFirstStrike: [] };
-}
 
 /** CR 502.3: the active player's permanents untap, all at once. */
 function untapAll(state: GameState, seat: Seat): void {
@@ -96,18 +93,6 @@ function untapAll(state: GameState, seat: Seat): void {
     obj.status.tapped = false;
     emit(state, 'public', { k: 'untap', obj: obj.id });
   }
-}
-
-/** The players being attacked, or whose planeswalkers or battles are, in APNAP order (CR 506.2, 802.4). */
-function defendingSeats(state: GameState): Seat[] {
-  const fight = state.turn.combat;
-  if (!fight) return [];
-  const attacked = new Set<Seat>();
-  for (const a of fight.attackers) {
-    const seat = 'player' in a.target ? a.target.player : findObject(state, a.target.obj)?.controller;
-    if (seat !== undefined) attacked.add(seat);
-  }
-  return apnapOrder(state).filter((s) => attacked.has(s));
 }
 
 // ---------------------------------------------------------------------------------------------

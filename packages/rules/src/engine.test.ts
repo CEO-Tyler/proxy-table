@@ -1,48 +1,34 @@
-// The public API: newGame, apply, legalActions, defaultAnswer, waitingOn (docs 2.1), with the neighbours' modules faked (testing/fakesB.ts).
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+// The public API: newGame, apply, legalActions, defaultAnswer, waitingOn (docs 2.1), with every module real.
+import { describe, expect, it } from 'vitest';
 import { openPrompts } from './agenda.js';
 import { validateAnswer } from './answers.js';
-import { checkAnswer } from './casting.js';
 import { clone, hashState } from './clone.js';
 import type { GameSetup } from './contracts.js';
 import * as engine from './engine.js';
 import type { Action } from './actions.js';
 import { defKey, type CardLibrary } from './library.js';
 import { seedFrom } from './rng.js';
-import { removeFromStack } from './stack.js';
 import type { GameState, Seat } from './state.js';
-import { defaultStops, zoneList } from './state.js';
-import { driver, everyoneStopsEverywhere, resetFakes, script, wire, type Table } from './testing/fakesB.js';
+import { defaultStops, task, zoneList } from './state.js';
+import { driver, everyoneStopsEverywhere, type Table } from './testing/harness.js';
 import {
   basic, commander, creature, expectInvariants, instant, libraryOf, scenario, sorcery, type CardSpec, type ScenarioOptions,
 } from './testing/scenario.js';
 
-vi.mock('./answers.js', async () => (await import('./testing/fakesB.js')).answers);
-vi.mock('./characteristics.js', async () => (await import('./testing/fakesB.js')).characteristics);
-vi.mock('./combat.js', async () => (await import('./testing/fakesB.js')).combat);
-vi.mock('./commander.js', async () => (await import('./testing/fakesB.js')).commander);
-vi.mock('./costs.js', async () => (await import('./testing/fakesB.js')).costs);
-vi.mock('./fix.js', async () => (await import('./testing/fakesB.js')).fix);
-vi.mock('./mana.js', async () => (await import('./testing/fakesB.js')).mana);
-vi.mock('./mulligan.js', async () => (await import('./testing/fakesB.js')).mulligan);
-vi.mock('./multiplayer.js', async () => (await import('./testing/fakesB.js')).multiplayer);
-vi.mock('./sba.js', async () => (await import('./testing/fakesB.js')).sba);
-vi.mock('./triggers.js', async () => (await import('./testing/fakesB.js')).triggers);
-vi.mock('./zones.js', async () => (await import('./testing/fakesB.js')).zones);
-
-beforeEach(() => {
-  resetFakes();
-  wire({ checkTargets: checkAnswer, removeFromStack });
-});
-
 const bear = creature('Test Bear', '{1}{G}', 2, 2);
-const trick = instant('Odd Trick', '{U}');
+const trick = instant('Odd Trick', '{G}');
 const fillers = Array.from({ length: 6 }, (_, i) => creature('Filler ' + i, '{1}', 1, 1));
 
 function table(opts: ScenarioOptions = {}) {
   const sc = scenario(opts);
   everyoneStopsEverywhere(sc.state);
-  return { sc, d: driver(engine, sc) };
+  return { sc, d: driver(sc) };
+}
+
+/** Casts a card from hand and pays with the proposed plan. */
+function cast(t: ReturnType<typeof table>, seat: Seat, name: string): void {
+  t.d.act(seat, { t: 'cast', obj: t.sc.id(name), face: 'front' });
+  if (t.sc.state.pending?.prompts[0]?.body.k === 'pay') t.d.answerDefault(seat);
 }
 
 /** Decks of invented cards: a commander, some lands, creatures and spells for each seat. */
@@ -76,9 +62,7 @@ function deepFreeze<T>(value: T): T {
 /** Every open prompt has a default its checker accepts (docs 2.4, 7). */
 function expectLegalDefaults(t: Table): void {
   for (const p of openPrompts(t.state)) {
-    const bad = validateAnswer(t.state, t.lib, p, p.default);
-    // The one exception by contract: a payment nobody can make, where cancel is the default way on.
-    if (!(p.body.k === 'pay' && script.payMode === 'unpayable')) expect(bad, p.body.k + ' default').toBeNull();
+    expect(validateAnswer(t.state, t.lib, p, p.default), p.body.k + ' default').toBeNull();
   }
 }
 
@@ -119,7 +103,7 @@ describe('newGame (CR 103)', () => {
       expect(zoneList(state, 'library', seat)).toHaveLength(33);
     }
     // In turn order from the starting player.
-    expect(engine.waitingOn(state)).toStrictEqual([{ seat: state.turn.startingPlayer, what: 'deciding whether to mulligan' }]);
+    expect(engine.waitingOn(state)).toStrictEqual([{ seat: state.turn.startingPlayer, what: 'deciding whether to keep their opening hand' }]);
     expect(engine.defaultAnswer(state, lib, state.turn.startingPlayer)).toMatchObject({ t: 'answer', answer: { k: 'mulligan', keep: true } });
     expect(engine.defaultAnswer(state, lib, (state.turn.startingPlayer + 1) % players)).toBeNull();
   });
@@ -143,7 +127,7 @@ describe('newGame (CR 103)', () => {
   it('after the mulligans the starting player is in the first main phase of turn 1; the mulligan was final', () => {
     const { lib, setup } = decks(4);
     const t: Table = { state: engine.newGame(lib, { ...setup, startingPlayer: 3 }, seedFrom([11])), lib };
-    const d = driver(engine, t);
+    const d = driver(t);
     const finals: boolean[] = [];
     for (const seat of [3, 0, 1, 2]) {
       expect(engine.waitingOn(t.state)[0]?.seat).toBe(seat);
@@ -245,46 +229,44 @@ describe('apply: who may do what, and when (docs 2.1)', () => {
   });
 
   it('a fix is for anyone at any time, also while a prompt waits', () => {
-    const t = table({ hands: [[trick], []] });
-    t.d.act(0, { t: 'cast', obj: t.sc.id('Odd Trick'), face: 'front' });
+    const t = table({ hands: [[trick], []], pools: ['G'] });
+    cast(t, 0, 'Odd Trick');
     t.d.pass(0);
     t.d.pass(1);
     expect(t.sc.state.pending?.prompts[0]?.body.k).toBe('resolveByHand');
     const r = t.d.act(1, { t: 'fix', op: { op: 'addMana', seat: 1, mana: ['R'] } });
-    expect(r.events.map((ev) => ev.e.k)).toStrictEqual(['fix']);
+    expect(r.events.map((ev) => ev.e.k)).toStrictEqual(['fix', 'mana']);
     expect(t.sc.state.pending?.prompts[0]?.body.k).toBe('resolveByHand');
   });
 });
 
 describe('apply: the state passed in is never changed', () => {
   it('a bug in a task refuses the action and leaves the state untouched', () => {
-    const t = table({ hands: [[bear], []] });
+    const t = table({ players: 3, hands: [[bear], [], []], pools: ['GG'] });
+    // A task no module runs stands for a bug anywhere in the engine: running it throws.
+    t.sc.state.agenda.push(task({ k: 'custom', module: 'nowhere', name: 'boom' }));
     const before = JSON.stringify(t.sc.state);
     const hash = hashState(t.sc.state);
-    script.sba = () => {
-      throw new Error('boom');
-    };
-    for (const action of [{ t: 'pass' }, { t: 'cast', obj: t.sc.id('Test Bear'), face: 'front' }, { t: 'fix', op: { op: 'life', seat: 0, set: 1 } }] as Action[]) {
+    for (const action of [{ t: 'setStops', stops: defaultStops() }, { t: 'concede' }, { t: 'fix', op: { op: 'life', seat: 0, set: 1 } }] as Action[]) {
       const r = engine.apply(deepFreeze(clone(t.sc.state)), t.sc.lib, 0, action, t.sc.state.v);
-      expect(r).toStrictEqual({ ok: false, reason: 'That action could not be applied (boom).', fix: null });
+      expect(r).toStrictEqual({ ok: false, reason: 'That action could not be applied (no module runs the task custom of nowhere).', fix: null });
     }
     expect(JSON.stringify(t.sc.state)).toBe(before);
     expect(hashState(t.sc.state)).toBe(hash);
     // Nothing of the failed attempts is left: the same action works once the bug is gone.
-    script.sba = null;
+    t.sc.state.agenda.pop();
     t.d.act(0, { t: 'cast', obj: t.sc.id('Test Bear'), face: 'front' });
     expect(t.sc.state.v).toBe(1);
   });
 
-  it('a bug late in a task, after it already changed the draft, leaves no trace either', () => {
-    const t = table({ hands: [[bear], []], battlefield: [[basic('Forest')], []] });
-    script.putTriggers = (s) => {
-      (s.players[0] as GameState['players'][number]).life = 1;
-      s.zones.battlefield.length = 0;
-      throw new Error('late');
-    };
+  it('a bug late in an action, after it already changed the draft, leaves no trace either', () => {
+    const t = table({ hands: [[bear], []], battlefield: [[basic('Forest')], []], libraries: [fillers, fillers], turn: { step: 'upkeep' } });
+    // The broken task is under a real one: the step ends and a card is drawn before it runs.
+    t.sc.state.agenda.push(task({ k: 'custom', module: 'nowhere', name: 'late' }));
+    t.sc.state.turn.priority = null;
+    t.sc.state.agenda.push(task({ k: 'endStep' }));
     const before = JSON.stringify(t.sc.state);
-    expect(t.d.refuse(0, { t: 'pass' })).toBe('That action could not be applied (late).');
+    expect(t.d.refuse(0, { t: 'fix', op: { op: 'life', seat: 0, set: 1 } })).toMatch(/^That action could not be applied \(no module runs/);
     expect(JSON.stringify(t.sc.state)).toBe(before);
     expectInvariants(t.sc.state, t.sc.lib);
   });
@@ -324,7 +306,6 @@ describe('apply: final (it cannot be undone)', () => {
   });
 
   it('a fix that shows hidden cards is refused while a cast could still be cancelled (CR 734.1)', () => {
-    script.payMode = 'prompt';
     const t = table({ hands: [[bear], []], libraries: [[trick], [trick]] });
     t.d.act(0, { t: 'cast', obj: t.sc.id('Test Bear'), face: 'front' });
     expect(t.d.refuse(1, { t: 'fix', op: { op: 'draw', seat: 1, n: 1 } })).toBe('Finish or cancel the spell being cast before drawing, shuffling or revealing cards.');
@@ -336,7 +317,7 @@ describe('apply: final (it cannot be undone)', () => {
 });
 
 describe('determinism and plain JSON', () => {
-  const game = (seed: number, players = 4, turns = 5): GameState => {
+  const game = (seed: number, players = 4, turns = 10): GameState => {
     const { lib, setup } = decks(players);
     const t: Table = { state: engine.newGame(lib, setup, seedFrom([seed])), lib };
     playOn(t, (s) => s.turn.number >= turns);
@@ -364,8 +345,7 @@ describe('determinism and plain JSON', () => {
       t.d.act(0, { t: 'manaAbility', obj: t.sc.id('Forest'), ability: 0, choice: null });
     }],
     ['while a spell is resolved by hand', (t) => {
-      script.payMode = 'auto';
-      t.d.act(0, { t: 'cast', obj: t.sc.id('Odd Trick'), face: 'front' });
+      cast(t, 0, 'Odd Trick');
       t.d.pass(0);
       t.d.pass(1);
     }],
@@ -376,7 +356,6 @@ describe('determinism and plain JSON', () => {
       t.d.pass(1);
     }],
   ])('a JSON round trip %s changes nothing about what follows', (_name, arrange) => {
-    script.payMode = 'prompt';
     const t = table({ hands: [[bear, trick], []], battlefield: [[basic('Forest'), basic('Forest', 'Second Forest')], []], libraries: [fillers, fillers] });
     for (const p of t.sc.state.players) p.stops = defaultStops();
     arrange(t);
@@ -403,7 +382,7 @@ describe('whole games on defaults (no stall, every default legal)', () => {
   it.each([2, 3, 4])('%i players: taking every default reaches turn 20', (players) => {
     const { lib, setup } = decks(players);
     const t: Table = { state: engine.newGame(lib, setup, seedFrom([players, 9])), lib };
-    const d = driver(engine, t);
+    const d = driver(t);
     let actions = 0;
     while (t.state.turn.number < 20 && actions < 3000) {
       const waiting = engine.waitingOn(t.state);
@@ -421,8 +400,7 @@ describe('whole games on defaults (no stall, every default legal)', () => {
     for (let seat = 0; seat < players; seat++) expect(zoneList(t.state, 'hand', seat).length).toBeLessThanOrEqual(8);
   });
 
-  it('a game where spells are cast and paid for by prompt keeps every default legal', () => {
-    script.payMode = 'prompt';
+  it('a game where lands are played and spells are cast and paid for keeps every default legal', () => {
     const { lib, setup } = decks(3);
     const t: Table = { state: engine.newGame(lib, setup, seedFrom([77])), lib };
     playOn(t, (s) => s.turn.number >= 8);
@@ -430,28 +408,30 @@ describe('whole games on defaults (no stall, every default legal)', () => {
     expect(t.state.zones.battlefield.length).toBeGreaterThan(6);
   });
 
-  it('when nothing can be paid, the defaults cancel every cast and the game still moves', () => {
-    script.payMode = 'unpayable';
+  it('when a cost cannot be paid, the default is to cancel the cast, and the game still moves (CR 601.2h, 734.1)', () => {
     const { lib, setup } = decks(2);
     const t: Table = { state: engine.newGame(lib, setup, seedFrom([5])), lib };
-    // Cast whatever is offered; the default for the payment is to cancel.
+    const d = driver(t);
+    // No lands are ever played: once a turn the player tries a card it cannot pay for, and
+    // otherwise takes the default.
     let cancelled = 0;
     const tried = new Set<number>();
     for (let i = 0; i < 400 && t.state.turn.number < 4; i++) {
       const seat = engine.waitingOn(t.state)[0]!.seat;
-      // One attempt a turn.
-      const cast = tried.has(t.state.turn.number) ? undefined : engine.legalActions(t.state, lib, seat).find((h) => h.action.t === 'cast');
-      if (cast) tried.add(t.state.turn.number);
-      const action = cast?.action ?? engine.defaultAnswer(t.state, lib, seat)!;
+      const s = t.state;
+      const card = s.stage === 'playing' && s.pending === null && s.turn.step === 'main1' && s.turn.active === seat && !tried.has(s.turn.number)
+        ? zoneList(s, 'hand', seat).find((id) => /^Critter/.test(lib.defs[s.cards[s.objects[id]!.card!]!.def]!.name))
+        : undefined;
+      if (card !== undefined) tried.add(s.turn.number);
+      const action: Action = card !== undefined ? { t: 'cast', obj: card, face: 'front' } : engine.defaultAnswer(s, lib, seat)!;
       if (action.t === 'cancel') cancelled += 1;
-      const r = engine.apply(t.state, lib, seat, action, t.state.v);
-      if (!r.ok) throw new Error(r.reason);
-      expectInvariants(r.state, lib);
-      t.state = r.state;
+      const r = d.act(seat, action);
+      if (action.t === 'cancel') expect(r.events.map((ev) => ev.e.k)).toStrictEqual(['cancelled']);
     }
     expect(cancelled).toBeGreaterThan(0);
     expect(t.state.turn.number).toBe(4);
     expect(t.state.zones.stack).toStrictEqual([]);
+    expect(t.state.zones.battlefield).toStrictEqual([]);
   });
 });
 
@@ -465,8 +445,8 @@ describe('waitingOn and defaultAnswer', () => {
   });
 
   it('name the player a prompt is for, with its public title, and the default answers it', () => {
-    const t = table({ hands: [[trick], []] });
-    t.d.act(0, { t: 'cast', obj: t.sc.id('Odd Trick'), face: 'front' });
+    const t = table({ hands: [[trick], []], pools: ['G'] });
+    cast(t, 0, 'Odd Trick');
     t.d.pass(0);
     t.d.pass(1);
     const prompt = t.sc.state.pending!.prompts[0]!;

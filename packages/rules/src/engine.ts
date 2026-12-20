@@ -7,6 +7,7 @@ import { validateAnswer } from './answers.js';
 import * as casting from './casting.js';
 import { clone } from './clone.js';
 import * as commander from './commander.js';
+import { refreshPayPrompt } from './costs.js';
 import type { EngineModule, Outcome, Refusal } from './contracts.js';
 import type { Action } from './actions.js';
 import type { GameEvent } from './events.js';
@@ -64,13 +65,16 @@ export const apply: EngineModule['apply'] = (state, lib, seat, action, v) => {
     draft.v = state.v + 1;
     const castBegun = draft.casting?.obj ?? null;
     priority.advance(draft, lib);
+    // A payment still being asked gets a proposal for the board as it is now.
+    refreshPayPrompt(draft, lib);
 
     const events = eventsSince(draft, seq0);
-    if (castBegun !== null && draft.casting === null && draft.eventSeq <= seq0 && findObject(draft, castBegun) === undefined
-      && (action.t === 'cast' || action.t === 'activate' || action.t === 'answer')) {
+    if (castBegun !== null && draft.casting === null && findObject(draft, castBegun) === undefined
+      && (action.t === 'cast' || action.t === 'activate' || action.t === 'answer')
+      && events.some((ev) => ev.e.k === 'cancelled' && ev.e.obj === castBegun)) {
       // CR 601.2c, 601.2e: it turned out it could not be cast, and casting.ts went back to
-      // before it began (CR 734.1): the object is gone and no event is left of it. Saying no,
-      // with the original state kept, tells the player why and lets them choose again.
+      // before it began (CR 734.1). Saying no, with the original state kept (the draft and its
+      // 'cancelled' event are dropped), tells the player why and lets them choose again.
       return no(action.t === 'answer' ? 'With that choice there is no legal target, so it cannot be cast.' : 'There is no legal target for that.');
     }
     const final = events.some(isFinal);
@@ -193,8 +197,9 @@ export const defaultAnswer: EngineModule['defaultAnswer'] = (state, lib, seat) =
   if (state.stage === 'over' || !isPlaying(state, seat)) return null;
   const prompt = openPrompts(state, seat)[0];
   if (prompt) {
-    // A payment nobody can make has no legal answer (CR 601.2h): the way on is to cancel (CR 734.1).
-    if (prompt.body.k === 'pay' && casting.canCancel(state, seat) && validateAnswer(state, lib, prompt, prompt.default) !== null) return { t: 'cancel' };
+    // A payment with no proposal cannot be made as things stand (costs.ts: plan null). Its
+    // default answer is legal but only asks again (CR 601.2h), so the way on is to cancel (CR 734.1).
+    if (prompt.body.k === 'pay' && prompt.body.plan === null && casting.canCancel(state, seat)) return { t: 'cancel' };
     return { t: 'answer', prompt: prompt.id, answer: prompt.default };
   }
   if (!isWaiting(state) && state.turn.priority === seat && casting.priorityProblem(state, seat) === null) return { t: 'pass' };

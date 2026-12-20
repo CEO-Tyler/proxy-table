@@ -4,13 +4,10 @@ import * as multiplayer from './multiplayer.js';
 import * as mulligan from './mulligan.js';
 import type { Answer } from './prompts.js';
 import type { GameState, Seat, TaskOf } from './state.js';
-import { expectDefaultsValid } from './testing/mocksE.js';
+import { expectDefaultsValid } from './testing/harness.js';
 import type { CardSpec, Scenario } from './testing/scenario.js';
 import { commander, creature, expectInvariants, scenario } from './testing/scenario.js';
 
-vi.mock('./zones.js', async () => (await import('./testing/mocksE.js')).zonesMock);
-vi.mock('./characteristics.js', async () => (await import('./testing/mocksE.js')).characteristicsMock);
-vi.mock('./combat.js', async () => (await import('./testing/mocksE.js')).combatMock);
 
 /** A 30-card deck of distinct invented cards for one seat. */
 function deck(seat: number): CardSpec[] {
@@ -41,7 +38,7 @@ function drive(sc: Scenario): void {
 
 /** Answers the open prompt of each seat in turn, in the order given; checks every default first. */
 function answer(sc: Scenario, answers: [Seat, Answer][]): void {
-  expectDefaultsValid(sc.state, sc.lib, mulligan.checkAnswer);
+  expectDefaultsValid(sc.state, sc.lib);
   for (const [seat, a] of answers) {
     const p = openPrompts(sc.state, seat)[0];
     if (!p) throw new Error('no prompt for seat ' + seat);

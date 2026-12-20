@@ -45,6 +45,9 @@ export function knownSource(state: GameState, obj: GameObject, seat: Seat | null
   if (!lki) return null;
   const source = obj.stack?.source;
   const now = source === null || source === undefined ? undefined : findObject(state, source);
+  // An ability has no name of its own: one whose source is another ability names nothing
+  // (its last known "name" would be that ability's source, which may be hidden).
+  if (lki.kind === 'ability') return null;
   const wasPublic = !lki.faceDown && !HIDDEN_ZONES.includes(lki.zone);
   return wasPublic || (now !== undefined && canSee(state, now, seat)) ? { key: lki.def ?? '', name: lki.name } : null;
 }

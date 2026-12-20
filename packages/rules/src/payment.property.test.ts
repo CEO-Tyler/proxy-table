@@ -12,12 +12,9 @@ import { dataSpan, tapForMana } from './ir.js';
 import { maxAffordableX, planPayment } from './payment.js';
 import { nextInt, seedFrom, type HasRng } from './rng.js';
 import type { ManaType, ManaUnit } from './state.js';
-import { costOf } from './testing/mocksC.js';
+import { costOf } from './testing/harness.js';
 import { artifact, basic, creature, expectInvariants, land, placed, scenario, sorcery, type Placement, type Scenario } from './testing/scenario.js';
 
-vi.mock('./characteristics.js', async () => (await import('./testing/mocksC.js')).characteristicsMock);
-vi.mock('./commander.js', async () => (await import('./testing/mocksC.js')).commanderMock);
-vi.mock('./zones.js', async () => (await import('./testing/mocksC.js')).zonesMock);
 
 const COLORS = ['W', 'U', 'B', 'R', 'G'] as const;
 const TYPES = ['W', 'U', 'B', 'R', 'G', 'C'] as const;
@@ -188,7 +185,7 @@ describe('mana paid equals cost', () => {
 
     const before = sc.state.players[0]!.pool.map((u) => ({ ...u }));
     const lifeBefore = sc.state.players[0]!.life;
-    const result = payCost(sc.state, sc.lib, 0, cost, null, { plan, x: c.x, chosen: [] });
+    const result = payCost(sc.state, sc.lib, 0, cost, null, { plan, x: c.x, chosen: [] }, null);
     expect(result.ok, result.ok ? '' : result.reason).toBe(true);
     if (!result.ok) return;
     expectInvariants(sc.state, sc.lib);

@@ -1,25 +1,23 @@
 // Combat (CR 506-511, 802) with the twelve Stage 1 keywords, driven task by task.
 //
-// characteristics.ts is mocked with testing/mocksD.ts (printed values plus counters). The other
-// neighbours combat.ts uses (agenda, events, state) are real. State-based actions are item E's:
-// fakeSBA below stands in for CR 704.5g-h between the damage steps.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+// Every neighbour is real. turn.ts and priority.ts are left out: the tests run the three combat
+// tasks themselves and the state-based actions between the damage steps.
+import { describe, expect, it } from 'vitest';
 import { isWaiting, openPrompts, recordAnswer } from './agenda.js';
 import * as combat from './combat.js';
 import type { GameEvent } from './events.js';
 import type { KeywordId } from './ir.js';
-import { isIndestructible } from './keywords.js';
 import type { Answer, Prompt } from './prompts.js';
 import { isAnswerShape } from './prompts.js';
 import type { CombatState, GameState, ObjId, Seat, Target, Task } from './state.js';
-import { getObject, task } from './state.js';
-import { charOverrides, fakeAllChars, resetOverrides } from './testing/mocksD.js';
+import { getObject, makeCombat, makeMoveRequest, task } from './state.js';
+import type { CardLibrary } from './library.js';
+import { performSBAs } from './sba.js';
+import { moveObject } from './zones.js';
+import { setKeywords } from './testing/harness.js';
 import type { CardSpec, Placement, Scenario } from './testing/scenario.js';
 import { artifact, commander, creature, expectInvariants, placed, planeswalker, scenario } from './testing/scenario.js';
 
-vi.mock('./characteristics.js', async () => (await import('./testing/mocksD.js')).characteristicsMock);
-
-beforeEach(() => resetOverrides());
 
 // ---------------------------------------------------------------------------------------------
 // Invented cards
@@ -36,7 +34,7 @@ const walker = (name: string, loyalty: number): Placement => placed(planeswalker
 
 function combatScenario(players: number, battlefield: Placement[][], active: Seat = 0, life?: number[]): Scenario {
   const sc = scenario({ players, battlefield, turn: { active, step: 'declareAttackers', priority: null }, ...(life ? { life } : {}) });
-  sc.state.turn.combat = combat.emptyCombat();
+  sc.state.turn.combat = makeCombat();
   return sc;
 }
 
@@ -144,32 +142,15 @@ function damage(sc: Scenario, choose?: (p: Prompt) => Answer | null): Prompt[] {
   return asked;
 }
 
-/** Stand-in for CR 704.5g-h (item E): creatures with lethal or deathtouch damage go to the graveyard. */
+/** The real state-based actions (CR 704.5g-h among them), once, as priority.ts would run them. */
 function fakeSBA(sc: Scenario): void {
-  const s = sc.state;
-  for (const d of fakeAllChars(s, sc.lib)) {
-    const obj = getObject(s, d.id);
-    if (!d.types.includes('creature')) continue;
-    const doomed = (d.toughness ?? 0) <= obj.damage || obj.deathtouched;
-    obj.deathtouched = false;
-    if (!doomed || isIndestructible(d.keywords)) continue;
-    leave(s, d.id);
-  }
-  expectInvariants(s, sc.lib);
+  performSBAs(sc.state, sc.lib);
+  expectInvariants(sc.state, sc.lib);
 }
 
-/** Takes a permanent off the battlefield the way zones.ts would, as far as combat can tell. */
-function leave(s: GameState, id: ObjId): void {
-  const obj = getObject(s, id);
-  combat.removeFromCombat(s, id);
-  s.zones.battlefield.splice(s.zones.battlefield.indexOf(id), 1);
-  obj.zone = 'graveyard';
-  obj.damage = 0;
-  obj.deathtouched = false;
-  obj.status.tapped = false;
-  obj.counters = {};
-  obj.controller = obj.owner;
-  (s.zones.graveyard[obj.owner] as ObjId[]).push(id);
+/** Takes a permanent off the battlefield through zones.ts. */
+function leave(s: GameState, id: ObjId, lib: CardLibrary): void {
+  moveObject(s, lib, makeMoveRequest(id, 'graveyard', 'effect'));
 }
 
 const life = (sc: Scenario, seat: Seat): number => sc.state.players[seat]?.life ?? NaN;
@@ -238,8 +219,8 @@ describe('declareAttackers', () => {
     ]);
     expect(combatOf(sc)).toMatchObject({ attackersDeclared: true });
     expect(combatOf(sc).attackers).toStrictEqual([
-      { id: sc.id('Ox'), target: P(1), blockedBy: [], blocked: false },
-      { id: sc.id('Watcher'), target: P(1), blockedBy: [], blocked: false },
+      { id: sc.id('Ox'), target: P(1), defender: 1, blockedBy: [], blocked: false },
+      { id: sc.id('Watcher'), target: P(1), defender: 1, blockedBy: [], blocked: false },
     ]);
   });
 
@@ -522,9 +503,10 @@ describe('each keyword alone', () => {
     const sc = combatScenario(2, [[vanilla('Rhino', 5, 5, ['trample'])], [vanilla('Guard', 2, 2)]]);
     declareAttacks(sc, [['Rhino', P(1)]]);
     declareBlocks(sc, { 1: [['Guard', ['Rhino']]] });
+    const guard = sc.id('Guard');
     const asked = damage(sc);
     expect(asked.map((p) => p.body)).toStrictEqual([
-      { k: 'assignDamage', source: sc.id('Rhino'), total: 5, recipients: [O(sc.id('Guard')), P(1)], lethal: [2, 0], trample: true },
+      { k: 'assignDamage', source: sc.id('Rhino'), total: 5, recipients: [O(guard), P(1)], lethal: [2, 0], trample: true },
     ]);
     expect(asked[0]?.default).toStrictEqual({ k: 'assignDamage', amounts: [2, 3] });
     expect(life(sc, 1)).toBe(37);
@@ -650,7 +632,7 @@ describe('keywords that interact', () => {
     declareAttacks(sc, [['Duelist', P(1)]]);
     declareBlocks(sc);
     damageStep(sc, true);
-    charOverrides[sc.id('Duelist')] = { keywords: [] };
+    setKeywords(sc.state, sc.id('Duelist'), []);
     damageStep(sc, false);
     expect(life(sc, 1)).toBe(38);
   });
@@ -660,7 +642,7 @@ describe('keywords that interact', () => {
     declareAttacks(sc, [['Duelist', P(1)]]);
     declareBlocks(sc);
     damageStep(sc, true);
-    charOverrides[sc.id('Duelist')] = { keywords: ['firstStrike', 'doubleStrike'] };
+    setKeywords(sc.state, sc.id('Duelist'), ['firstStrike', 'doubleStrike']);
     damageStep(sc, false);
     expect(life(sc, 1)).toBe(36);
   });
@@ -670,7 +652,7 @@ describe('keywords that interact', () => {
     declareAttacks(sc, [['Duelist', P(1)], ['Raider', P(1)]]);
     declareBlocks(sc);
     damageStep(sc, true);
-    charOverrides[sc.id('Raider')] = { keywords: ['firstStrike'] };
+    setKeywords(sc.state, sc.id('Raider'), ['firstStrike']);
     damageStep(sc, false);
     expect(life(sc, 1)).toBe(35);
   });
@@ -698,10 +680,11 @@ describe('several blockers', () => {
     ['deathtouch makes 1 lethal', vanilla('Raider', 3, 5, ['deathtouch']), vanilla('First', 4, 4), vanilla('Second', 4, 4), [1, 1], [1, 2]],
   ])('%s', (_label, attacker, b1, b2, lethal, amounts) => {
     const sc = twoBlocks(attacker, b1, b2);
+    const raider = sc.id('Raider');
     const [p, ...rest] = damage(sc);
     expect(rest).toStrictEqual([]);
     expect(p?.seat).toBe(0);
-    expect(p?.for).toBe(sc.id('Raider'));
+    expect(p?.for).toBe(raider);
     expect(p?.body).toMatchObject({ k: 'assignDamage', lethal, trample: false });
     expect(p?.default).toStrictEqual({ k: 'assignDamage', amounts });
   });
@@ -778,22 +761,24 @@ describe('attacking several players and a planeswalker', () => {
     declareAttacks(sc, [['A', P(3)], ['B', P(0)], ['C', O(elder)]]);
     const asked = declareBlocks(sc, { 1: [['North Guard', ['C']]] });
     expect(asked).toStrictEqual([3, 0, 1]);
+    const northGuard = sc.id('North Guard');
     const prompts = damage(sc);
     // C tramples over its blocker onto the planeswalker it attacks, never the player (CR 702.19f).
     expect(prompts.map((p) => p.body)).toStrictEqual([
-      { k: 'assignDamage', source: sc.id('C'), total: 5, recipients: [O(sc.id('North Guard')), O(elder)], lethal: [1, 3], trample: true },
+      { k: 'assignDamage', source: sc.id('C'), total: 5, recipients: [O(northGuard), O(elder)], lethal: [1, 3], trample: true },
     ]);
     expect([life(sc, 0), life(sc, 1), life(sc, 3)]).toStrictEqual([38, 40, 38]);
-    expect(sc.find('Elder').counters).toStrictEqual({});
+    // No loyalty left: the real state-based actions put it into the graveyard (CR 704.5i).
+    expect(sc.find('Elder').zone).toBe('graveyard');
   });
 
   it('an attacker whose planeswalker left attacks nothing: no damage, but its old defender may still block (CR 506.4c)', () => {
     const sc = combatScenario(3, [[vanilla('Raider', 3, 3), vanilla('Rhino', 4, 4, ['trample'])], [walker('Sage', 2), vanilla('Guard', 1, 1)], []]);
     const sage = sc.id('Sage');
     declareAttacks(sc, [['Raider', O(sage)], ['Rhino', O(sage)]]);
-    leave(sc.state, sage);
+    leave(sc.state, sage, sc.lib);
     expectInvariants(sc.state, sc.lib);
-    expect(combatOf(sc).attackers.map((a) => a.target)).toStrictEqual([P(1), P(1)]);
+    expect(combatOf(sc).attackers.map((a) => [a.target, a.defender])).toStrictEqual([[null, 1], [null, 1]]);
     expect(declareBlocks(sc, { 1: [['Guard', ['Rhino']]] })).toStrictEqual([1]);
     expect(damage(sc)).toStrictEqual([]);
     expect(life(sc, 1)).toBe(40);
@@ -839,7 +824,7 @@ describe('removeFromCombat', () => {
     const sc = combatScenario(2, [[vanilla('Raider', 3, 3)], [vanilla('Guard', 2, 2)]]);
     declareAttacks(sc, [['Raider', P(1)]]);
     declareBlocks(sc, { 1: [['Guard', ['Raider']]] });
-    leave(sc.state, sc.id('Guard'));
+    leave(sc.state, sc.id('Guard'), sc.lib);
     expectInvariants(sc.state, sc.lib);
     expect(combatOf(sc).attackers[0]).toMatchObject({ blocked: true, blockedBy: [] });
     damage(sc);
@@ -851,7 +836,7 @@ describe('removeFromCombat', () => {
     const sc = combatScenario(2, [[vanilla('Rhino', 3, 3, ['trample'])], [vanilla('Guard', 2, 2)]]);
     declareAttacks(sc, [['Rhino', P(1)]]);
     declareBlocks(sc, { 1: [['Guard', ['Rhino']]] });
-    leave(sc.state, sc.id('Guard'));
+    leave(sc.state, sc.id('Guard'), sc.lib);
     expect(damage(sc)).toStrictEqual([]);
     expect(life(sc, 1)).toBe(37);
   });
@@ -860,7 +845,7 @@ describe('removeFromCombat', () => {
     const sc = combatScenario(2, [[vanilla('Raider', 5, 5)], [vanilla('Guard', 2, 2), vanilla('Second', 2, 2)]]);
     declareAttacks(sc, [['Raider', P(1)]]);
     declareBlocks(sc, { 1: [['Guard', ['Raider']], ['Second', ['Raider']]] });
-    leave(sc.state, sc.id('Guard'));
+    leave(sc.state, sc.id('Guard'), sc.lib);
     expect(damage(sc)).toStrictEqual([]);
     expect(onField(sc, 'Second')).toBe(false);
     expect(dmg(sc, 'Raider')).toBe(2);
@@ -870,7 +855,7 @@ describe('removeFromCombat', () => {
     const sc = combatScenario(2, [[vanilla('Raider', 3, 3)], [vanilla('Guard', 2, 2)]]);
     declareAttacks(sc, [['Raider', P(1)]]);
     declareBlocks(sc, { 1: [['Guard', ['Raider']]] });
-    leave(sc.state, sc.id('Raider'));
+    leave(sc.state, sc.id('Raider'), sc.lib);
     expect(combatOf(sc).blockers).toStrictEqual([{ id: sc.id('Guard'), blocking: [] }]);
     damage(sc);
     expect(events(sc, 'damage')).toStrictEqual([]);
@@ -880,10 +865,10 @@ describe('removeFromCombat', () => {
     const sc = combatScenario(2, [[vanilla('Raider', 3, 3)], []]);
     sc.state.turn.combat = null;
     combat.removeFromCombat(sc.state, sc.id('Raider'));
-    sc.state.turn.combat = combat.emptyCombat();
+    sc.state.turn.combat = makeCombat();
     combat.removeFromCombat(sc.state, sc.id('Raider'));
     combat.removeFromCombat(sc.state, 'no-such-id');
-    expect(sc.state.turn.combat).toStrictEqual(combat.emptyCombat());
+    expect(sc.state.turn.combat).toStrictEqual(makeCombat());
     expectInvariants(sc.state, sc.lib);
   });
 });

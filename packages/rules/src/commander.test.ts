@@ -12,9 +12,6 @@ import {
   artifact, asCommander, basic, commander, creature, enchantment, expectInvariants, instant, land, libraryOf,
 } from './testing/scenario.js';
 
-vi.mock('./zones.js', async () => (await import('./testing/mocksE.js')).zonesMock);
-vi.mock('./characteristics.js', async () => (await import('./testing/mocksE.js')).characteristicsMock);
-vi.mock('./combat.js', async () => (await import('./testing/mocksE.js')).combatMock);
 
 const rule = (r: 'partner' | 'partnerWith' | 'anyNumber' | 'canBeCommander', arg?: string): AbilityIR =>
   ({ kind: 'deckRule', rule: r, conf: 'understood', span: dataSpan(r), ...(arg ? { arg } : {}) });

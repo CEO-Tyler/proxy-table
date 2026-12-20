@@ -25,8 +25,12 @@ export type EventBody =
    * ceased to exist: a token leaving the battlefield, an ability leaving the stack). lki is the
    * object as it last existed in the zone it left. seat is the owner, whose hand, library or
    * graveyard is meant.
+   *
+   * batch: zone changes that happen at the same time (CR 603.10a, 704.3: one zones.moveObjects
+   * call) share a batch number, the seq the first event of the call would get; a move made
+   * alone has its own. Objects leaving together see each other leave.
    */
-  | { k: 'zone'; from: ZoneName; to: ZoneName; old: ObjId; new: ObjId | null; card: CardKey | null; seat: Seat; cause: MoveCause; lki: Derived }
+  | { k: 'zone'; from: ZoneName; to: ZoneName; old: ObjId; new: ObjId | null; card: CardKey | null; seat: Seat; cause: MoveCause; lki: Derived; batch: number }
   /** A token was created (CR 111.2) or an emblem or copy came to be. */
   | { k: 'created'; obj: ObjId; zone: ZoneName; controller: Seat }
   /** A spell was cast (CR 601.2i), an ability activated (CR 602.2b) or a trigger put on the stack (CR 603.3). */
@@ -47,8 +51,19 @@ export type EventBody =
   | { k: 'control'; obj: ObjId; from: Seat; to: Seat }
   /** A step or phase began (CR 500.1, 501-514). */
   | { k: 'step'; step: Step; turn: number; active: Seat }
+  /**
+   * A player the game now waits for received priority (CR 117.3). Not emitted for a seat that
+   * passes at once by its stops: automatic passes leave no 'priority' and no 'pass' event.
+   */
   | { k: 'priority'; seat: Seat }
+  /** A player passed priority by an action of their own (CR 117.3d). */
   | { k: 'pass'; seat: Seat }
+  /**
+   * A spell or ability being cast or activated was taken back (CR 734.1). Everything since it
+   * began is undone in the state; the events already emitted for it keep their seqs (a seq is
+   * never reused) and this event tells the log and the clients that they no longer hold.
+   */
+  | { k: 'cancelled'; seat: Seat; obj: ObjId }
   | { k: 'landPlayed'; obj: ObjId; seat: Seat }
   | { k: 'mulligan'; seat: Seat; keep: boolean; handSize: number }
   | { k: 'lost'; seat: Seat; why: LossReason }
