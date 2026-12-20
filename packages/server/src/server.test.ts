@@ -879,21 +879,40 @@ describe('room and connection limits', () => {
     expect(await a2.join('AAAA', 'Ann', a!.seatKey)).toMatchObject({ t: 'error', text: expect.stringMatching(/too many rooms/i) });
   });
 
-  it('at maxRooms, refuses when every room is occupied or has a game in progress', async () => {
+  it('at maxRooms with no empty lobby, evicts the started game everyone left; refuses when every room is in use', async () => {
     const server = await boot({ maxRooms: 2 });
     const lone = await TestClient.connect(server);
     await lone.join('LONE', 'Ann');
     const { a, b } = await startedPair(server, 'GAME');
-    a.ws.close();
-    b.ws.close();
-    await eventually(() => server.stats().emptyRooms === 1, 'the game room to be empty');
 
     const late = await TestClient.connect(server);
     expect(await late.join('NEWW', 'Cy')).toMatchObject({ t: 'error', text: expect.stringMatching(/too many rooms/i) });
     expect(server.roomCount()).toBe(2);
-    // Nothing was evicted: the game's player can still come back.
+
+    a.ws.close();
+    b.ws.close();
+    await eventually(() => server.stats().emptyRooms === 1, 'the game room to be empty');
+    expect(await late.join('NEWW', 'Cy')).toMatchObject({ t: 'seat', seat: 0 });
+    expect(server.roomCount()).toBe(2);
+    // GAME went to make room: its old key starts nothing.
     const back = await TestClient.connect(server);
-    expect(await back.join('GAME', 'Ann', a.seatKey)).toMatchObject({ t: 'seat', seat: 0, seatKey: a.seatKey });
+    expect(await back.join('GAME', 'Ann', a.seatKey)).toMatchObject({ t: 'error', text: expect.stringMatching(/too many rooms/i) });
+  });
+
+  it('keeps a started game with one seat for soloRoomTtlMs once its player has gone', async () => {
+    const MIN = 60_000;
+    const { server, clock } = await bootClocked({ roomTtlMs: 30 * MIN, soloRoomTtlMs: 5 * MIN });
+    const a = await TestClient.connect(server);
+    await a.join('SOLO', 'Ann');
+    a.send(deck('ALPHA'));
+    a.send({ t: 'start' });
+    await a.until(() => a.view.started, 'the start');
+    a.ws.close();
+    await eventually(() => server.stats().emptyRooms === 1, 'the room to be empty');
+    clock.advance(5 * MIN - 1);
+    expect(server.roomCount()).toBe(1);
+    clock.advance(1);
+    expect(server.roomCount()).toBe(0);
   });
 
   it('closes a socket that has not joined within joinTimeoutMs (4000) and leaves joined ones alone', async () => {

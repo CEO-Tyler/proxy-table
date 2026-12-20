@@ -24,11 +24,17 @@ export interface ServerOptions {
   roomTtlMs?: number;
   /** How long a lobby that never started survives once empty (capped at roomTtlMs). Default 2 minutes. */
   unstartedRoomTtlMs?: number;
+  /**
+   * How long a started game with only one seat survives once empty (capped at roomTtlMs), so that
+   * rooms opened and abandoned alone do not pile up. Default 5 minutes.
+   */
+  soloRoomTtlMs?: number;
   /** How long a disconnected seat is held before the game starts. Default 60 s. */
   seatGraceMs?: number;
   /**
-   * Most rooms open at once. Default 500. At the limit a new room evicts the oldest empty lobby; it
-   * is refused only when every room is occupied or has a game in progress.
+   * Most rooms open at once. Default 500. At the limit a new room evicts a room nobody is connected
+   * to: the oldest empty lobby, else the one-seat game, else the game, that has been empty longest.
+   * It is refused only when every room has someone connected.
    */
   maxRooms?: number;
   /** A socket that has not joined a room this long after connecting is closed (4000). 0 turns it off. Default 10 s. */
@@ -195,6 +201,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const registry = new RoomRegistry({
     ttlMs: roomTtlMs,
     unstartedTtlMs: Math.min(opts.unstartedRoomTtlMs ?? 2 * 60_000, roomTtlMs),
+    soloTtlMs: Math.min(opts.soloRoomTtlMs ?? 5 * 60_000, roomTtlMs),
+    now,
     maxRooms: opts.maxRooms ?? 500,
     seatGraceMs: opts.seatGraceMs ?? 60_000,
     makeGame: () => new Game({ rng }),

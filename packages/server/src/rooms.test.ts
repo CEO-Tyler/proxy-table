@@ -41,8 +41,7 @@ function emptyOut(reg: RoomRegistry, { room, peers }: { room: Room; peers: Peer[
 
 function start(room: Room): void {
   const cards: CardRef[] = Array.from({ length: 20 }, (_, i) => ({ name: `Card ${i}`, set: 'T', num: String(i) }));
-  room.game.applyMessage(0, { t: 'deck', cards, commanders: [] });
-  room.game.applyMessage(1, { t: 'deck', cards, commanders: [] });
+  for (let seat = 0; seat < room.game.seatStatus().length; seat++) room.game.applyMessage(seat, { t: 'deck', cards, commanders: [] });
   room.game.applyMessage(0, { t: 'start' });
   if (!room.started) throw new Error('the game did not start');
 }
@@ -70,6 +69,26 @@ describe('RoomRegistry idle clocks', () => {
 
     vi.advanceTimersByTime(28 * MIN - 1);
     expect(reg.get('GAME')).toBeDefined();
+    vi.advanceTimersByTime(1);
+    expect(reg.size).toBe(0);
+  });
+
+  it('deletes an empty started game with one seat after soloTtlMs, sooner than a real game', () => {
+    vi.useFakeTimers();
+    const reg = registry({ soloTtlMs: 5 * MIN });
+    const solo = open(reg, 'SOLO', 1);
+    const game = open(reg, 'GAME', 2);
+    start(solo.room);
+    start(game.room);
+    emptyOut(reg, solo);
+    emptyOut(reg, game);
+
+    vi.advanceTimersByTime(5 * MIN - 1);
+    expect(reg.size).toBe(2);
+    vi.advanceTimersByTime(1);
+    expect(reg.get('SOLO')).toBeUndefined();
+    vi.advanceTimersByTime(25 * MIN - 1);
+    expect(reg.get('GAME')).toBe(game.room);
     vi.advanceTimersByTime(1);
     expect(reg.size).toBe(0);
   });
@@ -141,13 +160,35 @@ describe('RoomRegistry at the room limit', () => {
     expect(vi.getTimerCount()).toBe(1);
   });
 
-  it('refuses when every room is occupied or has a game in progress', () => {
+  it('with no empty lobby, evicts an empty one-seat game first, then the game empty the longest', () => {
+    vi.useFakeTimers();
+    const reg = registry({ maxRooms: 4 });
+    const older = open(reg, 'OLDR', 2);
+    const newer = open(reg, 'NEWR', 2);
+    const solo = open(reg, 'SOLO', 1);
+    open(reg, 'BUSY'); // occupied: never evicted
+    for (const r of [older, newer, solo]) start(r.room);
+    emptyOut(reg, newer); // created later but empty longer
+    vi.advanceTimersByTime(MIN);
+    emptyOut(reg, older);
+    emptyOut(reg, solo);
+
+    open(reg, 'NEW1');
+    expect(reg.get('SOLO')).toBeUndefined();
+    open(reg, 'NEW2');
+    expect(reg.get('NEWR')).toBeUndefined();
+    expect(reg.get('OLDR')).toBe(older.room);
+    expect(reg.size).toBe(4);
+    // The evicted rooms' countdowns went with them: OLDR's is the only one left.
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('refuses only when every room has someone connected', () => {
     const reg = registry();
-    open(reg, 'AAAA'); // occupied
+    open(reg, 'AAAA');
     const game = open(reg, 'GAME', 2);
     start(game.room);
-    emptyOut(reg, game); // started but empty: kept
-    open(reg, 'CCCC'); // occupied
+    open(reg, 'CCCC');
     expect(reg.create('DDDD')).toBeNull();
     expect(reg.size).toBe(3);
     expect(reg.get('GAME')).toBe(game.room);

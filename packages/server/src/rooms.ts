@@ -21,6 +21,8 @@ export class Room {
   /** A digest of the state each connection was sent last, so an unchanged view is not sent again. */
   private readonly sentState = new WeakMap<Peer, string>();
   idleTimer: TimerId | undefined;
+  /** When the last connection left (set by RoomRegistry.release). */
+  emptySince = 0;
 
   /** Frees disconnected seats while no game is running. */
   private readonly grace: LobbyGrace;
@@ -51,6 +53,11 @@ export class Room {
   /** The game has been started. */
   get started(): boolean {
     return this.game.started;
+  }
+
+  /** Seats taken, connected or not. */
+  get seats(): number {
+    return this.game.seatStatus().length;
   }
 
   /** The seat this connection holds, or -1. Ask each time: seats move when one is freed. */
@@ -124,6 +131,13 @@ export interface RegistryOptions {
   ttlMs: number;
   /** The same for a room that never started (a lobby): much shorter, since nothing is lost. */
   unstartedTtlMs: number;
+  /**
+   * The same for a started game with one seat: a solo game, or one opened only to hold a room.
+   * Default ttlMs.
+   */
+  soloTtlMs?: number;
+  /** Clock for telling which empty game has been empty longest. Default Date.now. */
+  now?: () => number;
   maxRooms: number;
   /** How long a disconnected seat is held in a room with no game running. */
   seatGraceMs: number;
@@ -161,11 +175,11 @@ export class RoomRegistry {
   }
 
   /**
-   * A fresh room under this code. At the room limit it first evicts the oldest (by creation) room
-   * that is empty and unstarted; null when there is no such room to make space with.
+   * A fresh room under this code. At the room limit it first evicts one room that nobody is
+   * connected to (see evictOne); null when every room has someone connected.
    */
   create(code: string): Room | null {
-    if (this.rooms.size >= this.opts.maxRooms && !this.evictOldestEmptyLobby()) return null;
+    if (this.rooms.size >= this.opts.maxRooms && !this.evictOne()) return null;
     const room = new Room(code, this.opts.makeGame(), this.opts.seatGraceMs, this.opts.playmatBudget, this.timers);
     this.rooms.set(code, room);
     return room;
@@ -187,7 +201,8 @@ export class RoomRegistry {
   release(room: Room): void {
     if (this.disposed || room.connected > 0) return;
     this.cancelIdle(room);
-    const ttlMs = room.started ? this.opts.ttlMs : this.opts.unstartedTtlMs;
+    room.emptySince = (this.opts.now ?? Date.now)();
+    const ttlMs = !room.started ? this.opts.unstartedTtlMs : room.seats <= 1 ? (this.opts.soloTtlMs ?? this.opts.ttlMs) : this.opts.ttlMs;
     room.idleTimer = this.timers.setTimeout(() => {
       room.idleTimer = undefined;
       if (room.connected === 0 && this.rooms.get(room.code) === room) this.discard(room);
@@ -203,15 +218,30 @@ export class RoomRegistry {
     }
   }
 
-  private evictOldestEmptyLobby(): boolean {
+  /**
+   * Makes space at the limit with a room nobody is connected to: the oldest empty lobby (by
+   * creation), else an empty one-seat game, else any empty game; of games, the one empty longest.
+   * False when every room has someone connected.
+   */
+  private evictOne(): boolean {
+    let victim: Room | undefined;
+    let victimRank = Infinity;
     // A Map iterates in insertion order, which is creation order.
     for (const room of this.rooms.values()) {
-      if (room.connected === 0 && !room.started) {
-        this.discard(room);
-        return true;
+      if (room.connected > 0) continue;
+      const rank = !room.started ? 0 : room.seats <= 1 ? 1 : 2;
+      if (rank === 0) {
+        victim = room;
+        break;
+      }
+      if (rank < victimRank || (rank === victimRank && room.emptySince < victim!.emptySince)) {
+        victim = room;
+        victimRank = rank;
       }
     }
-    return false;
+    if (!victim) return false;
+    this.discard(victim);
+    return true;
   }
 
   private cancelIdle(room: Room): void {
