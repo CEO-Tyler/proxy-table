@@ -378,23 +378,24 @@ describe('life, counters, commander', () => {
 describe('undo', () => {
   it('reverses only the requester\'s last action, and only before anyone else acts', () => {
     const { game } = started();
-    game.applyMessage(0, { t: 'draw', n: 1 });
-    expect(game.viewFor(0).hand).toHaveLength(8);
+    const play = () => game.applyMessage(0, { t: 'move', iid: handCard(game, 0).iid, to: 'battlefield' });
+    play();
+    expect(game.viewFor(0).hand).toHaveLength(6);
     game.applyMessage(0, { t: 'undo' });
     expect(game.viewFor(0).hand).toHaveLength(7);
-    expect(me(game.viewFor(0)).libraryCount).toBe(52);
+    expect(me(game.viewFor(0)).zones.battlefield).toHaveLength(0);
     game.applyMessage(0, { t: 'undo' }); // one step only
     expect(errors(game, 0)).toHaveLength(1);
 
-    game.applyMessage(0, { t: 'draw', n: 2 });
+    play();
     game.applyMessage(1, { t: 'life', delta: -1 });
     game.applyMessage(0, { t: 'undo' });
     expect(errors(game, 0)).toHaveLength(1);
-    expect(game.viewFor(0).hand).toHaveLength(9);
+    expect(game.viewFor(0).hand).toHaveLength(6);
 
     game.applyMessage(1, { t: 'undo' });
     expect(me(game.viewFor(1)).life).toBe(40);
-    expect(game.viewFor(0).hand).toHaveLength(9);
+    expect(game.viewFor(0).hand).toHaveLength(6);
   });
 
   it('chat, dice and refused actions do not count as acting', () => {
@@ -487,6 +488,150 @@ describe('hidden information', () => {
   });
 });
 
+describe('undo never takes back what a player has seen', () => {
+  const logsOf = (game: Game, seat: number): string[] => drain(game, seat).flatMap((m) => (m.t === 'log' ? [m.text] : []));
+  const NOTHING = [expect.stringMatching(/nothing to undo/i)];
+
+  it('a mill is final: the named cards do not go back on top', () => {
+    const { game } = started();
+    game.applyMessage(0, { t: 'mill', n: 3, to: 'graveyard' });
+    const line = logsOf(game, 1).find((l) => l.includes(' mills '))!;
+    const named = /mills (.*) to graveyard/.exec(line)![1]!.split(', ');
+    game.applyMessage(0, { t: 'undo' });
+    expect(errors(game, 0)).toEqual(NOTHING);
+    expect(me(game.viewFor(1), 0).zones.graveyard.map((c) => c.ref?.name)).toEqual(named);
+    expect(me(game.viewFor(1), 0).libraryCount).toBe(49);
+  });
+
+  it('a draw is final: no free look at the top card', () => {
+    const { game } = started();
+    game.applyMessage(0, { t: 'draw', n: 1 });
+    game.applyMessage(0, { t: 'undo' });
+    expect(errors(game, 0)).toEqual(NOTHING);
+    expect(game.viewFor(0).hand).toHaveLength(8);
+  });
+
+  it('a look and a reveal are final', () => {
+    const { game } = started();
+    game.applyMessage(0, { t: 'look', n: 2 });
+    game.applyMessage(0, { t: 'undo' });
+    expect(errors(game, 0)).toEqual(NOTHING);
+    expect(game.viewFor(0).looking).toHaveLength(2);
+    game.applyMessage(0, { t: 'reveal', iids: [handCard(game, 0).iid] });
+    game.applyMessage(0, { t: 'undo' });
+    expect(errors(game, 0)).toEqual(NOTHING);
+    expect(game.viewFor(1).revealed).toHaveLength(1);
+  });
+
+  it('a pass or a phase change that draws a card is final; one that draws nothing is not', () => {
+    const { game } = started();
+    const first = game.viewFor(0).turn!.activeSeat;
+    const next = 1 - first;
+    game.applyMessage(first, { t: 'passTurn' });
+    expect(game.viewFor(next).hand).toHaveLength(8);
+    game.applyMessage(first, { t: 'undo' });
+    expect(errors(game, first)).toEqual(NOTHING);
+    expect(game.viewFor(0).turn).toMatchObject({ activeSeat: next, number: 2 });
+    expect(game.viewFor(next).hand).toHaveLength(8);
+
+    const quiet = started(1, { autoDraw: false }).game;
+    const active = quiet.viewFor(0).turn!.activeSeat;
+    quiet.applyMessage(active, { t: 'passTurn' });
+    quiet.applyMessage(active, { t: 'undo' });
+    expect(errors(quiet, active)).toEqual([]);
+    expect(quiet.viewFor(0).turn).toMatchObject({ activeSeat: active, number: 1 });
+
+    const drawing = started(1, { skipFirstDraw: false }).game;
+    const seat = drawing.viewFor(0).turn!.activeSeat;
+    drawing.applyMessage(seat, { t: 'phase', phase: 'Draw' });
+    drawing.applyMessage(seat, { t: 'undo' });
+    expect(errors(drawing, seat)).toEqual(NOTHING);
+    expect(drawing.viewFor(seat).hand).toHaveLength(8);
+  });
+
+  it('the step before a final action is gone too', () => {
+    const { game } = started();
+    game.applyMessage(0, { t: 'life', delta: -2 });
+    game.applyMessage(0, { t: 'draw', n: 1 });
+    game.applyMessage(0, { t: 'undo' });
+    expect(errors(game, 0)).toEqual(NOTHING);
+    expect(me(game.viewFor(0)).life).toBe(38);
+  });
+
+  it('closing a look or hiding reveals when there are none leaves another player\'s undo alone', () => {
+    const { game } = started();
+    game.applyMessage(0, { t: 'life', delta: -1 });
+    game.applyMessage(1, { t: 'closeLook' });
+    game.applyMessage(1, { t: 'hideRevealed' });
+    game.applyMessage(0, { t: 'undo' });
+    expect(errors(game, 0)).toEqual([]);
+    expect(me(game.viewFor(0)).life).toBe(40);
+  });
+});
+
+describe('revealed cards and card ids give nothing away', () => {
+  it('a revealed card left in the library stays in the revealed list, unchanged, when it is drawn', () => {
+    const { game } = started();
+    game.applyMessage(0, { t: 'reveal', iids: [handCard(game, 0).iid] });
+    game.applyMessage(0, { t: 'look', n: 2 });
+    const second = game.viewFor(0).looking[1]!;
+    game.applyMessage(0, { t: 'reveal', iids: [second.iid] });
+    game.applyMessage(0, { t: 'closeLook' });
+    const shown = JSON.stringify(game.viewFor(1).revealed);
+    expect(game.viewFor(1).revealed.map((r) => r.card.ref?.name)).toContain(second.ref!.name);
+    drain(game, 1);
+
+    game.applyMessage(0, { t: 'draw', n: 1 });
+    expect(JSON.stringify(game.viewFor(1).revealed)).toBe(shown);
+    game.applyMessage(0, { t: 'draw', n: 1 });
+    expect(game.viewFor(0).hand.map((c) => c.ref?.name)).toContain(second.ref!.name);
+    expect(JSON.stringify(game.viewFor(1).revealed)).toBe(shown);
+    expect(JSON.stringify(drain(game, 1))).not.toContain(second.ref!.name);
+
+    game.applyMessage(0, { t: 'hideRevealed' });
+    expect(game.viewFor(1).revealed).toEqual([]);
+  });
+
+  it('a revealed hand card put back into the library stays revealed until a shuffle', () => {
+    const { game } = started();
+    const card = handCard(game, 0);
+    game.applyMessage(0, { t: 'reveal', iids: [card.iid] });
+    const shown = JSON.stringify(game.viewFor(1).revealed);
+    game.applyMessage(0, { t: 'move', iid: card.iid, to: 'library', index: 0 });
+    expect(JSON.stringify(game.viewFor(1).revealed)).toBe(shown);
+    game.applyMessage(0, { t: 'shuffle' });
+    expect(game.viewFor(1).revealed).toEqual([]);
+  });
+
+  it('card ids do not count up, so they say nothing about when a card was drawn', () => {
+    const { game } = started();
+    const token = () => {
+      game.applyMessage(1, { t: 'token', ref: ref('Probe') });
+      return me(game.viewFor(1)).zones.battlefield.at(-1)!.iid;
+    };
+    const before = token();
+    game.applyMessage(0, { t: 'draw', n: 1 });
+    const drawn = game.viewFor(0).hand.at(-1)!.iid;
+    const after = token();
+    const seen = [before, drawn, after, ...game.viewFor(0).hand.map((c) => c.iid), ...game.viewFor(1).hand.map((c) => c.iid)];
+    for (const iid of seen) expect(iid).toMatch(/^c[0-9a-z]{10}$/);
+    expect(new Set(seen).size).toBe(seen.length - 1); // drawn is listed twice
+    // The same seed gives the same ids.
+    expect(started().game.viewFor(0).hand.map((c) => c.iid)).toEqual(started().game.viewFor(0).hand.map((c) => c.iid));
+  });
+
+  it('ids stay unique even when the random source repeats itself', () => {
+    const game = new Game({ rng: () => 0, newSeatKey: keys() });
+    joined(game, 'Ann');
+    game.applyMessage(0, deckFor(0));
+    game.applyMessage(0, { t: 'start' });
+    game.applyMessage(0, { t: 'look', n: 'all' });
+    const v = game.viewFor(0);
+    const ids = [...v.hand, ...v.looking, ...me(v).zones.command].map((c) => c.iid);
+    expect(new Set(ids).size).toBe(60);
+  });
+});
+
 describe('library look, search, mill and reveal', () => {
   const names = (cards: CardView[]) => cards.map((c) => c.ref!.name);
 
@@ -503,19 +648,13 @@ describe('library look, search, mill and reveal', () => {
     const leak = JSON.stringify(v1) + JSON.stringify(drain(game, 1));
     for (const n of names(looking)) expect(leak).not.toMatch(new RegExp(`${n}(?!\\d)`));
     expect(leak).toMatch(/Ann looks at the top 3 cards of their library/);
-    // A library card outside the look is still refused (guess every plausible id).
-    const v0 = game.viewFor(0);
-    const p0 = me(v0);
-    const lookIds = new Set(
-      [...looking, ...v0.hand, ...p0.zones.battlefield, ...p0.zones.graveyard, ...p0.zones.exile, ...p0.zones.command].map(
-        (c) => c.iid,
-      ),
-    );
+    // A library card outside the look is still refused, even by an id learned in an earlier look.
+    game.applyMessage(0, { t: 'look', n: 'all' });
+    const whole = game.viewFor(0).looking.map((c) => c.iid);
+    game.applyMessage(0, { t: 'look', n: 3 });
     drain(game, 0);
-    for (let i = 1; i <= 140; i++) {
-      if (lookIds.has(`c${i}`)) continue;
-      game.applyMessage(0, { t: 'move', iid: `c${i}`, to: 'hand' });
-    }
+    for (const iid of whole.slice(3)) game.applyMessage(0, { t: 'move', iid, to: 'hand' });
+    expect(errors(game, 0)).toHaveLength(before - 3);
     expect(game.viewFor(0).hand).toHaveLength(7);
     expect(me(game.viewFor(0)).libraryCount).toBe(before);
   });

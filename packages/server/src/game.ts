@@ -61,7 +61,8 @@ interface PlayerState {
 
 /**
  * Actions nothing can be undone past: undoing them would roll the dice again, or take back cards
- * a player has already seen.
+ * a player has already seen. Any action that shows hidden cards to anyone (a draw, a look, a mill,
+ * a reveal, a pass or phase change that draws) is final in the same way: see `showedHidden`.
  */
 const FINAL = new Set(['start', 'mulligan', 'shuffle']);
 
@@ -83,6 +84,8 @@ interface SeatInfo {
 const HAND_SIZE = 7;
 const LOG_KEEP = 200;
 const LOG_VIEW = 100;
+/** Each half of a card id is one draw from this many values (5 base-36 digits). */
+const IID_PART = 36 ** 5;
 const VALUE_LIMIT = 1_000_000;
 const TAX_STEP = 2;
 const DRAW_INDEX = PHASES.indexOf('Draw');
@@ -115,7 +118,10 @@ export class Game {
   private readonly logLines: string[] = [];
   private readonly outbox = new Map<number, ServerMsg[]>();
   private undoSlot: { seat: number; table: TableState } | null = null;
-  private iidCounter = 0;
+  /** Every iid handed out, so none is ever reused. */
+  private readonly issued = new Set<string>();
+  /** The message being applied has shown someone cards they could not see before. */
+  private showedHidden = false;
 
   constructor(opts: GameOptions) {
     this.rng = opts.rng;
@@ -238,9 +244,10 @@ export class Game {
     const raw: unknown = msg;
     if (!v.isObject(raw) || typeof raw.t !== 'string') return this.error(seat, 'Malformed message.');
     const before = structuredClone(this.table);
+    this.showedHidden = false;
     try {
       const acted = this.dispatch(seat, raw);
-      if (acted) this.undoSlot = FINAL.has(raw.t) ? null : { seat, table: before };
+      if (acted) this.undoSlot = FINAL.has(raw.t) || this.showedHidden ? null : { seat, table: before };
     } catch (e) {
       this.table = before;
       this.error(seat, e instanceof Refused ? e.message : 'That action could not be applied.');
@@ -312,6 +319,7 @@ export class Game {
         const n = m.n === 'all' ? size : m.n;
         if (!v.intIn(n, 1, size)) throw new Refused(`Look at 1 to ${size} cards (or 'all').`);
         p.looking = p.zones.library.slice(0, n).map((c) => c.iid);
+        this.showedHidden = true;
         this.log(
           m.n === 'all'
             ? `${this.name(seat)} searches their library`
@@ -320,6 +328,8 @@ export class Game {
         return true;
       }
       case 'closeLook':
+        // Nothing to close is no action, so it leaves the undo step (maybe another player's) alone.
+        if (p.looking.length === 0) return false;
         p.looking = [];
         return true;
       case 'mill': {
@@ -332,6 +342,7 @@ export class Game {
           card.faceDown = false;
         }
         p.zones[m.to].push(...milled);
+        this.showedHidden = true;
         this.log(`${this.name(seat)} mills ${milled.map((c) => c.ref.name).join(', ')} to ${m.to}`);
         return true;
       }
@@ -347,10 +358,12 @@ export class Game {
           return found.card;
         });
         for (const c of cards) if (!p.revealed.includes(c.iid)) p.revealed.push(c.iid);
+        this.showedHidden = true;
         this.log(`${this.name(seat)} reveals ${cards.map((c) => c.ref.name).join(', ')}`);
         return true;
       }
       case 'hideRevealed':
+        if (p.revealed.length === 0) return false;
         p.revealed = [];
         return true;
       case 'tap': {
@@ -533,7 +546,8 @@ export class Game {
 
     const src = p.zones[from];
     src.splice(src.indexOf(card), 1);
-    this.forget(p, card.iid);
+    const staysHidden = !isPublic(from) && !isPublic(to);
+    if (!staysHidden) this.forget(p, card.iid);
 
     if (card.token && to !== 'battlefield') {
       this.log(`${this.name(seat)}'s ${before} token leaves the battlefield and ceases to exist`);
@@ -546,7 +560,9 @@ export class Game {
       delete card.pos;
       restoreFace(card);
     }
-    if (to === 'hand' || to === 'library') {
+    if (staysHidden) {
+      this.hide(p, card);
+    } else if (to === 'hand' || to === 'library') {
       this.enterHidden(card);
     } else {
       if (to === 'graveyard' || to === 'command') this.setFaceDown(card, false);
@@ -578,11 +594,11 @@ export class Game {
     while (drawn < n) {
       const card = p.zones.library.shift();
       if (!card) break;
-      this.forget(p, card.iid);
-      this.enterHidden(card);
+      this.hide(p, card);
       p.zones.hand.push(card);
       drawn += 1;
     }
+    if (drawn > 0) this.showedHidden = true;
     return drawn;
   }
 
@@ -616,10 +632,17 @@ export class Game {
     };
   }
 
-  /** iids are never reused (the counter is outside undo snapshots). */
+  /**
+   * A random id from the game's RNG: one that counted up would tell opponents how long ago a card
+   * was drawn. iids are never reused (the record is outside undo snapshots).
+   */
   private nextIid(): string {
-    this.iidCounter += 1;
-    return `c${this.iidCounter}`;
+    const part = (): string => this.randomInt(IID_PART).toString(36).padStart(5, '0');
+    let id = `c${part()}${part()}`;
+    // Only a random source that repeats itself gets here.
+    if (this.issued.has(id)) id = `${id}-${this.issued.size}`;
+    this.issued.add(id);
+    return id;
   }
 
   /**
@@ -632,6 +655,17 @@ export class Game {
     card.faceDown = false;
     this.clearCounters(card);
     delete card.pos;
+  }
+
+  /**
+   * A card moving between hand and library. One that is revealed stays revealed under the same
+   * iid, so the revealed list does not show that it moved (which would give away a draw).
+   */
+  private hide(p: PlayerState, card: CardState): void {
+    const iid = card.iid;
+    p.looking = p.looking.filter((x) => x !== iid);
+    this.enterHidden(card);
+    if (p.revealed.includes(iid)) card.iid = iid;
   }
 
   /** A card leaving its place stops being looked at or revealed. */
@@ -688,7 +722,9 @@ export class Game {
 
   /** One step: the seat's own last action, only while no other seat has acted since. */
   private undo(seat: number): void {
-    if (!this.undoSlot || this.undoSlot.seat !== seat) throw new Refused("Nothing to undo: shuffles, mulligans and the start are final, and so is anything before another player's action.");
+    if (!this.undoSlot || this.undoSlot.seat !== seat) {
+      throw new Refused("Nothing to undo: draws, looks, mills, reveals, shuffles, mulligans and the start are final, and so is anything before another player's action.");
+    }
     this.table = this.undoSlot.table;
     this.undoSlot = null;
     this.log(`${this.name(seat)} undoes their last action`);
@@ -725,11 +761,14 @@ export class Game {
       players,
       hand: own ? own.zones.hand.map((c) => this.cardView(c, seat)) : [],
       looking: own ? own.zones.library.filter((c) => own.looking.includes(c.iid)).map((c) => this.cardView(c, seat)) : [],
-      revealed: this.table.players.flatMap((p, owner) =>
-        [...p.zones.hand, ...p.zones.library]
-          .filter((c) => p.revealed.includes(c.iid))
-          .map((c) => ({ owner, card: { ...this.cardView(c, owner), ref: { ...c.ref } } })),
-      ),
+      // In the order they were revealed, wherever each card is now: the order must not show a draw.
+      revealed: this.table.players.flatMap((p, owner) => {
+        const hidden = [...p.zones.hand, ...p.zones.library];
+        return p.revealed.flatMap((id) => {
+          const c = hidden.find((x) => x.iid === id);
+          return c ? [{ owner, card: { ...this.cardView(c, owner), ref: { ...c.ref } } }] : [];
+        });
+      }),
       log: this.logLines.slice(-LOG_VIEW),
       settings: { ...this.settings },
     };
