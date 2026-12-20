@@ -1,7 +1,7 @@
 // The question the game is asking this player, with a control for every kind of prompt
 // (packages/rules prompts.ts). The default answer is always one click (OK in the bar does the same);
 // a kind this client does not know yet is still shown by its title and answered with its default.
-import type { Answer, Prompt, Target } from '@proxytable/rules';
+import type { Answer, Prompt, StackItemView, Target } from '@proxytable/rules';
 import { h } from '../dom.js';
 import type { Ui } from '../uiTypes.js';
 import type { RulesController } from './controller.js';
@@ -11,6 +11,19 @@ import { answerText, costText, forYou, objName, planText, sameTarget, seatName, 
 
 const COLOR_NAME: Record<string, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green' };
 const ZONE_WORDS: Record<string, string> = { graveyard: 'your graveyard', exile: 'exile', hand: 'your hand', library: 'your library', battlefield: 'the battlefield', stack: 'the stack', command: 'the command zone' };
+
+/**
+ * The words of each mode. The game may name them only "Mode 1", "Mode 2"…; then the bullet lines
+ * of the spell or ability on the stack with as many modes give their text.
+ */
+export function modeTexts(texts: readonly string[], stack: readonly StackItemView[]): string[] {
+  if (!texts.every((t) => /^Mode \d+$/.test(t))) return [...texts];
+  for (const item of stack) {
+    const bullets = item.text.split('\n').filter((l) => /^\s*[•●*-]\s+/.test(l)).map((l) => l.replace(/^\s*[•●*-]\s+/, '').trim());
+    if (bullets.length === texts.length) return bullets.map((b, i) => texts[i] + ': ' + b);
+  }
+  return [...texts];
+}
 
 interface Ctx {
   ui: Ui;
@@ -113,7 +126,7 @@ function body(c: Ctx): (HTMLElement | null)[] {
     case 'modes':
       return [
         h('p', null, 'Choose ' + rangeText(b.min, b.max) + ':'),
-        h('div.r-list', null, ...b.texts.map((text, i) => chip(text, draft.modes.includes(i), () => (draft.toggleMode(i), c.redraw())))),
+        h('div.r-list.r-modes', null, ...modeTexts(b.texts, c.rules.view?.stack ?? []).map((text, i) => chip(text, draft.modes.includes(i), () => (draft.toggleMode(i), c.redraw())))),
         confirmRow(c),
       ];
     case 'x':

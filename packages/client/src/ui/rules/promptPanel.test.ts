@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { asFake, type FakeElement } from '../../testing/fakeDom.js';
 import { fakeRules, obj, prompt, rulesUi, seatView } from '../../testing/rulesKit.js';
 import { useFakeDom } from '../../testing/tableKit.js';
-import { renderPrompt } from './promptPanel.js';
+import { modeTexts, renderPrompt } from './promptPanel.js';
 
 useFakeDom();
 
@@ -203,6 +203,17 @@ const CASES: Case[] = [
   ],
   ['resolveByHand', { k: 'resolveByHand', obj: 'a1', text: 'Swap two creatures.' }, { k: 'resolveByHand', done: true }, (p) => p.root.button('Done').click(), { k: 'resolveByHand', done: true }],
 ];
+
+describe('the words of modes', () => {
+  const spell = { id: 's1', kind: 'spell', controller: 0, source: null, text: 'Choose one —\n• Create a 1/1 Spirit token.\n• Draw a card.', targets: [], x: null, modes: [], confidence: 'understood', inProgress: true } as never;
+  it('come from the bullet lines of the spell when the game names them only by number', () => {
+    expect(modeTexts(['Mode 1', 'Mode 2'], [spell])).toEqual(['Mode 1: Create a 1/1 Spirit token.', 'Mode 2: Draw a card.']);
+  });
+  it('stay as the game gave them otherwise', () => {
+    expect(modeTexts(['Add {R}', 'Add {G}'], [spell])).toEqual(['Add {R}', 'Add {G}']);
+    expect(modeTexts(['Mode 1', 'Mode 2', 'Mode 3'], [spell])).toEqual(['Mode 1', 'Mode 2', 'Mode 3']);
+  });
+});
 
 describe('the question panel', () => {
   it('has a case for every kind of prompt the engine has', () => {
