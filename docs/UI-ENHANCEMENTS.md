@@ -1,10 +1,11 @@
-# New table features (branch `ui-enhancements`)
+# New table features
 
 ## Running this version
 
-The new program is `F:\Claude Cockatrice\.worktrees\ui-enhancements\release\ProxyTable.exe`.
-The old one still works and was not touched. Only one can run at a time (same port), so close the
-old server window first. Your Tailscale link then serves whichever one is running.
+These features are part of the program on the `main` branch. Build and start it as
+[PLAYING.md](PLAYING.md) says (`npm run package` for `ProxyTable.exe`, or `npm run server` after building
+the client). Only one copy can run at a time (same port); your Tailscale link serves whichever one is
+running.
 
 ## What to check
 
@@ -17,7 +18,7 @@ Open Settings with the gear button at the top right of the table (also in the wa
 | Opponent hands | Each opponent has a row of card backs with their name and a count. Have them draw or discard and watch it change. |
 | Sound | Click once anywhere first (browsers require it). Play a card, tap a land, pass the turn. Settings > Sound has the volume sliders, and under each group you can add your own mp3/wav/ogg files (up to 2 MB each) and press Test. On your turn, press Attack on an opponent: they hear it. |
 | Playmats | Settings > Playmat: pick a built-in mat or upload a picture. Everyone in the room sees it under your battlefield. "Hide opponent custom playmats" turns theirs off for you. |
-| Commander mana | With your commander chosen, Command Tower, Arcane Signet and Path of Ancestry count your commander's colours. Exotic Orchard and Fellwar Stone still say "check manually" (they depend on other players' lands). |
+| Commander mana | With your commander chosen, 5g Tower, Command Tower, Arcane Signet and Path of Ancestry count your commander's colours. Exotic Orchard and Fellwar Stone still say "check manually" (they depend on other players' lands). |
 
 ## Choices made for you
 
@@ -32,9 +33,12 @@ Open Settings with the gear button at the top right of the table (also in the wa
 
 - Sounds were checked for firing, not by ear.
 - Not tried with three or four players, on a touch screen, or over the internet link.
-- A token that leaves the battlefield plays the "destroyed" sound even if it was exiled.
-- Someone who knew your link could fill the server's 64 MB playmat allowance with throwaway rooms;
-  built-in mats would still work.
+- A token of yours that you send to exile plays the exile sound. An opponent's token that leaves the
+  battlefield plays the "destroyed" sound even if it was exiled, because the game log does not say
+  where it went.
+- Each room may hold about 1.4 MB of playmat pictures, and a room's pictures are dropped when nobody in
+  it is connected. Someone who knew your link could still fill the server's 64 MB allowance with dozens
+  of rooms they keep open; built-in mats would still work.
 - Changing playmat pictures over and over could slow a friend's connection.
 
 ## Under the hood
