@@ -1,23 +1,19 @@
 // Authoritative, in-memory game state for one room. Pure state machine: no networking, no Node-only
 // APIs. The transport (Task 8) calls join / applyMessage / disconnect, then sends viewFor(seat) to
-// every seat plus whatever takeMessages(seat) returns.
-import type {
-  ClientMsg,
-  GameSettings,
-  PlayerView,
-  ServerMsg,
-} from '@proxytable/shared';
+// every seat plus whatever takeMessages(seat) returns. The rules live in game/, one module per part,
+// as functions taking the game's state first; this class holds that state and routes each message.
+import type { ClientMsg, GameSettings, PlayerView, ServerMsg } from '@proxytable/shared';
 import { LIMITS } from '@proxytable/shared';
-import { initialSettings } from './settings.js';
-import * as v from './validate.js';
+import { libraryHandlers } from './game/library.js';
 import { lobbyHandlers } from './game/lobby.js';
 import { moveHandlers } from './game/moves.js';
+import { disconnect, error, join, log, name, removeSeat, takeMessages, type JoinResult } from './game/seats.js';
+import { randomInt, Refused, type GameState, type Handler } from './game/state.js';
 import { turnHandlers } from './game/turns.js';
 import { FINAL, undoHandlers } from './game/undo.js';
-import { libraryHandlers } from './game/library.js';
-import { disconnect, error, join, log, name, removeSeat, takeMessages, type JoinResult } from './game/seats.js';
 import { viewFor } from './game/view.js';
-import { randomInt, Refused, type GameState } from './game/state.js';
+import { initialSettings } from './settings.js';
+import * as v from './validate.js';
 
 export type { JoinResult } from './game/seats.js';
 
@@ -28,6 +24,63 @@ export interface GameOptions {
   /** Seat key generator; defaults to crypto.randomUUID(). Tests inject a deterministic one. */
   newSeatKey?: () => string;
 }
+
+/** Messages a seat may send in the lobby as well as in the game. */
+type AnytimeMsg = 'chat' | 'die' | 'undo' | 'join' | 'deck' | 'start' | 'settings';
+/** Answered by the transport (server.ts); one that reaches the game is an unknown message. */
+type TransportMsg = 'leave' | 'playmat';
+type InGameMsg = Exclude<ClientMsg['t'], AnytimeMsg | TransportMsg>;
+
+// Every message type has a handler in one of these two tables, or the file does not compile.
+
+const ANYTIME: Record<AnytimeMsg, Handler> = {
+  chat(g, seat, m) {
+    const text = v.cleanText(m.text, 1, LIMITS.maxChat);
+    if (text === null) throw new Refused('Chat text must be 1 to 500 characters.');
+    log(g, `${name(g, seat)}: ${text}`);
+    return false;
+  },
+  die(g, seat, m) {
+    if (!v.intIn(m.sides, LIMITS.minDieSides, LIMITS.maxDieSides)) throw new Refused('A die needs 2 to 1000 sides.');
+    const roll = 1 + randomInt(g, m.sides);
+    log(
+      g,
+      m.sides === 2
+        ? `${name(g, seat)} flips a coin: ${roll === 1 ? 'heads' : 'tails'}`
+        : `${name(g, seat)} rolls a d${m.sides}: ${roll}`,
+    );
+    return false;
+  },
+  undo: undoHandlers.undo,
+  join() {
+    throw new Refused('Already seated.');
+  },
+  deck: lobbyHandlers.deck,
+  start: lobbyHandlers.start,
+  settings: lobbyHandlers.settings,
+};
+
+/** Messages refused until the game has started. */
+const IN_GAME: Record<InGameMsg, Handler> = {
+  draw: libraryHandlers.draw,
+  mulligan: libraryHandlers.mulligan,
+  shuffle: libraryHandlers.shuffle,
+  move: moveHandlers.move,
+  look: libraryHandlers.look,
+  closeLook: libraryHandlers.closeLook,
+  mill: libraryHandlers.mill,
+  reveal: libraryHandlers.reveal,
+  hideRevealed: libraryHandlers.hideRevealed,
+  tap: moveHandlers.tap,
+  faceDown: moveHandlers.faceDown,
+  transform: moveHandlers.transform,
+  life: moveHandlers.life,
+  counter: moveHandlers.counter,
+  token: moveHandlers.token,
+  phase: turnHandlers.phase,
+  attack: turnHandlers.attack,
+  passTurn: turnHandlers.passTurn,
+};
 
 export class Game {
   /** Everything the game holds (game/state.ts); the modules under game/ act on it. */
@@ -103,86 +156,12 @@ export class Game {
 
   /** Returns true when the table changed (an undoable action), false for chat/dice/undo. */
   private dispatch(seat: number, m: Record<string, unknown>): boolean {
-    switch (m.t) {
-      case 'chat': {
-        const text = v.cleanText(m.text, 1, LIMITS.maxChat);
-        if (text === null) throw new Refused('Chat text must be 1 to 500 characters.');
-        log(this.g, `${name(this.g, seat)}: ${text}`);
-        return false;
-      }
-      case 'die': {
-        if (!v.intIn(m.sides, LIMITS.minDieSides, LIMITS.maxDieSides)) throw new Refused('A die needs 2 to 1000 sides.');
-        const roll = 1 + randomInt(this.g, m.sides);
-        log(
-          this.g,
-          m.sides === 2
-            ? `${name(this.g, seat)} flips a coin: ${roll === 1 ? 'heads' : 'tails'}`
-            : `${name(this.g, seat)} rolls a d${m.sides}: ${roll}`,
-        );
-        return false;
-      }
-      case 'undo':
-        return undoHandlers.undo(this.g, seat);
-      case 'join':
-        throw new Refused('Already seated.');
-      case 'deck':
-        return lobbyHandlers.deck(this.g, seat, m);
-      case 'start':
-        return lobbyHandlers.start(this.g);
-      case 'settings':
-        return lobbyHandlers.settings(this.g, seat, m);
-    }
-
+    const t = m.t as string;
+    if (Object.hasOwn(ANYTIME, t)) return ANYTIME[t as AnytimeMsg](this.g, seat, m);
     if (!this.g.table.started) throw new Refused('The game has not started yet.');
-    switch (m.t) {
-      case 'draw':
-        return libraryHandlers.draw(this.g, seat, m);
-      case 'mulligan':
-        return libraryHandlers.mulligan(this.g, seat);
-      case 'shuffle':
-        return libraryHandlers.shuffle(this.g, seat);
-      case 'move':
-        return moveHandlers.move(this.g, seat, m);
-      case 'look':
-        return libraryHandlers.look(this.g, seat, m);
-      case 'closeLook':
-        return libraryHandlers.closeLook(this.g, seat);
-      case 'mill':
-        return libraryHandlers.mill(this.g, seat, m);
-      case 'reveal':
-        return libraryHandlers.reveal(this.g, seat, m);
-      case 'hideRevealed':
-        return libraryHandlers.hideRevealed(this.g, seat);
-      case 'tap':
-        return moveHandlers.tap(this.g, seat, m);
-      case 'faceDown':
-        return moveHandlers.faceDown(this.g, seat, m);
-      case 'transform':
-        return moveHandlers.transform(this.g, seat, m);
-      case 'life':
-        return moveHandlers.life(this.g, seat, m);
-      case 'counter':
-        return moveHandlers.counter(this.g, seat, m);
-      case 'token':
-        return moveHandlers.token(this.g, seat, m);
-      case 'phase':
-        return turnHandlers.phase(this.g, seat, m);
-      case 'attack':
-        return turnHandlers.attack(this.g, seat, m);
-      case 'passTurn':
-        return turnHandlers.passTurn(this.g, seat);
-      default:
-        throw new Refused('Unknown message.');
-    }
+    if (Object.hasOwn(IN_GAME, t)) return IN_GAME[t as InGameMsg](this.g, seat, m);
+    throw new Refused('Unknown message.');
   }
-
-  // ---- lobby -------------------------------------------------------------------------------
-
-  // ---- turn flow ---------------------------------------------------------------------------
-
-  // ---- cards -------------------------------------------------------------------------------
-
-  // ---- undo --------------------------------------------------------------------------------
 
   // ---- views -------------------------------------------------------------------------------
 
@@ -190,7 +169,4 @@ export class Game {
   viewFor(seat: number): PlayerView {
     return viewFor(this.g, seat);
   }
-
-  // ---- helpers -----------------------------------------------------------------------------
-
 }
