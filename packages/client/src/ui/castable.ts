@@ -57,6 +57,7 @@ function profileOf(card: CardView, index: CardLookup, overrides: OverrideLookup,
 
 interface Sources {
   profiles: SourceProfile[];
+  /** Sources that may make mana the solver does not count: unknown ones, and partly read ones. */
   unknown: number;
   /** Mana types some known source can make. */
   colors: Set<string>;
@@ -64,21 +65,29 @@ interface Sources {
   supply: number;
 }
 
-function untappedSources(view: PlayerView, index: CardLookup, overrides: OverrideLookup): Sources {
+/** The viewer's untapped battlefield cards that may make mana (profile known or unknown). */
+function untappedProfiles(view: PlayerView, index: CardLookup, overrides: OverrideLookup): Exclude<SourceProfile, { kind: 'none' }>[] {
   const identity = commanderIdentity(view, index);
-  const profiles: SourceProfile[] = [];
-  const colors = new Set<string>();
-  let unknown = 0;
-  let supply = 0;
+  const profiles: Exclude<SourceProfile, { kind: 'none' }>[] = [];
   for (const card of viewerOf(view)?.zones.battlefield ?? []) {
     if (card.tapped) continue;
     const profile = profileOf(card, index, overrides, identity);
-    if (profile === null || profile.kind === 'none') continue;
-    profiles.push(profile);
+    if (profile !== null && profile.kind !== 'none') profiles.push(profile);
+  }
+  return profiles;
+}
+
+function untappedSources(view: PlayerView, index: CardLookup, overrides: OverrideLookup): Sources {
+  const profiles = untappedProfiles(view, index, overrides);
+  const colors = new Set<string>();
+  let unknown = 0;
+  let supply = 0;
+  for (const profile of profiles) {
     if (profile.kind === 'unknown') {
       unknown++;
       continue;
     }
+    if (profile.partial) unknown++;
     for (const choice of profile.choices) for (const m of choice) colors.add(m);
     supply += Math.max(0, ...profile.choices.map((c) => c.length));
   }
@@ -140,7 +149,8 @@ function reasonFor(verdict: CastVerdict, cost: CostSymbol[] | null, sources: Sou
     case 'castable': {
       let text = 'castable';
       if (verdict.lifeCost > 0) text += ` by paying ${verdict.lifeCost} life`;
-      if (verdict.maxX !== undefined) text += `, X up to ${verdict.maxX}`;
+      // With an unread source the real limit may be higher: only a lower bound is known.
+      if (verdict.maxX !== undefined) text += sources.unknown > 0 ? `, X of at least ${verdict.maxX}` : `, X up to ${verdict.maxX}`;
       return text + taxNote;
     }
     case 'check':
@@ -160,6 +170,13 @@ function judge(raw: string, sources: Sources, life: number, tax: number): CastIn
   const halves = splitCosts(raw);
   let best: CastInfo | null = null;
   for (const half of halves) {
+    // A spell with no cost at all (suspend, an adventure back, a card the sets forgot to fill in) is
+    // not free: the app cannot tell what it costs, so it asks the player to look.
+    if (half.trim() === '') {
+      const info: CastInfo = { verdict: { status: 'check' }, reason: 'check manually: no mana cost listed' };
+      if (best === null || better(info.verdict, best.verdict)) best = info;
+      continue;
+    }
     const cost = parseManaCost(half);
     const verdict = evaluateCast({ cost, sources: sources.profiles, life, extraGeneric: tax });
     let reason = reasonFor(verdict, cost, sources, tax);
@@ -232,7 +249,9 @@ export function unknownSources(view: PlayerView, index: CardLookup, overrides: O
     const override = overrides.get(name);
     const parsed = data === undefined ? undefined : parseManaSource(data, commanderIdentity(view, index));
     const unknown = parsed === undefined || parsed.kind === 'unknown';
-    if (!unknown && !override && !asked) continue;
+    // A source with a second ability that could not be read makes cards yellow too: list it.
+    const partlyRead = parsed?.kind === 'known' && parsed.partial === true;
+    if (!unknown && !partlyRead && !override && !asked) continue;
     const known = byName.get(name);
     if (known) known.count++;
     else byName.set(name, { name, count: 1, missing: data === undefined, ...(override ? { override } : unknown ? {} : { reads: parsed }) });
@@ -246,18 +265,15 @@ export function manaSummary(
   index: CardLookup,
   overrides: OverrideLookup,
 ): { sources: number; unknown: number; colors: Record<string, number> } {
-  const identity = commanderIdentity(view, index);
   let sources = 0;
   let unknown = 0;
   const colors: Record<string, number> = {};
-  for (const card of viewerOf(view)?.zones.battlefield ?? []) {
-    if (card.tapped) continue;
-    const profile = profileOf(card, index, overrides, identity);
-    if (profile === null || profile.kind === 'none') continue;
+  for (const profile of untappedProfiles(view, index, overrides)) {
     if (profile.kind === 'unknown') {
       unknown++;
       continue;
     }
+    if (profile.partial) unknown++;
     sources++;
     const types = new Set(profile.choices.flat());
     for (const m of types) colors[m] = (colors[m] ?? 0) + 1;

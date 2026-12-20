@@ -26,6 +26,35 @@ const none: SourceProfile = { kind: 'none' };
 
 const castable = (lifeCost = 0): CastVerdict => ({ status: 'castable', lifeCost });
 
+describe('evaluateCast: life below zero', () => {
+  it('treats a life total of zero or less as no life to spend, not as "cannot tell"', () => {
+    for (const life of [0, -1, -20]) {
+      expect(evaluateCast({ cost: cost('1W'), sources: [plains, island], life }), `life ${life}`).toEqual(castable());
+      expect(evaluateCast({ cost: cost('3'), sources: [plains], life }), `life ${life}`).toEqual({ status: 'short-mana' });
+      expect(evaluateCast({ cost: cost('WW'), sources: [plains, island], life }), `life ${life}`).toEqual({ status: 'short-colors' });
+      expect(evaluateCast({ cost: cost('{P}'), sources: [], life }), `life ${life}`).toEqual({ status: 'short-mana' });
+      expect(evaluateCast({ cost: cost('{P}'), sources: [plains], life }), `life ${life}`).toEqual(castable());
+    }
+  });
+});
+
+describe('evaluateCast: a source with another ability it could not read (partial)', () => {
+  const mysticGate: SourceProfile = { kind: 'known', choices: [['C']], partial: true };
+
+  it('still casts what its known mana pays for', () => {
+    expect(evaluateCast({ cost: cost('1'), sources: [mysticGate, plains], life: 20 })).toEqual(castable());
+  });
+
+  it('is check, not a missing color, when the known mana is not enough', () => {
+    expect(evaluateCast({ cost: cost('WW'), sources: [mysticGate, plains], life: 20 })).toEqual({ status: 'check' });
+    expect(evaluateCast({ cost: cost('3'), sources: [mysticGate], life: 20 })).toEqual({ status: 'check' });
+  });
+
+  it('is a plain shortfall again without it', () => {
+    expect(evaluateCast({ cost: cost('WW'), sources: [wastes, plains], life: 20 })).toEqual({ status: 'short-colors' });
+  });
+});
+
 describe('evaluateCast: basics', () => {
   it('casts {1}{W} with a Plains and an Island', () => {
     expect(evaluateCast({ cost: cost('1W'), sources: [plains, island], life: 20 })).toEqual(castable());
