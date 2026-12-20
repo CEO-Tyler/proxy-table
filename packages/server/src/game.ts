@@ -4,20 +4,19 @@
 import type {
   ClientMsg,
   GameSettings,
-  Phase,
   PlayerView,
   ServerMsg,
 } from '@proxytable/shared';
-import { LIMITS, PHASES } from '@proxytable/shared';
-import { declareAttack } from './attack.js';
+import { LIMITS } from '@proxytable/shared';
 import { initialSettings } from './settings.js';
 import * as v from './validate.js';
 import { lobbyHandlers } from './game/lobby.js';
 import { moveHandlers } from './game/moves.js';
-import { draw, libraryHandlers } from './game/library.js';
-import { broadcastCue, disconnect, error, join, log, name, removeSeat, takeMessages, type JoinResult } from './game/seats.js';
+import { turnHandlers } from './game/turns.js';
+import { libraryHandlers } from './game/library.js';
+import { disconnect, error, join, log, name, removeSeat, takeMessages, type JoinResult } from './game/seats.js';
 import { viewFor } from './game/view.js';
-import { currentTurn, player, randomInt, Refused, settings, type GameState } from './game/state.js';
+import { randomInt, Refused, settings, type GameState } from './game/state.js';
 
 export type { JoinResult } from './game/seats.js';
 
@@ -35,8 +34,6 @@ export interface GameOptions {
  * a reveal, a pass or phase change that draws) is final in the same way: see `showedHidden`.
  */
 const FINAL = new Set(['start', 'mulligan', 'shuffle']);
-
-const DRAW_INDEX = PHASES.indexOf('Draw');
 
 export class Game {
   /** Everything the game holds (game/state.ts); the modules under game/ act on it. */
@@ -175,24 +172,12 @@ export class Game {
         return moveHandlers.counter(this.g, seat, m);
       case 'token':
         return moveHandlers.token(this.g, seat, m);
-      case 'phase': {
-        const target = v.phase(m.phase);
-        if (!target) throw new Refused('Unknown phase.');
-        if (currentTurn(this.g).activeSeat !== seat) throw new Refused('Only the active player changes the phase.');
-        this.enterPhase(target);
-        log(this.g, `${name(this.g, seat)} moves to ${target}`);
-        return true;
-      }
-      case 'attack': {
-        const result = declareAttack(seat, m.seat, currentTurn(this.g).activeSeat, this.g.seats.length);
-        if ('refused' in result) throw new Refused(result.refused);
-        log(this.g, `${name(this.g, seat)} declares an attack on ${name(this.g, result.to)}`);
-        broadcastCue(this.g, { t: 'cue', cue: 'attack', from: seat, to: result.to });
-        return false;
-      }
+      case 'phase':
+        return turnHandlers.phase(this.g, seat, m);
+      case 'attack':
+        return turnHandlers.attack(this.g, seat, m);
       case 'passTurn':
-        this.passTurn(seat);
-        return true;
+        return turnHandlers.passTurn(this.g, seat);
       default:
         throw new Refused('Unknown message.');
     }
@@ -201,35 +186,6 @@ export class Game {
   // ---- lobby -------------------------------------------------------------------------------
 
   // ---- turn flow ---------------------------------------------------------------------------
-
-  /**
-   * Active player only; any seat may pass for a disconnected active player. The next player
-   * untaps (autoUntap), draws (autoDraw), and lands in Main1.
-   */
-  private passTurn(seat: number): void {
-    const turn = currentTurn(this.g);
-    if (turn.activeSeat !== seat && this.g.seats[turn.activeSeat]?.connected !== false) {
-      throw new Refused('Only the active player can pass the turn.');
-    }
-    const next = (turn.activeSeat + 1) % this.g.table.players.length;
-    this.g.table.turn = { activeSeat: next, phase: 'Untap', number: turn.number + 1 };
-    this.g.table.drewThisTurn = false;
-    if (settings(this.g).autoUntap) for (const c of player(this.g, next).zones.battlefield) c.tapped = false;
-    const passes = seat === turn.activeSeat ? 'passes the turn.' : `passes the turn for ${name(this.g, turn.activeSeat)}, who is disconnected.`;
-    log(this.g, `${name(this.g, seat)} ${passes} Turn ${turn.number + 1}: ${name(this.g, next)}`);
-    this.enterPhase('Main1');
-  }
-
-  /** Crossing into the Draw step (or later) for the first time this turn performs the turn draw. */
-  private enterPhase(target: Phase): void {
-    const turn = currentTurn(this.g);
-    if (PHASES.indexOf(target) >= DRAW_INDEX && !this.g.table.drewThisTurn) {
-      this.g.table.drewThisTurn = true;
-      const skip = turn.number === 1 && settings(this.g).skipFirstDraw;
-      if (settings(this.g).autoDraw && !skip) draw(this.g, turn.activeSeat, 1);
-    }
-    turn.phase = target;
-  }
 
   // ---- cards -------------------------------------------------------------------------------
 
