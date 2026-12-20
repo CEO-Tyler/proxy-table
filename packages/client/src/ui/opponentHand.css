@@ -1,0 +1,16 @@
+/* An opponent's hand: card backs that overlap more as the hand grows, so the row never widens. */
+.opp-hand { flex: none; display: flex; align-items: center; gap: 6px; min-width: 0; height: 32px; padding: 2px 8px; overflow: hidden; }
+.opp-hand-name { flex: 0 1 auto; max-width: 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--muted); }
+.opp-hand-count { flex: none; min-width: 20px; padding: 0 5px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); text-align: center; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.opp-hand-fan { flex: 1; display: flex; min-width: 0; }
+/* A slot is as wide as the part of its card that shows; the card itself spills over the next. */
+.opp-hand-slot { position: relative; flex: 0 1 15px; min-width: 0; height: 26px; }
+.opp-hand-slot:last-child { flex: 0 0 19px; }
+.opp-hand-slot .card-back { right: auto; width: 19px; border-width: 1px; border-radius: 3px; font-size: 7px; box-shadow: -1px 0 3px #0008; }
+.opp-hand-slot.entering { animation: opp-hand-in 0.25s ease-out; }
+.opp-hand-slot.leaving { animation: opp-hand-out 0.22s ease-in forwards; }
+@keyframes opp-hand-in { from { opacity: 0; transform: translateY(-14px); } }
+@keyframes opp-hand-out { to { opacity: 0; transform: translateY(14px); } }
+@media (prefers-reduced-motion: reduce) {
+  .opp-hand-slot.entering, .opp-hand-slot.leaving { animation: none; }
+}

@@ -1,0 +1,6 @@
+/* The enlarged copy of the hovered card: above the table and its panels, below menus. */
+.card.hover-preview { position: fixed; z-index: 90; margin: 0; pointer-events: none; scale: 1; transition: scale 0.14s ease-out; will-change: scale; filter: drop-shadow(0 8px 12px #000b); }
+.hover-zoom-row { display: flex; align-items: center; gap: 8px; }
+@media (prefers-reduced-motion: reduce) {
+  .card.hover-preview { transition: none; }
+}

@@ -8,6 +8,7 @@ import { h } from './dom.js';
 import { createJoinForm, type JoinRequest } from './joinForm.js';
 import { deckChoice, selectDeck, type DeckSelection } from './lobbyModel.js';
 import { createNetBanner } from './netBanner.js';
+import { holdHandAnimation } from './opponentHand.js';
 import type { Overrides } from './overrides.js';
 import { disposeTable, renderTable, tableNotice } from './table.js';
 import { createWaitingRoom, type WaitingRoom } from './waitingRoom.js';
@@ -95,6 +96,7 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
     if (!client) return;
     const { view, status, room } = client;
     banner.show(status);
+    if (status.state !== 'joined') holdHandAnimation();
     // A join the server refused before showing anything: back to the form with its reason.
     if (status.state === 'refused' && !view) {
       const last = seats.session();
