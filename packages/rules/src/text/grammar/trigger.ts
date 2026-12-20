@@ -5,6 +5,7 @@ import type { Step } from '../../state.js';
 import type { P } from './kit.js';
 import { alt, lit, map, opt, seq, word } from './kit.js';
 import { filterPhrase, sortFilter } from './filter.js';
+import { ordinal } from './condition.js';
 
 const SELF: ObjectFilter = { nameIsSelf: true };
 
@@ -57,12 +58,21 @@ const objectEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
   map(seq(subject, word('transforms')), ([f]) => ({ ev: 'transforms' as const, filter: f })),
   map(seq(subject, word('enters'), theBattlefield, underYourControl), ([f, , , y]) => ({ ev: 'enters' as const, filter: withController(f, y) })),
   map(seq(subject, word('dies')), ([f]) => ({ ev: 'dies' as const, filter: f })),
+  // "a creature dealt damage by ~ this turn dies" (CR 603.10a looks back at the turn).
+  map(seq(word('a', 'an'), filterPhrase, lit('dealt damage by'), alt(map(lit('~'), () => 'self' as const), map(lit('(equipped|enchanted) creature'), () => 'attached' as const)), lit('this turn dies')),
+    ([, f, , by]) => (f.plural ? null : { ev: 'dies' as const, filter: sortFilter((({ zone: _z, ...rest }) => rest)(f.f)), damagedBy: by })),
   map(seq(subject, lit('is put into a graveyard from the battlefield')), ([f]) => ({ ev: 'dies' as const, filter: f })),
   map(seq(subject, lit('is put into your graveyard from the battlefield')), ([f]) => ({ ev: 'dies' as const, filter: f })),
   map(seq(subject, lit('leaves the battlefield')), ([f]) => ({ ev: 'leaves' as const, filter: f })),
   map(seq(subject, word('attacks')), ([f]) => ({ ev: 'attacks' as const, filter: f })),
   map(seq(subject, word('blocks')), ([f]) => ({ ev: 'blocks' as const, filter: f })),
   map(seq(subject, lit('deals combat damage to a player')), ([f]) => ({ ev: 'dealsDamage' as const, filter: f, whose: 'each' as const, combat: true as const })),
+  // "deals (combat) damage to a creature": what was dealt the damage.
+  map(seq(subject, lit('deals'), opt(word('combat')), lit('damage to'), word('a', 'an'), filterPhrase), ([f, , combat, , , v]) => {
+    if (v.plural) return null;
+    const { zone: _z, ...victim } = v.f;
+    return { ev: 'dealsDamage' as const, filter: f, ...(combat ? { combat: true as const } : {}), victim: sortFilter(victim) };
+  }),
   map(seq(subject, lit('deals combat damage to an opponent')), ([f]) => ({ ev: 'dealsDamage' as const, filter: f, whose: 'opponent' as const, combat: true as const })),
   map(seq(subject, lit('deals combat damage')), ([f]) => ({ ev: 'dealsDamage' as const, filter: f, combat: true as const })),
   map(seq(subject, lit('deals damage to a player')), ([f]) => ({ ev: 'dealsDamage' as const, filter: f, whose: 'each' as const })),
@@ -88,7 +98,16 @@ const playerEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
     delete filter.zone;
     return Object.keys(filter).length === 0 ? { ev: 'cast' as const, whose: w } : { ev: 'cast' as const, filter: sortFilter(filter), whose: w };
   }),
+  // "you cast your second spell each turn", "an opponent casts their first spell each turn".
+  map(seq(whoseWord, word('cast', 'casts', 'play', 'plays'), word('your', 'their'), ordinal, word('spell'), alt(lit('each turn'), lit('in a turn'), lit('of a turn'), lit('of the turn'), lit('this turn'))),
+    ([w, , , nth]) => ({ ev: 'cast' as const, whose: w, nth })),
   map(seq(whoseWord, word('draw', 'draws'), lit('a card')), ([w]) => ({ ev: 'draws' as const, whose: w })),
+  // "you mill one or more land cards": once for the cards milled together (CR 603.2c, 701.17).
+  map(seq(whoseWord, word('mill', 'mills'), lit('one or more'), filterPhrase), ([w, , , f]) => {
+    if (!f.plural) return null;
+    const { zone: _zone, ...kind } = f.f;
+    return { ev: 'mills' as const, whose: w, oneOrMore: true as const, ...(Object.keys(kind).length > 0 ? { filter: kind } : {}) };
+  }),
   map(seq(whoseWord, word('gain', 'gains'), word('life')), ([w]) => ({ ev: 'gainsLife' as const, whose: w })),
 );
 

@@ -268,7 +268,7 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
           const min = Math.min(modal.min, modal.modes.length);
           const prompt = makePrompt(state, {
             seat, for: obj.id, title: 'choosing modes',
-            body: { k: 'modes', min, max: Math.min(modal.max, modal.modes.length), texts: modal.modes.map((_, i) => 'Mode ' + (i + 1)) },
+            body: { k: 'modes', min, max: Math.min(modal.max, modal.modes.length), texts: modal.modes.map((_, i) => 'Mode ' + (i + 1) + modeCostNote(state, lib, obj, modal, i)) },
             default: { k: 'modes', modes: modal.modes.slice(0, min).map((_, i) => i) },
           });
           ask(state, prompt, { ...t, stage: 1 });
@@ -322,7 +322,7 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
       return next('totalCost');
     case 'totalCost': {
       // CR 601.2f: the total cost is locked in; 601.2g-h: costs.ts takes the payment.
-      const cost = costs.totalCost(state, lib, obj.id);
+      const cost = withModeCosts(state, lib, obj, steps, costs.totalCost(state, lib, obj.id));
       pushTasks(state, [task({ k: 'pay', obj: obj.id, seat, cost }), task({ k: 'cast', obj: obj.id, sub: 'finish' })]);
       return;
     }
@@ -352,6 +352,39 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
     }
   }
 };
+
+/** " (costs {1} more)" for a mode with an additional cost that has to be paid now (CR 601.2b). */
+function modeCostNote(state: GameState, lib: CardLibrary, obj: GameObject, modal: Extract<StepIR, { op: 'modal' }>, i: number): string {
+  const cost = modal.costs?.[i];
+  if (!cost || ((cost.mana ?? []).length === 0 && cost.parts.length === 0)) return '';
+  return modeCostsWaived(state, lib, obj, modal) ? '' : ' (with its additional cost)';
+}
+
+function modeCostsWaived(state: GameState, lib: CardLibrary, obj: GameObject, modal: Extract<StepIR, { op: 'modal' }>): boolean {
+  return modal.freeIf !== undefined && condition(state, lib, modal.freeIf, { controller: obj.controller, source: obj.id }) === true;
+}
+
+/** CR 601.2b, 601.2f: the additional costs of the modes chosen join the total cost. */
+function withModeCosts(state: GameState, lib: CardLibrary, obj: GameObject, steps: readonly StepIR[], cost: ReturnType<typeof costs.totalCost>): ReturnType<typeof costs.totalCost> {
+  const modal = steps.find((s): s is Extract<StepIR, { op: 'modal' }> => s.op === 'modal' && s.costs !== undefined);
+  if (!modal || !obj.stack || modeCostsWaived(state, lib, obj, modal)) return cost;
+  const mana: CostSymbol[] = clone(cost.mana ?? []);
+  const parts = [...cost.parts];
+  let any = false;
+  for (const i of obj.stack.modes) {
+    const extra = modal.costs?.[i];
+    if (!extra) continue;
+    any = true;
+    for (const s of extra.mana ?? []) {
+      const generic = s.kind === 'generic' ? mana.find((m) => m.kind === 'generic') : undefined;
+      if (s.kind === 'generic' && generic && generic.kind === 'generic') generic.n += s.n;
+      else if (s.kind === 'generic') mana.unshift(clone(s));
+      else mana.push(clone(s));
+    }
+    parts.push(...clone(extra.parts));
+  }
+  return any ? { ...cost, mana, parts } : cost;
+}
 
 /** The mana cost being paid has {X} in it (CR 107.3). */
 function hasX(state: GameState, lib: CardLibrary, obj: GameObject): boolean {
@@ -503,6 +536,7 @@ export function matchesFilter(state: GameState, d: Derived, f: ObjectFilter, you
   if (f.not && matchesFilter(state, d, { ...f.not, zone: f.not.zone ?? d.zone }, you, source)) return false;
   if (f.controller === 'you' && d.controller !== you) return false;
   if (f.controller === 'opponent' && d.controller === you) return false;
+  if (f.controller === 'defendingPlayer' || f.controller === 'thatPlayer') return false;
   if (f.tapped !== undefined && d.tapped !== f.tapped) return false;
   if (f.other && d.id === source) return false;
   if (f.token !== undefined && (d.kind === 'token') !== f.token) return false;
@@ -517,6 +551,15 @@ export function matchesFilter(state: GameState, d: Derived, f: ObjectFilter, you
   if (f.nameIsSelf && d.id !== source) return false;
   if (f.name !== undefined && d.name.toLowerCase() !== f.name.toLowerCase()) return false;
   return true;
+}
+
+/** The player a stack object means by "defending player" (CR 506.2) or "that player" (its trigger event), or null. */
+export function spokenPlayer(state: GameState, obj: GameObject, who: 'defendingPlayer' | 'thatPlayer'): Seat | null {
+  const b = obj.stack?.bindings[who === 'thatPlayer' ? 'player' : 'defender'];
+  if (b && 'player' in b) return b.player;
+  if (who === 'thatPlayer') return null;
+  const src = obj.stack && obj.stack.kind !== 'spell' ? obj.stack.source : obj.id;
+  return state.turn.combat?.attackers.find((x) => x.id === src)?.defender ?? null;
 }
 
 /** The source an ability on the stack speaks of as "this": the spell itself, or the ability's source. */
@@ -550,7 +593,13 @@ export function isLegalTarget(state: GameState, lib: CardLibrary, obj: GameObjec
   const d = chars(state, lib, it.id);
   // CR 115.4: "any target" is a creature, a planeswalker, a battle or a player.
   if (req.what === 'any' && !d.types.some((type) => type === 'creature' || type === 'planeswalker' || type === 'battle')) return false;
-  if (!matchesFilter(state, d, filter, you, sourceOf(obj))) return false;
+  if (filter.controller === 'defendingPlayer' || filter.controller === 'thatPlayer') {
+    // "target creature defending player controls", "... that player controls": the player the ability speaks of.
+    const seat = spokenPlayer(state, obj, filter.controller);
+    if (seat === null || d.controller !== seat) return false;
+    const { controller: _c, ...rest } = filter;
+    if (!matchesFilter(state, d, rest, you, sourceOf(obj))) return false;
+  } else if (!matchesFilter(state, d, filter, you, sourceOf(obj))) return false;
   // CR 702.11b hexproof, 702.18a shroud, 702.16b protection from the spell or the ability's source.
   return untargetable(state, d, you, sourceDerivedOf(state, lib, obj)) === null;
 }

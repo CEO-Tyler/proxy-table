@@ -137,7 +137,9 @@ export type StepIR =
    * Look at (reveal: show everyone) the top n cards of a library; put up to take of them (matching
    * filter, when given) into to, and the rest on the bottom, on top or into the graveyard (CR 701.20).
    */
-  | { op: 'dig'; who: PlayerRef; n: Quantity; take: Quantity; filter?: ObjectFilter; to: 'hand' | 'battlefield'; rest: 'bottom' | 'top' | 'graveyard'; reveal?: true }
+  | { op: 'dig'; who: PlayerRef; n: Quantity; take: Quantity; filter?: ObjectFilter; to: 'hand' | 'battlefield'; rest: 'bottom' | 'top' | 'graveyard'; reveal?: true;
+      /** Only the cards taken are revealed ("Look at ... You may reveal a creature card from among them"); reveal shows them all. */
+      revealTaken?: true }
   /** Exile the top n cards of a library; who may play them for the duration ("impulse draw"). */
   | { op: 'impulse'; who: PlayerRef; n: Quantity; dur: 'untilEOT' | 'untilYourNextTurn' }
   /** A rule change made by a resolving effect for a while (CR 611.2): "can't block this turn". */
@@ -146,20 +148,40 @@ export type StepIR =
   | { op: 'transform'; what: Ref }
   /** "If <condition>, ... Otherwise, ..." inside an effect (CR 608.2c). */
   | { op: 'if'; cond: ConditionIR; then: EffectIR; otherwise?: EffectIR }
-  | { op: 'counters'; kind: string; n: Quantity; on: Ref; remove?: true }                 // CR 122
-  | { op: 'token'; spec: TokenSpec; n: Quantity; under?: PlayerRef; tapped?: true; attacking?: true }   // CR 111
+  | { op: 'counters'; kind: string; n: Quantity; on: Ref; remove?: true;
+      /** With remove: every counter of the kind, whatever n says; kind '*' is every kind ("remove all counters"). */
+      all?: true }                                                                        // CR 122
+  | { op: 'token'; spec: TokenSpec; n: Quantity; under?: PlayerRef; tapped?: true; attacking?: true;
+      /** The targeted player of under ("target player creates ..."), like whoRef. */
+      underRef?: Ref }                                                                    // CR 111
   | { op: 'pump'; what: Ref; p: Quantity; t: Quantity; dur: Duration }
   | { op: 'grant'; what: Ref; abilities: AbilityIR[]; dur: Duration }
   | { op: 'control'; what: Ref; dur: Duration }
   | { op: 'fight'; a: Ref; b: Ref }                                                       // CR 701.14
+  /**
+   * "Prevent all (combat) damage that would be dealt this turn" (CR 615.1): to what, by what, or
+   * to and by what (side 'both'); to and by everything when what is absent.
+   */
+  | { op: 'prevent'; combat?: true; what?: Ref; side?: 'to' | 'by' | 'both' }
+  /** "Flip a coin. If you win the flip, ... If you lose the flip, ...": the controller flips (CR 705). */
+  | { op: 'flip'; win?: EffectIR; lose?: EffectIR }
+  /** Any number of permanents and players with counters get one more of each kind they have. */
+  | { op: 'proliferate' }                                                                 // CR 701.34
   | { op: 'goad'; what: Ref }                                                             // CR 701.15
   | { op: 'search'; who: PlayerRef; filter: ObjectFilter; to: ZoneName; n: Quantity; reveal?: true; tapped?: true }   // CR 701.23
   | { op: 'shuffle'; who: PlayerRef }                                                     // CR 701.24
   | { op: 'move'; what: Ref; to: ZoneName; pos?: 'top' | 'bottom'; tapped?: true; transformed?: true; under?: 'you' | 'owner'; counters?: { kind: string; n: number } }   // any other zone change
-  | { op: 'addMana'; choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; restriction?: SpendRestrictionIR }   // CR 106
-  | { op: 'modal'; min: number; max: number; modes: EffectIR[] }                          // CR 700.2
+  | { op: 'addMana'; choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; restriction?: SpendRestrictionIR;
+      /** "You don't lose this mana as steps and phases end" for the rest of the turn (CR 500.5). */
+      keep?: 'untilEOT' }                                                                    // CR 106
+  /**
+   * CR 700.2. costs: an additional cost for each mode ("• {1} — Draw a card."), paid as the spell
+   * is cast for the modes chosen (CR 601.2b, 601.2f); null is a mode with none. freeIf: the mode
+   * costs are not paid while this holds as the spell is cast.
+   */
+  | { op: 'modal'; min: number; max: number; modes: EffectIR[]; costs?: (CostIR | null)[]; freeIf?: ConditionIR }
   /** whenYouDo: a reflexive triggered ability (CR 603.12), put on the stack when the player did it. */
-  | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR; whenYouDo?: EffectIR }
+  | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR; whenYouDo?: EffectIR; ifYouDont?: EffectIR }
   | { op: 'delayed'; when: TriggerIR; body: EffectIR }                                    // CR 603.7
   | { op: 'attach'; what: Ref; to: Ref }                                                  // CR 701.3
   /** One step the compiler could not read inside an otherwise read ability: makes it 'partial'. */
@@ -200,7 +222,12 @@ export interface ObjectFilter {
   colors?: Color[];
   colorless?: true;
   not?: ObjectFilter;
-  controller?: 'you' | 'opponent' | 'any';
+  /**
+   * defendingPlayer and thatPlayer: the player the resolving spell or ability speaks of ("target
+   * creature defending player controls", "... that player controls"). They can only be told on
+   * the stack; anywhere else such a filter matches nothing.
+   */
+  controller?: 'you' | 'opponent' | 'any' | 'defendingPlayer' | 'thatPlayer';
   tapped?: boolean;
   /** "another": not the source itself. */
   other?: true;
@@ -227,15 +254,29 @@ export type Quantity =
   | { stat: 'power' | 'toughness' | 'manaValue'; of: Ref }
   | { lifeOf: PlayerRef }
   | { countersOn: Ref; kind: string }
-  | { bound: string };                                           // a numeric StackData binding
+  | { bound: string }                                            // a numeric StackData binding
+  | { times: number; of: Quantity }
+  /** How much of it happened this turn: "the number of creatures that died this turn", "the life you gained this turn". */
+  | { happened: Happening; who: 'you' | 'anyone' }                              // "2 damage for each ...": a product
+  /** Cards in a player's zone: "the number of cards in your hand". */
+  | { cards: 'hand' | 'graveyard' | 'library'; of: PlayerRef };
 
 /** A condition: an intervening "if" (CR 603.4) or "as long as" (CR 611.3a). */
+/** What the turn's log counts (state.ts TurnLog). */
+export type Happening = 'spell' | 'noncreatureSpell' | 'lifeLost' | 'lifeGained' | 'creatureDied' | 'attack';
+
 export type ConditionIR =
   | { c: 'controls'; filter: ObjectFilter; n?: [Comparison, number] }     // "if you control ..." (at least one when n is absent)
   | { c: 'compare'; a: Quantity; cmp: Comparison; b: Quantity }
   | { c: 'yourTurn' }
   | { c: 'not'; cond: ConditionIR }
   | { c: 'all' | 'any'; conds: ConditionIR[] }
+  /** What a reference names fits a description: "if it's an Equipment", "if that creature has flying", "as long as ~ is tapped". */
+  | { c: 'is'; what: Ref; filter: ObjectFilter }
+  /** Something happened earlier this turn: "if you cast a spell this turn", "if a creature died this turn". n defaults to one or more. */
+  | { c: 'happened'; what: Happening; who: 'you' | 'opponent' | 'anyone'; n?: [Comparison, number] }
+  /** "if ~ attacked this turn". */
+  | { c: 'attacked'; what: Ref }
   | { c: 'manual'; text: string };
 
 /**
@@ -245,7 +286,9 @@ export type ConditionIR =
  */
 export interface TriggerIR {
   ev: 'enters' | 'dies' | 'leaves' | 'attacks' | 'blocks' | 'dealsDamage' | 'dealtDamage' | 'cast' | 'step'
-    | 'becomesTarget' | 'draws' | 'gainsLife' | 'mills' | 'tapped' | 'becomesBlocked' | 'untapped' | 'transforms';
+    | 'becomesTarget' | 'draws' | 'gainsLife' | 'mills' | 'tapped' | 'becomesBlocked' | 'untapped' | 'transforms'
+    /** A chapter of the Saga itself: its lore counters reached one of chapters (CR 714.2b). */
+    | 'chapter';
   filter?: ObjectFilter;
   step?: Step;
   whose?: 'your' | 'each' | 'opponent';
@@ -254,6 +297,14 @@ export interface TriggerIR {
   oneOrMore?: true;
   /** "attacks alone": no other creature was declared as an attacker with it (CR 506.5). */
   alone?: true;
+  /** Damage events: what was dealt the damage ("deals combat damage to a creature"). */
+  victim?: ObjectFilter;
+  /** For a chapter: the chapter numbers that have this ability ("II, III"). */
+  chapters?: number[];
+  /** For a cast: only that player's nth spell of the turn ("your second spell each turn"). */
+  nth?: number;
+  /** For dies: only a creature dealt damage this turn by the source, or by what the source is attached to. */
+  damagedBy?: 'self' | 'attached';
   /** The event is about the permanent the source is attached to ("equipped creature", "enchanted creature"). */
   subject?: 'attached';
 }

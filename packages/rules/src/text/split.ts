@@ -28,7 +28,8 @@ export interface SplitResult { pieces: Piece[]; flavour: number[] }
 
 const BULLET = /^\s*(?:•|\*|-(?=\s))\s*/;
 const QUOTE_LINE = /^"[^"]*"\s*(?:[—-]?\s*[A-Z~][\w .'~-]*)?$/;
-const NEW_TRIGGER = /(?<=[.!])\s+(?=(?:When(?!\s+you\s+do)|Whenever|At the beginning of)\b)/;
+// A second trigger sentence, or "~ enters tapped ..." written after a mana ability on the same line.
+const NEW_TRIGGER = /(?<=[.!])\s+(?=(?:When(?!\s+you\s+do)|Whenever|At the beginning of)\b|~ enters tapped\b)/;
 
 /** Lines into abilities. */
 export function splitAbilities(lines: readonly NormLine[]): SplitResult {

@@ -37,7 +37,7 @@ import { addMana } from './mana.js';
 import { planPayment } from './payment.js';
 import { givePriority } from './priority.js';
 import type { Answer, Prompt, PromptGroup } from './prompts.js';
-import { newId } from './rng.js';
+import { newId, nextInt } from './rng.js';
 import { protectedFrom } from './rules.js';
 import { removeFromStack } from './stack.js';
 import type {
@@ -46,7 +46,7 @@ import type {
 } from './state.js';
 import {
   COLORS, apnapOrder, countersOn, findObject, getObject, hasKeyword, hasType, isPlaying, makeMoveRequest, objectsIn, opponentsOf,
-  stamp, zoneList,
+  happened, stamp, untapOrUnstun, zoneList,
 } from './state.js';
 import { condition } from './triggers.js';
 import * as zones from './zones.js';
@@ -189,8 +189,10 @@ function objectsOf(run: Run, ref: Ref): ObjId[] {
       return id !== null && findObject(state, id) ? [id] : [];
     }
     case 'each': {
-      const zone = ref.filter.zone ?? 'battlefield';
-      return allChars(state, lib, zone).filter((d) => matchesObjectFilter(state, ref.filter, d, run.you, run.self)).map((d) => d.id);
+      const seen = spokenOf(run, ref.filter);
+      if (seen === null) return [];
+      const zone = seen.filter.zone ?? 'battlefield';
+      return allChars(state, lib, zone).filter((d) => (seen.seat === undefined || d.controller === seen.seat) && matchesObjectFilter(state, seen.filter, d, run.you, run.self)).map((d) => d.id);
     }
     case 'enchanted': case 'equipped': {
       const src = run.self !== null ? findObject(state, run.self) : undefined;
@@ -199,6 +201,18 @@ function objectsOf(run: Run, ref: Ref): ObjId[] {
     }
     case 'player': return [];
   }
+}
+
+/**
+ * A filter about "defending player" or "that player" with that player worked out: the filter
+ * without the word and the seat it means, or null when nobody is meant right now.
+ */
+function spokenOf(run: Run, f: ObjectFilter): { filter: ObjectFilter; seat?: Seat } | null {
+  if (f.controller !== 'defendingPlayer' && f.controller !== 'thatPlayer') return { filter: f };
+  const seat = players(run, f.controller)[0];
+  if (seat === undefined) return null;
+  const { controller: _c, ...rest } = f;
+  return { filter: rest, seat };
 }
 
 /** The players a reference names: a player target, a bound player, a PlayerRef. */
@@ -240,7 +254,13 @@ function players(run: Run, who: PlayerRef, whoRef?: Ref): Seat[] {
     }
     case 'thatPlayer': {
       const b = run.st.bindings.player;
-      return b && 'player' in b ? alive([b.player]) : [];
+      if (b && 'player' in b) return alive([b.player]);
+      // No event named a player: the player an earlier instruction targeted (the compiler lets nothing else through).
+      for (let i = 0; i < run.st.targets.length; i++) {
+        const seats = legalTargets(run, i).flatMap((t) => ('player' in t ? [t.player] : []));
+        if (seats.length > 0) return seats;
+      }
+      return [];
     }
     case 'controllerOfIt': case 'ownerOfIt': {
       const id = run.memo.them.find((x) => findObject(state, x) !== undefined);
@@ -271,8 +291,19 @@ function quantity(run: Run, q: Quantity): number | null {
   if (typeof q === 'number') return q;
   if ('x' in q) return run.st.x ?? 0;
   if ('count' in q) {
-    const zone = q.count.zone ?? 'battlefield';
-    return allChars(run.state, run.lib, zone).filter((d) => matchesObjectFilter(run.state, q.count, d, run.you, run.self)).length;
+    const seen = spokenOf(run, q.count);
+    if (seen === null) return null;
+    const zone = seen.filter.zone ?? 'battlefield';
+    return allChars(run.state, run.lib, zone).filter((d) => (seen.seat === undefined || d.controller === seen.seat) && matchesObjectFilter(run.state, seen.filter, d, run.you, run.self)).length;
+  }
+  if ('times' in q) {
+    const n = quantity(run, q.of);
+    return n === null ? null : n * q.times;
+  }
+  if ('happened' in q) return happened(run.state, q.happened, q.who, run.you);
+  if ('cards' in q) {
+    const seat = players(run, q.of)[0];
+    return seat === undefined ? null : zoneList(run.state, q.cards, seat).length;
   }
   if ('stat' in q) {
     const d = derivedOf(run, q.of);
@@ -416,6 +447,21 @@ function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
       return 'next';
     }
     case 'playerSacrifices': return playerSacrifices(run, step, answers);
+    case 'proliferate': return proliferate(run, answers);
+    case 'flip': {
+      // CR 705.2: the seeded generator flips; the player who flips wins or loses.
+      const won = nextInt(state, 2) === 1;
+      emit(state, 'public', { k: 'coin', seat: run.you, won });
+      return (won ? step.win : step.lose)?.steps ?? [];
+    }
+    case 'prevent': {
+      // CR 615.1: lasts for this turn; shields of earlier turns are dropped as a new one is made.
+      const objs = step.what ? objectsOf(run, step.what) : null;
+      if (objs !== null && objs.length === 0) return 'next';
+      state.shields = [...(state.shields ?? []).filter((s) => s.turn === state.turn.number), { turn: state.turn.number, combat: step.combat === true, objs, side: step.side ?? 'both' }];
+      if (objs) memo.them = objs;
+      return 'next';
+    }
     case 'returnToHand':
       memo.them = moveAll(run, objectsOf(run, step.what).filter((id) => getObject(state, id).zone !== 'stack' || id !== run.obj.id), 'hand', 'effect');
       return 'next';
@@ -437,6 +483,8 @@ function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
         const o = getObject(state, id);
         const tapped = step.op === 'tap';
         if (o.zone !== 'battlefield' || o.status.tapped === tapped) continue;
+        // CR 122.1d: a stun counter is removed instead of untapping.
+        if (!tapped && !untapOrUnstun(o)) { emit(state, 'public', { k: 'counters', on: { obj: id }, kind: 'stun', delta: -1 }); continue; }
         o.status.tapped = tapped;
         emit(state, 'public', { k: step.op, obj: id });
       }
@@ -444,6 +492,15 @@ function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
       return 'next';
     }
     case 'counters': {
+      if (step.remove && step.all) {
+        const ids = objectsOf(run, step.on);
+        for (const id of ids) {
+          const held = getObject(state, id).counters;
+          for (const kind of Object.keys(held)) if (step.kind === '*' || kind === step.kind) changeCounters(state, { obj: id }, kind, -(held[kind] ?? 0));
+        }
+        if (ids.length > 0) memo.them = ids;
+        return 'next';
+      }
       const n = whole(quantity(run, step.n));
       if (n === null) return MANUAL('Put or remove the counters (the engine could not work out how many).');
       const ids = objectsOf(run, step.on);
@@ -536,7 +593,7 @@ function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
         }));
       }
       const a = answers[0];
-      if (!a || a.k !== 'yesNo' || !a.yes) return 'next';
+      if (!a || a.k !== 'yesNo' || !a.yes) return step.ifYouDont ? [...step.ifYouDont.steps] : 'next';
       const after: QStep[] = [...step.body.steps, ...(step.ifYouDo?.steps ?? [])];
       if (step.whenYouDo) after.push({ op: '_reflexive', effect: step.whenYouDo, text: describe(step.whenYouDo) });
       return after;
@@ -617,7 +674,32 @@ function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
 }
 
 function holdsNow(run: Run, cond: ConditionIR): boolean | null {
-  return condition(run.state, run.lib, cond, { controller: run.you, source: run.self, lki: run.st.sourceLki });
+  switch (cond.c) {
+    case 'is': {
+      // What the instruction speaks of, as it is now or last was (CR 608.2h); nothing there, nothing true.
+      const d = derivedOf(run, cond.what);
+      if (!d) return false;
+      const { zone: _z, ...f } = cond.filter;
+      return matchBody(run.state, f, d, run.you, run.self);
+    }
+    case 'not': {
+      const v = holdsNow(run, cond.cond);
+      return v === null ? null : !v;
+    }
+    case 'all': case 'any': {
+      const vs = cond.conds.map((x) => holdsNow(run, x));
+      if (cond.c === 'all') return vs.includes(false) ? false : vs.includes(null) ? null : true;
+      return vs.includes(true) ? true : vs.includes(null) ? null : false;
+    }
+    case 'compare': {
+      const a = quantity(run, cond.a);
+      const b = quantity(run, cond.b);
+      if (a === null || b === null) return null;
+      return { '<': a < b, '<=': a <= b, '=': a === b, '>=': a >= b, '>': a > b, '!=': a !== b }[cond.cmp];
+    }
+    default:
+      return condition(run.state, run.lib, cond, { controller: run.you, source: run.self, lki: run.st.sourceLki });
+  }
 }
 
 /** A few words for a prompt about a group of instructions. */
@@ -626,7 +708,7 @@ function describe(e: EffectIR): string {
     draw: 'draw', discard: 'discard', mill: 'mill', scry: 'scry', surveil: 'surveil', gainLife: 'gain life', loseLife: 'lose life',
     damage: 'deal damage', destroy: 'destroy', exile: 'exile', sacrifice: 'sacrifice', playerSacrifices: 'sacrifice', returnToHand: 'return to hand',
     move: 'move a card', tap: 'tap', untap: 'untap', counters: 'put or remove counters', token: 'create a token', pump: 'change power and toughness',
-    grant: 'grant an ability', control: 'gain control', fight: 'fight', goad: 'goad', search: 'search a library', shuffle: 'shuffle', addMana: 'add mana',
+    grant: 'grant an ability', control: 'gain control', fight: 'fight', flip: 'flip a coin', proliferate: 'proliferate', prevent: 'prevent damage', goad: 'goad', search: 'search a library', shuffle: 'shuffle', addMana: 'add mana',
     modal: 'choose a mode', may: 'an optional part', delayed: 'something later', attach: 'attach', counter: 'counter a spell', pay: 'pay a cost',
     dig: 'look at the top cards of a library', impulse: 'exile the top cards of a library', rule: 'change what a permanent may do', transform: 'transform', if: 'check a condition',
   };
@@ -809,6 +891,47 @@ function playerSacrifices(run: Run, step: Extract<StepIR, { op: 'playerSacrifice
   return 'next';
 }
 
+/** CR 701.34a: the controller chooses any number of permanents and players that have counters; each gets one more of each kind it has. */
+function proliferate(run: Run, answers: readonly Answer[] | null): Out {
+  const { state, memo } = run;
+  const kinds = (c: Record<string, number>): string[] => Object.keys(c).filter((k) => (c[k] ?? 0) > 0);
+  if (!answers) {
+    const from = state.zones.battlefield.filter((id) => kinds(getObject(state, id).counters).length > 0);
+    const seats = state.players.filter((p) => isPlaying(state, p.seat) && (p.poison > 0 || kinds(p.counters).length > 0)).map((p) => p.seat);
+    memo.scr = { from, seats };
+    const prompts: Prompt[] = [];
+    if (from.length > 0) {
+      prompts.push(makePrompt(state, {
+        seat: run.you, for: run.obj.id, title: 'proliferating',
+        body: { k: 'chooseObjects', from, min: 0, max: from.length, text: 'Choose the permanents that get one more of each kind of counter they have.' },
+        default: { k: 'chooseObjects', objs: [] },
+      }));
+    }
+    for (const seat of seats) {
+      prompts.push(makePrompt(state, {
+        seat: run.you, for: run.obj.id, title: 'proliferating',
+        body: { k: 'yesNo', text: 'Does the player in seat ' + (seat + 1) + ' get one more of each kind of counter they have?' }, default: { k: 'yesNo', yes: false },
+      }));
+    }
+    if (prompts.length > 0) return askFor(run, prompts);
+    return 'next';
+  }
+  const asked = memo.scr as { from: ObjId[]; seats: Seat[] };
+  const offset = asked.from.length > 0 ? 1 : 0;
+  const chosen = offset === 1 ? [...new Set(chosenOf([...answers], 0))].filter((id) => asked.from.includes(id) && findObject(state, id) !== undefined) : [];
+  for (const id of chosen) for (const kind of kinds(getObject(state, id).counters)) changeCounters(state, { obj: id }, kind, 1);
+  asked.seats.forEach((seat, k) => {
+    const a = answers[offset + k];
+    if (a?.k !== 'yesNo' || !a.yes) return;
+    const p = state.players[seat];
+    if (!p) return;
+    if (p.poison > 0) changeCounters(state, { player: seat }, 'poison', 1);
+    for (const kind of kinds(p.counters)) changeCounters(state, { player: seat }, kind, 1);
+  });
+  memo.them = chosen;
+  return 'next';
+}
+
 // --- tokens ----------------------------------------------------------------------------------
 
 function statOf(run: Run, q: Quantity | undefined): StatValue | null {
@@ -851,7 +974,7 @@ function makeTokens(run: Run, step: Extract<StepIR, { op: 'token' }>): Out {
   const def = tokenDefOf(run, step.spec);
   if (n === null || !def) return MANUAL('Create the token' + (step.spec.name ? ' (' + step.spec.name + ')' : '') + ': the engine could not work out what it is or how many.');
   const made: ObjId[] = [];
-  for (const seat of players(run, step.under ?? 'you')) {
+  for (const seat of players(run, step.under ?? 'you', step.underRef)) {
     const room = Math.max(0, MAX_BATTLEFIELD - state.zones.battlefield.length);
     let attacking: Target | null = null;
     if (step.attacking && state.turn.combat && state.turn.active === seat) {
@@ -938,20 +1061,21 @@ function dig(run: Run, step: Extract<StepIR, { op: 'dig' }>, answers: Answer[] |
     const max = Math.min(take, from.length);
     // Without a quality to check, the cards must be taken (CR 608.2d); with one, taking is up to the player.
     const min = step.filter ? 0 : max;
-    if (max === 0) memo.scr = 1;
-    else {
-      return askFor(run, makePrompt(state, {
-        seat, title: 'looking at the top of their library', private: !step.reveal,
-        body: { k: 'chooseObjects', from, min, max, text: 'Choose ' + (min === max ? max : 'up to ' + max) + ' to put ' + (step.to === 'hand' ? 'into your hand' : 'onto the battlefield') + '.' },
-        default: { k: 'chooseObjects', objs: from.slice(0, min) },
-      }));
-    }
+    // Asked even when nothing can be taken: the player is looking at the cards (CR 701.16a).
+    const where = step.to === 'hand' ? 'into your hand' : 'onto the battlefield';
+    return askFor(run, makePrompt(state, {
+      seat, title: 'looking at the top of their library', private: !step.reveal,
+      body: { k: 'chooseObjects', from, min, max, text: max === 0 ? 'None of these cards can be put ' + where + '.' : 'Choose ' + (min === max ? max : 'up to ' + max) + ' to put ' + where + '.' },
+      default: { k: 'chooseObjects', objs: from.slice(0, min) },
+    }));
   }
   const from = fits();
   let chosen = [...new Set(chosenOf(answers, 0))].filter((id) => from.includes(id)).slice(0, take);
   if (!step.filter && chosen.length < Math.min(take, from.length)) chosen = [...chosen, ...from.filter((id) => !chosen.includes(id))].slice(0, Math.min(take, from.length));
   const rest = top.filter((id) => !chosen.includes(id));
   const moved = moveAll(run, chosen, step.to, 'effect', step.to === 'battlefield' ? { controller: seat } : {});
+  // "You may reveal a creature card from among them": only what was taken is shown (CR 701.16a).
+  if (step.revealTaken && step.to === 'hand') showTo(state, moved, 'all');
   if (step.rest === 'bottom') moveAll(run, rest, 'library', 'effect', { pos: 'bottom' });
   else if (step.rest === 'graveyard') moveAll(run, rest, 'graveyard', 'effect');
   memo.them = moved;
@@ -986,7 +1110,7 @@ function mana(run: Run, step: Extract<StepIR, { op: 'addMana' }>, answers: Answe
   }
   const made = Array.from({ length: n }, () => options[pick] as ManaType[]).flat();
   // CR 106.4.
-  addMana(state, run.you, made.map((type) => ({ type, snow: false, source: run.self, restriction: step.restriction ? clone(step.restriction) : null })));
+  addMana(state, run.you, made.map((type) => ({ type, snow: false, source: run.self, restriction: step.restriction ? clone(step.restriction) : null, ...(step.keep ? { keep: true as const } : {}) })));
   emit(state, 'public', { k: 'mana', seat: run.you, source: run.self, added: made });
   return 'next';
 }
@@ -1089,7 +1213,8 @@ export function fullyAutomatic(steps: readonly StepIR[]): boolean {
   return steps.every((s) => {
     switch (s.op) {
       case 'manual': return false;
-      case 'may': return ok(s.body) && ok(s.ifYouDo) && ok(s.whenYouDo);
+      case 'may': return ok(s.body) && ok(s.ifYouDo) && ok(s.whenYouDo) && ok(s.ifYouDont);
+      case 'flip': return ok(s.win) && ok(s.lose);
       case 'modal': return s.modes.every((m) => ok(m));
       case 'delayed': return ok(s.body);
       case 'pay': case 'if': return ok(s.then) && ok(s.otherwise);
@@ -1114,7 +1239,8 @@ export function isAutomatic(a: import('./ir.js').AbilityIR): boolean {
   const stepsOk = (steps: readonly StepIR[]): boolean => fullyAutomatic(steps) && steps.every((s) => {
     if (s.op === 'grant') return nested(s.abilities);
     if (s.op === 'token') return nested(s.spec.abilities);
-    if (s.op === 'may') return stepsOk(s.body.steps) && stepsOk(s.ifYouDo?.steps ?? []) && stepsOk(s.whenYouDo?.steps ?? []);
+    if (s.op === 'may') return stepsOk(s.body.steps) && stepsOk(s.ifYouDo?.steps ?? []) && stepsOk(s.whenYouDo?.steps ?? []) && stepsOk(s.ifYouDont?.steps ?? []);
+    if (s.op === 'flip') return stepsOk(s.win?.steps ?? []) && stepsOk(s.lose?.steps ?? []);
     if (s.op === 'modal') return s.modes.every((m) => stepsOk(m.steps));
     if (s.op === 'pay' || s.op === 'if') return (s.op === 'if' ? s.cond.c !== 'manual' : costOk(s.cost)) && stepsOk(s.then?.steps ?? []) && stepsOk(s.otherwise?.steps ?? []);
     if (s.op === 'delayed') return stepsOk(s.body.steps);

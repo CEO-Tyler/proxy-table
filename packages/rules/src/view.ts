@@ -9,6 +9,7 @@
 import { openPrompts } from './agenda.js';
 import { chars, controllerOf } from './characteristics.js';
 import { clone } from './clone.js';
+import { tax } from './commander.js';
 import type { ActionHint, ObjectRulesView, ObjectView, PlayerView, ReadingView, StackItemView, ViewModule } from './contracts.js';
 import { legalActions, waitingOn } from './engine.js';
 import type { GameEvent } from './events.js';
@@ -244,6 +245,7 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
     landsPlayed: p.landsPlayed,
     landDrops: p.landDrops,
     commanderDamage: { ...p.commanderDamage },
+    commanderTax: Object.fromEntries(Object.values(state.cards).filter((c) => c.commander && c.owner === p.seat).map((c) => [c.key, tax(state, c.key)])),
     mulligans: p.mulligans,
     kept: p.kept,
     stops: p.seat === viewer ? clone(p.stops) : null,

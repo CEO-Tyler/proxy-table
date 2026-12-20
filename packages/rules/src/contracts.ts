@@ -314,6 +314,11 @@ export interface PlayerView {
   landDrops: number;
   /** Combat damage taken from each commander (CR 903.10a). */
   commanderDamage: Record<CardKey, number>;
+  /**
+   * The commander tax of each commander this player owns, in generic mana, as the next cast from
+   * the command zone would pay it (CR 903.8). Public: every cast from the command zone was seen.
+   */
+  commanderTax?: Record<CardKey, number>;
   mulligans: number;
   kept: boolean;
   /** The viewer's own stops; null for other seats. */

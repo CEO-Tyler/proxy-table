@@ -56,6 +56,13 @@ function prevented(state: GameState, board: readonly Derived[], hit: Hit, target
       if (typeof n === 'number') stop += n;
     }
   }
+  // Effects that prevent all damage this turn (CR 615.1); a shield of another turn is over.
+  for (const s of state.shields ?? []) {
+    if (s.turn !== state.turn.number || (s.combat && !combat)) continue;
+    if (s.objs === null) return hit.n;
+    if (s.side !== 'by' && target && s.objs.includes(target.id)) return hit.n;
+    if (s.side !== 'to' && s.objs.includes(hit.src.id)) return hit.n;
+  }
   return Math.min(hit.n, stop);
 }
 

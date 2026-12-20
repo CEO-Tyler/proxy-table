@@ -16,7 +16,7 @@ import { emptyPools } from './mana.js';
 import { givePriority } from './priority.js';
 import { performSBAs } from './sba.js';
 import type { EffectDuration, GameState, Seat, Step, TaskOf } from './state.js';
-import { findObject, isPlaying, makeCombat, makeMoveRequest, nextSeat, objectsIn, playerOf, STEPS, task, zoneList } from './state.js';
+import { findObject, isPlaying, makeCombat, makeMoveRequest, nextSeat, objectsIn, playerOf, STEPS, task, untapOrUnstun, zoneList } from './state.js';
 import { hasRule, maxHandSize, ruleBoard } from './rules.js';
 import { collect } from './triggers.js';
 import * as zones from './zones.js';
@@ -53,6 +53,17 @@ function performTurnBasedActions(state: GameState, lib: CardLibrary, step: Step)
       // CR 504.1; the player who goes first may skip their first draw (CR 103.8a, settings.skipFirstDraw).
       if (active !== null && !(state.settings.skipFirstDraw && t.number === 1)) zones.draw(state, lib, active, 1);
       return;
+    case 'main1': {
+      // CR 714.3b: as the precombat main phase begins, each Saga the active player controls gets a lore counter.
+      if (active === null) return;
+      const rb = ruleBoard(state, lib);
+      for (const obj of controlledBy(state, lib, active)) {
+        if (!rb.byId.get(obj.id)?.subtypes.includes('Saga')) continue;
+        obj.counters.lore = (obj.counters.lore ?? 0) + 1;
+        emit(state, 'public', { k: 'counters', on: { obj: obj.id }, kind: 'lore', delta: 1 });
+      }
+      return;
+    }
     case 'beginCombat':
       // CR 506.1: the combat phase begins; combat.ts fills this in.
       t.combat = makeCombat();
@@ -97,8 +108,9 @@ function untapAll(state: GameState, lib: CardLibrary, seat: Seat): void {
     // CR 502.3: "doesn't untap during its controller's untap step".
     const d = rb.byId.get(obj.id);
     if (d && hasRule(state, rb, 'doesntUntap', d)) continue;
-    obj.status.tapped = false;
-    emit(state, 'public', { k: 'untap', obj: obj.id });
+    // CR 122.1d: a stun counter is removed instead.
+    if (untapOrUnstun(obj)) emit(state, 'public', { k: 'untap', obj: obj.id });
+    else emit(state, 'public', { k: 'counters', on: { obj: obj.id }, kind: 'stun', delta: -1 });
   }
   // "... during its controller's next untap step": this was that step.
   const ids = new Set(mine.map((o) => o.id));
@@ -116,7 +128,8 @@ export const nextStep: TurnModule['nextStep'] = (state, lib) => {
   const ending = t.step;
   // CR 500.5: effects that last until the end of this step end, then mana pools empty.
   expire(state, (d) => typeof d === 'object' && d.untilStep === ending && d.turn <= t.number);
-  emptyPools(state);
+  // Mana an effect lets a player keep stays until the turn ends.
+  emptyPools(state, ending === 'cleanup');
 
   switch (ending) {
     case 'cleanup':

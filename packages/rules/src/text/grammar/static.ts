@@ -5,6 +5,8 @@
 import type { AbilityIR, ConditionIR, ObjectFilter, Quantity, ReplacementIR, RuleModIR, StaticIR } from '../../ir.js';
 import type { P } from './kit.js';
 import { alt, lit, map, number, opt, punct, seq, tok, word } from './kit.js';
+import { COLOR_WORDS, subtypeWord } from './vocab.js';
+import type { Color } from '@proxytable/shared';
 import { manaRun } from './cost.js';
 import { asLongAs, condition } from './condition.js';
 import { cost } from './cost.js';
@@ -29,6 +31,20 @@ const addPT: P<[Quantity, Quantity]> = tok((tk) => {
   return [Number(tk.p) + 0, Number(tk.t) + 0];
 });
 
+/** One or more subtypes in the singular: "Zombie", "Human Wizard". */
+const subtypes1: P<string[]> = (t, i, c) => {
+  const out: string[] = [];
+  let at = i;
+  for (;;) {
+    const r = subtypeWord(c.ownSubtypes)(t, at, c);
+    if (!r) break;
+    out.push(r.v.subtype);
+    at = r.i;
+  }
+  return out.length > 0 ? { v: out, i: at } : null;
+};
+const colorWord: P<Color> = tok((tk) => (tk.k === 'word' && Object.hasOwn(COLOR_WORDS, tk.w) ? (COLOR_WORDS as Record<string, Color>)[tk.w] ?? null : null));
+
 const pumpMod = (who: Affected, [p, t]: [Quantity, Quantity]): StaticIR => ({ layer: '7c', affected: who, modify: { k: 'addPT', power: p, toughness: t } });
 const grantMod = (who: Affected, abilities: AbilityIR[]): StaticIR => ({ layer: '6', affected: who, modify: { k: 'addAbilities', abilities } });
 const rule = (r: RuleModIR): StaticIR => ({ rule: r });
@@ -42,6 +58,13 @@ const change = (who: Affected): P<StaticIR[]> => alt<P<StaticIR[]>[]>(
   map(lit("can't block"), () => [rule({ k: 'cantBlock', affected: who })]),
   map(lit("can't attack"), () => [rule({ k: 'cantAttack', affected: who })]),
   map(seq(lit("can't be blocked by"), filterPhrase), ([, f]) => (f.plural ? [rule({ k: 'cantBeBlockedBy', affected: who, by: f.f })] : null)),
+  // "except by creatures with flying": whatever is not one of those can't block it (CR 509.1b).
+  map(seq(lit("can't be blocked except by"), filterPhrase), ([, f]) => (f.plural && !f.f.not && Object.keys(f.f).length > 1 ? [rule({ k: 'cantBeBlockedBy', affected: who, by: { not: f.f } })] : null)),
+  // "is a Wizard in addition to its other types" (CR 205.1b), "is green in addition to its other colors" (CR 105.3).
+  map(seq(word('is', 'are'), opt(word('a', 'an')), subtypes1, alt(lit('in addition to (its|their) other types'), lit('in addition to (its|their) other creature types'))), ([, , subs]) =>
+    [{ layer: '4' as const, affected: who, modify: { k: 'addTypes' as const, supertypes: [], types: [], subtypes: subs } }]),
+  map(seq(word('is', 'are'), colorWord, lit('in addition to (its|their) other colors')), ([, color]) =>
+    [{ layer: '5' as const, affected: who, modify: { k: 'addColors' as const, colors: [color] } }]),
   map(lit("can't be blocked"), () => [rule({ k: 'cantBeBlocked', affected: who })]),
   map(lit('(attacks|attack) each combat if able'), () => [rule({ k: 'mustAttack', affected: who })]),
   map(lit('(blocks|block) each combat if able'), () => [rule({ k: 'mustBlock', affected: who })]),

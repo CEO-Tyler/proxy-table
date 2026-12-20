@@ -72,6 +72,35 @@ export function takeReminders(s: string): { text: string; reminders: string[] } 
 const escapeRe = (s: string): string => s.replace(/[.*+?^$\{\}()|[\]\\]/g, '\\$&');
 const wordRe = (phrase: string, flags = 'gi'): RegExp =>
   new RegExp("(?<![A-Za-z0-9'])" + escapeRe(phrase).replace(/\s+/g, '\\s+') + '(?![A-Za-z0-9])', flags);
+/** A card name in text: its words may be joined by hyphens where the file name has spaces ("Wind-Scarred Crag"). */
+const nameRe = (phrase: string): RegExp =>
+  new RegExp("(?<![A-Za-z0-9'])" + escapeRe(phrase).replace(/\s+/g, '[\\s-]+') + '(?![A-Za-z0-9])', 'gi');
+
+/** Levenshtein distance with transpositions counted once, for short words. */
+export function editDistance(a: string, b: string): number {
+  const d: number[][] = Array.from({ length: a.length + 1 }, (_r, i) => [i, ...Array.from({ length: b.length }, () => 0)]);
+  for (let j = 0; j <= b.length; j++) (d[0] as number[])[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let v = Math.min(((d[i - 1] as number[])[j] as number) + 1, ((d[i] as number[])[j - 1] as number) + 1, ((d[i - 1] as number[])[j - 1] as number) + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, ((d[i - 2] as number[])[j - 2] as number) + 1);
+      (d[i] as number[])[j] = v;
+    }
+  }
+  return (d[a.length] as number[])[b.length] as number;
+}
+
+const bare = (w: string): string => w.toLowerCase().replace(/'s?$/, '').replace(/[^a-z0-9-]/g, '');
+/** The same word, or a misspelling of it: one slip in five letters or more, two in eight or more. */
+export function nearWord(a: string, b: string): boolean {
+  const x = bare(a);
+  const y = bare(b);
+  if (x === y) return x !== '';
+  const short = Math.min(x.length, y.length);
+  if (short < 5) return false;
+  return editDistance(x, y) <= (short >= 8 ? 2 : 1);
+}
 
 /** Applies typo rules; gives the notes of those that changed something. */
 export function applyTypos(s: string, rules: readonly TypoRule[]): { text: string; notes: string[] } {
@@ -108,7 +137,7 @@ const OBJECT_WORDS = ['creature', 'artifact', 'enchantment', 'land', 'permanent'
 const NEVER_SHORT = new Set([...RULES_WORDS, ...KNOWN_SUBTYPES.map((s) => s.toLowerCase()), 'the', 'of', 'card', 'lord', 'king', 'queen', 'sir', 'lady']);
 
 /** How a card's text may name the card: exact names, short forms, and the name's words. */
-export interface SelfNames { exact: string[]; short: string[]; words: string[] }
+export interface SelfNames { exact: string[]; short: string[]; words: string[]; /** The words of the name before its title break, in order. */ base?: string[] }
 
 /** The ways the text may name its own card: full names any case, short forms capitalised only. */
 export function selfNames(rawName: string, subtypes: readonly string[] = []): SelfNames {
@@ -144,12 +173,13 @@ export function selfNames(rawName: string, subtypes: readonly string[] = []): Se
   }
   const byLength = (a: string, b: string): number => b.length - a.length;
   const nameWords = [...new Set(name.toLowerCase().split(/[^a-z0-9'-]+/).filter((x) => x.length >= 2 && !RULES_WORDS.has(x) || ['of', 'the'].includes(x)))];
-  return { exact: [...exact].sort(byLength), short: [...short].sort(byLength), words: nameWords };
+  return { exact: [...exact].sort(byLength), short: [...short].sort(byLength), words: nameWords, base: base.split(/\s+/).filter((x) => x !== '') };
 }
 
 /** Words of the card's name standing next to "~" are part of the same reference. */
 function absorbNameWords(s: string, words: readonly string[]): string {
-  const isNameWord = (w: string): boolean => words.includes(w.toLowerCase());
+  // A misspelled word of the name counts too ("Thalmor ~" on "Thalmore Embassy", "~ Chieftain" on "... Chieftian").
+  const isNameWord = (w: string): boolean => words.includes(w.toLowerCase()) || (/^[A-Z]/.test(w) && words.some((n) => nearWord(w, n)));
   const toks = s.split(/(\s+|,(?=\s))/);
   for (let i = 0; i < toks.length; i++) {
     if (toks[i] !== '~') continue;
@@ -159,7 +189,7 @@ function absorbNameWords(s: string, words: readonly string[]): string {
     while (j < toks.length) {
       const t = toks[j] as string;
       if (t === '' || /^\s+$/.test(t) || t === ',') { j++; continue; }
-      if (/^[A-Z][\w'-]*$/.test(t) && isNameWord(t) || (/^(?:of|the)$/.test(t) && isNameWord(t))) { last = j; j++; continue; }
+      if (/^[A-Z][\w'-]*$/.test(t) && !/'s$/.test(t) && isNameWord(t) || (/^(?:of|the)$/.test(t) && isNameWord(t))) { last = j; j++; continue; }
       break;
     }
     // A comma is taken only when a name word follows it.
@@ -179,7 +209,8 @@ function absorbNameWords(s: string, words: readonly string[]): string {
 /** Replaces self-references with "~" (CR 201.5): names, "this creature" and the like, pronouns. */
 export function replaceSelf(s: string, names: SelfNames): string {
   let out = s;
-  for (const n of names.exact) out = out.replace(wordRe(n), '~');
+  for (const n of names.exact) out = out.replace(nameRe(n), '~');
+  out = misspelledName(out, names);
   // A short form at the very start followed by a colon is a keyword being defined ("Leech: When ~
   // ..." on a card named Leech Bat), not the card naming itself.
   for (const n of names.short) {
@@ -196,11 +227,49 @@ export function replaceSelf(s: string, names: SelfNames): string {
   for (const o of OBJECT_WORDS) out = out.replace(wordRe('this ' + o), '~');
   // What is left of a longer name next to "~" ("~ Vader", "Darth ~", "~, Child of ~") goes too.
   if (names.words.length > 0) out = absorbNameWords(out, names.words);
+  // A title the file name leaves out, between the name and its verb: "~, Keeper of Keys attacks".
+  out = out.replace(TITLE_AFTER_SELF, '~');
   // "the ~" and "~ ~" from a name used with its article or twice over.
   out = out.replace(/\bthe ~/gi, '~').replace(/~(?:\s*,?\s+~)+/g, '~');
   // Pronouns in a self-reference position (the group writes "him" and "her" for the card).
   out = out.replace(/\b(?:him|her)self\b/gi, 'itself').replace(/\bhis\b/gi, "~'s").replace(/\b(?:he|she)\b/gi, '~').replace(/\b(?:him|her)\b/gi, '~');
   return out;
+}
+
+const TITLE_WORD = "(?:[A-Z][A-Za-z'-]*|of|the|\\d+)";
+const TITLE_AFTER_SELF = new RegExp('~, ' + TITLE_WORD + '(?: ' + TITLE_WORD + '){0,3}(?= (?:enters|attacks|dies|deals|blocks|leaves)\\b)', 'g');
+
+/**
+ * The card's name misspelled in its own text ("Tamriel" on "Temriel", "Serpintine dragon" on
+ * "Serpentine Dragon"): the leading words of the name, each the same or one slip away. A single
+ * word must be capitalised, six letters or more, and not a word the rules or a type line use.
+ */
+function misspelledName(s: string, names: SelfNames): string {
+  const base = names.base ?? [];
+  if (base.length === 0 || (base[0] as string).length < 5) return s;
+  const toks = s.split(/(\s+)/);
+  for (let i = 0; i < toks.length; i += 2) {
+    const first = toks[i] as string;
+    if (!/^[A-Z]/.test(first)) continue;
+    let k = 0;
+    let slips = 0;
+    while (k < base.length && i + 2 * k < toks.length) {
+      const w = (toks[i + 2 * k] as string).replace(/[.,:;]+$/, '');
+      const b = base[k] as string;
+      if (w === '' || !/^[A-Za-z][\w'-]*$/.test(w) || !nearWord(w, b)) break;
+      if (bare(w) !== bare(b)) slips++;
+      k++;
+      if (/[.,:;]$/.test(toks[i + 2 * (k - 1)] as string)) break;
+    }
+    if (k === 0 || slips === 0) continue;
+    const lower = bare(first);
+    if (k === 1 && (lower.length < 6 || NEVER_SHORT.has(lower) || /'s$/.test(first.replace(/[.,:;]+$/, '')))) continue;
+    const lastTok = toks[i + 2 * (k - 1)] as string;
+    const tail = /[.,:;]+$/.exec(lastTok)?.[0] ?? '';
+    for (let j = i; j <= i + 2 * (k - 1); j++) toks[j] = '';
+    toks[i] = '~' + tail;
+  }
+  return toks.join('');
 }
 
 const KEYWORD_WITH_DASH = /^(?:ward|equip|choose|suspend|kicker|escape|cycling|flashback|crew|enchant|protection|level|channel|bestow)\b/i;

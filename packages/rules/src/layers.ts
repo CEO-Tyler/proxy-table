@@ -158,6 +158,8 @@ export function matchBody(state: GameState, f: ObjectFilter, d: Derived, control
   if (f.colorless && d.colors.length > 0) return false;
   if (f.controller === 'you' && d.controller !== controller) return false;
   if (f.controller === 'opponent' && d.controller === controller) return false;
+  // Only a spell or ability on the stack knows who "defending player" and "that player" are (casting.ts, effects.ts).
+  if (f.controller === 'defendingPlayer' || f.controller === 'thatPlayer') return false;
   if (f.tapped !== undefined && d.tapped !== f.tapped) return false;
   if (f.other && d.id === source) return false;
   if (f.nameIsSelf && d.id !== source) return false;

@@ -133,8 +133,13 @@ const suffix: P<Suffix> = alt<P<Suffix>[]>(
   map(lit('(an|each) opponent controls'), () => ({ controller: 'opponent' as const })),
   map(lit('your opponents control'), () => ({ controller: 'opponent' as const })),
   map(lit('opponents control'), () => ({ controller: 'opponent' as const })),
+  map(lit('defending player controls'), () => ({ controller: 'defendingPlayer' as const })),
+  map(lit('the defending player controls'), () => ({ controller: 'defendingPlayer' as const })),
+  map(lit('that player controls'), () => ({ controller: 'thatPlayer' as const })),
+  map(lit('that opponent controls'), () => ({ controller: 'thatPlayer' as const })),
   statSuffix('power', 'power'), statSuffix('toughness', 'toughness'), statSuffix('manaValue', 'mana value'),
   map(seq(word('with'), keywordName), ([, kw]) => ({ keyword: kw as KeywordId })),
+  map(seq(word('without'), keywordName), ([, kw]) => ({ not: { keyword: kw as KeywordId } })),
   map(lit('(in|from) your graveyard'), () => ({ zone: 'graveyard' as const, controller: 'you' as const })),
   map(lit('(in|from) a graveyard'), () => ({ zone: 'graveyard' as const })),
   map(lit('(in|from) your hand'), () => ({ zone: 'hand' as const, controller: 'you' as const })),
@@ -194,6 +199,13 @@ export const filterPhrase: P<{ f: ObjectFilter; plural: boolean }> = (t, i, c) =
   }
   if (n.zone) f.zone = n.zone;
   for (const s of sufs.v) {
+    if (s.not) {
+      // "without flying": never mixed with "non-" words, since not means "matches none of these".
+      const next = addNot(f, s.not);
+      if (next === null) return null;
+      f = next;
+      continue;
+    }
     for (const [key, value] of Object.entries(s)) {
       const old = (f as Record<string, unknown>)[key];
       if (old !== undefined && JSON.stringify(old) !== JSON.stringify(value) && key !== 'zone') return null;

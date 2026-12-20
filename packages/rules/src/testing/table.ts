@@ -131,6 +131,39 @@ export const TEXT_CARDS: readonly (readonly [name: string, type: string, cost: s
   ['Weight', 'Enchantment — Aura', '{P}', '', 'Enchant creature\nEnchanted creature gets -2/-1.'],
   ['Banner', 'Enchantment', '{1}{P}', '', 'Creatures you control have haste.\nWhenever you attack, you gain 1 life.'],
   ['Glade', 'Land', '', '', '~ enters tapped unless you control two or more other lands.\n{T}: Add {P}.'],
+  // Stage 6: counted amounts, conditions inside effects, whose things, modes with costs.
+  ['Bloom', 'Sorcery', '{2}{P}', '', 'Create X 1/1 green Saproling creature tokens, where X is the number of lands you control.'],
+  ['Wither', 'Instant', '{1}{P}', '', 'Target creature gets -X/-X until end of turn, where X is the number of creatures you control.'],
+  ['Rally', 'Sorcery', '{1}{P}', '', 'Put a +1/+1 counter on each creature you control. Then, if you control three or more creatures, draw a card.'],
+  ['Arrow', 'Instant', '{P}', '', '~ deals 1 damage to target creature. If that creature has flying, destroy it.'],
+  ['Swap', 'Instant', '{P}', '', 'Exile target artifact. Its controller creates a 1/1 white Citizen creature token.'],
+  ['Shout', 'Sorcery', '{P}', '', 'Choose one and pay the additional cost. If you control a Bird, cast it without paying the additional cost.\n• {1} — Draw a card.\n• {2} — ~ deals 2 damage to any target.'],
+  ['Lasher', 'Creature — Snake', '{1}{P}', '2/2', 'Whenever ~ attacks, tap target creature defending player controls.'],
+  ['Biter', 'Creature — Wolf', '{1}{P}', '2/3', 'Whenever ~ attacks or blocks, it gets +1/+0 until end of turn.\nWhenever ~ deals combat damage to a creature, put a +1/+1 counter on ~.'],
+  ['Marsh', 'Land', '', '', '~ enters tapped unless you control a Forest or an Island.\n{T}: Add {P}.'],
+  ['Fiend', 'Creature — Vampire', '{2}{P}', '3/3', 'Whenever a creature dealt damage by ~ this turn dies, put a +1/+1 counter on ~.'],
+  ['Scribe', 'Creature — Human', '{1}{P}', '1/3', 'Whenever you cast your second spell each turn, draw a card.\nWhenever an opponent casts their first spell each turn, you gain 1 life.'],
+  ['Altar', 'Artifact', '{2}', '', '{1}: Draw a card. Activate only once each turn and only if a creature you control died this turn.'],
+  ['Stalker', 'Creature — Rogue', '{1}{P}', '1/1', 'When ~ enters, put two +1/+1 counters on it if an opponent lost life this turn.\nAt the beginning of your end step, if ~ attacked this turn, you gain 1 life.'],
+  ['Mauler', 'Creature — Ogre', '{2}{P}', '2/2', 'Whenever ~ deals combat damage to a player, that player discards that many cards.'],
+  ['Ferryman', 'Creature — Spirit', '{2}{P}', '2/2', "Whenever ~ attacks, you may draw a card. If you don't, you gain 1 life."],
+  ['Shove', 'Instant', '{1}{P}', '', "Return target creature to its owner's hand. You may have that player discard a card."],
+  ['Wheel', 'Sorcery', '{2}{P}', '', 'Discard your hand, then draw three cards.'],
+  ['Net', 'Instant', '{P}', '', 'Tap target creature and put a stun counter on it.'],
+  ['Scout', 'Creature — Human', '{1}{P}', '1/1', 'When ~ enters, muster. (Draw a card, then discard a card. If you discard a nonland card this way, create a 1/1 white Soldier creature token.)'],
+  ['Veil', 'Instant', '{P}', '', "Target creature can't be blocked this turn and gains lifelink until end of turn."],
+  ['Tale', 'Enchantment — Saga', '{1}{P}', '', 'I — Create a 1/1 green Saproling creature token.\nII, III — You gain 2 life.'],
+  ['Balm', 'Instant', '{P}', '', 'Remove all -1/-1 counters from target creature.'],
+  ['Glider', 'Creature — Bird', '{1}{P}', '1/1', "~ can't be blocked except by creatures with flying."],
+  ['Quake', 'Sorcery', '{2}{P}', '', '~ deals 1 damage to each creature without flying.'],
+  ['Hat', 'Enchantment — Aura', '{P}', '', 'Enchant creature\nEnchanted creature gets +1/+1 and is a Wizard in addition to its other types.'],
+  ['Gift', 'Sorcery', '{P}', '', 'Target opponent creates a Treasure token.'],
+  ['Tide', 'Sorcery', '{P}', '', 'Proliferate.'],
+  ['Fog', 'Instant', '{P}', '', 'Prevent all combat damage that would be dealt this turn.'],
+  ['Hold', 'Instant', '{P}', '', 'Prevent all combat damage that would be dealt to and dealt by target creature this turn.'],
+  ['Gambler', 'Creature — Human', '{1}{P}', '1/1', '{1}: Flip a coin. If you win the flip, you gain 3 life. If you lose the flip, you lose 1 life.'],
+  ['Digger', 'Creature — Dwarf', '{1}{P}', '1/1', 'Whenever you mill one or more land cards, you gain 2 life.\n{1}: Mill three cards.'],
+  ['Battery', 'Artifact', '{1}', '', "{T}: Add {P}. You don't lose this mana until end of turn."],
 ];
 
 /** The text cards of a seat, compiled; names carry the colour word and the seat as the stock deck's do. */
@@ -143,10 +176,20 @@ export function textCards(seat: Seat): CardSpec[] {
   });
 }
 
-/** The deck the random games play: the stock deck, ten more lands, and the cards written as text. */
+/**
+ * The deck the random games play: the stock deck and the cards written as text, with one more land
+ * for every three of those and a plain creature for every two, so that games with many spells still have
+ * attackers and blockers in their few turns.
+ */
 export function playDeck(seat: Seat): CardSpec[] {
   const c = COLORS[seat % COLORS.length] as (typeof COLORS)[number];
-  return [...stockDeck(seat), ...Array.from({ length: 10 }, () => basic(c.land)), ...textCards(seat)];
+  const guard = (): CardSpec => creature(c.word + ' Guard ' + seat, '{' + c.pip + '}', 1, 3);
+  return [
+    ...stockDeck(seat),
+    ...Array.from({ length: Math.round(TEXT_CARDS.length * 0.3) }, () => basic(c.land)),
+    ...Array.from({ length: Math.round(TEXT_CARDS.length / 2) }, guard),
+    ...textCards(seat),
+  ];
 }
 
 export function playDecks(players: number): CardSpec[][] {

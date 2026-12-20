@@ -28,7 +28,7 @@ import * as zones from './zones.js';
 /** The state-based actions this module performs, by rule number. */
 export type SbaRule =
   | '704.5a' | '704.5b' | '704.5c' | '704.5d' | '704.5f' | '704.5g' | '704.5h' | '704.5i' | '704.5j'
-  | '704.5m' | '704.5n' | '704.5p' | '704.5q' | '704.6c' | '704.6d';
+  | '704.5m' | '704.5n' | '704.5p' | '704.5q' | '704.6c' | '704.6d' | '714.4';
 
 /** Everything one pass found, before any of it is done. */
 export interface SbaFindings {
@@ -165,6 +165,16 @@ export function findSBAs(state: GameState, lib: CardLibrary): SbaFindings {
     if (attach && !attach.legal) {
       if (attach.leaves) move(d.id, 'graveyard', 'sba', attach.rule);
       else found.unattach.push({ obj: d.id, rule: attach.rule });
+    }
+
+    // CR 714.4: a Saga whose last chapter has been reached is sacrificed, once none of its chapter
+    // abilities is waiting or on the stack.
+    if (d.subtypes.includes('Saga')) {
+      const last = Math.max(0, ...d.abilities.flatMap((a) => (a.ir.kind === 'triggered' && a.ir.when.ev === 'chapter' ? a.ir.when.chapters ?? [] : [])));
+      const isChapter = (a: { kind: string; when?: { ev: string } } | null): boolean => a !== null && a.kind === 'triggered' && a.when?.ev === 'chapter';
+      const busy = state.pendingTriggers.some((t) => t.source === d.id && isChapter(t.ability))
+        || objectsIn(state, 'stack').some((o) => o.stack?.source === d.id && isChapter(o.stack.ability as { kind: string; when?: { ev: string } } | null));
+      if (last > 0 && (d.counters.lore ?? 0) >= last && !busy) move(d.id, 'graveyard', 'sacrifice', '714.4');
     }
 
     // CR 704.5q.

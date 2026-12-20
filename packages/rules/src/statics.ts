@@ -17,7 +17,7 @@ import type { AbilityIR, Comparison, ConditionIR, ObjectFilter, Quantity, Static
 import type { CardLibrary } from './library.js';
 import { faceOf, findDef, printedValues } from './library.js';
 import type { ContinuousEffect, CopiableValues, GameObject, GameState, ObjId, Seat } from './state.js';
-import { objectsIn } from './state.js';
+import { happened, objectsIn, readTurnLog } from './state.js';
 
 const cmp = (a: number, c: Comparison, b: number): boolean =>
   c === '<' ? a < b : c === '<=' ? a <= b : c === '=' ? a === b : c === '>=' ? a >= b : c === '>' ? a > b : a !== b;
@@ -49,6 +49,7 @@ function matchesPrinted(f: ObjectFilter, p: Printed, you: Seat, source: ObjId | 
   if (f.colorless && v.colors.length > 0) return false;
   if (f.controller === 'you' && p.controller !== you) return false;
   if (f.controller === 'opponent' && p.controller === you) return false;
+  if (f.controller === 'defendingPlayer' || f.controller === 'thatPlayer') return false;
   if (f.tapped !== undefined && p.obj.status.tapped !== f.tapped) return false;
   if (f.other && p.obj.id === source) return false;
   if (f.nameIsSelf && p.obj.id !== source) return false;
@@ -68,6 +69,12 @@ function quantityPrinted(state: GameState, q: Quantity, all: readonly Printed[],
   if ('count' in q) return all.filter((p) => matchesPrinted(q.count, p, you, source)).length;
   if ('lifeOf' in q) return q.lifeOf === 'you' ? state.players[you]?.life ?? null : null;
   if ('countersOn' in q && q.countersOn.t === 'self') return state.objects[source]?.counters[q.kind] ?? 0;
+  if ('times' in q) {
+    const n = quantityPrinted(state, q.of, all, you, source);
+    return n === null ? null : n * q.times;
+  }
+  if ('cards' in q) return q.of === 'you' ? state.zones[q.cards][you]?.length ?? 0 : null;
+  if ('happened' in q) return happened(state, q.happened, q.who, you);
   return null;
 }
 
@@ -93,6 +100,22 @@ function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printe
       if (c.c === 'all') return vs.includes(false) ? false : vs.includes(null) ? null : true;
       return vs.includes(true) ? true : vs.includes(null) ? null : false;
     }
+    case 'is': {
+      // "as long as ~ is tapped": only the source itself can be judged here.
+      if (c.what.t !== 'self') return null;
+      const me = all.find((p) => p.obj.id === source);
+      if (!me) return null;
+      const { zone: _z, attacking, blocking, ...f } = c.filter;
+      const combat = state.turn.combat;
+      if (attacking !== undefined && (combat?.attackers.some((a) => a.id === source) ?? false) !== attacking) return false;
+      if (blocking !== undefined && (combat?.blockers.some((b) => b.id === source) ?? false) !== blocking) return false;
+      return matchesPrinted(f, me, you, source);
+    }
+    case 'happened': {
+      const n = happened(state, c.what, c.who, you);
+      return c.n ? cmp(n, c.n[0], c.n[1]) : n >= 1;
+    }
+    case 'attacked': return c.what.t === 'self' ? readTurnLog(state)?.attacked.includes(source) ?? false : null;
     case 'manual': return null;
   }
 }

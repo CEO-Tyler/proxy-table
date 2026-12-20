@@ -134,6 +134,20 @@ describe('viewFor: per zone', () => {
     expect(viewFor(sc.state, sc.lib, 0).battlefield.find((o) => o.faceDown)!.def).toBeNull();
   });
 
+  it('shows every viewer the commander tax of each commander, by its owner (CR 903.8)', () => {
+    const sc = table();
+    const boss = sc.find('BossZero');
+    const key = boss.card as string;
+    for (const viewer of VIEWERS) {
+      const players = viewFor(sc.state, sc.lib, viewer).players;
+      expect(players[0]?.commanderTax).toStrictEqual({ [key]: 0 });
+      expect(players[1]?.commanderTax).toStrictEqual({});
+    }
+    // Two casts from the command zone: {2} more each time.
+    sc.card('BossZero').castsFromCommand = 2;
+    for (const viewer of VIEWERS) expect(viewFor(sc.state, sc.lib, viewer).players[0]?.commanderTax).toStrictEqual({ [key]: 4 });
+  });
+
   it('gives the card key of commanders only, so other cards cannot be followed across hidden zones', () => {
     const sc = table();
     const v = viewFor(sc.state, sc.lib, 0);

@@ -47,6 +47,8 @@ export function enteringChanges(
       if (n > 0) out.counters[rep.apply.kind] = (out.counters[rep.apply.kind] ?? 0) + n;
     }
   };
+  // CR 714.3a: a Saga enters with a lore counter.
+  if (d.subtypes.includes('Saga')) out.counters.lore = 1;
   // Its own "enters tapped", "enters with N counters".
   for (const a of own) {
     if (a.kind !== 'replacement' || a.rep.event !== 'enter') continue;
