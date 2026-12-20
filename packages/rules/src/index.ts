@@ -42,4 +42,8 @@ export { describe as describeEvent } from './log.js';
 /** The keyword table (CR 702). keywords.ts, Stage 1 item D. */
 export { KEYWORDS, keywordByName } from './keywords.js';
 
-// compileCard (docs section 1.1) joins these exports in Stage 2, from text/compile.ts.
+/** The card-text compiler (docs section 3): printed text to ability IR, with a confidence per ability. */
+export { COMPILER_VERSION, compileCard, compileCards, compileText, learnKeywords } from './text/compile.js';
+export type { CompileOptions, KeywordBook } from './text/compile.js';
+export { explainAbilities, explainAbility } from './text/explain.js';
+export * from './overrides.js';
