@@ -526,7 +526,7 @@ These sit beside `packages/client/src/ui/overrides.ts` (mana overrides) and use 
 | **1 (as data, no text)** | flying, reach (702.9/702.17), haste (702.10), vigilance (702.20), first strike, double strike (702.7/702.4), deathtouch (702.2), lifelink (702.15), trample (702.19), menace (702.111), defender (702.3), indestructible (702.12) |
 | **2 (compiler slice 1)** | the same words recognised from text; mana abilities; "enters tapped"; "can't block" / "can't be blocked" |
 | **4 (done)** | hexproof (702.11), shroud (702.18), ward (702.21, as a trigger), protection (702.16 DEBT), flash (702.8), equip (702.6), enchant (702.5), partner and "partner with" (702.124), prowess (702.108), undying (702.93), persist (702.79); also fear (702.36), intimidate (702.13), skulk (702.118), shadow (702.28), horsemanship (702.31), infect (702.90), wither (702.80), toxic (702.164), exalted (702.83), devoid (702.114), flashback (702.34), cycling (702.29), transform (701.27); actions create/destroy/exile/sacrifice/discard/draw/mill/scry/surveil/fight/goad/investigate/search/shuffle/tap/untap/counter/reveal (701.x) |
-| **6** | crew (702.122) and cascade (702.85) (named by the reader, carried out by hand), storm (702.40), kicker (702.33), convoke (702.51), proliferate (701.34) |
+| **6 (first batch done)** | proliferate (701.34), coin flips (705), Sagas (714), stun counters (122.1d), keyword actions a group invents and explains in reminder text (read from the explanation, like invented keywords). Still by hand: crew (702.122) and cascade (702.85) (named by the reader), storm (702.40), kicker (702.33), convoke (702.51), riot, melee |
 | **Manual permanently** | banding, phasing, morph/disguise/manifest/cloak (708, 701.40/701.58), mutate, companion (needs a sideboard: excluded), dungeons, the Ring, attractions, day/night, sticker cards, subgames, meld (713: transform by hand) |
 
 ### 3.5 Tokens
@@ -906,6 +906,55 @@ engine and applied with fix, as before.
   chosen without asking.
 
 ### Stage 6: Breadth, trust, polish (ongoing, about M per batch)
+
+**First breadth batch, as built.** Driven by measuring the group's cards (the opt-in
+`text/realData.node.test.ts`): each round took the most frequent family of unread wording, gave it
+IR, an executor, grammar and a test from text to game state (`text/stage6.test.ts`), and measured
+again. What is left, with counts, is in `text/gaps.ts`.
+
+- Amounts: "where X is ...", "for each ..." as a product (`Quantity.times`), cards in a hand or
+  graveyard, and what happened this turn (`Quantity.happened`, `ConditionIR.happened`): spells
+  cast, life gained or lost, creatures that died, attackers. The turn's log is `TurnState.log`.
+- Conditions inside effects ("If it's a land card, ...", "Then, if ...", a trailing "if ..."),
+  "If you don't" after "you may", "that many", conditions about the source or the object just
+  spoken of (`ConditionIR.is`, `attacked`).
+- Modes with costs (`modal.costs`, `freeIf`): a chosen mode's cost is added to the spell's
+  (CR 601.2b, 601.2f) unless the card waives it.
+- Triggers: the Nth spell of a turn, damage dealt to a kind of object (`victim`), a creature
+  dealt damage by the source this turn dying (`damagedBy`), milling one or more cards, Saga
+  chapters (`ev: 'chapter'`).
+- Steps: `proliferate`, `flip` (coin), `prevent` (all damage or combat damage this turn, to or
+  by something: `GameState.shields`), counters removed wholesale (`counters.all`), a token for
+  a targeted player (`token.underRef`), mana kept until end of turn (`addMana.keep`).
+- Statics: "is a Wizard in addition to its other types", "is green in addition to its other
+  colors", "can't be blocked except by creatures with flying", "without flying" in a filter.
+- Invented keyword actions: a word explained in reminder text where it is used ("..., muster.
+  (Draw a card, then discard a card. ...)") is learned with the card pool and means its
+  explanation on every card that says it; "twice" repeats it.
+- The per-seat view carries each commander's tax (`PlayerView.commanderTax`, CR 903.8).
+
+Rules knowingly simplified in this batch:
+
+- CR 714.4: a Saga is sacrificed once its last chapter ability has left the stack; chapter
+  abilities trigger when lore counters are put on (714.2b), and removing counters does not
+  retrigger. "Read ahead" is not supported.
+- CR 705: a coin flip is the seeded generator; "flip N coins", heads or tails called by a player
+  and effects that change flips are by hand.
+- CR 615: only "prevent all" for a turn is a step. Shields that are used up ("the next 3
+  damage") and "damage can't be prevented" (615.12) are by hand.
+- CR 701.34: proliferate asks about each player with counters with a yes or no.
+- CR 122.1d: a stun counter is removed instead of untapping in the untap step and by "untap"
+  effects; an untap *cost* ({Q}) ignores stun counters.
+- CR 603.4: a condition written after the instruction ("..., draw a card if you control ...") is
+  checked on resolution only; one written before it ("When ..., if ..., ...") is checked at both
+  times.
+- CR 601.2f: the costs of chosen modes are added to the total as mana; a non-mana mode cost is
+  not read.
+- "An opponent" in "if an opponent lost life this turn" and similar counts each opponent on their
+  own; an amount "an opponent lost" is the largest of them.
+- "That player" in a spell is the targeted player, the owner after "return ... to its owner's
+  hand", or the controller for "a creature an opponent controls" triggers; any other use is left
+  to the players.
 
 - The Stage 6 keyword batch (§3.4); DFC transform (712; the homemade data has 30 transform cards); planeswalker loyalty (606); sagas (715); monarch (726) if wanted.
 - Template growth driven by corpus.md.
