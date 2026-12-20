@@ -149,7 +149,68 @@ export class CardElements {
       el.classList.add('dragging');
     });
     el.addEventListener('dragend', () => el.classList.remove('dragging'));
+    el.addEventListener('mousedown', (e) => this.shiftDrag(el, e));
   }
+
+  /**
+   * Chromium never starts a native drag when Shift is already down at the mouse press (it extends
+   * the text selection instead), and Shift is how a card is put on the bottom of the library. So a
+   * press with Shift held is followed by hand: a copy of the card trails the pointer and the card
+   * is dropped on whatever drop target the pointer is released over, as a native drag would be.
+   */
+  private shiftDrag(el: HTMLElement, down: MouseEvent): void {
+    const m = this.meta.get(el);
+    if (!down.shiftKey || down.button !== 0 || !m?.mine) return;
+    down.preventDefault();
+    let ghost: HTMLElement | null = null;
+    let over: HTMLElement | null = null;
+    const move = (e: MouseEvent): void => {
+      if (!ghost) {
+        if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < DRAG_THRESHOLD) return;
+        const rect = el.getBoundingClientRect();
+        const ui = this.ui();
+        ghost = h('div.card.drag-ghost', { style: { width: `${rect.width || 96}px`, height: `${rect.height || 134}px` } }, this.face(ui, m.card));
+        document.body.append(ghost);
+        el.classList.add('dragging');
+      }
+      ghost.style.left = `${e.clientX - 20}px`;
+      ghost.style.top = `${e.clientY - 20}px`;
+      const target = dropTargetOf(e.target);
+      if (target !== over) {
+        over?.classList.remove('drop-over');
+        target?.classList.add('drop-over');
+        over = target;
+      }
+    };
+    const up = (e: MouseEvent): void => {
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up, true);
+      if (!ghost) return;
+      ghost.remove();
+      over?.classList.remove('drop-over');
+      el.classList.remove('dragging');
+      const target = dropTargetOf(e.target);
+      if (target?.dataset.drop) dropCard(this.ui(), target.dataset.drop as Zone, m.card.iid, m.zone, e.shiftKey);
+      // The release is not also a click on the card (that would tap it).
+      const swallow = (c: Event): void => c.stopPropagation();
+      document.addEventListener('click', swallow, true);
+      setTimeout(() => document.removeEventListener('click', swallow, true), 0);
+    };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up, true);
+  }
+
+  private face(ui: Ui, card: CardView): HTMLElement {
+    return card.ref === null || card.faceDown ? cardBack() : cardArt(card.ref, lookup(ui.index, card), ui.images);
+  }
+}
+
+const DRAG_THRESHOLD = 5;
+
+/** The drop target (see `dropZone`) at or above this element. */
+function dropTargetOf(target: EventTarget | null): HTMLElement | null {
+  for (let node = target as Node | null; node; node = node.parentNode) if ((node as HTMLElement).dataset?.drop) return node as HTMLElement;
+  return null;
 }
 
 /**
@@ -179,14 +240,18 @@ export function dropZone(el: HTMLElement, zone: Zone, ui: () => Ui): void {
       return;
     }
     if (typeof data.iid !== 'string') return;
-    if (data.from === zone && zone !== 'library') return;
-    const current = ui();
-    if (zone === 'library') {
-      const owed = current.view.players.find((p) => p.seat === current.view.seat)?.owedBottom ?? 0;
-      const bottom = e.shiftKey || (owed > 0 && data.from === 'hand');
-      current.send({ t: 'move', iid: data.iid, to: 'library', index: bottom ? -1 : 0 });
-    } else current.send({ t: 'move', iid: data.iid, to: zone });
+    dropCard(ui(), zone, data.iid, data.from, e.shiftKey);
   });
+}
+
+/** What dropping the viewer's card `iid` (from `from`) on `zone` does. */
+function dropCard(current: Ui, zone: Zone, iid: string, from: unknown, shift: boolean): void {
+  if (from === zone && zone !== 'library') return;
+  if (zone === 'library') {
+    const owed = current.view.players.find((p) => p.seat === current.view.seat)?.owedBottom ?? 0;
+    const bottom = shift || (owed > 0 && from === 'hand');
+    current.send({ t: 'move', iid, to: 'library', index: bottom ? -1 : 0 });
+  } else current.send({ t: 'move', iid, to: zone });
 }
 
 /** The right-click menu for one of the viewer's own cards. */

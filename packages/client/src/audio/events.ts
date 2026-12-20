@@ -1,6 +1,6 @@
 // Which sounds a change between two views calls for. Pure: no DOM, no audio. Only what the viewer
 // can already see (public zones, counts, the log, their own hand) is read.
-import { parseManaSource, type CardView, type PlayerSummary, type PlayerView } from '@proxytable/shared';
+import { parseManaSource, type CardView, type PlayerSummary, type PlayerView, type Zone } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
 import { commanderIdentity } from '../ui/castable.js';
 import type { Overrides } from '../ui/overrides.js';
@@ -9,6 +9,8 @@ import { SLOTS, type SlotId } from './slots.js';
 
 export interface DiffContext {
   index: CardLookup | CardIndex;
+  /** Where the viewer sent each of their own tokens (by iid) that has since left the battlefield. */
+  tokenMoves?: ReadonlyMap<string, Zone>;
   overrides?: Pick<Overrides, 'get'>;
 }
 
@@ -128,8 +130,15 @@ function playerEvents(events: SlotId[], view: PlayerView, before: PlayerSummary,
     events.push(card.token ? 'counter' : typeSlot(card, ctx.index));
   }
 
-  // A token that leaves the battlefield ceases to exist, so it shows up nowhere.
-  if (gone.slice(flipped).some((c) => c.token)) events.push('destroyed');
+  // A token that leaves the battlefield ceases to exist, so it shows up nowhere. The log does not say
+  // where it went, but the viewer knows where they sent their own: exile is not destruction, and
+  // sending a token to a hand or library is no sound at all. Anyone else's token counts as destroyed.
+  for (const card of gone.slice(flipped)) {
+    if (!card.token) continue;
+    const to = ctx.tokenMoves?.get(card.iid);
+    if (to === 'exile') events.push('exiled');
+    else if (to === undefined || to === 'graveyard') events.push('destroyed');
+  }
 
   for (const card of p.zones.graveyard) {
     const old = was.get(card.iid);

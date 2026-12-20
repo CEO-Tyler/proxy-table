@@ -3,7 +3,7 @@
 // permanent can be set too, from its card menu; it stays listed once it has an override.
 import type { ManaChoice } from '@proxytable/shared';
 import { manaSummary, unknownSources } from './castable.js';
-import { h } from './dom.js';
+import { h, setChildren, setText } from './dom.js';
 import { describeProfile, overrideFromPicks } from './overrides.js';
 import type { Ui } from './uiTypes.js';
 
@@ -16,42 +16,108 @@ interface Editing {
   amount: number;
 }
 
+/** How long an import note stays up. */
+const NOTE_MS = 6000;
+
 export class SourcesPanel {
   readonly element = h('section.sources');
   private editing: Editing | null = null;
   private note = '';
-  /** What is on screen, so unrelated state updates leave the panel (and an open dropdown) alone. */
-  private drawn = '';
-  private readonly fileInput = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
+  private noteTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What each part shows, so a state update redraws only the parts that differ. A part that did
+   *  not change is left alone: a click that lands on its buttons during a redraw would be lost. */
+  private drawnHead = '';
+  private drawnList = '';
+  private readonly head = h('div.panel-head', {
+    title: 'Untapped permanents that make mana. Summoning sickness is ignored for mana abilities.',
+  });
+  private readonly list = h('div.src-list');
+  private readonly empty = h('div.muted.src-empty', null, 'Every mana source on your battlefield is understood.');
+  private readonly noteEl = h('span.muted');
+  private readonly fileInput = h('input', {
+    type: 'file',
+    accept: '.json,application/json',
+    hidden: true,
+  });
+  private readonly foot: HTMLElement;
 
   constructor(private readonly ui: () => Ui) {
     this.fileInput.addEventListener('change', () => void this.importFile(this.fileInput));
+    this.foot = h(
+      'div.src-foot',
+      null,
+      h(
+        'button.mini',
+        {
+          type: 'button',
+          title: 'Save every override as a JSON file',
+          onclick: () => this.exportFile(),
+        },
+        'Export',
+      ),
+      h(
+        'button.mini',
+        {
+          type: 'button',
+          title: 'Load overrides from a JSON file',
+          onclick: () => this.fileInput.click(),
+        },
+        'Import',
+      ),
+      this.fileInput,
+      this.noteEl,
+    );
+    this.noteEl.hidden = true;
+  }
+
+  /** The table is going away. */
+  destroy(): void {
+    clearTimeout(this.noteTimer);
   }
 
   render(): void {
     const ui = this.ui();
     const summary = manaSummary(ui.view, ui.index, ui.overrides);
     const list = unknownSources(ui.view, ui.index, ui.overrides, this.editing?.name);
+    this.renderHead(summary);
+    this.renderList(list);
+    setText(this.noteEl, this.note);
+    this.noteEl.hidden = this.note === '';
+    setChildren(this.element, [this.head, list.length > 0 ? this.list : this.empty, this.foot]);
+  }
 
-    const editing = this.editing ? [this.editing.name, [...this.editing.picks], this.editing.amount] : null;
-    const signature = JSON.stringify([summary, list, editing, this.note]);
-    if (signature === this.drawn) return;
-    this.drawn = signature;
-
+  private renderHead(summary: ReturnType<typeof manaSummary>): void {
+    const signature = JSON.stringify(summary);
+    if (signature === this.drawnHead) return;
+    this.drawnHead = signature;
     const pips = h('span.summary-pips');
     for (const t of TYPES) {
       const n = summary.colors[t];
-      if (n) pips.append(h('span.pip', { dataset: { c: t }, title: `${n} untapped source${n === 1 ? '' : 's'} can make {${t}}` }, String(n)));
+      if (n)
+        pips.append(
+          h(
+            'span.pip',
+            {
+              dataset: { c: t },
+              title: `${n} untapped source${n === 1 ? '' : 's'} can make {${t}}`,
+            },
+            String(n),
+          ),
+        );
     }
-    const head = h(
-      'div.panel-head',
-      { title: 'Untapped permanents that make mana. Summoning sickness is ignored for mana abilities.' },
+    this.head.replaceChildren(
       h('span.panel-title', null, 'Mana'),
       h('span.muted', null, `${summary.sources} source${summary.sources === 1 ? '' : 's'}`),
       pips,
-      summary.unknown > 0 ? h('span.unknown-count', null, `+${summary.unknown} unknown`) : null,
+      ...(summary.unknown > 0 ? [h('span.unknown-count', null, `+${summary.unknown} unknown`)] : []),
     );
+  }
 
+  private renderList(list: ReturnType<typeof unknownSources>): void {
+    const editing = this.editing ? [this.editing.name, [...this.editing.picks], this.editing.amount] : null;
+    const signature = JSON.stringify([list, editing]);
+    if (signature === this.drawnList) return;
+    this.drawnList = signature;
     const rows: HTMLElement[] = [];
     for (const source of list) {
       const status = source.override
@@ -65,29 +131,31 @@ export class SourcesPanel {
           null,
           h('span.src-name', { title: source.name }, source.count > 1 ? `${source.name} ×${source.count}` : source.name),
           status,
-          h(
-            'button.mini',
-            { type: 'button', onclick: () => this.edit(source.name) },
-            source.override ? 'Change' : 'Set',
-          ),
-          source.override ? h('button.mini', { type: 'button', title: 'Forget this override', onclick: () => void this.save(source.name, null) }, 'Clear') : null,
+          h('button.mini', { type: 'button', onclick: () => this.edit(source.name) }, source.override ? 'Change' : 'Set'),
+          source.override
+            ? h(
+                'button.mini',
+                {
+                  type: 'button',
+                  title: 'Forget this override',
+                  onclick: () => void this.save(source.name, null),
+                },
+                'Clear',
+              )
+            : null,
         ),
       );
       if (this.editing?.name === source.name) rows.push(this.editor(this.editing));
     }
+    this.list.replaceChildren(...rows);
+  }
 
-    this.element.replaceChildren(
-      head,
-      rows.length > 0 ? h('div.src-list', null, ...rows) : h('div.muted.src-empty', null, 'Every mana source on your battlefield is understood.'),
-      h(
-        'div.src-foot',
-        null,
-        h('button.mini', { type: 'button', title: 'Save every override as a JSON file', onclick: () => this.exportFile() }, 'Export'),
-        h('button.mini', { type: 'button', title: 'Load overrides from a JSON file', onclick: () => this.fileInput.click() }, 'Import'),
-        this.fileInput,
-        this.note ? h('span.muted', null, this.note) : null,
-      ),
-    );
+  /** Shows a note under the buttons; it goes away by itself. An empty note clears it now. */
+  private say(text: string): void {
+    clearTimeout(this.noteTimer);
+    this.note = text;
+    if (text) this.noteTimer = setTimeout(() => this.say(''), NOTE_MS);
+    this.render();
   }
 
   clear(name: string): void {
@@ -136,13 +204,38 @@ export class SourcesPanel {
       h(
         'div.src-editor-row',
         null,
-        h('button.mini', { type: 'button', onclick: () => void this.save(state.name, overrideFromPicks('any', state.amount)) }, 'Any color'),
-        h('button.mini', { type: 'button', onclick: () => void this.save(state.name, { kind: 'none' }) }, 'No mana'),
+        h(
+          'button.mini',
+          {
+            type: 'button',
+            onclick: () => void this.save(state.name, overrideFromPicks('any', state.amount)),
+          },
+          'Any color',
+        ),
+        h(
+          'button.mini',
+          {
+            type: 'button',
+            onclick: () => void this.save(state.name, { kind: 'none' }),
+          },
+          'No mana',
+        ),
         h('span.spacer'),
-        h('button.mini', { type: 'button', onclick: () => ((this.editing = null), this.render()) }, 'Cancel'),
+        h(
+          'button.mini',
+          {
+            type: 'button',
+            onclick: () => ((this.editing = null), this.render()),
+          },
+          'Cancel',
+        ),
         h(
           'button.mini.accent',
-          { type: 'button', disabled: state.picks.size === 0, onclick: () => void this.save(state.name, overrideFromPicks([...state.picks], state.amount)) },
+          {
+            type: 'button',
+            disabled: state.picks.size === 0,
+            onclick: () => void this.save(state.name, overrideFromPicks([...state.picks], state.amount)),
+          },
           'Save',
         ),
       ),
@@ -153,21 +246,27 @@ export class SourcesPanel {
     if (this.editing?.name === name) this.editing = null;
     try {
       await this.ui().overrides.set(name, profile);
-      this.note = '';
+      this.say('');
     } catch (error) {
-      this.note = `Could not save: ${error instanceof Error ? error.message : String(error)}`;
+      this.say(`Could not save: ${error instanceof Error ? error.message : String(error)}`);
     }
     this.ui().rerender();
   }
 
   private exportFile(): void {
-    const blob = new Blob([this.ui().overrides.export()], { type: 'application/json' });
+    const blob = new Blob([this.ui().overrides.export()], {
+      type: 'application/json',
+    });
     const url = URL.createObjectURL(blob);
-    const link = h('a', { href: url, download: 'proxy-table-mana-overrides.json' });
+    const link = h('a', {
+      href: url,
+      download: 'proxy-table-mana-overrides.json',
+    });
     document.body.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    this.say('');
   }
 
   private async importFile(input: HTMLInputElement): Promise<void> {
@@ -176,9 +275,9 @@ export class SourcesPanel {
     if (!file) return;
     try {
       const count = await this.ui().overrides.import(await file.text());
-      this.note = `Imported ${count} override${count === 1 ? '' : 's'}.`;
+      this.say(`Imported ${count} override${count === 1 ? '' : 's'}.`);
     } catch (error) {
-      this.note = `Import failed: ${error instanceof Error ? error.message : String(error)}`;
+      this.say(`Import failed: ${error instanceof Error ? error.message : String(error)}`);
     }
     this.ui().rerender();
   }
