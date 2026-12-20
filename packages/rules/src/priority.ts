@@ -82,6 +82,13 @@ export const advance: PriorityModule['advance'] = (state, lib) => {
       continue;
     }
 
+    if (state.pending !== null) {
+      // Answers nobody is left to take: the task that asked is gone (it ended early, or a fix
+      // removed it). Dropped, or the game would wait for a decision that was already made.
+      state.pending = null;
+      continue;
+    }
+
     const holder = state.turn.priority;
     if (holder === null) {
       // CR 117.3a, 703: turn-based actions, then the active player gets priority.

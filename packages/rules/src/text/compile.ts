@@ -17,7 +17,7 @@ import { lex, sliceText } from './lexer.js';
 import type { NormContext } from './normalize.js';
 import { normalizeLine, normalizeText, stripLabel } from './normalize.js';
 import type { Piece } from './split.js';
-import { splitAbilities, splitKeywordList } from './split.js';
+import { BULLET, splitAbilities, splitKeywordList } from './split.js';
 import type { TypoRule } from './typos.js';
 import type { ParseCtx } from './grammar/kit.js';
 import { alt, lit, many, map, opt, punct, seq, whole, word } from './grammar/kit.js';
@@ -268,7 +268,18 @@ export function confidenceOf(a: AbilityIR): Confidence {
 
 /** Numbers the targets of an ability in reading order (Ref target i, CR 115.1). */
 function numberTargets(body: AbilityBody): AbilityBody {
+  if (body.kind === 'spell' || body.kind === 'activated' || body.kind === 'triggered') return { ...body, effect: numberEffect(body.effect) };
+  return body;
+}
+
+/**
+ * The targets of one effect, numbered from 0. What the effect sets up for later, a reflexive
+ * "when you do" (CR 603.12) or a delayed trigger (CR 603.7), is a triggered ability of its own
+ * whose targets are chosen when it is put on the stack (CR 603.3d): numbered from 0 again.
+ */
+function numberEffect(effect: EffectIR): EffectIR {
   let next = 0;
+  const later = (e: EffectIR | undefined): EffectIR | undefined => (e === undefined ? undefined : numberEffect(e));
   const ref = (r: Ref): Ref => (r.t === 'target' ? { ...r, i: next++ } : r);
   const steps = (e: EffectIR): EffectIR => ({ steps: e.steps.map(step) });
   const opt = (e: EffectIR | undefined): EffectIR | undefined => (e === undefined ? undefined : steps(e));
@@ -305,15 +316,26 @@ function numberTargets(body: AbilityBody): AbilityBody {
         const w = who<{ who: PlayerRef; whoRef?: Ref }>({ who: copied.under });
         return w.whoRef ? { ...copied, underRef: w.whoRef } : copied;
       }
-      case 'may': return drop({ ...s, body: steps(s.body), ifYouDo: opt(s.ifYouDo), whenYouDo: opt(s.whenYouDo), ifYouDont: opt(s.ifYouDont) });
+      case 'may': return drop({ ...s, body: steps(s.body), ifYouDo: opt(s.ifYouDo), whenYouDo: later(s.whenYouDo), ifYouDont: opt(s.ifYouDont) });
+      case 'chooses': return who(s);
       case 'flip': return drop({ ...s, win: opt(s.win), lose: opt(s.lose) });
       case 'modal': return { ...s, modes: s.modes.map(steps) };
-      case 'delayed': return { ...s, body: steps(s.body) };
+      case 'delayed': return { ...s, body: later(s.body) as EffectIR };
       default: return s;
     }
   };
-  if (body.kind === 'spell' || body.kind === 'activated' || body.kind === 'triggered') return { ...body, effect: steps(body.effect) };
-  return body;
+  return steps(effect);
+}
+
+/**
+ * A step without the abilities it hands to something else (a token's, or what "gains ..." grants,
+ * CR 113.3): those are read on their own, and their words ("that player", "target", X) say
+ * nothing about the effect that hands them out.
+ */
+function ownWords(s: StepIR): string {
+  if (s.op === 'grant') return JSON.stringify({ ...s, abilities: [] });
+  if (s.op === 'token') return JSON.stringify({ ...s, spec: { ...s.spec, abilities: [] } });
+  return JSON.stringify(s);
 }
 
 /** True when an effect names a target anywhere (a mana ability has none, CR 605.1a). */
@@ -332,6 +354,7 @@ const NAMES_A_PLAYER: readonly string[] = ['cast', 'draws', 'gainsLife', 'step',
 function settleThatPlayer(body: AbilityBody): AbilityBody {
   if (body.kind !== 'spell' && body.kind !== 'activated' && body.kind !== 'triggered') return body;
   if (!JSON.stringify(body.effect).includes('"thatPlayer"')) return body;
+  // (A quick way out only: quoted abilities are left out step by step below.)
   if (body.kind === 'triggered') {
     const w = body.when;
     if (NAMES_A_PLAYER.includes(w.ev) || (w.ev === 'dealsDamage' && !w.victim && w.whose !== undefined)) return body;
@@ -351,7 +374,9 @@ function settleThatPlayer(body: AbilityBody): AbilityBody {
       case 'modal': out = { ...s, modes: s.modes.map((m) => eff(m) as EffectIR) }; break;
       case 'delayed': out = { ...s, body: eff(s.body) as EffectIR }; break;
       default: {
-        const own = JSON.stringify(s);
+        const own = ownWords(s);
+        // "Choose an opponent. That player ...": the player chosen as the effect resolves.
+        if (s.op === 'choosePlayer') st.named = true;
         if (!st.named && own.includes('"thatPlayer"')) {
           const plain = 'who' in s && s.who === 'thatPlayer' && !own.includes('"controller":"thatPlayer"');
           if (plain && st.prev?.op === 'returnToHand') out = { ...s, who: 'ownerOfIt' } as StepIR;
@@ -633,7 +658,25 @@ function compilePiece(p: Piece, f: FaceCtx, override?: LineOverride): AbilityIR[
   }
   const read = readAbility(piece.text, piece.modes, f, c);
   if (!read) return [unread(piece.modes.length > 0 ? [piece.text, ...piece.modes.map((m) => '• ' + m)].join('\n') : piece.text, span)];
-  return read.bodies.map((b) => finish(b, span, read.why));
+  const written = piece.modes.length > 0 ? writtenModes(piece) : [];
+  return read.bodies.map((b) => finish(withModeTexts(b, written), span, read.why));
+}
+
+/** The bullet lines of a piece as the card writes them (reminder text and all), one per mode; [] when they do not line up. */
+function writtenModes(piece: Piece): string[] {
+  const lines = piece.raw.split('\n').filter((l) => BULLET.test(l)).map((l) => l.replace(BULLET, '').trim());
+  return lines.length === piece.modes.length ? lines : [];
+}
+
+/** Gives the modal instruction of an ability the words of its modes (StepIR modal.texts): what the prompt shows. */
+function withModeTexts(body: AbilityBody, written: readonly string[]): AbilityBody {
+  if (written.length === 0 || (body.kind !== 'spell' && body.kind !== 'activated' && body.kind !== 'triggered')) return body;
+  const steps = body.effect.steps.map((s): StepIR => {
+    if (s.op !== 'modal' || s.modes.length !== written.length) return s;
+    // Without the flavour name, and without the additional cost the prompt speaks of itself.
+    return { ...s, texts: written.map((w) => (s.costs ? MODE_COST.exec(w)?.[2] ?? modeText(w) : modeText(w))) };
+  });
+  return { ...body, effect: { steps } } as AbilityBody;
 }
 
 const ROMAN: Readonly<Record<string, number>> = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6 };

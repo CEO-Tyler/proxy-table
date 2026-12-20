@@ -18,7 +18,7 @@ import { emit } from './events.js';
 import type { AbilityOf, Comparison, Confidence, KeywordId, ObjectFilter, StepIR, TargetReq } from './ir.js';
 import { minConfidence } from './ir.js';
 import type { CardLibrary } from './library.js';
-import { faceOf, getDef } from './library.js';
+import { faceOf, getDef, isModalDfc } from './library.js';
 import { manaSources } from './mana.js';
 import { givePriority } from './priority.js';
 import { extraLandDrops, mayPlayFromExile, untargetable } from './rules.js';
@@ -27,6 +27,7 @@ import {
   cardOf, findObject, getObject, isCommander, isPlaying, isSummoningSick, livingSeats, makeMoveRequest, makeStackData, objectsIn,
   permanentsOf, sameTarget, task,
 } from './state.js';
+import { effectText } from './text/explain.js';
 import { condition } from './triggers.js';
 import * as zones from './zones.js';
 
@@ -63,7 +64,11 @@ export function isPermanentSpell(d: { types: CardType[] }): boolean {
 }
 
 /** What casting or playing needs to know about one face of a card. */
-interface FaceInfo { name: string; types: CardType[]; keywords: KeywordId[]; manaCost: CostSymbol[]; text: string; confidence: Confidence }
+interface FaceInfo {
+  name: string; types: CardType[]; keywords: KeywordId[]; manaCost: CostSymbol[]; text: string; confidence: Confidence;
+  /** The face has no mana cost at all (CR 202.1b): an unpayable cost (CR 118.6), not a free one. */
+  noManaCost: boolean;
+}
 
 /**
  * The face a card would be cast or played as. The face that is up comes from chars(), so
@@ -90,11 +95,34 @@ function faceInfo(state: GameState, lib: CardLibrary, obj: GameObject, face: 'fr
     types,
     keywords: d ? d.keywords : printed.abilities.flatMap((a) => (a.kind === 'keyword' ? [a.kw] : [])),
     manaCost: d ? d.manaCost : printed.manaCost,
+    noManaCost: printed.noManaCost,
     // The printed rules text; a card that came as data only is described by its abilities.
     text: printed.text !== '' ? printed.text : abilities.map((a) => a.span.text).join('\n'),
     confidence,
   };
 }
+
+/**
+ * Why this face of the card can be neither cast nor played from anywhere, or null. Only a modal
+ * double-faced card lets its player choose the back face (CR 712.8b, 712.9); any other two-faced
+ * card is cast and played front face up (CR 712.8), its back face coming up only by transforming
+ * or by an effect that says "transformed" (CR 712.8a). A token is not a card (CR 108.2b, 111.1),
+ * even when a deck list names one. These are refusals like any other: the fix that does it
+ * anyway is still offered (engine.apply, fix.fixFor).
+ */
+function faceProblem(state: GameState, lib: CardLibrary, obj: GameObject, face: 'front' | 'back'): string | null {
+  const card = cardOf(state, obj);
+  if (!card) return null;
+  const def = getDef(lib, card.def);
+  if (def.isToken) return def.name + ' is a token, not a card: it can be neither cast nor played.';
+  if (face === 'back' && def.faces.length > 1 && !isModalDfc(def)) {
+    return def.name + ' is cast and played front face up only: its other face comes up when it transforms.';
+  }
+  return null;
+}
+
+/** What to say of a card whose type line gave the engine no card type (CR 205.2a): sloppy data, so it is not offered. */
+const noCardType = (name: string): string => name + ' has no card type the engine can read, so it can be neither cast nor played.';
 
 /** Why the seat cannot begin casting the card now, or null (CR 601.2a, 117.1a, 307.1, 903.8). */
 export function castProblem(state: GameState, lib: CardLibrary, seat: Seat, id: ObjId, face: 'front' | 'back'): string | null {
@@ -108,10 +136,19 @@ export function castProblem(state: GameState, lib: CardLibrary, seat: Seat, id: 
     || (obj.zone === 'graveyard' && face === obj.face && chars(state, lib, id).keywords.includes('flashback'))
     || (obj.zone === 'exile' && mayPlayFromExile(state, seat, id));
   if (!(obj.zone === 'hand' || elsewhere)) return 'You can cast a card only from your hand, or your commander from the command zone.';
+  const wrongFace = faceProblem(state, lib, obj, face);
+  if (wrongFace !== null) return wrongFace;
   const info = faceInfo(state, lib, obj, face);
   if (info === null) return 'That card has no such face.';
+  if (info.types.length === 0) return noCardType(info.name);
   // CR 305.9: a land is played, never cast.
   if (info.types.includes('land')) return 'A land is played, not cast.';
+  if (info.noManaCost) {
+    // CR 118.6, 202.1b: no mana cost is a cost nobody can pay, not a cost of nothing ({0}, CR
+    // 118.5). Only another cost a rule gives the spell lets it be cast: flashback (CR 118.9, 702.34a).
+    const flashback = obj.zone === 'graveyard' ? chars(state, lib, id).abilities.find((a) => a.ir.kind === 'keyword' && a.ir.kw === 'flashback')?.ir : undefined;
+    if (!(flashback && flashback.kind === 'keyword' && flashback.cost)) return info.name + ' has no mana cost, so it cannot be cast by paying for it.';
+  }
   // CR 117.1a: an instant any time with priority; CR 702.8a: flash the same.
   if (info.types.includes('instant') || info.keywords.includes('flash')) return null;
   return sorcerySpeedProblem(state, seat, 'cast ' + info.name);
@@ -123,8 +160,11 @@ export function playLandProblem(state: GameState, lib: CardLibrary, seat: Seat, 
   if (busy !== null) return busy;
   const obj = findObject(state, id);
   if (!obj || obj.kind !== 'card' || obj.owner !== seat || !(obj.zone === 'hand' || (obj.zone === 'exile' && mayPlayFromExile(state, seat, id)))) return 'You can play a land only from your hand.';
+  const wrongFace = faceProblem(state, lib, obj, face);
+  if (wrongFace !== null) return wrongFace;
   const info = faceInfo(state, lib, obj, face);
   if (info === null) return 'That card has no such face.';
+  if (info.types.length === 0) return noCardType(info.name);
   if (!info.types.includes('land')) return info.name + ' is not a land.';
   const timing = sorcerySpeedProblem(state, seat, 'play a land');
   if (timing !== null) return timing;
@@ -268,8 +308,8 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
           const min = Math.min(modal.min, modal.modes.length);
           const prompt = makePrompt(state, {
             seat, for: obj.id, title: 'choosing modes',
-            body: { k: 'modes', min, max: Math.min(modal.max, modal.modes.length), texts: modal.modes.map((_, i) => 'Mode ' + (i + 1) + modeCostNote(state, lib, obj, modal, i)) },
-            default: { k: 'modes', modes: modal.modes.slice(0, min).map((_, i) => i) },
+            body: { k: 'modes', min, max: Math.min(modal.max, modal.modes.length), texts: modeTexts(state, lib, obj, modal).map((text, i) => text + modeCostNote(state, lib, obj, modal, i)) },
+            default: { k: 'modes', modes: suggestedModes(state, lib, obj, steps, modal) },
           });
           ask(state, prompt, { ...t, stage: 1 });
           return;
@@ -353,7 +393,28 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
   }
 };
 
-/** " (costs {1} more)" for a mode with an additional cost that has to be paid now (CR 601.2b). */
+/**
+ * Each mode of a modal effect in words, for the prompt that asks which (CR 700.2): the words of
+ * the card where the compiler kept them, else the instructions of the mode explained. "~" is
+ * written out as the name of the spell or of the ability's source.
+ */
+export function modeTexts(state: GameState, lib: CardLibrary, obj: GameObject, modal: Extract<StepIR, { op: 'modal' }>): string[] {
+  const name = sourceDerivedOf(state, lib, obj)?.name ?? '';
+  return modal.modes.map((mode, i) => {
+    let text = modal.texts?.[i]?.trim() ?? '';
+    if (text === '') {
+      try {
+        text = effectText(mode);
+      } catch {
+        text = '';
+      }
+    }
+    if (text === '') return 'Mode ' + (i + 1);
+    return name === '' ? text : text.replaceAll('~', name);
+  });
+}
+
+/** " (with its additional cost)" for a mode with an additional cost that has to be paid now (CR 601.2b). */
 function modeCostNote(state: GameState, lib: CardLibrary, obj: GameObject, modal: Extract<StepIR, { op: 'modal' }>, i: number): string {
   const cost = modal.costs?.[i];
   if (!cost || ((cost.mana ?? []).length === 0 && cost.parts.length === 0)) return '';
@@ -465,8 +526,22 @@ export function effectSteps(state: GameState, lib: CardLibrary, obj: GameObject)
 /**
  * The target requirements of an effect, in order of their index (CR 601.2c); of a modal
  * effect, only those of the chosen modes (CR 700.2).
+ *
+ * Only the instructions of the object itself count. An ability an instruction hands out (the
+ * quoted ability of a token or of "gains ...", CR 113.3) and one it sets up for later (a
+ * reflexive or delayed trigger, CR 603.12, 603.7) are objects of their own: their targets are
+ * chosen when THEY are activated or put on the stack (CR 602.2b, 603.3d), so they are not walked.
  */
 export function targetReqs(steps: readonly StepIR[], modes: readonly number[]): TargetReq[] {
+  return targetSlots(steps, modes).map((slot) => slot.req);
+}
+
+/**
+ * The same requirements with the number each has in the instructions (a target reference's i).
+ * The targets chosen are kept in this order (StackData.targets), so of a modal effect the list
+ * holds only those of the chosen modes: a reference finds its own by its number, not by position.
+ */
+export function targetSlots(steps: readonly StepIR[], modes: readonly number[]): { i: number; req: TargetReq }[] {
   const chosen = steps.flatMap((s) => (s.op === 'modal' ? modes.flatMap((i) => s.modes[i]?.steps ?? []) : [s]));
   const found = new Map<number, TargetReq>();
   const walk = (value: unknown): void => {
@@ -476,6 +551,15 @@ export function targetReqs(steps: readonly StepIR[], modes: readonly number[]): 
       return;
     }
     const rec = value as Record<string, unknown>;
+    if (typeof rec.op === 'string') {
+      for (const [key, part] of Object.entries(rec)) if (!LATER_ABILITIES[rec.op]?.includes(key)) walk(part);
+      return;
+    }
+    // A token's own abilities (TokenSpec.abilities).
+    if (Array.isArray(rec.abilities) && Array.isArray(rec.types) && Array.isArray(rec.subtypes)) {
+      for (const [key, part] of Object.entries(rec)) if (key !== 'abilities') walk(part);
+      return;
+    }
     if (rec.t === 'target' && typeof rec.i === 'number' && typeof rec.req === 'object' && rec.req !== null) {
       if (!found.has(rec.i)) found.set(rec.i, rec.req as TargetReq);
       return;
@@ -483,8 +567,24 @@ export function targetReqs(steps: readonly StepIR[], modes: readonly number[]): 
     Object.values(rec).forEach(walk);
   };
   walk(chosen);
-  return [...found.keys()].sort((a, b) => a - b).map((i) => found.get(i) as TargetReq);
+  return [...found.keys()].sort((a, b) => a - b).map((i) => ({ i, req: found.get(i) as TargetReq }));
 }
+
+/**
+ * The modes the suggestion takes (CR 700.2): the first ones whose own targets are there, so that
+ * the default answer can be carried through whenever any choice can; else simply the first.
+ */
+export function suggestedModes(state: GameState, lib: CardLibrary, as: GameObject, steps: readonly StepIR[], modal: Extract<StepIR, { op: 'modal' }>): number[] {
+  const min = Math.min(modal.min, modal.modes.length);
+  const there = (mode: number): boolean => targetReqs(steps, [mode]).every((req) => req.min === 0 || targetCandidates(state, lib, as, req).length >= req.min);
+  const able = modal.modes.map((_, i) => i).filter(there);
+  return able.length >= min ? able.slice(0, min) : modal.modes.slice(0, min).map((_, i) => i);
+}
+
+/** The parts of an instruction that are abilities of another object, now or later: see targetReqs. */
+const LATER_ABILITIES: Readonly<Record<string, readonly string[]>> = {
+  grant: ['abilities'], delayed: ['body'], may: ['whenYouDo'], _reflexive: ['effect'],
+};
 
 /** What an Aura spell targets (CR 702.5a). An Aura whose enchant line was not read may target any permanent. */
 function auraTarget(d: Derived): TargetReq {
@@ -633,8 +733,9 @@ export function targetCandidates(state: GameState, lib: CardLibrary, obj: GameOb
 function targetsThere(state: GameState, lib: CardLibrary, seat: Seat, as: GameObject): boolean {
   const steps = effectSteps(state, lib, as);
   const modal = steps.find((s) => s.op === 'modal');
-  const modes = modal && modal.op === 'modal' ? Array.from({ length: modal.min }, (_, i) => i) : [];
-  return targetReqs(steps, modes).every((req) => req.min === 0 || targetCandidates(state, lib, { ...as, controller: seat }, req).length >= req.min);
+  const caster = { ...as, controller: seat };
+  const modes = modal && modal.op === 'modal' ? suggestedModes(state, lib, caster, steps, modal) : [];
+  return targetReqs(steps, modes).every((req) => req.min === 0 || targetCandidates(state, lib, caster, req).length >= req.min);
 }
 
 export const checkAnswer: CastingModule['checkAnswer'] = (state, lib, prompt, answer) => {
@@ -686,7 +787,8 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
     ];
     for (const card of cards) {
       const def = cardOf(state, card);
-      const faces: ('front' | 'back')[] = def && getDef(lib, def.def).faces.length > 1 ? ['front', 'back'] : ['front'];
+      // CR 712.8b, 712.9: only a modal double-faced card offers its back face.
+      const faces: ('front' | 'back')[] = def && isModalDfc(getDef(lib, def.def)) ? ['front', 'back'] : ['front'];
       for (const face of faces) {
         if (playLandProblem(state, lib, seat, card.id, face) === null) {
           hints.push({ action: { t: 'playLand', obj: card.id, face }, obj: card.id, label: 'Play' });

@@ -34,6 +34,12 @@ export interface FaceDef {
   name: string;
   /** Empty for a card with no mana cost, like a land (CR 202.1b); {0} also reads as empty. */
   manaCost: CostSymbol[];
+  /**
+   * The face has NO mana cost (CR 202.1b): nothing is written where the cost would be, or what is
+   * written could not be read. That is an unpayable cost (CR 118.6), not a cost of {0}: the face
+   * cannot be cast by paying it. Lands are played without paying anything (CR 305.1).
+   */
+  noManaCost: boolean;
   /** CR 202.3. */
   manaValue: number;
   colors: Color[];
@@ -63,7 +69,7 @@ export interface CardDef {
   owner: Seat | null;
   layout: string;
   isToken: boolean;
-  /** Front first; a second entry is the back face of a transforming card (CR 712). */
+  /** Front first; a second entry is the back face of a double-faced card (CR 712); layout says which kind (isModalDfc). */
   faces: FaceDef[];
   /** CR 903.4: both faces count (903.4d). */
   colorIdentity: Color[];
@@ -139,6 +145,7 @@ function makeFace(card: WireCard, extra: AbilityIR[], warnings: string[]): FaceD
   return {
     name: card.name,
     manaCost,
+    noManaCost: cost === null || card.manaCost.trim() === '',
     manaValue: manaValueOf(manaCost),
     // The database's colors and the cost's colors together: hand-written sets often leave the field out.
     colors: sortColors([...card.colors, ...colorsOfCost(manaCost)]),
@@ -214,6 +221,15 @@ export function getDef(lib: CardLibrary, key: DefKey): CardDef {
 /** The def of a card by owner and name, or undefined. */
 export function defByName(lib: CardLibrary, owner: Seat | 'builtin', name: string): CardDef | undefined {
   return findDef(lib, defKey(owner, name));
+}
+
+/**
+ * A modal double-faced card (CR 712.3): the only kind whose back face may be chosen as it is cast
+ * or played (CR 712.8b, 712.9). Told by the layout word of the card database ('modal_dfc'); a
+ * 'transform' or 'meld' card, and any layout the engine does not know, is front face up only.
+ */
+export function isModalDfc(def: Pick<CardDef, 'layout' | 'faces'>): boolean {
+  return def.faces.length > 1 && /^modal/i.test(def.layout.trim());
 }
 
 /** A face of a def; a card without a back face gives its front for 'back'. */

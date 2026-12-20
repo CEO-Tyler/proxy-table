@@ -469,6 +469,12 @@ function choosingParts(cost: CostIR, x: number | null): { i: number; part: Objec
  *   3  take the answer and pay; a payment that fails pays nothing and asks again as 2.
  */
 export const runTask: TaskRunner<'pay'> = (state, lib, t) => {
+  if (!findObject(state, t.obj)?.stack) {
+    // What was being paid for is gone (a fix took it off the stack): nothing is paid. An answer
+    // already given is taken, so that nobody waits for it (agenda.ts).
+    if (t.stage > 0 && state.pending && state.pending.answers.every((a) => a !== null)) takeAnswers(state);
+    return;
+  }
   const ctx = contextOf(state, t);
   const sd = getObject(state, t.obj).stack;
   if (!sd) throw new Error('pay: ' + t.obj + ' is not on the stack');

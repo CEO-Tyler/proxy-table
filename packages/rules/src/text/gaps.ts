@@ -98,7 +98,7 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'chosen-object-ref',
-    what: 'An object a player chooses as the effect resolves without targeting ("choose a creature an opponent controls", "a creature of your choice"): Ref has no chosen-by-a-player object. Sacrifices chosen by a player are read (playerSacrifices).',
+    what: 'An object a player chooses as the effect resolves without targeting ("choose a creature an opponent controls", "a creature of your choice"): Ref has no chosen-by-a-player object. Sacrifices chosen by a player are read (playerSacrifices), and so is a player choosing among their own permanents ("target opponent chooses a creature they control": the chooses step) and "choose an opponent" / "choose a player" (choosePlayer).',
     example: 'When ~ enters, choose a creature an opponent controls. Destroy it.',
     survey: 6,
     compiledAs: 'partial: manual step',

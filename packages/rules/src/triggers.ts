@@ -13,7 +13,7 @@
 // that leave the battlefield with the same batch number on their zone events (one
 // zones.moveObjects call) left at the same time and see each other leave.
 import { ask, makePrompt, pushTask, takeAnswer, takeAnswers } from './agenda.js';
-import { announceTargets, effectSteps, targetCandidates, targetReqs } from './casting.js';
+import { announceTargets, effectSteps, modeTexts, suggestedModes, targetCandidates, targetReqs } from './casting.js';
 import * as characteristics from './characteristics.js';
 import { clone } from './clone.js';
 import type { AnswerChecker, TriggersModule } from './contracts.js';
@@ -569,8 +569,8 @@ export function chooseTargets(state: GameState, lib: CardLibrary, t: TaskOf<'cus
       if (later()) return;
       ask(state, makePrompt(state, {
         seat: obj.controller, for: obj.id, title: 'choosing modes',
-        body: { k: 'modes', min, max: Math.min(modal.max, modal.modes.length), texts: modal.modes.map((_, i) => 'Mode ' + (i + 1)) },
-        default: { k: 'modes', modes: modal.modes.slice(0, min).map((_, i) => i) },
+        body: { k: 'modes', min, max: Math.min(modal.max, modal.modes.length), texts: modeTexts(state, lib, obj, modal) },
+        default: { k: 'modes', modes: suggestedModes(state, lib, obj, steps, modal) },
       }), again('modes'));
       return;
     }

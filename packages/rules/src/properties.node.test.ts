@@ -6,11 +6,11 @@
 // that many games of each kind (see also hiddenGames.node.test.ts).
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { GameState } from './state.js';
-import { decksFor, play, playDefaults, replay } from './testing/games.js';
+import { play, playDefaults, replay } from './testing/games.js';
 import type { Game, Property } from './testing/games.js';
 import type { Table } from './testing/harness.js';
-import { CALM, MEDDLING } from './testing/player.js';
-import { newTable } from './testing/table.js';
+import { BRAWLER, CALM, MEDDLING } from './testing/player.js';
+import { combatDecks, newTable } from './testing/table.js';
 
 const RUNS = Math.max(1, Number(process.env.RULES_PROPERTY_RUNS ?? '') || 3);
 const ACTIONS = 160;
@@ -21,18 +21,26 @@ function lazily<T>(make: () => T): () => T {
   return () => (value ??= { v: make() }).v;
 }
 const now = (): number => performance.now();
+/**
+ * The one game the combat check reads. It does not lean on luck: its decks are creatures and
+ * lands only and never change with the cards written as text (testing/table.ts combatDeck), and
+ * its players attack and block with everything they can (testing/player.ts BRAWLER). It is one of
+ * the games, so every other property is checked on it too.
+ */
+const brawl = lazily((): Game => play({ seed: 77, actions: 2 * ACTIONS, player: BRAWLER, secret: false, now, decks: combatDecks(2) }));
 const games = lazily((): Game[] => [
   // Tables that only play, and tables where somebody also types random fixes.
   ...Array.from({ length: RUNS }, (_, i) => play({ seed: 1 + i, actions: ACTIONS, player: CALM, secret: false, now })),
   ...Array.from({ length: RUNS }, (_, i) => play({ seed: 1000 + i, actions: ACTIONS, player: MEDDLING, secret: false, now })),
+  brawl(),
 ]);
 const failures = (p: Property): string[] => games().flatMap((g) => g.broken[p]);
-const fresh = (g: Game): Table => newTable(decksFor(g.players, g.secret), g.seed);
+const fresh = (g: Game): Table => newTable(g.decks, g.seed);
 
 /** Room for a long run: a game and its two replays take well under a second. */
 const TIMEOUT = 10_000 + RUNS * 3000;
 
-describe('random games through the public API: ' + RUNS * 2 + ' games of up to ' + ACTIONS + ' actions', () => {
+describe('random games through the public API: ' + RUNS * 2 + ' games of up to ' + ACTIONS + ' actions, and one of combat', () => {
   beforeAll(() => {
     games();
   }, TIMEOUT);
@@ -40,11 +48,19 @@ describe('random games through the public API: ' + RUNS * 2 + ' games of up to '
   it('the random tables really play: lands, spells, combat, triggers, fixes, cancels, refusals', () => {
     const total = (k: string): number => games().reduce((n, g) => n + (g.kinds[k] ?? 0), 0);
     const kinds = new Set(games().flatMap((g) => g.events.map((e) => e.e.k)));
-    for (const k of ['zone', 'cast', 'resolve', 'attack', 'block', 'damage', 'life', 'draw', 'mana', 'fix', 'cancelled', 'mulligan']) expect([...kinds], k).toContain(k);
+    for (const k of ['zone', 'cast', 'resolve', 'life', 'draw', 'mana', 'fix', 'cancelled', 'mulligan']) expect([...kinds], k).toContain(k);
     expect(total('hint')).toBeGreaterThan(RUNS * 40);
     expect(total('fix') - total('fixRefused')).toBeGreaterThan(RUNS);
     expect(total('fixRefused')).toBeGreaterThan(0);
     expect(Math.max(...games().map((g) => g.table.state.turn.number))).toBeGreaterThan(3);
+  });
+
+  it('combat is played: creatures attack, are blocked, and deal damage to creatures and to players', () => {
+    const seen = (k: string): number => brawl().events.filter((e) => e.e.k === k).length;
+    const counts = Object.fromEntries(['attack', 'block', 'damage', 'life'].map((k) => [k, seen(k)]));
+    for (const [k, n] of Object.entries(counts)) expect(n, k + ' events in ' + JSON.stringify(counts)).toBeGreaterThan(2);
+    // Creatures died of it, too.
+    expect(brawl().events.some((e) => e.e.k === 'zone' && e.e.from === 'battlefield' && e.e.to === 'graveyard')).toBe(true);
   });
 
   it('the cards written as text are carried out by the engine: targets, searches, reveals, attachments', () => {

@@ -18,7 +18,7 @@
 import type { Color } from '@proxytable/shared';
 import { ask, makePrompt, pushTask, takeAnswers } from './agenda.js';
 import { PREDEFINED_TOKENS } from './builtin.js';
-import { effectSteps, isLegalTarget, sourceDerivedOf, targetReqs } from './casting.js';
+import { effectSteps, isLegalTarget, modeTexts, sourceDerivedOf, targetSlots } from './casting.js';
 import { allChars, chars, controllerOf } from './characteristics.js';
 import { clone } from './clone.js';
 import { removeFromCombat } from './combat.js';
@@ -172,9 +172,15 @@ function bindingObj(b: Binding | undefined): ObjId | null {
 
 /** The targets chosen for requirement i that are still legal (CR 608.2b: the others are left out). */
 function legalTargets(run: Run, i: number): Target[] {
-  const reqs = targetReqs(effectSteps(run.state, run.lib, run.obj), run.st.modes);
-  const req = reqs[i] ?? null;
-  return (run.st.targets[i] ?? []).filter((target) => isLegalTarget(run.state, run.lib, run.obj, req, target));
+  // The chosen targets are listed in the order of the requirements of the chosen modes (CR 700.2).
+  const slots = targetSlots(effectSteps(run.state, run.lib, run.obj), run.st.modes);
+  return chosenAt(run, slots.findIndex((slot) => slot.i === i));
+}
+
+/** The same by place in the list of chosen targets, for code that looks through all of them. */
+function chosenAt(run: Run, at: number): Target[] {
+  const req = targetSlots(effectSteps(run.state, run.lib, run.obj), run.st.modes)[at]?.req ?? null;
+  return (run.st.targets[at] ?? []).filter((target) => isLegalTarget(run.state, run.lib, run.obj, req, target));
 }
 
 /** The objects a reference names right now, in a stable order. */
@@ -240,7 +246,7 @@ function players(run: Run, who: PlayerRef, whoRef?: Ref): Seat[] {
     case 'targetPlayer': case 'targetOpponent': {
       // Without a whoRef (IR written by hand): the first player among the targets.
       for (let i = 0; i < run.st.targets.length; i++) {
-        const seats = legalTargets(run, i).flatMap((t) => ('player' in t ? [t.player] : []));
+        const seats = chosenAt(run, i).flatMap((t) => ('player' in t ? [t.player] : []));
         if (seats.length > 0) return seats;
       }
       return [];
@@ -257,7 +263,7 @@ function players(run: Run, who: PlayerRef, whoRef?: Ref): Seat[] {
       if (b && 'player' in b) return alive([b.player]);
       // No event named a player: the player an earlier instruction targeted (the compiler lets nothing else through).
       for (let i = 0; i < run.st.targets.length; i++) {
-        const seats = legalTargets(run, i).flatMap((t) => ('player' in t ? [t.player] : []));
+        const seats = chosenAt(run, i).flatMap((t) => ('player' in t ? [t.player] : []));
         if (seats.length > 0) return seats;
       }
       return [];
@@ -576,13 +582,15 @@ function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
         if (Math.min(step.max, step.modes.length) > 0) {
           return askFor(run, makePrompt(state, {
             seat: run.you, for: run.obj.id, title: 'choosing modes',
-            body: { k: 'modes', min, max: Math.min(step.max, step.modes.length), texts: step.modes.map((_, i) => 'Mode ' + (i + 1)) },
+            body: { k: 'modes', min, max: Math.min(step.max, step.modes.length), texts: modeTexts(state, lib, run.obj, step) },
             default: { k: 'modes', modes: step.modes.slice(0, min).map((_, i) => i) },
           }));
         }
       }
       return modes.flatMap((i) => step.modes[i]?.steps ?? []);
     }
+    case 'choosePlayer': return choosePlayer(run, step, answers);
+    case 'chooses': return playerChooses(run, step, answers);
     case 'may': {
       const seat = players(run, step.who)[0];
       if (seat === undefined) return 'next';
@@ -673,6 +681,61 @@ function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
   }
 }
 
+/**
+ * "Choose an opponent", "choose a player" (CR 608.2d): the controller chooses among the players
+ * still in the game (CR 800.4a), and the choice becomes "that player" for the rest of the effect
+ * and for anything it sets up (the 'player' binding travels with reflexive and delayed triggers).
+ * With one player to choose there is nothing to ask; with none, nobody is chosen (CR 609.3).
+ */
+function choosePlayer(run: Run, step: Extract<StepIR, { op: 'choosePlayer' }>, answers: Answer[] | null): Out {
+  const { state } = run;
+  const options = step.from === 'opponent' ? opponentsOf(state, run.you) : apnapOrder(state);
+  const what = step.from === 'opponent' ? 'an opponent' : 'a player';
+  if (!answers && options.length > 1) {
+    return askFor(run, makePrompt(state, {
+      seat: run.you, for: run.obj.id, title: 'choosing ' + what,
+      body: { k: 'choosePlayer', options, text: 'Choose ' + what + '.' }, default: { k: 'choosePlayer', seat: options[0] as Seat },
+    }));
+  }
+  const a = answers?.[0];
+  const chosen = a && a.k === 'choosePlayer' && options.includes(a.seat) ? a.seat : options[0];
+  if (chosen === undefined) delete run.st.bindings.player;
+  else {
+    run.st.bindings.player = { player: chosen };
+    emit(state, 'public', { k: 'chosen', seat: run.you, player: chosen });
+  }
+  return 'next';
+}
+
+/**
+ * "Target opponent chooses a creature they control" (CR 608.2d): that player picks among their
+ * own permanents that fit; what they pick is "it" for the instructions that follow. Fewer than
+ * asked for: all of them, with nothing to ask (CR 609.3).
+ */
+function playerChooses(run: Run, step: Extract<StepIR, { op: 'chooses' }>, answers: Answer[] | null): Out {
+  const { state, lib, memo } = run;
+  const n = whole(quantity(run, step.n));
+  const seat = players(run, step.who, step.whoRef)[0];
+  if (n === null) return MANUAL('That player chooses (the engine could not work out how many).');
+  if (seat === undefined) {
+    memo.them = [];
+    return 'next';
+  }
+  const from = allChars(state, lib, 'battlefield')
+    .filter((d) => d.controller === seat && matchesObjectFilter(state, { ...step.filter, controller: 'any' }, d, seat, run.self)).map((d) => d.id);
+  if (!answers && from.length > n && n > 0) {
+    return askFor(run, makePrompt(state, {
+      seat, for: run.obj.id, title: 'choosing for an effect',
+      body: { k: 'chooseObjects', from, min: n, max: n, text: 'Choose ' + (n === 1 ? 'one of these' : n + ' of these') + '.' },
+      default: { k: 'chooseObjects', objs: from.slice(0, n) },
+    }));
+  }
+  let chosen = [...new Set(chosenOf(answers, 0))].filter((id) => from.includes(id));
+  if (chosen.length < Math.min(n, from.length)) chosen = [...chosen, ...from.filter((id) => !chosen.includes(id))];
+  memo.them = chosen.slice(0, n);
+  return 'next';
+}
+
 function holdsNow(run: Run, cond: ConditionIR): boolean | null {
   switch (cond.c) {
     case 'is': {
@@ -709,7 +772,7 @@ function describe(e: EffectIR): string {
     damage: 'deal damage', destroy: 'destroy', exile: 'exile', sacrifice: 'sacrifice', playerSacrifices: 'sacrifice', returnToHand: 'return to hand',
     move: 'move a card', tap: 'tap', untap: 'untap', counters: 'put or remove counters', token: 'create a token', pump: 'change power and toughness',
     grant: 'grant an ability', control: 'gain control', fight: 'fight', flip: 'flip a coin', proliferate: 'proliferate', prevent: 'prevent damage', goad: 'goad', search: 'search a library', shuffle: 'shuffle', addMana: 'add mana',
-    modal: 'choose a mode', may: 'an optional part', delayed: 'something later', attach: 'attach', counter: 'counter a spell', pay: 'pay a cost',
+    modal: 'choose a mode', choosePlayer: 'choose a player', chooses: 'have a player choose', may: 'an optional part', delayed: 'something later', attach: 'attach', counter: 'counter a spell', pay: 'pay a cost',
     dig: 'look at the top cards of a library', impulse: 'exile the top cards of a library', rule: 'change what a permanent may do', transform: 'transform', if: 'check a condition',
   };
   const parts = e.steps.map((s) => (s.op === 'manual' ? s.text : words[s.op] ?? s.op));

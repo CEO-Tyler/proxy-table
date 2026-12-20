@@ -72,6 +72,8 @@ export type EventBody =
   | { k: 'shuffle'; seat: Seat }
   /** A player flipped a coin for a spell or ability (CR 705); won: they won the flip. */
   | { k: 'coin'; seat: Seat; won: boolean }
+  /** A player chose a player for a resolving spell or ability ("choose an opponent", CR 608.2d). */
+  | { k: 'chosen'; seat: Seat; player: Seat }
   | { k: 'reveal'; to: Seat[] | 'all'; objs: ObjId[] }
   /** A spell or ability on the stack, cast or put there complete, has these targets (CR 115.1, 601.2c, 603.3d). */
   | { k: 'target'; obj: ObjId; controller: Seat; targets: Target[] }

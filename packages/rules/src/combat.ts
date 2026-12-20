@@ -13,7 +13,7 @@
 //                     'assignDamage' only where there is a real choice and keeps the assignments
 //                     made so far in memo.plan. Then all damage is dealt at once (CR 510.2).
 // Destruction is not done here: lethal damage and deathtouch are left for sba.ts (CR 704.5g-h).
-import { ask, makePrompt, takeAnswers } from './agenda.js';
+import { ask, isWaiting, makePrompt, takeAnswers } from './agenda.js';
 import { allChars, chars } from './characteristics.js';
 import type { AnswerChecker, CombatModule } from './contracts.js';
 import { dealDamage } from './damage.js';
@@ -504,7 +504,12 @@ const planOf = (memo: Record<string, Json>): Assignment[] => (Array.isArray(memo
 
 export const dealCombatDamage: CombatModule['dealCombatDamage'] = (state, lib, task) => {
   const combat = state.turn.combat;
-  if (!combat) return;
+  if (!combat) {
+    // The combat is gone (a fix moved the game to another step) while a player was assigning
+    // damage: their answer has nothing left to apply to, but it must still be taken (agenda.ts).
+    if (task.stage > 0 && state.pending && !isWaiting(state)) takeAnswers(state);
+    return;
+  }
   const plan = planOf(task.memo).map((a) => ({ src: a.src, to: a.to.map((t) => ({ ...t })), amounts: [...a.amounts] }));
   if (task.stage === 0 && task.firstStrike) {
     // CR 510.4: who has first strike or double strike as this step begins.
