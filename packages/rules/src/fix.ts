@@ -1,10 +1,493 @@
-// Manual corrections (docs/RULES-ENGINE.md section 5.4).
+// Manual corrections (docs/RULES-ENGINE.md sections 0.2 and 5.4): the players' escape hatch.
 //
-// STUB. Stage 1 item A owns this file and replaces every body below. The names and
-// signatures are the contract in contracts.ts (FixModule): other modules call them, so keep
-// them; add whatever else the module needs.
-import type { FixModule } from './contracts.js';
-import { notImplemented } from './contracts.js';
+// A fix is never refused for being against the rules. It is refused only when it names something
+// the fixer cannot see (an object hidden from them, exactly as view.canSee decides), a seat or a
+// zone that does not exist, or when it would show someone a hidden card (looking at another
+// player's library, revealing a card that is not yours). Moves go through zones.moveObject, so
+// the zone events fire and triggers, the commander rule (CR 903.9b) and state-based actions see
+// them; characteristic changes become ContinuousEffects with origin 'fix'. Every fix is logged
+// with one public 'fix' event, emitted before its effects so the log reads in order.
+import type { Action, FixOp, FixOf } from './actions.js';
+import { dropPending, pushTask } from './agenda.js';
+import { chars } from './characteristics.js';
+import { clone, findNonJson } from './clone.js';
+import { removeFromCombat } from './combat.js';
+import type { FixModule, Outcome, Refusal } from './contracts.js';
+import { emit } from './events.js';
+import type { KeywordId } from './ir.js';
+import { KEYWORD_IDS, keywordAbility } from './ir.js';
+import type { CardLibrary } from './library.js';
+import { findDef } from './library.js';
+import { newId } from './rng.js';
+import { removeFromStack } from './stack.js';
+import type {
+  ContinuousEffect, EffectDuration, GameObject, GameState, Layer, ManaType, Modification, ObjId, Seat, Target, TokenDef,
+} from './state.js';
+import { MANA_TYPES, STEPS, ZONE_NAMES, findObject, isPlaying, makeMoveRequest, phaseOf, stamp, zoneList } from './state.js';
+import { canSee } from './view.js';
+import { createStackAbility, createToken, draw, moveObject, moveObjects, shuffleLibrary } from './zones.js';
 
-export const applyFix: FixModule['applyFix'] = () => notImplemented('fix.applyFix', 'A');
-export const fixFor: FixModule['fixFor'] = () => notImplemented('fix.fixFor', 'A');
+/** Bounds on numbers a fix may carry, so a hostile message cannot make the state absurd. */
+const MAX_N = 100;
+const MAX_TEXT = 2000;
+
+const no = (reason: string): Refusal => ({ ok: false, reason, fix: null });
+const OK: Outcome = { ok: true };
+const CANNOT_SEE = 'You cannot see that card.';
+
+const isInt = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n);
+const inRange = (n: unknown, lo: number, hi: number): n is number => isInt(n) && n >= lo && n <= hi;
+
+/** What a fix may name, checked for one fixer. Each returns a refusal reason, or null when fine. */
+interface Checks {
+  /** The object exists and the fixer can see it; the same answer for "hidden" and "gone", so refusals tell nothing. */
+  obj(id: unknown): string | null;
+  onBattlefield(id: unknown): string | null;
+  seat(s: unknown): string | null;
+  target(t: unknown): string | null;
+  zone(z: unknown): string | null;
+}
+
+function checksFor(state: GameState, seat: Seat): Checks {
+  const visible = (id: unknown): GameObject | null => {
+    if (typeof id !== 'string') return null;
+    const obj = findObject(state, id);
+    return obj && canSee(state, obj, seat) ? obj : null;
+  };
+  const c: Checks = {
+    obj: (id) => (visible(id) ? null : CANNOT_SEE),
+    onBattlefield: (id) => {
+      const obj = visible(id);
+      if (!obj) return CANNOT_SEE;
+      return obj.zone === 'battlefield' ? null : 'That is not a permanent on the battlefield.';
+    },
+    seat: (s) => (inRange(s, 0, state.seats - 1) ? null : 'There is no such player.'),
+    target: (t) => {
+      if (typeof t !== 'object' || t === null) return 'That is not a player or a card.';
+      if ('player' in t) return c.seat((t as { player: unknown }).player);
+      if ('obj' in t) return c.obj((t as { obj: unknown }).obj);
+      return 'That is not a player or a card.';
+    },
+    zone: (z) => (typeof z === 'string' && (ZONE_NAMES as readonly string[]).includes(z) ? null : 'There is no such zone.'),
+  };
+  return c;
+}
+
+/** A light shape check of a token definition sent by a player (CR 111.4): enough for the engine to read it safely. */
+function tokenProblem(lib: CardLibrary, def: unknown): string | null {
+  const bad = 'That token is not well formed.';
+  if (typeof def !== 'object' || def === null || findNonJson(def) !== null) return bad;
+  const d = def as Partial<TokenDef>;
+  const v = d.values;
+  if (!v || typeof v.name !== 'string' || v.name.length > 200) return bad;
+  const lists = [v.manaCost, v.colors, v.supertypes, v.types, v.subtypes, v.abilities];
+  if (!lists.every(Array.isArray)) return bad;
+  const stat = (s: unknown): boolean => s === null || (typeof s === 'object' && s !== null && isInt((s as { n: unknown }).n) && typeof (s as { star: unknown }).star === 'boolean');
+  if (!stat(v.power) || !stat(v.toughness) || !stat(v.loyalty)) return bad;
+  const confs = ['understood', 'partial', 'none'];
+  const abilityOk = (a: unknown): boolean => {
+    if (typeof a !== 'object' || a === null) return false;
+    const ab = a as { kind?: unknown; conf?: unknown; span?: { text?: unknown } };
+    return typeof ab.kind === 'string' && confs.includes(ab.conf as string) && typeof ab.span === 'object' && ab.span !== null && typeof ab.span.text === 'string';
+  };
+  if (!v.abilities.every(abilityOk)) return bad;
+  if (d.def !== null && (typeof d.def !== 'string' || !findDef(lib, d.def))) return bad;
+  return null;
+}
+
+/** Everything wrong with a fix for this seat, before anything is changed. */
+function problem(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): string | null {
+  const c = checksFor(state, seat);
+  switch (op.op) {
+    case 'move':
+      return c.obj(op.obj) ?? c.zone(op.to) ?? (op.pos === 'top' || op.pos === 'bottom' ? null : 'That is not a library position.')
+        ?? (op.controller === null ? null : c.seat(op.controller));
+    case 'tap': return c.onBattlefield(op.obj);
+    case 'counters':
+      if (typeof op.kind !== 'string' || op.kind === '' || op.kind.length > 40 || !inRange(op.delta, -MAX_N, MAX_N)) return 'That is not a number of counters.';
+      return c.target(op.on);
+    case 'damage': return c.onBattlefield(op.obj) ?? (inRange(op.set, 0, 1000) ? null : 'That is not an amount of damage.');
+    case 'pt':
+      return c.obj(op.obj) ?? (inRange(op.power, -1000, 1000) && inRange(op.toughness, -1000, 1000) ? null : 'That is not a power and toughness.');
+    case 'keyword': return c.obj(op.obj) ?? ((KEYWORD_IDS as readonly string[]).includes(op.kw) ? null : 'There is no such keyword.');
+    case 'control': {
+      const where = c.obj(op.obj) ?? c.seat(op.to);
+      if (where) return where;
+      const zone = findObject(state, op.obj)?.zone;
+      return zone === 'battlefield' || zone === 'stack' ? null : 'Only a permanent or a spell has a controller.';
+    }
+    case 'attach':
+      if (c.onBattlefield(op.obj)) return c.onBattlefield(op.obj);
+      if (op.to === null) return null;
+      if ('obj' in op.to && op.to.obj === op.obj) return 'Nothing can be attached to itself.';
+      return 'obj' in op.to ? c.onBattlefield(op.to.obj) : c.target(op.to);
+    case 'transform': {
+      const where = c.obj(op.obj);
+      if (where) return where;
+      const obj = findObject(state, op.obj) as GameObject;
+      const card = obj.card === null ? undefined : state.cards[obj.card];
+      const def = card ? findDef(lib, card.def) : undefined;
+      return def && def.faces.length > 1 ? null : 'That card has only one face.';
+    }
+    case 'removeFromCombat': return c.onBattlefield(op.obj);
+    case 'addAttacker':
+      // A player or a permanent (CR 508.1b): combat may only name what is on the battlefield.
+      return c.onBattlefield(op.obj) ?? (typeof op.target === 'object' && op.target !== null && 'obj' in op.target ? c.onBattlefield(op.target.obj) : c.target(op.target));
+    case 'addBlocker':
+      return c.onBattlefield(op.obj) ?? c.onBattlefield(op.blocking)
+        ?? (state.turn.combat?.attackers.some((a) => a.id === op.blocking) ? null : 'That creature is not attacking.');
+    case 'removeStackItem': {
+      const where = c.obj(op.obj) ?? c.zone(op.to);
+      if (where) return where;
+      return findObject(state, op.obj)?.zone === 'stack' ? null : 'That is not on the stack.';
+    }
+    case 'addStackItem':
+      if (typeof op.text !== 'string' || op.text.length > MAX_TEXT) return 'That text is too long.';
+      return op.source === null ? null : c.obj(op.source);
+    case 'token': return c.seat(op.controller) ?? (inRange(op.n, 1, MAX_N) ? null : 'That is not a number of tokens.') ?? tokenProblem(lib, op.def);
+    case 'life': return c.seat(op.seat) ?? (inRange(op.set, -1_000_000, 1_000_000) ? null : 'That is not a life total.');
+    case 'commanderDamage':
+      return c.seat(op.seat) ?? (state.cards[op.card]?.commander ? null : 'That is not a commander.') ?? (inRange(op.set, 0, 1000) ? null : 'That is not an amount of damage.');
+    case 'commanderCasts':
+      return (state.cards[op.card]?.commander ? null : 'That is not a commander.') ?? (inRange(op.set, 0, 1000) ? null : 'That is not a number of casts.');
+    case 'addMana':
+      return c.seat(op.seat) ?? (Array.isArray(op.mana) && op.mana.length <= MAX_N && op.mana.every((m) => (MANA_TYPES as readonly string[]).includes(m)) ? null : 'That is not mana.');
+    case 'draw': case 'mill': return c.seat(op.seat) ?? (inRange(op.n, 0, MAX_N) ? null : 'That is not a number of cards.');
+    case 'shuffle': return c.seat(op.seat);
+    case 'reveal': {
+      if (!(op.to === 'all' || (Array.isArray(op.to) && op.to.every((s) => c.seat(s) === null)))) return 'There is no such player.';
+      if (!Array.isArray(op.objs) || op.objs.length === 0 || op.objs.length > MAX_N) return 'Choose the cards to reveal.';
+      for (const id of op.objs) {
+        const where = c.obj(id);
+        if (where) return where;
+        const obj = findObject(state, id) as GameObject;
+        // Your own cards, or what everyone may see already: showing anything else would reveal it (CR 701.20a).
+        if (obj.owner !== seat && obj.controller !== seat && !canSee(state, obj, null)) return 'You can only reveal your own cards.';
+      }
+      return null;
+    }
+    case 'look': {
+      const where = c.seat(op.seat) ?? (inRange(op.n, 1, MAX_N) ? null : 'That is not a number of cards.');
+      if (where) return where;
+      if (op.seat === seat) return null;
+      const top = topOf(state, op.seat, op.n);
+      // CR 701.20e: looking at another player's library shows hidden cards, unless everyone may see them anyway.
+      return top.every((id) => findObject(state, id)?.revealedTo === 'all') ? null : 'You may only look at your own library.';
+    }
+    case 'setStep':
+      return ((STEPS as readonly string[]).includes(op.step) ? null : 'There is no such step.') ?? (op.active === null ? null : c.seat(op.active));
+    case 'setPriority':
+      if (op.seat === null) return null;
+      return c.seat(op.seat) ?? (isPlaying(state, op.seat) ? null : 'That player is out of the game.');
+    case 'reaskPrompt': return state.pending ? null : 'No question is waiting.';
+    case 'endGame':
+      return Array.isArray(op.winners) && op.winners.every((s) => c.seat(s) === null) && new Set(op.winners).size === op.winners.length
+        ? null : 'There is no such player.';
+    default: return 'That is not a fix the engine knows.';
+  }
+}
+
+/** The ids of the top n cards of a library, top first. */
+function topOf(state: GameState, seat: Seat, n: number): ObjId[] {
+  return zoneList(state, 'library', seat).slice(-n).reverse();
+}
+
+/** A continuous effect from a fix (CR 611.2): locked to this object, timestamped now (CR 613.7). */
+function addEffect(state: GameState, seat: Seat, obj: ObjId, layer: Layer, modify: Modification, until: 'endOfTurn' | 'permanent'): void {
+  const duration: EffectDuration = until === 'endOfTurn' ? 'untilEOT' : 'permanent';
+  const effect: ContinuousEffect = {
+    id: newId(state, 'e', (id) => state.effects.some((e) => e.id === id)),
+    layer,
+    timestamp: stamp(state),
+    source: null,
+    controller: seat,
+    affected: { locked: [obj] },
+    modify,
+    duration,
+    createdTurn: state.turn.number,
+    origin: 'fix',
+  };
+  state.effects.push(effect);
+}
+
+function setCounters(state: GameState, on: Target, kind: string, delta: number): void {
+  let applied = 0;
+  if ('player' in on) {
+    const p = state.players[on.player];
+    if (!p) return;
+    if (kind === 'poison') {
+      // CR 122.1f: poison counters are a player's; state.poison holds them.
+      const next = Math.max(0, p.poison + delta);
+      applied = next - p.poison;
+      p.poison = next;
+    } else {
+      const cur = p.counters[kind] ?? 0;
+      const next = Math.max(0, cur + delta);
+      applied = next - cur;
+      if (next === 0) delete p.counters[kind];
+      else p.counters[kind] = next;
+    }
+  } else {
+    const obj = findObject(state, on.obj);
+    if (!obj) return;
+    const cur = obj.counters[kind] ?? 0;
+    const next = Math.max(0, cur + delta);
+    applied = next - cur;
+    if (next === 0) delete obj.counters[kind];
+    else obj.counters[kind] = next;
+  }
+  if (applied !== 0) emit(state, 'public', { k: 'counters', on: clone(on), kind, delta: applied });
+}
+
+function addAttacker(state: GameState, op: FixOf<'addAttacker'>): void {
+  if (!state.turn.combat) {
+    state.turn.combat = {
+      attackers: [], blockers: [], attackersDeclared: true, blockersDeclared: false, firstStrikeStep: false, dealtFirstStrike: [],
+    };
+  }
+  const combat = state.turn.combat;
+  const existing = combat.attackers.find((a) => a.id === op.obj);
+  if (existing) existing.target = clone(op.target);
+  else {
+    // A blocker made to attack stops blocking: a creature is one or the other here.
+    removeFromCombat(state, op.obj);
+    combat.attackers.push({ id: op.obj, target: clone(op.target), blockedBy: [], blocked: false });
+  }
+  emit(state, 'public', { k: 'attack', obj: op.obj, target: clone(op.target) });
+}
+
+function addBlocker(state: GameState, op: FixOf<'addBlocker'>): void {
+  const combat = state.turn.combat;
+  const attacker = combat?.attackers.find((a) => a.id === op.blocking);
+  if (!combat || !attacker) return;
+  if (combat.attackers.some((a) => a.id === op.obj)) removeFromCombat(state, op.obj);
+  let blocker = combat.blockers.find((b) => b.id === op.obj);
+  if (!blocker) {
+    blocker = { id: op.obj, blocking: [] };
+    combat.blockers.push(blocker);
+  }
+  if (!blocker.blocking.includes(op.blocking)) blocker.blocking.push(op.blocking);
+  if (!attacker.blockedBy.includes(op.obj)) attacker.blockedBy.push(op.obj);
+  // CR 509.1h: an attacker stays blocked once it has been blocked.
+  attacker.blocked = true;
+  emit(state, 'public', { k: 'block', obj: op.obj, attacker: op.blocking });
+}
+
+/** Carries out a fix already checked. */
+function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): void {
+  switch (op.op) {
+    case 'move': {
+      const from = findObject(state, op.obj)?.zone ?? null;
+      const result = moveObject(state, lib, makeMoveRequest(op.obj, op.to, 'fix', { pos: op.pos, controller: op.controller, tapped: op.tapped }));
+      if (result.k === 'moved' && result.obj !== null && result.to === 'stack') {
+        // Put on the stack by hand: a spell nobody cast through the rules, resolved by hand (docs 2.6).
+        const obj = findObject(state, result.obj);
+        if (obj?.stack) {
+          obj.stack.complete = true;
+          obj.stack.confidence = 'none';
+          obj.stack.castFrom = from;
+        }
+      }
+      return;
+    }
+    case 'tap': {
+      const obj = findObject(state, op.obj) as GameObject;
+      if (obj.status.tapped === op.tapped) return;
+      obj.status.tapped = op.tapped;
+      emit(state, 'public', { k: op.tapped ? 'tap' : 'untap', obj: obj.id });
+      return;
+    }
+    case 'counters': setCounters(state, op.on, op.kind, op.delta); return;
+    // Setting marked damage is bookkeeping, not damage being dealt (CR 120.3): no 'damage' event.
+    case 'damage': (findObject(state, op.obj) as GameObject).damage = op.set; return;
+    case 'pt':
+      // CR 613.4b (set, layer 7b) and 613.4c (add, layer 7c).
+      if (op.mode === 'add') addEffect(state, seat, op.obj, '7c', { k: 'addPT', power: op.power, toughness: op.toughness }, op.until);
+      else addEffect(state, seat, op.obj, '7b', { k: 'setPT', power: op.power, toughness: op.toughness }, op.until);
+      return;
+    case 'keyword':
+      // CR 613.1f: layer 6.
+      addEffect(state, seat, op.obj, '6', op.grant ? { k: 'addAbilities', abilities: [keywordAbility(op.kw as KeywordId)] } : { k: 'removeAbilities', which: [op.kw] }, op.until);
+      return;
+    case 'control': {
+      const obj = findObject(state, op.obj) as GameObject;
+      const from = obj.controller;
+      if (op.until === 'permanent') {
+        // Control is not a characteristic (CR 109.3): a lasting change is the object's own controller.
+        obj.controller = op.to;
+      } else {
+        // CR 613.1b: layer 2, ending with the turn (CR 514.2).
+        addEffect(state, seat, op.obj, '2', { k: 'control', to: op.to }, op.until);
+      }
+      if (obj.zone === 'battlefield') {
+        // CR 302.6 summoning sickness under the new controller; CR 506.4 out of combat.
+        obj.controlSinceTurn = state.turn.number;
+        removeFromCombat(state, obj.id);
+      }
+      if (from !== op.to) emit(state, 'public', { k: 'control', obj: obj.id, from, to: op.to });
+      return;
+    }
+    case 'attach': {
+      const obj = findObject(state, op.obj) as GameObject;
+      obj.attachedTo = op.to === null ? null : clone(op.to);
+      emit(state, 'public', { k: 'attach', obj: obj.id, to: op.to === null ? null : clone(op.to) });
+      return;
+    }
+    case 'transform': {
+      // CR 701.27: a permanent that transforms stays the same object; only the face up changes.
+      const obj = findObject(state, op.obj) as GameObject;
+      obj.face = obj.face === 'front' ? 'back' : 'front';
+      return;
+    }
+    case 'removeFromCombat': removeFromCombat(state, op.obj); return;
+    case 'addAttacker': addAttacker(state, op); return;
+    case 'addBlocker': addBlocker(state, op); return;
+    case 'removeStackItem': removeFromStack(state, lib, op.obj, 'fix', op.to); return;
+    case 'addStackItem':
+      createStackAbility(state, lib, {
+        kind: 'manual', controller: seat, source: op.source, ability: null, abilityIndex: null, text: op.text, confidence: 'none', bindings: {},
+      });
+      return;
+    case 'token': createToken(state, lib, clone(op.def), op.controller, { n: op.n, tapped: op.tapped, attacking: null }); return;
+    case 'life': {
+      const p = state.players[op.seat];
+      if (!p || p.life === op.set) return;
+      const delta = op.set - p.life;
+      p.life = op.set;
+      emit(state, 'public', { k: 'life', seat: op.seat, delta, cause: 'fix' });
+      return;
+    }
+    case 'commanderDamage': {
+      const p = state.players[op.seat];
+      if (!p) return;
+      if (op.set === 0) delete p.commanderDamage[op.card];
+      else p.commanderDamage[op.card] = op.set;
+      return;
+    }
+    case 'commanderCasts': {
+      const card = state.cards[op.card];
+      if (card) card.castsFromCommand = op.set;
+      return;
+    }
+    case 'addMana': {
+      const p = state.players[op.seat];
+      if (!p || op.mana.length === 0) return;
+      for (const type of op.mana) p.pool.push({ type: type as ManaType, snow: false, source: null, restriction: null });
+      emit(state, 'public', { k: 'mana', seat: op.seat, source: null, added: [...op.mana] });
+      return;
+    }
+    case 'draw': draw(state, lib, op.seat, op.n); return;
+    case 'mill': {
+      // CR 701.17a: the top cards, all at once.
+      const ids = topOf(state, op.seat, op.n);
+      moveObjects(state, lib, ids.map((id) => makeMoveRequest(id, 'graveyard', 'mill')));
+      return;
+    }
+    case 'shuffle': shuffleLibrary(state, lib, op.seat); return;
+    case 'reveal': {
+      for (const id of op.objs) {
+        const obj = findObject(state, id) as GameObject;
+        if (op.to === 'all' || obj.revealedTo === 'all') obj.revealedTo = 'all';
+        else obj.revealedTo = [...new Set([...obj.revealedTo, ...op.to])].sort((a, b) => a - b);
+      }
+      emit(state, 'public', { k: 'reveal', to: op.to === 'all' ? 'all' : [...op.to], objs: [...op.objs] });
+      return;
+    }
+    case 'look': {
+      const ids = topOf(state, op.seat, op.n);
+      for (const id of ids) {
+        const obj = findObject(state, id) as GameObject;
+        if (obj.revealedTo !== 'all' && !obj.revealedTo.includes(seat)) obj.revealedTo = [...obj.revealedTo, seat].sort((a, b) => a - b);
+      }
+      // CR 701.20e: looking shows the cards to the looker only.
+      if (ids.length > 0) emit(state, [seat], { k: 'reveal', to: [seat], objs: ids });
+      return;
+    }
+    case 'setStep': {
+      const turn = state.turn;
+      turn.step = op.step;
+      if (op.active !== null) turn.active = op.active;
+      // The step begins again: its turn-based actions run, then priority (CR 500.2, 703.4).
+      turn.tbaDone = false;
+      turn.priority = null;
+      turn.passes = [];
+      // CR 506.1: combat exists only during the combat phase.
+      if (phaseOf(op.step) !== 'combat') turn.combat = null;
+      emit(state, 'public', { k: 'step', step: op.step, turn: turn.number, active: turn.active });
+      return;
+    }
+    case 'setPriority':
+      state.turn.priority = op.seat;
+      state.turn.passes = [];
+      if (op.seat !== null) emit(state, 'public', { k: 'priority', seat: op.seat });
+      return;
+    case 'reaskPrompt': {
+      // Each task that asks pushes itself back one stage on (agenda.ts): a stage back asks again.
+      const waiting = dropPending(state);
+      if (waiting) pushTask(state, { ...waiting, stage: Math.max(0, waiting.stage - 1) });
+      return;
+    }
+    case 'endGame':
+      // CR 104.4a: no winner is a draw.
+      state.result = { winners: [...op.winners].sort((a, b) => a - b), draw: op.winners.length === 0 };
+      state.stage = 'over';
+      emit(state, 'public', { k: 'gameOver', winners: [...state.result.winners], draw: state.result.draw });
+      return;
+  }
+}
+
+export const applyFix: FixModule['applyFix'] = (state, lib, seat, op) => {
+  if (!inRange(seat, 0, state.seats - 1)) return no('Only a player at the table can fix the game.');
+  if (typeof op !== 'object' || op === null || findNonJson(op) !== null) return no('That is not a fix the engine knows.');
+  const why = problem(state, lib, seat, op);
+  if (why !== null) return no(why);
+  emit(state, 'public', { k: 'fix', seat, op: clone(op) });
+  carryOut(state, lib, seat, op);
+  return OK;
+};
+
+/** The mana a mana ability makes for a given choice, when it says plainly (CR 106.1, 605.1a). */
+function manaOf(state: GameState, lib: CardLibrary, obj: ObjId, ability: number, choice: number | null): ManaType[] | null {
+  const ab = chars(state, lib, obj).abilities[ability]?.ir;
+  if (!ab || ab.kind !== 'activated') return null;
+  const add = ab.effect.steps.find((s) => s.op === 'addMana');
+  if (!add || add.op !== 'addMana' || !Array.isArray(add.choices)) return null;
+  const pick = add.choices[choice ?? 0];
+  const n = typeof add.n === 'number' ? add.n : 1;
+  if (!pick || n < 1) return null;
+  return Array.from({ length: n }, () => pick as ManaType[]).flat();
+}
+
+export const fixFor: FixModule['fixFor'] = (state, lib, seat, action) => {
+  const visible = (id: ObjId): GameObject | null => {
+    const obj = findObject(state, id);
+    return obj && canSee(state, obj, seat) ? obj : null;
+  };
+  switch ((action as Action).t) {
+    case 'cast': {
+      const a = action as Extract<Action, { t: 'cast' }>;
+      // A refused cast: the card goes on the stack anyway, under the caster, to resolve by hand.
+      return visible(a.obj) ? { op: 'move', obj: a.obj, to: 'stack', pos: 'top', controller: seat, tapped: false } : null;
+    }
+    case 'playLand': {
+      const a = action as Extract<Action, { t: 'playLand' }>;
+      return visible(a.obj) ? { op: 'move', obj: a.obj, to: 'battlefield', pos: 'top', controller: seat, tapped: false } : null;
+    }
+    case 'activate': {
+      const a = action as Extract<Action, { t: 'activate' }>;
+      const obj = visible(a.obj);
+      if (!obj) return null;
+      const text = chars(state, lib, obj.id).abilities[a.ability]?.ir.span.text ?? 'An ability';
+      return { op: 'addStackItem', source: obj.id, text };
+    }
+    case 'manaAbility': {
+      const a = action as Extract<Action, { t: 'manaAbility' }>;
+      if (!visible(a.obj)) return null;
+      const mana = manaOf(state, lib, a.obj, a.ability, a.choice);
+      return mana ? { op: 'addMana', seat, mana } : null;
+    }
+    default:
+      return null;
+  }
+};
+
