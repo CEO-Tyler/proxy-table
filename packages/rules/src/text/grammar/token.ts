@@ -1,0 +1,111 @@
+// Token specifications from text: "two 1/1 white Soldier creature tokens with flying", "a
+// Treasure token", "a 2/2 red Dragon creature token named Ember with \"...\"" (CR 111.4, 111.10).
+import type { Color } from '@proxytable/shared';
+import type { AbilityIR, Quantity, TokenSpec } from '../../ir.js';
+import { keywordAbility } from '../../ir.js';
+import type { CardType, Supertype } from '../../state.js';
+import type { P } from './kit.js';
+import { alt, lit, many, map, opt, punct, seq, tok, word } from './kit.js';
+import { keywordList } from './keyword.js';
+import { count, forEach, withForEach } from './quantity.js';
+import { COLOR_WORDS, RULES_WORDS, singular, subtypeWord, titleCase } from './vocab.js';
+
+/** The predefined tokens of CR 111.10 the compiler knows by name. */
+export const PREDEFINED_TOKENS: readonly string[] = ['Treasure', 'Food', 'Clue', 'Blood', 'Gold', 'Powerstone', 'Map', 'Junk', 'Shard'];
+
+export interface TokenRead { spec: TokenSpec; n: Quantity; tapped?: true; attacking?: true }
+
+const tokenWord = word('token', 'tokens');
+
+const predefined: P<string> = tok((tk) => {
+  if (tk.k !== 'word') return null;
+  const s = titleCase(singular(tk.w).w);
+  return PREDEFINED_TOKENS.includes(s) ? s : null;
+});
+
+const colorList: P<Color[]> = alt<P<Color[]>[]>(
+  map(word('colorless'), () => []),
+  map(many(tok((tk) => (tk.k === 'word' ? COLOR_WORDS[tk.w] ?? null : null)), alt(seq(punct(','), word('and')), punct(','), word('and')), 1), (cs) => cs),
+);
+
+const tokenType: P<CardType> = tok((tk) => {
+  if (tk.k !== 'word') return null;
+  return ['artifact', 'creature', 'enchantment', 'land'].includes(tk.w) ? (tk.w as CardType) : null;
+});
+
+const statPart = (s: string): Quantity | null => (s === 'X' ? { x: true } : /^\d+$/.test(s) ? Number(s) : null);
+
+const pt: P<[Quantity, Quantity]> = tok((tk) => {
+  if (tk.k !== 'pt') return null;
+  const p = statPart(tk.p);
+  const t = statPart(tk.t);
+  return p === null || t === null ? null : [p, t];
+});
+
+/** "named Ember Wisp": capitalised words up to "with" or the end. */
+const tokenName: P<string> = map(seq(word('named'), many(tok((tk) => (tk.k === 'word' && /^[A-Z]/.test(tk.raw) && !RULES_WORDS.has(tk.w) ? tk.raw : null)), undefined, 1)), ([, ws]) => ws.join(' '));
+
+/** "with flying and haste", "with \"...\"", "with flying and \"...\"". */
+const withAbilities: P<AbilityIR[]> = (t, i, c) => {
+  const kws = seq(word('with'), keywordList, opt(seq(word('and'), tok((tk) => (tk.k === 'quote' ? tk.text : null)))))(t, i, c);
+  if (kws) {
+    const [, ks, q] = kws.v;
+    const abilities: AbilityIR[] = ks.map((k) => keywordAbility(k));
+    if (q) {
+      const nested = c.compileQuoted(q[1]);
+      if (nested.length === 0) return null;
+      abilities.push(...nested);
+    }
+    return { v: abilities, i: kws.i };
+  }
+  const quoted = seq(word('with'), tok((tk) => (tk.k === 'quote' ? tk.text : null)))(t, i, c);
+  if (quoted) {
+    const nested = c.compileQuoted(quoted.v[1]);
+    return nested.length === 0 ? null : { v: nested, i: quoted.i };
+  }
+  return null;
+};
+
+const supertype: P<Supertype> = map(word('legendary', 'snow'), (w) => w as Supertype);
+
+/** A described token: [legendary] P/T colours subtypes types token(s) [named N] [with ...]. */
+const described: P<TokenSpec> = map(
+  seq(opt(supertype), pt, colorList, (t, i, c) => many(subtypeWord(c.ownSubtypes))(t, i, c), many(tokenType), tokenWord, opt(tokenName), opt(withAbilities)),
+  ([sup, [p, tg], colors, subs, types, , name, abilities]) => {
+    // "a 1/1 white Soldier token": a token with power and toughness is a creature (CR 111.4).
+    if (subs.length === 0 && types.length === 0) return null;
+    const spec: TokenSpec = {
+      ...(name !== undefined ? { name } : {}),
+      colors, supertypes: sup ? [sup] : [], types: types.length === 0 ? ['creature'] : types, subtypes: subs.map((s) => s.subtype), power: p, toughness: tg, abilities: abilities ?? [],
+    };
+    return spec;
+  },
+);
+
+/** A token named after a token card of the owner's set: "a Lucky Coin token" (CR 111.4, section 3.5 related links). */
+const byName: P<TokenSpec> = map(seq(many(tok((tk) => (tk.k === 'word' && /^[A-Z]/.test(tk.raw) && !RULES_WORDS.has(tk.w) ? tk.raw : null)), undefined, 1), tokenWord),
+  ([ws]) => ({ name: ws.join(' '), colors: [], supertypes: [], types: [], subtypes: [], abilities: [] }));
+
+/** A predefined token: "a Treasure token", "two Food tokens", "a Clue artifact token". */
+const named: P<TokenSpec> = map(seq(predefined, opt(word('artifact')), tokenWord), ([name]) => ({
+  colors: [], supertypes: [], types: ['artifact'], subtypes: [name], abilities: [], predefined: name,
+}));
+
+const tappedAndAttacking: P<{ tapped?: true; attacking?: true }> = alt(
+  map(lit("that's tapped and attacking"), () => ({ tapped: true as const, attacking: true as const })),
+  map(lit("that are tapped and attacking"), () => ({ tapped: true as const, attacking: true as const })),
+  map(lit('tapped and attacking'), () => ({ tapped: true as const, attacking: true as const })),
+);
+
+/** What follows "create": how many, which token, and how it enters. */
+export const tokenPhrase: P<TokenRead> = map(
+  seq(count, opt(word('tapped')), alt(named, described, byName), opt(tappedAndAttacking), opt(forEach)),
+  ([n, tapped, spec, ta, each]) => {
+    const q = withForEach(n, each);
+    if (q === null) return null;
+    const out: TokenRead = { spec, n: q };
+    if (tapped !== undefined || ta?.tapped) out.tapped = true;
+    if (ta?.attacking) out.attacking = true;
+    return out;
+  },
+);

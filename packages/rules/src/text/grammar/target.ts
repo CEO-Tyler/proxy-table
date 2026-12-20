@@ -1,0 +1,90 @@
+// Targets and object references (CR 115). A target phrase is never guessed: when it cannot be
+// read, the clause fails, and compile.ts marks the ability 'none' (docs section 3.1).
+import type { ObjectFilter, Ref, TargetReq } from '../../ir.js';
+import type { Token } from '../lexer.js';
+import type { P } from './kit.js';
+import { alt, lit, map, number, opt, seq, word } from './kit.js';
+import { filterPhrase, sortFilter } from './filter.js';
+import { RULES_WORDS } from './vocab.js';
+
+const req = (what: TargetReq['what'], min: number, max: number, extra: Partial<TargetReq> = {}): TargetReq =>
+  ({ what, ...extra, min, max, text: '' });
+
+/** "up to two", "two", or nothing (one). */
+const howMany: P<{ min: number; max: number }> = alt(
+  map(seq(lit('up to'), number), ([, n]) => ({ min: 0, max: n })),
+  map(lit('up to one'), () => ({ min: 0, max: 1 })),
+  map(number, (n) => (n >= 1 ? { min: n, max: n } : null)),
+  map(lit(''), () => ({ min: 1, max: 1 })),
+);
+
+const playerNoun: P<'any' | 'opponent'> = alt(map(word('player', 'players'), () => 'any' as const), map(word('opponent', 'opponents'), () => 'opponent' as const));
+
+/** The requirement of one "target ..." phrase, with its index left at 0 (compile.ts numbers them). */
+export const targetReq: P<TargetReq> = (t, i, c) => {
+  const start = i;
+  const body: P<TargetReq> = alt<P<TargetReq>[]>(
+    map(lit('any target'), () => req('any', 1, 1)),
+    map(lit('any other target'), () => req('any', 1, 1, { filter: { other: true } })),
+    map(seq(howMany, word('target'), playerNoun, word('or'), word('planeswalker', 'planeswalkers')),
+      ([n, , p]) => req('any', n.min, n.max, { filter: { types: ['planeswalker'] }, ...(p === 'opponent' ? { players: 'opponent' as const } : {}) })),
+    map(seq(howMany, word('target'), word('creature', 'creatures'), word('or'), word('player', 'players')),
+      ([n]) => req('any', n.min, n.max, { filter: { types: ['creature'] } })),
+    map(seq(howMany, word('target'), lit('creature or planeswalker'), word('or'), word('player', 'players')),
+      ([n]) => req('any', n.min, n.max, { filter: { types: ['creature', 'planeswalker'] } })),
+    map(seq(howMany, word('target'), playerNoun), ([n, , p]) => req('player', n.min, n.max, { players: p })),
+    map(seq(howMany, opt(word('another', 'other')), word('target'), filterPhrase),
+      ([n, other, , f]) => req('object', n.min, n.max, { filter: other ? sortFilter({ ...f.f, other: true }) : f.f })),
+    map(seq(howMany, word('target'), word('another', 'other'), filterPhrase),
+      ([n, , , f]) => req('object', n.min, n.max, { filter: sortFilter({ ...f.f, other: true }) })),
+  );
+  const r = body(t, i, c);
+  if (!r) return null;
+  return { v: { ...r.v, text: phraseText(t, start, r.i) }, i: r.i };
+};
+
+function phraseText(t: readonly Token[], from: number, to: number): string {
+  return t.slice(from, to).map((tk) => (tk.k === 'word' ? (/[A-Z]/.test(tk.raw.slice(1)) || (/^[A-Z]/.test(tk.raw) && !RULES_WORDS.has(tk.w)) ? tk.raw : tk.w) : tk.k === 'num' ? String(tk.n) : tk.k === 'self' ? '~' : tk.k === 'punct' ? tk.p : '')).join(' ').replace(/ ,/g, ',');
+}
+
+export const target: P<Ref> = map(targetReq, (r) => ({ t: 'target' as const, i: 0, req: r }));
+
+/** "it", "that creature", "them": what the trigger or the previous instruction was about. */
+export const itRef: P<Ref> = map(alt(
+  word('it', 'itself', 'them'),
+  seq(word('that', 'those'), word('creature', 'creatures', 'permanent', 'permanents', 'card', 'cards', 'token', 'tokens', 'spell', 'land', 'artifact', 'enchantment', 'player')),
+), () => ({ t: 'it' as const }));
+
+/** "each creature you control", "all other Soldiers", "creatures you control" (as a subject). */
+export const eachRef: P<Ref> = map(seq(word('each', 'all'), filterPhrase), ([, f]) => ({ t: 'each' as const, filter: f.f }));
+
+const bareEach: P<Ref> = map(filterPhrase, (f) => (f.plural ? { t: 'each' as const, filter: f.f } : null));
+
+/** Any reference to objects an instruction can act on. */
+export const objectRef: P<Ref> = alt<P<Ref>[]>(
+  map(lit('~'), () => ({ t: 'self' as const })),
+  map(lit('enchanted (creature|permanent|land|artifact|planeswalker)'), () => ({ t: 'enchanted' as const })),
+  map(lit('equipped creature'), () => ({ t: 'equipped' as const })),
+  target,
+  eachRef,
+  itRef,
+  bareEach,
+);
+
+/** An object or a player that damage can be dealt to (CR 120.1). */
+export const damageRecipient: P<Ref> = alt<P<Ref>[]>(
+  target,
+  map(lit('each opponent'), () => ({ t: 'player' as const, p: 'eachOpponent' as const })),
+  map(lit('each player'), () => ({ t: 'player' as const, p: 'eachPlayer' as const })),
+  map(lit('defending player'), () => ({ t: 'player' as const, p: 'defendingPlayer' as const })),
+  map(lit('its controller'), () => ({ t: 'player' as const, p: 'controllerOfIt' as const })),
+  map(lit('you'), () => ({ t: 'player' as const, p: 'you' as const })),
+  map(lit('that player'), () => ({ t: 'bound' as const, name: 'player' })),
+  map(lit('~'), () => ({ t: 'self' as const })),
+  eachRef,
+  itRef,
+);
+
+/** True when a reference names a target (anywhere inside a filter is not a target). */
+export const isTarget = (r: Ref): boolean => r.t === 'target';
+export type { ObjectFilter };

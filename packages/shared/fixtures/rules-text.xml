@@ -1,0 +1,432 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!-- Invented cards for the rules text compiler's tests (packages/rules/src/text). None is a real card. -->
+<cockatrice_carddatabase version="4">
+  <sets>
+    <set>
+      <name>RTX</name>
+      <longname>Rules Text Examples</longname>
+      <settype>Custom</settype>
+      <releasedate>2026-12-20</releasedate>
+    </set>
+  </sets>
+  <cards>
+    <card>
+      <name>Mossgate Grove</name>
+      <text>{T}: Add {G}.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Land</type>
+        <maintype>Land</maintype>
+        <manacost></manacost>
+        <cmc>0</cmc>
+        <colors></colors>
+        <coloridentity>G</coloridentity>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Cinderfork Ridge</name>
+      <text>~ enters tapped.
+{T}: Add {R} or {W}.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Land</type>
+        <maintype>Land</maintype>
+        <manacost></manacost>
+        <cmc>0</cmc>
+        <colors></colors>
+        <coloridentity>RW</coloridentity>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Tidewatch Crossing</name>
+      <text>{T} Add {R}, {W}, or {U}</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Land</type>
+        <maintype>Land</maintype>
+        <manacost></manacost>
+        <cmc>0</cmc>
+        <colors></colors>
+        <coloridentity>WUR</coloridentity>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Hollow Barrow</name>
+      <text>{T}: add {B}</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Land</type>
+        <maintype>Land</maintype>
+        <manacost></manacost>
+        <cmc>0</cmc>
+        <colors></colors>
+        <coloridentity>B</coloridentity>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Saltmarsh Ford</name>
+      <text>{T} for {B}</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Land</type>
+        <maintype>Land</maintype>
+        <manacost></manacost>
+        <cmc>0</cmc>
+        <colors></colors>
+        <coloridentity>B</coloridentity>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Prism Vault</name>
+      <text>{T}: Add {C}.
+{T}: Add one mana of any color. Spend this mana only to cast artifact spells.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Land</type>
+        <maintype>Land</maintype>
+        <manacost></manacost>
+        <cmc>0</cmc>
+        <colors></colors>
+        <coloridentity></coloridentity>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Banner of the Hearth</name>
+      <text>{T}: Add one mana of any color in your commander's color identity.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Land</type>
+        <maintype>Land</maintype>
+        <manacost></manacost>
+        <cmc>0</cmc>
+        <colors></colors>
+        <coloridentity></coloridentity>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Twin Spire Ruins</name>
+      <text>{T}: Add {C}{C}.
+~ enters tapped.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Land</type>
+        <maintype>Land</maintype>
+        <manacost></manacost>
+        <cmc>0</cmc>
+        <colors></colors>
+        <coloridentity></coloridentity>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Wayfarer Lantern</name>
+      <text>{T}: Add one mana of any color.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Artifact</type>
+        <maintype>Artifact</maintype>
+        <manacost>{2}</manacost>
+        <cmc>0</cmc>
+        <colors></colors>
+        <coloridentity></coloridentity>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Gilded Ember</name>
+      <text>{T}, Sacrifice ~: Add one mana of any color.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Artifact</type>
+        <maintype>Artifact</maintype>
+        <manacost>{1}</manacost>
+        <cmc>0</cmc>
+        <colors></colors>
+        <coloridentity></coloridentity>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Ledger Stone</name>
+      <text>{1}, {T}: Add {B}{B}.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Artifact</type>
+        <maintype>Artifact</maintype>
+        <manacost>{3}</manacost>
+        <cmc>0</cmc>
+        <colors></colors>
+        <coloridentity></coloridentity>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Thicket Caller</name>
+      <text>{T}: Add {G}.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Creature — Elf Druid</type>
+        <maintype>Creature</maintype>
+        <manacost>{G}</manacost>
+        <cmc>0</cmc>
+        <colors>G</colors>
+        <coloridentity>G</coloridentity>
+        <pt>1/1</pt>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Rootweave Elder</name>
+      <text>{T}: Add {G} for each Elf you control.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Creature — Elf Shaman</type>
+        <maintype>Creature</maintype>
+        <manacost>{2}{G}</manacost>
+        <cmc>0</cmc>
+        <colors>G</colors>
+        <coloridentity>G</coloridentity>
+        <pt>2/2</pt>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Copperwing Courier</name>
+      <text>Flying, vigilance
+When Copperwing Courier enters the battlefield, create a 1/1 white Soldier creature token.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Creature — Bird Soldier</type>
+        <maintype>Creature</maintype>
+        <manacost>{1}{W}</manacost>
+        <cmc>0</cmc>
+        <colors>W</colors>
+        <coloridentity>W</coloridentity>
+        <pt>1/2</pt>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Brindle Fox, Hedge Warden</name>
+      <text>Ward {2}
+Whenever Brindle Fox attacks, put a +1/+1 counter on it.
+Other Foxes you control get +1/+1.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Legendary Creature — Fox Scout</type>
+        <maintype>Creature</maintype>
+        <manacost>{1}{G}{W}</manacost>
+        <cmc>0</cmc>
+        <colors>GW</colors>
+        <coloridentity>GW</coloridentity>
+        <pt>3/3</pt>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Gloom Hound</name>
+      <text>Gloomstep (Whenever this creature attacks, each opponent loses 1 life.)</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Creature — Dog</type>
+        <maintype>Creature</maintype>
+        <manacost>{1}{B}</manacost>
+        <cmc>0</cmc>
+        <colors>B</colors>
+        <coloridentity>B</coloridentity>
+        <pt>2/1</pt>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Gloom Cat</name>
+      <text>Gloomstep
+Menace</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Creature — Cat</type>
+        <maintype>Creature</maintype>
+        <manacost>{B}</manacost>
+        <cmc>0</cmc>
+        <colors>B</colors>
+        <coloridentity>B</coloridentity>
+        <pt>1/1</pt>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Vintner of Ashes</name>
+      <text>Whenever you cast an instant or sorcery spell, create a Treasure token.
+{T}, Sacrifice a Treasure: ~ deals 1 damage to any target.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Creature — Human Peasant</type>
+        <maintype>Creature</maintype>
+        <manacost>{2}{R}</manacost>
+        <cmc>0</cmc>
+        <colors>R</colors>
+        <coloridentity>R</coloridentity>
+        <pt>2/3</pt>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Stormcrow Banner</name>
+      <text>Equipped creature gets +2/+0 and has flying.
+Equip {2}</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Artifact — Equipment</type>
+        <maintype>Artifact</maintype>
+        <manacost>{2}</manacost>
+        <cmc>0</cmc>
+        <colors></colors>
+        <coloridentity></coloridentity>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Shackles of Brine</name>
+      <text>Enchant creature
+Enchanted creature can't attack or block.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Enchantment — Aura</type>
+        <maintype>Enchantment</maintype>
+        <manacost>{1}{U}</manacost>
+        <cmc>0</cmc>
+        <colors>U</colors>
+        <coloridentity>U</coloridentity>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Old Mossback 2</name>
+      <text>~ enters with two +1/+1 counters on it.
+Old Mossback attacks each combat if able.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Creature — Turtle</type>
+        <maintype>Creature</maintype>
+        <manacost>{4}{G}</manacost>
+        <cmc>0</cmc>
+        <colors>G</colors>
+        <coloridentity>G</coloridentity>
+        <pt>4/6</pt>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Quiet Reckoning</name>
+      <text>Choose one —
+• Destroy target creature.
+• Each opponent discards a card.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Sorcery</type>
+        <maintype>Sorcery</maintype>
+        <manacost>{2}{B}</manacost>
+        <cmc>0</cmc>
+        <colors>B</colors>
+        <coloridentity>B</coloridentity>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Spark Lash</name>
+      <text>Spark Lash deals 2 damage to any target.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Instant</type>
+        <maintype>Instant</maintype>
+        <manacost>{R}</manacost>
+        <cmc>0</cmc>
+        <colors>R</colors>
+        <coloridentity>R</coloridentity>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Sloppy Scribe</name>
+      <text>When ~ enters the battlefield draw a card
+At the beggining of your upkeep, scry 1.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Creature — Human Wizard</type>
+        <maintype>Creature</maintype>
+        <manacost>{1}{U}</manacost>
+        <cmc>0</cmc>
+        <colors>U</colors>
+        <coloridentity>U</coloridentity>
+        <pt>1/3</pt>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Moonlit Feast Keeper</name>
+      <text>Moonlit Feast — When this creature enters, create a Food token.
+"Second breakfast waits for no one."</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Creature — Halfling</type>
+        <maintype>Creature</maintype>
+        <manacost>{1}{G}</manacost>
+        <cmc>0</cmc>
+        <colors>G</colors>
+        <coloridentity>G</coloridentity>
+        <pt>2/2</pt>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+    <card>
+      <name>Wanderer of Odd Paths</name>
+      <text>Flying
+Whenever ~ attacks, frobnicate the nearest moon.
+When ~ dies, glorp target creature.</text>
+      <prop>
+        <layout>normal</layout>
+        <side>front</side>
+        <type>Creature — Spirit</type>
+        <maintype>Creature</maintype>
+        <manacost>{3}{U}</manacost>
+        <cmc>0</cmc>
+        <colors>U</colors>
+        <coloridentity>U</coloridentity>
+        <pt>2/2</pt>
+      </prop>
+      <set rarity="common">RTX</set>
+    </card>
+  </cards>
+</cockatrice_carddatabase>
