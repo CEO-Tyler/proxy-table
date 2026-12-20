@@ -1,0 +1,415 @@
+// HTTP + WebSocket transport. One port serves the web client (when one is given) and the
+// game websocket. All game rules live in Game; this file only does framing, rooms, abuse limits
+// and fan-out of per-seat views.
+import http from 'node:http';
+import { WebSocket, WebSocketServer, type RawData } from 'ws';
+import { PLAYMAT_LIMITS, type ClientMsg, type ServerMsg } from '@proxytable/shared';
+import { Game } from './game.js';
+import { PlaymatBudget, PlaymatSocket } from './playmats.js';
+import { SlidingWindowLimit, TokenBucket } from './rateLimit.js';
+import { Room, RoomRegistry, type Peer } from './rooms.js';
+import { createAssetHandler, createStaticHandler } from './staticFiles.js';
+
+export interface ServerOptions {
+  /** 0 picks a free port; the bound port is returned. */
+  port: number;
+  /** Serve the built web client from this directory on the same port. */
+  staticDir?: string;
+  /** Or serve it from memory: path below the web root to bytes. Ignored when staticDir is given. */
+  staticAssets?: ReadonlyMap<string, Uint8Array>;
+  /** Interface to bind; default: all of them. */
+  host?: string;
+  /** How long a started game with every seat disconnected survives. Default 30 minutes. */
+  roomTtlMs?: number;
+  /** How long a lobby that never started survives once empty (capped at roomTtlMs). Default 2 minutes. */
+  unstartedRoomTtlMs?: number;
+  /** How long a disconnected seat is held before the game starts. Default 60 s. */
+  seatGraceMs?: number;
+  /**
+   * Most rooms open at once. Default 500. At the limit a new room evicts the oldest empty lobby; it
+   * is refused only when every room is occupied or has a game in progress.
+   */
+  maxRooms?: number;
+  /** A socket that has not joined a room this long after connecting is closed (4000). 0 turns it off. Default 10 s. */
+  joinTimeoutMs?: number;
+  /**
+   * Open sockets allowed per remote address, 20 by default. The address is the TCP peer address:
+   * X-Forwarded-For is never trusted, so friends behind one NAT (or one reverse proxy) share it.
+   * 20 leaves room for a 4-player pod, a second tab each and reconnects while old sockets linger.
+   */
+  maxSocketsPerAddress?: number;
+  /** New rooms one address may create per minute, 10 by default (same address rules as above). */
+  maxRoomCreatesPerMinute?: number;
+  /** Clock for the rate limits and strike forgiveness (milliseconds); tests inject a fake. Default Date.now. */
+  now?: () => number;
+  /** Largest accepted message in bytes (`playmat` has its own, larger limit). Default 64 KiB. */
+  maxMessageBytes?: number;
+  /** Most playmat picture text held for all rooms together. Default 64 MiB. */
+  maxPlaymatBytes?: number;
+  /** Per-socket limit: `burst` messages at once, refilled at `perSecond`. Default 30/s, burst 60. */
+  rateLimit?: { perSecond?: number; burst?: number };
+  /** Recent bad or over-limit messages tolerated per socket before it is closed (1008). Default 20. */
+  maxStrikes?: number;
+  /** A strike is forgiven this long after it was given, so only sustained abuse closes a socket. Default 10 s. */
+  strikeForgiveMs?: number;
+  /** Ping interval; a socket that misses a whole interval is dropped. 0 turns it off. Default 30 s. */
+  pingIntervalMs?: number;
+  /** Uniform [0, 1) source for shuffles, dice and the first player. Default: crypto. */
+  rng?: () => number;
+}
+
+export interface RunningServer {
+  /** The port actually bound (useful with port 0). */
+  port: number;
+  /** Rooms currently open. */
+  roomCount(): number;
+  /** Rooms open, rooms with no connected seat, and accepted sockets (for tests and diagnostics). */
+  stats(): { rooms: number; emptyRooms: number; sockets: number };
+  /** Disconnects everyone and stops listening. Safe to call more than once. */
+  close(): Promise<void>;
+}
+
+/** Close code sent to a socket whose seat was taken over; a client must not auto-reconnect on it. */
+export const CLOSE_TAKEN_OVER = 4001;
+const CLOSE_ABUSE = 1008;
+/** Close code for a socket that did not join a room in time. */
+export const CLOSE_JOIN_TIMEOUT = 4000;
+/** ws drops a socket that sends a frame beyond this many times maxMessageBytes (close code 1009). */
+const HARD_LIMIT_FACTOR = 16;
+/** A client that lets this much pile up unread is dropped instead of buffered forever. */
+const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
+const MAX_SEAT_KEY_LENGTH = 100;
+/** How JSON.stringify starts a playmat message; only such a frame may exceed maxMessageBytes. */
+const PLAYMAT_PREFIX = Buffer.from('{"t":"playmat",');
+
+/** Every ClientMsg type; the Record type makes the compiler flag one that is added but missing here. */
+const CLIENT_TYPES: Record<ClientMsg['t'], true> = {
+  join: true,
+  deck: true,
+  start: true,
+  settings: true,
+  leave: true,
+  draw: true,
+  mulligan: true,
+  shuffle: true,
+  move: true,
+  tap: true,
+  faceDown: true,
+  transform: true,
+  life: true,
+  counter: true,
+  token: true,
+  passTurn: true,
+  phase: true,
+  look: true,
+  closeLook: true,
+  mill: true,
+  reveal: true,
+  hideRevealed: true,
+  undo: true,
+  chat: true,
+  die: true,
+  attack: true,
+  playmat: true,
+};
+
+function secureRandom(): number {
+  return globalThis.crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32;
+}
+
+/** "abcd" or " AbCd " become "ABCD"; anything but exactly four ASCII letters is null. */
+export function normalizeRoomCode(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const code = raw.trim();
+  return /^[A-Za-z]{4}$/.test(code) ? code.toUpperCase() : null;
+}
+
+/** The TCP peer address (never a forwarded header); IPv4-mapped IPv6 is folded into plain IPv4. */
+function remoteAddress(req: http.IncomingMessage): string {
+  const address = req.socket.remoteAddress ?? 'unknown';
+  return address.startsWith('::ffff:') ? address.slice(7) : address;
+}
+
+/** Closes politely, and force-terminates after a second for a peer that ignores the close frame. */
+function closeSocket(ws: WebSocket, code: number, reason: string): void {
+  ws.close(code, reason);
+  const force = setTimeout(() => ws.terminate(), 1000);
+  force.unref();
+  ws.once('close', () => clearTimeout(force));
+}
+
+class Conn implements Peer {
+  room: Room | null = null;
+  /** Answered the last ping (or sent anything) since the previous one went out. */
+  alive = true;
+  /** Recent bad messages; leaks away at one per strikeForgiveMs. */
+  strikes = 0;
+  lastStrikeAt = 0;
+
+  /** Fires if the socket has not joined a room in time; cleared by the join or the close. */
+  joinTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(
+    readonly ws: WebSocket,
+    readonly bucket: TokenBucket,
+    readonly address: string,
+    readonly playmat: PlaymatSocket,
+  ) {}
+
+  send(msg: ServerMsg): void {
+    if (this.ws.readyState !== WebSocket.OPEN) return;
+    if (this.ws.bufferedAmount > MAX_BUFFERED_BYTES) {
+      this.ws.terminate();
+      return;
+    }
+    this.ws.send(JSON.stringify(msg));
+  }
+
+  evict(): void {
+    this.room = null;
+    this.send({ t: 'error', text: 'This seat was taken over by another connection.' });
+    this.ws.close(CLOSE_TAKEN_OVER, 'Seat taken over');
+  }
+}
+
+export async function startServer(opts: ServerOptions): Promise<RunningServer> {
+  const maxMessageBytes = opts.maxMessageBytes ?? 64 * 1024;
+  const maxStrikes = opts.maxStrikes ?? 20;
+  const strikeForgiveMs = opts.strikeForgiveMs ?? 10_000;
+  const now = opts.now ?? Date.now;
+  const roomTtlMs = opts.roomTtlMs ?? 30 * 60_000;
+  const joinTimeoutMs = opts.joinTimeoutMs ?? 10_000;
+  const maxSocketsPerAddress = opts.maxSocketsPerAddress ?? 20;
+  const perSecond = opts.rateLimit?.perSecond ?? 30;
+  const burst = opts.rateLimit?.burst ?? perSecond * 2;
+  const pingIntervalMs = opts.pingIntervalMs ?? 30_000;
+  const rng = opts.rng ?? secureRandom;
+
+  const registry = new RoomRegistry({
+    ttlMs: roomTtlMs,
+    unstartedTtlMs: Math.min(opts.unstartedRoomTtlMs ?? 2 * 60_000, roomTtlMs),
+    maxRooms: opts.maxRooms ?? 500,
+    seatGraceMs: opts.seatGraceMs ?? 60_000,
+    makeGame: () => new Game({ rng }),
+    playmatBudget: new PlaymatBudget(opts.maxPlaymatBytes),
+  });
+  const roomCreates = new SlidingWindowLimit(opts.maxRoomCreatesPerMinute ?? 10, 60_000, now);
+  const socketsByAddress = new Map<string, number>();
+
+  const webClient = opts.staticDir
+    ? createStaticHandler(opts.staticDir)
+    : opts.staticAssets
+      ? createAssetHandler(opts.staticAssets)
+      : notFound;
+  const httpServer = http.createServer(webClient);
+  const wss = new WebSocketServer({ server: httpServer, maxPayload: Math.max(maxMessageBytes * HARD_LIMIT_FACTOR, PLAYMAT_LIMITS.maxMessageBytes) });
+  wss.on('error', () => {}); // listen failures reach the caller through httpServer below
+  const conns = new Set<Conn>();
+
+  // ---- messages --------------------------------------------------------------------------------
+
+  /** A bad message: tell the sender, count a strike, and close the socket at the limit. */
+  function abuse(conn: Conn, text: string): void {
+    conn.send({ t: 'error', text });
+    const at = now();
+    conn.strikes = Math.max(0, conn.strikes - (at - conn.lastStrikeAt) / strikeForgiveMs) + 1;
+    conn.lastStrikeAt = at;
+    if (conn.strikes >= maxStrikes) conn.ws.close(CLOSE_ABUSE, 'Too many bad messages');
+  }
+
+  function onMessage(conn: Conn, data: RawData, isBinary: boolean): void {
+    if (conn.ws.readyState !== WebSocket.OPEN) return; // closing: ignore what is still in flight
+    conn.alive = true;
+    if (!conn.bucket.take()) return abuse(conn, 'Too many messages; slow down.');
+    if (isBinary) return abuse(conn, 'Messages must be JSON text.');
+    const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
+    // Only `playmat`, which carries a picture, may be larger; it is recognised before anything is parsed.
+    const oversize = bytes.length > maxMessageBytes;
+    const tooLarge = `Message too large (limit ${maxMessageBytes} bytes).`;
+    if (oversize && (bytes.length > PLAYMAT_LIMITS.maxMessageBytes || !bytes.subarray(0, PLAYMAT_PREFIX.length).equals(PLAYMAT_PREFIX))) {
+      return abuse(conn, tooLarge);
+    }
+
+    let msg: unknown;
+    try {
+      msg = JSON.parse(bytes.toString('utf8'));
+    } catch {
+      return abuse(conn, 'Messages must be valid JSON.');
+    }
+    if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) return abuse(conn, 'Malformed message.');
+    const type = (msg as { t?: unknown }).t;
+    if (typeof type !== 'string' || !Object.hasOwn(CLIENT_TYPES, type)) return abuse(conn, 'Unknown message type.');
+    if (oversize && type !== 'playmat') return abuse(conn, tooLarge); // a second `t` key later in the text
+
+    const room = conn.room;
+    if (!room) {
+      if (type !== 'join') return abuse(conn, 'Join a room first.');
+      return join(conn, msg as Record<string, unknown>);
+    }
+    if (type === 'leave') return leave(conn, room);
+    if (type === 'playmat') {
+      const refused = room.playmats.receive(room.seatOf(conn), conn, msg as Record<string, unknown>);
+      if (refused) (refused.abuse ? abuse : reply)(conn, refused.error);
+      return;
+    }
+    // From here Game validates every field itself; it refuses (and reports) rather than throws.
+    room.game.applyMessage(room.seatOf(conn), msg as ClientMsg);
+    room.broadcast();
+  }
+
+  /** In a lobby the seat is freed and the socket is done with; in a game the seat is kept. */
+  function leave(conn: Conn, room: Room): void {
+    if (!room.vacate(conn)) return;
+    conn.room = null;
+    closeSocket(conn.ws, 1000, 'Left the room');
+    room.broadcast();
+    registry.release(room);
+  }
+
+  function reply(conn: Conn, text: string): void {
+    conn.send({ t: 'error', text });
+  }
+
+  function join(conn: Conn, m: Record<string, unknown>): void {
+    const code = normalizeRoomCode(m.room);
+    if (code === null) return reply(conn, 'Room code must be 4 letters (A to Z).');
+    const seatKey = m.seatKey;
+    if (seatKey !== undefined && (typeof seatKey !== 'string' || seatKey === '' || seatKey.length > MAX_SEAT_KEY_LENGTH)) {
+      return reply(conn, 'Bad seat key.');
+    }
+
+    let room = registry.get(code) ?? null;
+    const isNew = room === null;
+    if (!room) {
+      if (!roomCreates.allows(conn.address)) {
+        return reply(conn, 'You have created too many rooms recently; join an existing room or wait a minute.');
+      }
+      room = registry.create(code);
+      if (!room) return reply(conn, 'The server has too many rooms open right now; try again later.');
+      roomCreates.record(conn.address);
+    }
+    const joined = room.game.join(typeof m.name === 'string' ? m.name : '', seatKey);
+    if ('error' in joined) {
+      if (isNew) registry.discard(room);
+      return reply(conn, joined.error);
+    }
+
+    // A seat key that is already connected means a refresh or a second tab: the newest one wins.
+    room.attach(joined.seat, conn)?.evict();
+    conn.room = room;
+    clearTimeout(conn.joinTimer);
+    registry.activate(room);
+
+    // The joiner gets its key and a full state; the join log line is already in that state's log.
+    room.game.takeMessages(joined.seat);
+    conn.send({ t: 'seat', seatKey: joined.seatKey, seat: joined.seat });
+    conn.send({ t: 'state', view: room.game.viewFor(joined.seat) });
+    room.broadcast(conn);
+  }
+
+  function onClose(conn: Conn): void {
+    conns.delete(conn);
+    clearTimeout(conn.joinTimer);
+    const open = (socketsByAddress.get(conn.address) ?? 1) - 1;
+    if (open > 0) socketsByAddress.set(conn.address, open);
+    else socketsByAddress.delete(conn.address);
+    const { room } = conn;
+    conn.room = null;
+    // A seat taken over by a newer socket is not disconnected: only the current holder counts.
+    const seat = room?.seatOf(conn) ?? -1;
+    if (!room || !room.detach(seat, conn)) return;
+    room.game.disconnect(seat);
+    room.broadcast();
+    registry.release(room);
+  }
+
+  wss.on('connection', (ws, req) => {
+    const address = remoteAddress(req);
+    const open = socketsByAddress.get(address) ?? 0;
+    ws.on('error', () => {}); // always followed by 'close'
+    if (open >= maxSocketsPerAddress) {
+      // Told and dropped; never counted, so a flood of refused sockets cannot lock out the address.
+      ws.send(JSON.stringify({ t: 'error', text: 'Too many connections from your address.' } satisfies ServerMsg));
+      closeSocket(ws, CLOSE_ABUSE, 'Too many connections');
+      return;
+    }
+    socketsByAddress.set(address, open + 1);
+    const conn = new Conn(ws, new TokenBucket(perSecond, burst, now), address, new PlaymatSocket(now));
+    conns.add(conn);
+    if (joinTimeoutMs > 0) {
+      conn.joinTimer = setTimeout(() => {
+        conn.send({ t: 'error', text: 'You must join a room right after connecting.' });
+        closeSocket(ws, CLOSE_JOIN_TIMEOUT, 'Join timeout');
+      }, joinTimeoutMs);
+      conn.joinTimer.unref();
+    }
+    ws.on('pong', () => {
+      conn.alive = true;
+    });
+    ws.on('message', (data, isBinary) => {
+      try {
+        onMessage(conn, data, isBinary);
+      } catch (err) {
+        // A bug here must cost one message, not the whole server.
+        console.error('Unexpected error handling a message:', err);
+        reply(conn, 'The server could not handle that message.');
+      }
+    });
+    ws.on('close', () => onClose(conn));
+  });
+
+  // ---- lifecycle -------------------------------------------------------------------------------
+
+  await new Promise<void>((resolve, reject) => {
+    httpServer.once('error', reject);
+    httpServer.listen(opts.port, opts.host, () => {
+      httpServer.off('error', reject);
+      resolve();
+    });
+  });
+  const address = httpServer.address();
+
+  // Half-open sockets (a laptop lid closed, wifi gone) never send a close frame; pings find them.
+  const pinger =
+    pingIntervalMs > 0
+      ? setInterval(() => {
+          for (const conn of conns) {
+            if (!conn.alive) {
+              conn.ws.terminate();
+              continue;
+            }
+            conn.alive = false;
+            conn.ws.ping();
+          }
+        }, pingIntervalMs)
+      : undefined;
+  pinger?.unref();
+
+  let closing: Promise<void> | undefined;
+  async function shutdown(): Promise<void> {
+    if (pinger) clearInterval(pinger);
+    registry.dispose();
+    for (const ws of wss.clients) ws.close(1001, 'Server shutting down');
+    const force = setTimeout(() => {
+      for (const ws of wss.clients) ws.terminate();
+    }, 1000);
+    await new Promise<void>((resolve) => wss.close(() => resolve()));
+    clearTimeout(force);
+    await new Promise<void>((resolve) => {
+      httpServer.close(() => resolve());
+      httpServer.closeAllConnections();
+    });
+  }
+
+  return {
+    port: typeof address === 'object' && address ? address.port : opts.port,
+    roomCount: () => registry.size,
+    stats: () => ({ rooms: registry.size, emptyRooms: registry.emptyCount, sockets: conns.size }),
+    close: () => (closing ??= shutdown()),
+  };
+}
+
+function notFound(_req: http.IncomingMessage, res: http.ServerResponse): void {
+  res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('Proxy Table game server. No web client is served from here.\n');
+}

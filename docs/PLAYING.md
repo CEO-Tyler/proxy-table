@@ -1,0 +1,325 @@
+# Playing Proxy Table
+
+Proxy Table is an online card table for your homemade cards. One friend, the **host**, runs a small
+program. Everyone, the host too, opens the table in a web browser. It shuffles, draws, untaps, keeps
+life totals and shows what you can cast. It never stops you from making a play.
+
+## What everyone needs
+
+- **Google Chrome or Microsoft Edge** on a computer. Firefox, Safari, phones and tablets are not
+  supported.
+- **Your Cockatrice folder**, with the group's custom sets and your decks. Keep your sets up to date: a
+  card you don't have shows as a plain placeholder, or, if a real card has the same name, as that real
+  card with no warning. `START-HERE.html` in the project folder is the illustrated version of this
+  guide, including how to update and share sets.
+- **Internet**, for pictures of real cards (they come from Scryfall). Pictures of your custom cards come
+  from your own computer.
+
+The host also needs `ProxyTable.exe`. It is a single file with everything inside; there is nothing else
+to install.
+
+## Start the host (one person)
+
+1. Put `ProxyTable.exe` anywhere, for example on the Desktop, and double-click it.
+2. Windows may ask questions the first time:
+   - **"Windows protected your PC"**: the program is not signed. If you got it from someone you trust,
+     choose **More info**, then **Run anyway**.
+   - **A firewall question**: choose **Allow**. If it offers kinds of network, include **Private
+     networks**. Windows may call the program "Node.js JavaScript Runtime", which is the engine inside
+     it. If you press Cancel, friends cannot connect: see **Friends can't connect?** below.
+3. A black window appears, like this (your numbers will differ):
+
+   ```
+   Proxy Table server is running.
+     On this computer: http://localhost:8787
+     On your network:  http://192.168.1.20:8787
+   ```
+
+4. **Leave that window open while you play.** Closing it ends every game.
+
+To check that it works, open the "On this computer" address in Chrome or Edge.
+
+**"Port 8787 is already in use"**: usually the program is already running in another window. Use that
+one, or close it. If something else is using the port, pick another number: open the folder that holds
+`ProxyTable.exe`, click the address bar at the top, type `cmd`, press Enter, then type these two lines:
+
+```
+set PORT=9000
+.\ProxyTable.exe
+```
+
+Then use `9000` instead of `8787` in every address.
+
+## Connecting friends
+
+### Same Wi-Fi or home network
+
+Everyone opens the **On your network** address, for example `http://192.168.1.20:8787`. If the window
+lists several, try the one starting with `192.168.` or `10.` first. The browser may say "Not secure";
+that is expected for an address like this.
+
+The host can open the same address, or `http://localhost:8787`.
+
+### Friends can't connect?
+
+If the game opens on the host's computer but a friend's browser only waits and gives up, Windows
+Firewall is usually the reason. On the host's computer:
+
+1. **Make your home network Private.** Open **Settings > Network & internet**, click your Wi-Fi or
+   Ethernet connection, and set **Network profile type** to **Private**. Windows often marks a home
+   network as Public, and permission for private networks does not apply there. Only do this for a
+   network you trust.
+2. **Allow the program.** Open **Allow an app through Windows Firewall** from the Start menu and press
+   **Change settings** first (until then nothing can be ticked). Find **Node.js JavaScript Runtime** or
+   ProxyTable and tick it under **Private**. If neither is listed, use **Allow another app** and pick
+   `ProxyTable.exe`.
+
+Also check that the friend is on the same network (not a guest Wi-Fi) and typed the **On your network**
+address.
+
+### Over the internet
+
+Tailscale and Cloudflare are other companies' tools. The host installs them and follows their
+instructions. None of the three ways below has been tried with Proxy Table yet.
+
+**1. A private network with Tailscale (recommended).** Only people you invite can reach your computer.
+
+- The host and each friend install Tailscale and sign in, each with their own account.
+- The host shares their computer with each friend (in Tailscale's admin page: Machines, your computer,
+  Share). Each friend accepts the invitation.
+- Start `ProxyTable.exe` with Tailscale running. Friends open `http://` + the host's Tailscale address +
+  `:8787`. That address starts with `100.`; Tailscale shows it, and the Proxy Table window should list
+  it too.
+
+**2. A Cloudflare quick tunnel.** Friends install nothing.
+
+- The host installs Cloudflare's `cloudflared`, starts `ProxyTable.exe`, then in a second window runs:
+
+  ```
+  cloudflared tunnel --url http://localhost:8787
+  ```
+
+- It prints an address ending in `trycloudflare.com`. Everyone opens that.
+- Anyone who has the address can reach your server while the tunnel runs, so send it only to friends.
+  Cloudflare does not promise these free tunnels will stay up.
+- The address is new each time. Your browser treats it as a different website, so it won't remember
+  your folder, name, deck or mana settings (Export them from the table before closing, below).
+- The server sees everyone behind the tunnel as one visitor, so its limits (20 connections at once, 10
+  new rooms a minute) are shared by the whole group. That is enough for four players.
+
+**3. Port forwarding (least safe).** On your router, forward TCP port 8787 to the host computer. Friends
+open `http://` + your public IP address + `:8787`. Anyone on the internet can then reach the program,
+nothing is encrypted, and the 4-letter room code is the only lock. Remove the forwarding when you are
+done.
+
+## Choose your Cockatrice folder
+
+The first screen asks for your Cockatrice folder. It is usually:
+
+```
+%LOCALAPPDATA%\Cockatrice\Cockatrice
+```
+
+This is inside AppData, which is hidden. In the folder window, click the address bar at the top, paste
+the line above, press Enter, then confirm. It is the folder that holds `cards.xml`, `customsets`,
+`decks` and `pics`.
+
+- If you opened a friend's address (`http://...`), there is one button, **Choose Cockatrice folder**.
+  The browser may call this an **upload** and ask you to confirm uploading a lot of files. Your files
+  are not uploaded: the page only reads them on your computer.
+- On `localhost` or an `https://` address there are two. **Choose Cockatrice folder** lets the browser
+  remember the folder (next time you may see **Use the last folder**). If the browser refuses to open
+  the folder, press **Choose folder another way**.
+
+The first time takes longer, because the whole card database is read. It is then saved in your browser.
+
+The host's program only receives your name, your chat messages, and the names, set codes and collector
+numbers of cards.
+
+## Decks and commander
+
+- Decks come from the `decks` folder, so save your deck in Cockatrice first. Decks in sub-folders are not
+  listed.
+- Pick your deck. If it has a commander zone, the commander is filled in. Otherwise choose one from the
+  list, or play without. You can have up to 4.
+- Side boards and token lists are not used. A deck can hold 400 cards.
+- Cards missing from your card database are named there, and show as placeholders.
+
+## Join a room and start
+
+1. Type your name. Pick one nobody else in the room uses: it is how you get your seat back.
+2. One person presses **New code** and tells the others the 4 letters. Everyone else types them.
+3. Pick your deck and press **Join**. (You can also join first and pick the deck in the waiting room.)
+4. In the waiting room anyone can change the **game settings**, and everyone sees them:
+   - **Starting life:** 20, 30 or 40. It is 40 unless changed.
+   - **Untap automatically** at the start of a turn, and **draw automatically** in the draw step. Both
+     are on.
+   - **The first player skips the first draw:** on with 2 players and off with 3 or 4, until someone
+     ticks or unticks it.
+5. When everyone has a deck, anyone presses **Start game**. Rooms hold up to 4 players, and nobody new
+   can join after the start. You can start alone to try things out.
+
+If something goes wrong:
+
+- A dropped connection reconnects by itself.
+- Reloading the page brings you back to your seat. On an `http://` address you choose the folder again
+  first.
+- After the start, if you closed the tab or the browser crashed, open the address again, type the
+  **same name** and the **room code**, and press **Join**. You don't need your deck. The log tells everyone that your seat was
+  rejoined from a new browser. Anyone who knows the room code and your name could do this while you are
+  away, so share the code only with friends.
+- If it says you are still connected, the server hasn't noticed yet that you left. Close other tabs of
+  the game, wait a minute and try again.
+- Before the start, **Leave room** gives up your seat, and a seat whose player has been disconnected for
+  60 seconds is freed. So if you dropped out before the start, just join again as usual (if the room
+  says it is full, wait a minute). After the start your seat is kept: press **Leave**, then join the same room code
+  with the same name to return.
+- If the player whose turn it is has disconnected, anyone can press **Pass turn** for them.
+- A started game that everyone has disconnected from is kept for 30 minutes.
+- To play another game, everyone leaves and joins a new room code.
+
+## Playing
+
+- **Start:** 7 cards each, a random first player, and the starting life chosen in the waiting room.
+- **Mulligan:** the button above your hand. You draw 7 new cards, then drag as many cards as you have
+  mulligans onto your library to put them on the bottom.
+- **Turns:** the active player clicks the phase names or **Next**, and **Pass turn** to finish. The next
+  player's cards untap and they draw, unless that was turned off in the settings.
+- **Play a card:** drag it from your hand to the battlefield, or double-click it.
+- **Tap or untap:** click a card on your battlefield. The app never taps your lands for you. Every card
+  arrives untapped, also a land that says it enters tapped: tap it yourself.
+- **Everything else:** right-click your card. Move it anywhere (including the top or bottom of your
+  library), turn it face down, transform it, add counters, make its tokens, reveal it.
+- **Library:** click it to draw, look at the top cards (scry), mill, search or shuffle. Dragging a card
+  onto the library puts it on top; hold **Shift** to put it on the bottom.
+- **Graveyard and exile:** click to look through them. Opponents' piles have buttons on their area.
+- **Life and counters:** the **−** and **+** buttons (hold Shift for 5). **+ Counter** has poison, energy,
+  experience and commander damage.
+- **Commander:** it waits in the **Command** box. Each time it leaves that box, 2 is added to its tax. You
+  can correct the tax by right-clicking it while it is in the box.
+- **Also:** **Token…** (type two letters to search), **d6**, **d20**, **Coin**, **Reveal hand**, and chat.
+- **Undo** takes back your last action, only while nobody else has done anything since. The start, a
+  shuffle and a mulligan can't be undone.
+- Point at any card to see it large, with its text.
+
+## What can I cast?
+
+Cards in your hand (and your commander) are marked using your **untapped** cards:
+
+| Look | Meaning |
+| --- | --- |
+| Green glow | You can cast it now |
+| Yellow glow | Check it yourself: the app can't read this card, or one of your mana cards |
+| Dimmed, with a note | Not enough mana, or a color is missing |
+
+It is only a hint and never blocks you. It includes commander tax, and a two-part card glows if either
+half can be cast. It ignores summoning sickness, and does not work out cost reductions or increases from
+card text.
+
+## Cards the app can't read: "Set what this taps for…"
+
+Some cards make mana in a way the app can't work out (for example "any color in your commander's color
+identity"). The **Mana** panel at the side lists those on your battlefield.
+
+1. Right-click the card on your battlefield and choose **Set what this taps for…** (or press **Set** next
+   to it in the Mana panel).
+2. Pick the colors one tap can make, and how many (×1 to ×5), then press **Save**. Or press **Any
+   color** or **No mana**: those save at once.
+
+You can do this for any of your cards on the battlefield, also one the app reads wrongly. The setting is
+remembered for that card name, in your browser. **Export** saves all your settings to a file and **Import** loads one, so one
+person can set them up and share the file.
+
+One tap makes that many mana of **one** of the colors you picked. It can't say "one blue **and** one black"
+(the Signets): pick both colors with ×1.
+
+## Table extras
+
+The gear button (**Settings**) holds sound volumes and your own sound files, card magnification,
+**Reset layout**, and your playmat. Drag the borders between panels to resize them. Opponents' hands
+show as card backs, and on your turn **Attack** tells an opponent you are attacking them.
+Command Tower and similar cards count your commander's colours.
+
+## Known issues
+
+**Mana and highlights**
+
+- A Treasure, or anything else you sacrifice for mana, counts every time it is untapped. After using it,
+  move it off the battlefield yourself.
+- If a card has a second mana ability that costs extra, only the simple one is counted.
+- A card that is not a land and has no mana cost glows green.
+- "X up to" a number does not count cards the app can't read.
+- A cost written `{P}` is treated as any one mana (colorless too), or 2 life. That is a guess; report it if it is wrong. A few rare real-card symbols just glow yellow.
+- Face-down cards never count as mana.
+
+**The table**
+
+- A picture that fails to load stays as plain text until you reload the page.
+- Token pictures are a best guess; some tokens show as plain text.
+- The "You are revealing" banner can cover part of the table. Press **Hide**.
+
+**Connection**
+
+- A chat message sent while disconnected is lost.
+- After your computer sleeps, the table may look frozen for a while. Reload the page.
+- If the host restarts the program, all games are gone. You may land in an empty waiting room with no
+  explanation.
+- Reloading and typing a different name keeps the old one.
+- Two players can have the same name. If both are disconnected and have lost their tabs, neither can
+  get back by name.
+
+**Your folder**
+
+- After updating cards, a custom set or pictures in Cockatrice, reload the page. On an `http://` address
+  (or with **Choose folder another way**) you also choose the folder again, because the app sees your
+  files as they were when you chose it.
+- Custom pictures must be in a sub-folder of `pics\CUSTOM`; loose files there are not found.
+- Only the folder you choose is read. If you moved your decks or pictures elsewhere in Cockatrice's
+  settings, they are not found.
+
+## Still to do (not tried yet)
+
+The program has been checked by automated tests and on one computer. These have **not** been done:
+
+- **A full playtest** with friends. Add what goes wrong to Known issues.
+- Choosing the real Cockatrice folder through Chrome's own folder window, with each button, and seeing how
+  long it takes.
+- Seeing custom and real card pictures on the table from that folder.
+- Playing from two separate computers, including the Windows firewall question and the steps under
+  **Friends can't connect?**
+- Playing over the internet (Tailscale, Cloudflare or port forwarding).
+- Trying drag and drop with a mouse, and smaller screen sizes.
+- Closing the tab mid-game and reopening it with Ctrl+Shift+T.
+
+## For whoever builds the program
+
+On Windows, with Node 25.5 or newer (built and checked with 26.15.1), in the project folder:
+
+```
+npm.cmd install
+npm.cmd run package
+```
+
+(`npm.cmd` rather than `npm`, so that PowerShell's script blocking does not get in the way.) This builds the web client and writes `release\ProxyTable.exe` (about 97 MB), with a copy of this guide
+next to it: give the host both. Close a running copy first. Without building the program, `npm run build -w @proxytable/client` followed by `npm run server`
+hosts a game the same way.
+
+### Host settings
+
+Set these as environment variables before starting (as with `PORT` above). The ones in the table take a
+whole number, except `HOST`; a wrong number stops the program with a message.
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `PORT` | Port to listen on | 8787 |
+| `HOST` | The one network address to listen on; `127.0.0.1` means this computer only | every address |
+| `MAX_ROOMS` | Rooms open at once | 500 |
+| `ROOM_TTL_MS` | How long a started game with nobody connected is kept, in milliseconds | 1800000 (30 minutes) |
+| `MAX_SOCKETS_PER_ADDRESS` | Connections at once from one address | 20 |
+| `MAX_ROOM_CREATES_PER_MINUTE` | New rooms one address may make per minute | 10 |
+
+`STATIC_DIR` (a folder) serves the web client from that folder instead of the built-in one. The window
+says so if that folder has no `index.html`.
+
+An unexpected error is written in the window and the program keeps running, so games are not lost. If a
+game then misbehaves, close the window and start again.

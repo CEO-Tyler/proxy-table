@@ -1,0 +1,347 @@
+// The in-browser card index: every card from the player's Cockatrice folder, looked up by name or by
+// set and collector number, plus their decks and card art.
+//
+// Parsing `cards.xml` (60 MB) takes several seconds, so each source file is parsed once (in a Web
+// Worker) and the cards are saved in IndexedDB, keyed by the file's modified time and size; a file is
+// parsed again only when one of those changes.
+import {
+  buildNameIndex,
+  parseCod,
+  type Card,
+  type CardRef,
+  type DeckEntry,
+  type DeckList,
+} from '@proxytable/shared';
+import {
+  findDirectory,
+  findEntry,
+  listDirectory,
+  resolveCockatriceRoot,
+  type DirHandleLike,
+  type FileHandleLike,
+} from '../fs/cockatriceFolder.js';
+import { normalizeCollectorNumber } from './collectorNumber.js';
+import { createImageStore, type ImageStore } from './imageResolver.js';
+import { defaultStore, type KeyValueStore } from './kvStore.js';
+import { createScryfallCache, type RemoteImageCache } from './scryfallCache.js';
+import { createDefaultParser, type FileParser } from './workerParser.js';
+
+/**
+ * Bump when `parseCardDatabase` or the `Card` shape changes in a way that makes saved parses wrong;
+ * every saved file is then parsed again once.
+ */
+export const CACHE_VERSION = 1;
+
+/** What identifies a version of a file without reading it. A `File` satisfies this. */
+export interface FileSignature {
+  lastModified: number;
+  size: number;
+}
+
+/** The cache key for a file at a given version. Changes whenever the modified time or size does. */
+export function cacheKey(path: string, signature: FileSignature): string {
+  return `v${CACHE_VERSION}|${path}|${signature.lastModified}|${signature.size}`;
+}
+
+/** A card plus where it came from: `isCustom` is true for cards read from `customsets\*.xml`. */
+export interface IndexCard extends Card {
+  isCustom: boolean;
+}
+
+/** The `bySetNum` key for a printing: set and collector number, ignoring case and leading zeros. */
+export function setNumKey(set: string, num: string): string {
+  return `${set.trim().toLowerCase()}|${normalizeCollectorNumber(num)}`;
+}
+
+/** The `CardRef` (what the server is told) for a deck line. Name, set and number stay as written. */
+export function cardRefForEntry(entry: DeckEntry): CardRef {
+  return { name: entry.name, set: entry.set, num: entry.num };
+}
+
+export interface DeckFileInfo {
+  /** The file name inside `decks\`, to pass to `loadDeck`. */
+  file: string;
+  /** The file name without `.cod`. */
+  name: string;
+}
+
+/** A deck that could not be read, or has no cards (an empty or cut-off file). */
+export class DeckLoadError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DeckLoadError';
+  }
+}
+
+export interface CardIndex {
+  /** Every card by its exact name. Custom sets come first, so a custom card wins a shared name. */
+  byName: Map<string, IndexCard>;
+  /** Every printing by `setNumKey(set, num)`. First card wins if two faces share a printing. */
+  bySetNum: Map<string, IndexCard>;
+  /** Lower-case names of the sets that appear in the custom set files. */
+  customSets: ReadonlySet<string>;
+  /** Problems that did not stop the load (a missing file, an unreadable set, a cache failure). */
+  warnings: readonly string[];
+  /**
+   * The card a `CardRef` means: by set and number first (so a deck line for the real Sol Ring finds
+   * the real one even though a custom Sol Ring exists), then by name, exactly or trimmed.
+   */
+  findCard(ref: CardRef): IndexCard | undefined;
+  listDecks(): Promise<DeckFileInfo[]>;
+  /** Reads and parses a deck. Rejects with `DeckLoadError` for a missing file or a deck with no cards. */
+  loadDeck(file: string): Promise<DeckList>;
+  /** Card art; see `imageUrl`. */
+  images: ImageStore;
+  /** Frees object URLs and cached lookups. Call before dropping the index (for example before reloading). */
+  dispose(): void;
+}
+
+export interface LoadIndexDeps {
+  /** Where parsed files are saved. Default: IndexedDB. */
+  store?: KeyValueStore;
+  /** Default: a Web Worker. A parser passed in is not closed by `loadIndex`. */
+  parser?: FileParser;
+  /** Real-card art source. Default: Scryfall through Cache Storage. Pass null for plain Scryfall URLs. */
+  remote?: RemoteImageCache | null;
+  createObjectUrl?: (blob: Blob) => string;
+  revokeObjectUrl?: (url: string) => void;
+}
+
+/** What is saved for one source file. */
+interface SavedParse {
+  key: string;
+  cards: Card[];
+}
+
+const savedParseKey = (path: string): string => `parsed:${path}`;
+
+interface Source {
+  path: string;
+  handle: FileHandleLike;
+  custom: boolean;
+}
+
+const compareNames = (a: string, b: string): number => a.localeCompare(b, 'en', { sensitivity: 'base', numeric: true });
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Orders the files to read: custom sets (by name), then `cards.xml`, then `tokens.xml`. */
+async function findSources(dataRoot: DirHandleLike, warnings: string[]): Promise<Source[]> {
+  const listing = await listDirectory(dataRoot);
+  const sources: Source[] = [];
+
+  const customDir = findEntry(listing, 'customsets');
+  if (customDir?.kind === 'directory') {
+    const files = [...(await listDirectory(customDir)).values()]
+      .filter((entry): entry is FileHandleLike => entry.kind === 'file' && /\.xml$/i.test(entry.name))
+      .sort((a, b) => compareNames(a.name, b.name));
+    for (const handle of files) sources.push({ path: `customsets/${handle.name}`, handle, custom: true });
+  }
+
+  for (const name of ['cards.xml', 'tokens.xml']) {
+    const entry = findEntry(listing, name);
+    if (entry?.kind === 'file') sources.push({ path: name, handle: entry, custom: false });
+    else warnings.push(`${name} was not found in the Cockatrice folder, so its cards will be missing.`);
+  }
+  return sources;
+}
+
+/**
+ * Reads the Cockatrice folder into a `CardIndex`. `root` is the folder the player picked (the data
+ * folder itself, or the `Cockatrice` folder above it). `onProgress` gets short status lines, for
+ * example `Parsing cards.xml 40%` or `Using saved customsets/Tupelo.xml (287 cards)`.
+ * Rejects with `NotCockatriceFolderError` for the wrong folder, or an Error when no cards were found.
+ */
+export async function loadIndex(
+  root: DirHandleLike,
+  onProgress: (status: string) => void,
+  deps: LoadIndexDeps = {},
+): Promise<CardIndex> {
+  const store = deps.store ?? defaultStore();
+  const ownParser = deps.parser === undefined;
+  const parser = deps.parser ?? createDefaultParser();
+  const warnings: string[] = [];
+
+  onProgress('Looking through the Cockatrice folder...');
+  const dataRoot = await resolveCockatriceRoot(root);
+  const sources = await findSources(dataRoot, warnings);
+
+  let cacheWarned = false;
+  const warnAboutCache = (action: string, error: unknown): void => {
+    if (cacheWarned) return;
+    cacheWarned = true;
+    warnings.push(`Could not ${action} the saved card cache (${describeError(error)}); every start will be slower.`);
+  };
+
+  async function loadSource(source: Source): Promise<Card[]> {
+    let file: File;
+    try {
+      file = await source.handle.getFile();
+    } catch (error) {
+      warnings.push(`Could not read ${source.path}: ${describeError(error)}`);
+      return [];
+    }
+
+    const key = cacheKey(source.path, file);
+    let saved: SavedParse | undefined;
+    try {
+      saved = await store.get<SavedParse>(savedParseKey(source.path));
+    } catch (error) {
+      warnAboutCache('read', error);
+    }
+    if (saved && saved.key === key && Array.isArray(saved.cards)) {
+      onProgress(`Using saved ${source.path} (${saved.cards.length.toLocaleString('en-US')} cards)`);
+      return saved.cards;
+    }
+
+    onProgress(`Parsing ${source.path}...`);
+    let lastPercent = -1;
+    let cards: Card[];
+    try {
+      cards = await parser.parse(file, source.path, (fraction) => {
+        const percent = Math.min(100, Math.floor(fraction * 100));
+        if (percent !== lastPercent) {
+          lastPercent = percent;
+          onProgress(`Parsing ${source.path} ${percent}%`);
+        }
+      });
+    } catch (error) {
+      warnings.push(`Could not parse ${source.path}: ${describeError(error)}`);
+      return [];
+    }
+    if (cards.length === 0) {
+      warnings.push(`${source.path} contains no cards.`);
+      return cards;
+    }
+    try {
+      await store.set(savedParseKey(source.path), { key, cards } satisfies SavedParse);
+    } catch (error) {
+      warnAboutCache('write', error);
+    }
+    return cards;
+  }
+
+  const custom: IndexCard[] = [];
+  const real: IndexCard[] = [];
+  try {
+    for (const source of sources) {
+      const cards = await loadSource(source);
+      const target = source.custom ? custom : real;
+      for (const card of cards) target.push({ ...card, isCustom: source.custom });
+    }
+  } finally {
+    if (ownParser) parser.close();
+  }
+
+  if (custom.length + real.length === 0) {
+    throw new Error(
+      `No cards found in the Cockatrice folder "${dataRoot.name}". ${warnings.join(' ')}`.trim(),
+    );
+  }
+  onProgress('Building the card index...');
+
+  // Custom sets first: with `buildNameIndex` the first card of a name wins, so custom shadows real.
+  const everyCard = custom.concat(real);
+  const byName = buildNameIndex(everyCard) as Map<string, IndexCard>;
+  const bySetNum = new Map<string, IndexCard>();
+  for (const card of everyCard) {
+    for (const printing of card.printings) {
+      if (printing.set.trim() === '' || printing.num.trim() === '') continue;
+      const key = setNumKey(printing.set, printing.num);
+      if (!bySetNum.has(key)) bySetNum.set(key, card);
+    }
+  }
+  const customSets = new Set<string>();
+  for (const card of custom) {
+    for (const printing of card.printings) {
+      if (printing.set.trim() !== '') customSets.add(printing.set.trim().toLowerCase());
+    }
+  }
+
+  let trimmedNames: Map<string, IndexCard> | undefined;
+  const byTrimmedName = (name: string): IndexCard | undefined => {
+    if (!trimmedNames) {
+      trimmedNames = new Map();
+      for (const [key, card] of byName) {
+        const loose = key.trim();
+        if (!trimmedNames.has(loose)) trimmedNames.set(loose, card);
+      }
+    }
+    return trimmedNames.get(name);
+  };
+
+  const sameName = (a: string, b: string): boolean => a === b || a.trim() === b.trim();
+
+  const images = createImageStore({
+    root: dataRoot,
+    remote: deps.remote === undefined ? defaultRemoteCache(deps) : deps.remote,
+    ...(deps.createObjectUrl && { createObjectUrl: deps.createObjectUrl }),
+    ...(deps.revokeObjectUrl && { revokeObjectUrl: deps.revokeObjectUrl }),
+  });
+
+  const stem = (fileName: string): string => fileName.replace(/\.cod$/i, '');
+
+  const index: CardIndex = {
+    byName,
+    bySetNum,
+    customSets,
+    warnings,
+
+    findCard(ref) {
+      if (ref.set.trim() !== '' && ref.num.trim() !== '') {
+        const printed = bySetNum.get(setNumKey(ref.set, ref.num));
+        if (printed && sameName(printed.name, ref.name)) return printed;
+      }
+      return byName.get(ref.name) ?? byName.get(ref.name.trim()) ?? byTrimmedName(ref.name.trim());
+    },
+
+    async listDecks() {
+      const folder = await findDirectory(dataRoot, 'decks');
+      if (!folder) return [];
+      return [...(await listDirectory(folder)).values()]
+        .filter((entry) => entry.kind === 'file' && /\.cod$/i.test(entry.name))
+        .map((entry) => ({ file: entry.name, name: stem(entry.name) }))
+        .sort((a, b) => compareNames(a.name, b.name));
+    },
+
+    async loadDeck(file) {
+      const folder = await findDirectory(dataRoot, 'decks');
+      const entry = folder ? findEntry(await listDirectory(folder), file) : undefined;
+      if (!entry || entry.kind !== 'file') {
+        throw new DeckLoadError(`The deck file "${file}" was not found in the decks folder.`);
+      }
+      const deck = parseCod(await (await entry.getFile()).text());
+      if (deck.entries.length === 0) {
+        throw new DeckLoadError(
+          `The deck "${file}" has no cards. The file may be empty or cut off, or it is not a Cockatrice deck.`,
+        );
+      }
+      if (deck.name === '') deck.name = stem(entry.name);
+      return deck;
+    },
+
+    images,
+    dispose() {
+      images.dispose();
+    },
+  };
+
+  const customCount = custom.length;
+  onProgress(`Indexed ${byName.size.toLocaleString('en-US')} cards (${customCount.toLocaleString('en-US')} custom).`);
+  return index;
+}
+
+/**
+ * The browser's real-card art cache. Cache Storage exists only on https and localhost; on a plain
+ * http address the cache keeps images for the session only, still fetching one at a time. Outside a
+ * browser there is none (plain URLs are used).
+ */
+function defaultRemoteCache(deps: LoadIndexDeps): RemoteImageCache | null {
+  if (typeof caches === 'undefined' && typeof document === 'undefined') return null;
+  return createScryfallCache({
+    ...(deps.createObjectUrl && { createObjectUrl: deps.createObjectUrl }),
+    ...(deps.revokeObjectUrl && { revokeObjectUrl: deps.revokeObjectUrl }),
+  });
+}

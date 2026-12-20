@@ -1,0 +1,7 @@
+.audio-volume { display: grid; grid-template-columns: 150px 1fr 40px auto; align-items: center; gap: 8px; }
+.audio-level { text-align: right; }
+.audio-slot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-block: 4px; }
+.audio-name { width: 150px; }
+.audio-files { flex: 1; min-width: 100px; overflow-wrap: anywhere; }
+.audio-problem { width: 100%; color: var(--bad); }
+.audio-problem:empty { display: none; }

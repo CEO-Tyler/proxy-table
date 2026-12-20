@@ -1,0 +1,139 @@
+import { describe, expect, it } from 'vitest';
+import type { CardRef, CardView, ClientMsg, Zone } from '@proxytable/shared';
+import { Game } from './game.js';
+
+const ref = (name: string): CardRef => ({ name, set: 'TST', num: '1' });
+const BACK: CardRef = { name: 'Night Side', set: 'TST', num: '1' };
+
+/** Ann (seat 0) and Bob (seat 1) in a started game, with one of Ann's hand cards on her battlefield. */
+function table(moveExtra: { faceDown?: boolean } = {}) {
+  let n = 0;
+  const game = new Game({ rng: () => 0, newSeatKey: () => `key-${++n}` });
+  game.join('Ann');
+  game.join('Bob');
+  for (const seat of [0, 1]) {
+    game.applyMessage(seat, { t: 'deck', cards: Array.from({ length: 20 }, (_, i) => ref(`P${seat}-Card-${i}`)), commanders: [] });
+  }
+  game.applyMessage(0, { t: 'start' });
+  const held = game.viewFor(0).hand[0]!;
+  game.applyMessage(0, { t: 'move', iid: held.iid, to: 'battlefield', ...moveExtra });
+  game.takeMessages(0);
+  game.takeMessages(1);
+  return { game, front: held.ref!.name };
+}
+
+function onTable(game: Game, viewer: number): CardView {
+  return game.viewFor(viewer).players[0]!.zones.battlefield[0]!;
+}
+
+function errors(game: Game, seat: number): string[] {
+  return game.takeMessages(seat).flatMap((m) => (m.t === 'error' ? [m.text] : []));
+}
+
+function transform(game: Game, seat: number, face: unknown, iid = onTable(game, 0).iid): void {
+  game.applyMessage(seat, { t: 'transform', iid, ref: face } as ClientMsg);
+}
+
+describe('transform', () => {
+  it('shows the other face to everyone, keeping the card and its state', () => {
+    const { game, front } = table();
+    game.applyMessage(0, { t: 'tap', iid: onTable(game, 0).iid, tapped: true });
+    game.applyMessage(0, { t: 'counter', iid: onTable(game, 0).iid, kind: '+1/+1', delta: 2 });
+    const before = onTable(game, 1);
+    transform(game, 0, BACK);
+    for (const viewer of [0, 1]) {
+      expect(onTable(game, viewer)).toMatchObject({ iid: before.iid, ref: BACK, transformed: true, tapped: true, counters: { '+1/+1': 2 } });
+    }
+    expect(game.viewFor(1).log.at(-1)).toBe(`Ann transforms ${front} into Night Side`);
+    expect(errors(game, 0)).toEqual([]);
+  });
+
+  it('returns to the original face with a null ref', () => {
+    const { game, front } = table();
+    transform(game, 0, BACK);
+    transform(game, 0, { name: 'Third Side', set: '', num: '' });
+    transform(game, 0, null);
+    expect(onTable(game, 1).ref).toEqual(ref(front));
+    expect(onTable(game, 1).transformed).toBeUndefined();
+    expect(game.viewFor(1).log.at(-1)).toBe(`Ann transforms Third Side into ${front}`);
+  });
+
+  it('does nothing, and keeps the undo step, when the front is already showing', () => {
+    const { game, front } = table();
+    game.applyMessage(0, { t: 'tap', iid: onTable(game, 0).iid, tapped: true });
+    transform(game, 0, null);
+    expect(errors(game, 0)).toEqual([]);
+    game.applyMessage(0, { t: 'undo' });
+    expect(onTable(game, 0)).toMatchObject({ tapped: false, ref: ref(front) });
+  });
+
+  it.each<Zone>(['graveyard', 'exile', 'command', 'hand', 'library'])('restores the original face when the card goes to the %s', (to) => {
+    const { game, front } = table();
+    transform(game, 0, BACK);
+    expect(onTable(game, 0).ref).toEqual(BACK);
+    game.applyMessage(0, { t: 'move', iid: onTable(game, 0).iid, to });
+    const view = game.viewFor(0);
+    if (to === 'library') game.applyMessage(0, { t: 'draw', n: 1 });
+    const cards = to === 'hand' ? view.hand : to === 'library' ? game.viewFor(0).hand : view.players[0]!.zones[to];
+    expect(cards.at(-1)!.ref).toEqual(ref(front));
+    expect(cards.at(-1)!.transformed).toBeUndefined();
+    expect(JSON.stringify(game.viewFor(0).players[0]!.zones)).not.toContain('Night Side');
+  });
+
+  it('keeps the other face while the card only moves around the battlefield', () => {
+    const { game } = table();
+    transform(game, 0, BACK);
+    game.applyMessage(0, { t: 'move', iid: onTable(game, 0).iid, to: 'battlefield', pos: { x: 1, y: 2 } });
+    expect(onTable(game, 1)).toMatchObject({ ref: BACK, transformed: true });
+  });
+
+  it('can be undone, both ways', () => {
+    const { game, front } = table();
+    transform(game, 0, BACK);
+    game.applyMessage(0, { t: 'undo' });
+    expect(onTable(game, 1).ref).toEqual(ref(front));
+    expect(onTable(game, 1).transformed).toBeUndefined();
+    transform(game, 0, BACK);
+    transform(game, 0, null);
+    game.applyMessage(0, { t: 'undo' });
+    expect(onTable(game, 1)).toMatchObject({ ref: BACK, transformed: true });
+  });
+
+  it('is for the owner, on the battlefield, with a well-formed face', () => {
+    const { game, front } = table();
+    transform(game, 1, BACK);
+    expect(errors(game, 1)).toEqual(['You can only act on your own cards.']);
+    transform(game, 0, BACK, game.viewFor(0).hand[0]!.iid);
+    expect(errors(game, 0)).toEqual(['Only a card on your battlefield can transform.']);
+    for (const face of [undefined, 'Night Side', { name: '  ' }, 7]) {
+      transform(game, 0, face);
+      expect(errors(game, 0)).toHaveLength(1);
+    }
+    expect(onTable(game, 1).ref).toEqual(ref(front));
+    expect(JSON.stringify(game.viewFor(0))).not.toContain('Night Side');
+  });
+
+  it('leaks nothing about a face-down card', () => {
+    const { game, front } = table({ faceDown: true });
+    const before = JSON.stringify(game.viewFor(1));
+    transform(game, 0, BACK);
+    expect(onTable(game, 0)).toMatchObject({ ref: BACK, transformed: true, faceDown: true });
+    // Bob's whole view (log included) is exactly what it was, and no message names either face.
+    expect(JSON.stringify(game.viewFor(1))).toBe(before);
+    expect(before).not.toContain(front);
+    expect(JSON.stringify(game.takeMessages(1))).not.toMatch(/Night Side|transform/);
+    transform(game, 0, null);
+    expect(JSON.stringify(game.viewFor(1))).toBe(before);
+  });
+
+  it('shows the face it had after being turned face down and up again', () => {
+    const { game, front } = table();
+    transform(game, 0, BACK);
+    game.applyMessage(0, { t: 'faceDown', iid: onTable(game, 0).iid, down: true });
+    expect(onTable(game, 1)).toMatchObject({ ref: null, faceDown: true });
+    expect(onTable(game, 1).transformed).toBeUndefined();
+    game.applyMessage(0, { t: 'faceDown', iid: onTable(game, 0).iid, down: false });
+    expect(onTable(game, 1)).toMatchObject({ ref: BACK, transformed: true });
+    expect(front).not.toBe(BACK.name);
+  });
+});

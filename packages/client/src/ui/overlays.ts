@@ -1,0 +1,289 @@
+// Floating panels over the table: pile viewer (graveyard, exile, command of any player), the
+// look/search panel for the viewer's library, the "you are revealing" banner and the token picker.
+// They float without a backdrop so cards can still be dragged from them onto the table.
+import { LIMITS, type CardView, type ClientMsg, type PublicZone, type Zone } from '@proxytable/shared';
+import type { CardIndex, IndexCard } from '../data/cardIndex.js';
+import { h, setChildren, setText } from './dom.js';
+import type { Ui } from './uiTypes.js';
+import { isNewLook, lookQuery, lookup, relatedTokenNames, tokenRefFor, viewerOf } from './viewModel.js';
+
+const ZONE_NAME: Readonly<Record<PublicZone, string>> = { battlefield: 'battlefield', graveyard: 'graveyard', exile: 'exile', command: 'command zone' };
+
+function panel(title: HTMLElement | string, onClose: (() => void) | null, ...body: HTMLElement[]): HTMLElement {
+  return h(
+    'div.float-panel',
+    null,
+    h('div.float-head', null, typeof title === 'string' ? h('span', null, title) : title, h('span.spacer'), onClose ? h('button.mini', { type: 'button', onclick: onClose, title: 'Close' }, '✕') : null),
+    ...body,
+  );
+}
+
+/** The look panel's buttons, built once. */
+interface LookButtons {
+  reveal: HTMLButtonElement;
+  spacer: HTMLElement;
+  shuffle: HTMLButtonElement;
+  done: HTMLButtonElement;
+}
+
+interface LookTile {
+  el: HTMLElement;
+  position: HTMLElement;
+  holder: HTMLElement;
+}
+
+const tokenLists = new WeakMap<CardIndex, IndexCard[]>();
+function allTokens(index: CardIndex): IndexCard[] {
+  let list = tokenLists.get(index);
+  if (!list) {
+    const seen = new Set<string>();
+    list = [];
+    for (const card of index.byName.values()) {
+      if (card.isToken && !seen.has(card.name)) {
+        seen.add(card.name);
+        list.push(card);
+      }
+    }
+    list.sort((a, b) => a.name.localeCompare(b.name));
+    tokenLists.set(index, list);
+  }
+  return list;
+}
+
+export class Overlays {
+  readonly element = h('div.overlays');
+  private pile: { seat: number; zone: PublicZone } | null = null;
+  private readonly pileEl = h('div.pile-viewer');
+  private readonly pileTitle = h('span');
+  private readonly pileGrid = h('div.card-grid');
+  private readonly pileEmpty = h('div.muted.pad', null, 'Empty.');
+  private readonly pileHint = h('div.muted.pad.hint', null, 'Drag cards out, double-click to put one onto the battlefield, or right-click for more.');
+  private readonly lookEl = h('div.look-panel');
+  private readonly lookFilter = h('input.search', { type: 'search', placeholder: 'Filter by name or type' });
+  private readonly lookTitle = h('span');
+  private readonly lookGrid = h('div.card-grid.look-grid');
+  private readonly lookActions = h('div.float-actions');
+  private readonly lookButtons: LookButtons;
+  private readonly lookTiles = new Map<string, LookTile>();
+  /** Whether the current look is a search of the whole library; null until known. */
+  private searching: boolean | null = null;
+  private lookWasOpen = false;
+  private lookIds: string[] = [];
+  private readonly revealEl = h('div.reveal-banner');
+  private readonly revealText = h('span');
+  private tokensOpen = false;
+  private readonly tokenEl = h('div.token-picker');
+  private readonly tokenSearch = h('input.search', { type: 'search', placeholder: 'Search tokens (tokens.xml)' });
+  private readonly tokenResults = h('div.token-results');
+  /** What the token list shows, so an unrelated state update leaves its buttons alone. */
+  private tokensDrawn = '';
+
+  constructor(private readonly ui: () => Ui) {
+    const send = (msg: ClientMsg): void => this.ui().send(msg);
+    this.lookButtons = {
+      reveal: h(
+        'button.btn.small',
+        { type: 'button', title: 'Show these cards to everyone', onclick: () => send({ t: 'reveal', iids: this.ui().view.looking.map((c) => c.iid) }) },
+        'Reveal all',
+      ),
+      spacer: h('span.spacer'),
+      shuffle: h('button.btn.small', { type: 'button', onclick: () => (send({ t: 'closeLook' }), send({ t: 'shuffle' })) }, 'Done and shuffle'),
+      done: h('button.btn.small.accent', { type: 'button', title: 'Stop looking; the rest stay where they are', onclick: () => send({ t: 'closeLook' }) }, 'Done'),
+    };
+    this.revealEl.append(this.revealText, h('button.mini', { type: 'button', onclick: () => send({ t: 'hideRevealed' }) }, 'Hide'));
+    this.element.append(this.revealEl, this.lookEl, this.pileEl, this.tokenEl);
+    // Built once: state updates change the contents, never the filter input, so typing is not interrupted.
+    this.lookEl.append(panel(this.lookTitle, null, this.lookFilter, this.lookGrid, this.lookActions));
+    const closePile = (): void => {
+      this.pile = null;
+      this.render();
+    };
+    this.pileEl.append(panel(this.pileTitle, closePile, this.pileEmpty, this.pileGrid, this.pileHint));
+    this.revealEl.hidden = this.lookEl.hidden = this.pileEl.hidden = this.tokenEl.hidden = true;
+    this.lookFilter.addEventListener('input', () => this.renderLook());
+    this.tokenSearch.addEventListener('input', () => this.renderTokenResults());
+  }
+
+  /** Told what the viewer sends, so a search stays a search after a card is put back into the library. */
+  noteSent(msg: ClientMsg): void {
+    if (msg.t !== 'look') return;
+    this.searching = msg.n === 'all';
+    this.lookFilter.value = '';
+  }
+
+  openPile(seat: number, zone: PublicZone): void {
+    this.pile = { seat, zone };
+    this.render();
+  }
+
+  openTokens(): void {
+    this.tokensOpen = true;
+    this.tokenSearch.value = '';
+    this.render();
+    this.tokenSearch.focus();
+  }
+
+  render(): void {
+    this.renderPile();
+    this.renderLook();
+    this.renderReveal();
+    this.renderTokens();
+  }
+
+  private renderPile(): void {
+    const ui = this.ui();
+    const target = this.pile;
+    const p = target ? ui.view.players.find((x) => x.seat === target.seat) : undefined;
+    if (!target || !p) {
+      this.pileEl.hidden = true;
+      this.pileGrid.replaceChildren();
+      return;
+    }
+    const cards = [...p.zones[target.zone]].reverse(); // newest first
+    const whose = p.seat === ui.view.seat ? 'Your' : `${p.name}'s`;
+    setText(this.pileTitle, `${whose} ${ZONE_NAME[target.zone]} · ${cards.length}`);
+    setChildren(this.pileGrid, cards.map((c) => ui.card('viewer', c, target.zone)));
+    this.pileEmpty.hidden = cards.length > 0;
+    this.pileGrid.hidden = cards.length === 0;
+    this.pileHint.hidden = p.seat !== ui.view.seat || cards.length === 0;
+    this.pileEl.hidden = false;
+  }
+
+  private renderLook(): void {
+    const ui = this.ui();
+    const looking = ui.view.looking;
+    if (looking.length === 0) {
+      this.lookEl.hidden = true;
+      this.lookGrid.replaceChildren();
+      this.lookTiles.clear();
+      this.lookFilter.value = '';
+      this.lookIds = [];
+      // A look that was just requested has not arrived yet, so only forget a finished one.
+      if (this.lookWasOpen) this.searching = null;
+      this.lookWasOpen = false;
+      return;
+    }
+    this.lookWasOpen = true;
+    const ids = looking.map((c) => c.iid);
+    if (isNewLook(this.lookIds, ids)) this.lookFilter.value = '';
+    this.lookIds = ids;
+    const total = viewerOf(ui.view)?.libraryCount ?? looking.length;
+    // After a reload there was no request to go by: the whole library means a search.
+    this.searching ??= looking.length >= total && total > 1;
+    const search = this.searching;
+    const query = lookQuery(search, this.lookFilter.value);
+    const shown = query
+      ? looking.filter((c) => {
+          const data = lookup(ui.index, c);
+          return `${c.ref?.name ?? ''} ${data?.typeLine ?? ''}`.toLowerCase().includes(query);
+        })
+      : looking;
+
+    for (const iid of this.lookTiles.keys()) if (!looking.some((c) => c.iid === iid)) this.lookTiles.delete(iid);
+    setChildren(this.lookGrid, shown.map((card) => this.lookTile(card, looking.indexOf(card))));
+    const { reveal, spacer, shuffle, done } = this.lookButtons;
+    reveal.disabled = looking.length > LIMITS.maxReveal;
+    setChildren(this.lookActions, [reveal, spacer, ...(search ? [shuffle] : []), done]);
+    setText(
+      this.lookTitle,
+      search ? `Searching your library · ${looking.length}` : `Looking at ${looking.length} card${looking.length === 1 ? '' : 's'} of your library, top first`,
+    );
+    this.lookFilter.hidden = !search;
+    this.lookEl.hidden = false;
+  }
+
+  private lookTile(card: CardView, position: number): HTMLElement {
+    const ui = this.ui();
+    let tile = this.lookTiles.get(card.iid);
+    if (!tile) {
+      const iid = card.iid;
+      const button = (label: string, to: Zone, title: string, index?: number): HTMLElement =>
+        h('button.mini', { type: 'button', title, onclick: () => ui.send({ t: 'move', iid, to, ...(index === undefined ? {} : { index }) }) }, label);
+      const label = h('div.look-pos');
+      const holder = h('div.look-card');
+      const el = h(
+        'div.look-tile',
+        null,
+        label,
+        holder,
+        h(
+          'div.look-btns',
+          null,
+          button('Hand', 'hand', 'Put into your hand'),
+          button('Field', 'battlefield', 'Put onto the battlefield'),
+          button('Grave', 'graveyard', 'Put into your graveyard'),
+          button('Exile', 'exile', 'Exile'),
+          button('Top', 'library', 'Put on top of the library (it leaves this view)', 0),
+          button('Bottom', 'library', 'Put on the bottom of the library', -1),
+        ),
+      );
+      tile = { el, position: label, holder };
+      this.lookTiles.set(iid, tile);
+    }
+    setText(tile.position, `#${position + 1}`);
+    setChildren(tile.holder, [ui.card('look', card, 'library')]);
+    return tile.el;
+  }
+
+  private renderReveal(): void {
+    const ui = this.ui();
+    const mine = ui.view.revealed.filter((r) => r.owner === ui.view.seat);
+    this.revealEl.hidden = mine.length === 0;
+    setText(this.revealText, `You are revealing ${mine.length} card${mine.length === 1 ? '' : 's'}: ${mine.map((r) => r.card.ref?.name ?? '?').join(', ')}`);
+  }
+
+  private renderTokens(): void {
+    if (!this.tokensOpen) {
+      this.tokenEl.hidden = true;
+      return;
+    }
+    this.tokenEl.hidden = false;
+    if (this.tokenEl.childElementCount === 0) {
+      this.tokenEl.append(
+        panel(
+          'Create a token',
+          () => {
+            this.tokensOpen = false;
+            this.render();
+          },
+          this.tokenSearch,
+          this.tokenResults,
+        ),
+      );
+    }
+    this.renderTokenResults();
+  }
+
+  private renderTokenResults(): void {
+    const ui = this.ui();
+    const me = viewerOf(ui.view);
+    const suggested = new Set<string>();
+    for (const card of [...(me?.zones.battlefield ?? []), ...ui.view.hand, ...(me?.zones.command ?? [])]) {
+      const data = lookup(ui.index, card);
+      if (data) for (const name of relatedTokenNames(data)) suggested.add(name);
+    }
+    const query = this.tokenSearch.value.trim().toLowerCase();
+    const signature = JSON.stringify([query, [...suggested]]);
+    if (signature === this.tokensDrawn) return;
+    this.tokensDrawn = signature;
+    const button = (name: string, card: IndexCard | undefined, note: string): HTMLElement =>
+      h(
+        'button.token-item',
+        { type: 'button', title: card?.text ?? '', onclick: () => ui.send({ t: 'token', ref: card ? tokenRefFor(card) : { name, set: '', num: '' } }) },
+        h('span', null, name),
+        h('span.muted', null, note || (card ? [card.pt, card.typeLine].filter(Boolean).join(' · ') : 'not in your database')),
+      );
+    const out: HTMLElement[] = [];
+    const fromCards = [...suggested].filter((n) => !query || n.toLowerCase().includes(query));
+    if (fromCards.length > 0) {
+      out.push(h('div.menu-header', null, 'From your cards'));
+      for (const name of fromCards) out.push(button(name, ui.index.byName.get(name), ''));
+    }
+    if (query.length >= 2) {
+      const hits = allTokens(ui.index).filter((c) => c.name.toLowerCase().includes(query)).slice(0, 40);
+      out.push(h('div.menu-header', null, hits.length > 0 ? 'Tokens' : 'No tokens match'));
+      for (const card of hits) out.push(button(card.name, card, ''));
+    } else if (fromCards.length === 0) out.push(h('div.muted.pad', null, 'Type at least two letters to search.'));
+    this.tokenResults.replaceChildren(...out);
+  }
+}

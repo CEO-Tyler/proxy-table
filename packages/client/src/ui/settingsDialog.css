@@ -1,0 +1,8 @@
+.settings-backdrop { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: rgb(0 0 0 / 55%); }
+.settings-panel { display: flex; flex-direction: column; width: min(640px, 94vw); max-height: 88vh; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.settings-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+.settings-head h2 { margin: 0; font-size: 16px; }
+.settings-body { overflow: auto; padding: 4px 14px 14px; }
+.settings-section { padding-block: 10px; border-bottom: 1px solid var(--line); }
+.settings-section:last-child { border-bottom: 0; }
+.settings-content { display: flex; flex-direction: column; gap: 8px; }

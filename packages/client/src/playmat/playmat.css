@@ -1,0 +1,9 @@
+.playmat-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.playmat-swatch { height: 54px; background-size: cover; border: 2px solid var(--line); border-radius: 6px; color: #fff; text-shadow: 0 1px 3px #000, 0 0 2px #000; cursor: pointer; }
+.playmat-swatch.chosen { border-color: var(--accent); }
+.playmat-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.playmat-preview { width: 240px; height: 110px; background-color: var(--felt); border: 1px solid var(--line); border-radius: 6px; }
+.playmat-preview[hidden] { display: none; }
+/* Text drawn straight on a mat stays readable on a light one. */
+.me > .bf.empty > .others::after { text-shadow: 0 1px 3px #000, 0 0 2px #000; }
+[data-section='playmat'] .form-error:empty { display: none; }

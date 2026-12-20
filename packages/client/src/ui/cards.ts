@@ -1,0 +1,271 @@
+// Card elements on the table: built once per card and place, updated in place on each render (so
+// images never reload), with click-to-tap, drag and drop, and the right-click menu.
+import type { CardView, Zone } from '@proxytable/shared';
+import { cardArt, cardBack } from './cardFace.js';
+import { h, setChildren } from './dom.js';
+import { counterRow, openMenu, type MenuEntry } from './menus.js';
+import type { Slot, Ui } from './uiTypes.js';
+import { doubleClickTarget, lookup, refKey, relatedTokenNames, tokenRefFor, transformChoice } from './viewModel.js';
+
+const DRAG_TYPE = 'application/x-proxytable-card';
+
+interface CardMeta {
+  card: CardView;
+  zone: Zone;
+  mine: boolean;
+  slot: Slot;
+}
+
+interface Entry {
+  el: HTMLElement;
+  artKey: string;
+  art: HTMLElement;
+  badges: HTMLElement;
+}
+
+const ZONE_LABEL: Readonly<Record<Zone, string>> = {
+  hand: 'Hand',
+  battlefield: 'Battlefield',
+  graveyard: 'Graveyard',
+  exile: 'Exile',
+  command: 'Command zone',
+  library: 'Library',
+};
+
+/** How long the pointer must rest on a card before the side panel shows it. */
+const HOVER_MS = 120;
+
+export class CardElements {
+  // Without the delay, moving the pointer to the panel (to press Flip) would switch cards on the way.
+  private hover: ReturnType<typeof setTimeout> | undefined;
+  private entries = new Map<string, Entry>();
+  private used = new Set<string>();
+  private readonly meta = new WeakMap<HTMLElement, CardMeta>();
+
+  constructor(private readonly ui: () => Ui) {}
+
+  beginRender(): void {
+    this.used = new Set();
+  }
+
+  /** Drops elements for cards that were not shown this render. */
+  endRender(): void {
+    for (const key of this.entries.keys()) if (!this.used.has(key)) this.entries.delete(key);
+  }
+
+  get(slot: Slot, card: CardView, zone: Zone, opts: { small?: boolean } = {}): HTMLElement {
+    const ui = this.ui();
+    const key = `${slot}:${card.iid}`;
+    this.used.add(key);
+    const mine = card.owner === ui.view.seat;
+    const hidden = card.ref === null || card.faceDown;
+    const artKey = hidden ? `back:${card.ref ? refKey(card.ref) : ''}` : `face:${refKey(card.ref!)}`;
+
+    let entry = this.entries.get(key);
+    if (!entry || entry.artKey !== artKey) {
+      const art = hidden ? cardBack() : cardArt(card.ref!, lookup(ui.index, card), ui.images);
+      if (entry) {
+        entry.art.replaceWith(art);
+        entry.art = art;
+        entry.artKey = artKey;
+      } else {
+        const badges = h('div.badges');
+        const el = h('div.card', null, art, badges);
+        this.wire(el);
+        entry = { el, artKey, art, badges };
+        this.entries.set(key, entry);
+      }
+    }
+
+    const { el } = entry;
+    this.meta.set(el, { card, zone, mine, slot });
+    el.dataset.iid = card.iid;
+    el.draggable = mine;
+    el.classList.toggle('small', opts.small === true);
+    el.classList.toggle('tapped', card.tapped);
+    el.classList.toggle('facedown', card.faceDown);
+    el.classList.toggle('token', card.token);
+    el.classList.toggle('mine', mine);
+    const info = mine ? ui.casts.get(card.iid) : undefined;
+    el.classList.toggle('v-castable', info?.verdict.status === 'castable');
+    el.classList.toggle('v-check', info?.verdict.status === 'check');
+    el.classList.toggle('v-short', info?.verdict.status === 'short-colors' || info?.verdict.status === 'short-mana');
+    const name = card.ref?.name ?? 'Face-down card';
+    el.title = info ? `${name}: ${info.reason}` : card.faceDown && mine ? `${name} (face-down)` : name;
+
+    const badges: HTMLElement[] = [];
+    if (info && info.verdict.status !== 'castable' && zone !== 'battlefield') {
+      // The face already carries the "missing in your database" tag.
+      badges.push(h('span.badge.why', null, info.reason.replace(/: missing in your database$/, '')));
+    } else if (info?.verdict.status === 'castable' && (info.verdict.lifeCost > 0 || info.verdict.maxX !== undefined)) {
+      badges.push(h('span.badge.why.ok', null, info.reason.replace(/^castable,? ?/, '')));
+    }
+    for (const [kind, n] of Object.entries(card.counters)) {
+      if (n === 0) continue;
+      badges.push(kind === 'tax' ? h('span.badge.tax', { title: 'Commander tax' }, `tax ${n}`) : h('span.badge.counter', { title: `${kind} counters` }, `${kind} ×${n}`));
+    }
+    if (card.token) badges.push(h('span.badge.tok', null, 'token'));
+    if (card.faceDown && mine) badges.push(h('span.badge.fd', null, card.ref?.name ?? 'face-down'));
+    setChildren(entry.badges, badges);
+    return el;
+  }
+
+  private wire(el: HTMLElement): void {
+    el.addEventListener('mouseenter', () => {
+      clearTimeout(this.hover);
+      this.hover = setTimeout(() => {
+        const m = this.meta.get(el);
+        if (m) this.ui().showDetails(m.card, m.zone);
+      }, HOVER_MS);
+    });
+    el.addEventListener('mouseleave', () => clearTimeout(this.hover));
+    el.addEventListener('click', (e) => {
+      const m = this.meta.get(el);
+      if (!m?.mine || m.zone !== 'battlefield') return;
+      e.stopPropagation();
+      this.ui().send({ t: 'tap', iid: m.card.iid, tapped: !m.card.tapped });
+    });
+    el.addEventListener('dblclick', (e) => {
+      const m = this.meta.get(el);
+      const to = m ? doubleClickTarget(m.slot, m.zone, m.mine) : null;
+      if (!m || to === null) return;
+      e.stopPropagation();
+      this.ui().send({ t: 'move', iid: m.card.iid, to });
+    });
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      const m = this.meta.get(el);
+      if (!m) return;
+      const ui = this.ui();
+      clearTimeout(this.hover);
+      ui.showDetails(m.card, m.zone);
+      if (m.mine) openMenu(e.clientX, e.clientY, cardMenu(ui, m.card, m.zone));
+    });
+    el.addEventListener('dragstart', (e) => {
+      const m = this.meta.get(el);
+      if (!m?.mine || !e.dataTransfer) return;
+      e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ iid: m.card.iid, from: m.zone }));
+      e.dataTransfer.effectAllowed = 'move';
+      el.classList.add('dragging');
+    });
+    el.addEventListener('dragend', () => el.classList.remove('dragging'));
+  }
+}
+
+/**
+ * Makes a persistent element a drop target for the viewer's own cards. Dropping on the library
+ * puts the card on top; with Shift held, or while mulligan cards are owed, on the bottom.
+ */
+export function dropZone(el: HTMLElement, zone: Zone, ui: () => Ui): void {
+  el.dataset.drop = zone;
+  el.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer?.types.includes(DRAG_TYPE)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    el.classList.add('drop-over');
+  });
+  el.addEventListener('dragleave', (e) => {
+    if (!el.contains(e.relatedTarget as Node | null)) el.classList.remove('drop-over');
+  });
+  el.addEventListener('drop', (e) => {
+    el.classList.remove('drop-over');
+    const raw = e.dataTransfer?.getData(DRAG_TYPE);
+    if (!raw) return;
+    e.preventDefault();
+    let data: { iid?: unknown; from?: unknown };
+    try {
+      data = JSON.parse(raw) as typeof data;
+    } catch {
+      return;
+    }
+    if (typeof data.iid !== 'string') return;
+    if (data.from === zone && zone !== 'library') return;
+    const current = ui();
+    if (zone === 'library') {
+      const owed = current.view.players.find((p) => p.seat === current.view.seat)?.owedBottom ?? 0;
+      const bottom = e.shiftKey || (owed > 0 && data.from === 'hand');
+      current.send({ t: 'move', iid: data.iid, to: 'library', index: bottom ? -1 : 0 });
+    } else current.send({ t: 'move', iid: data.iid, to: zone });
+  });
+}
+
+/** The right-click menu for one of the viewer's own cards. */
+export function cardMenu(ui: Ui, card: CardView, zone: Zone): MenuEntry[] {
+  const data = lookup(ui.index, card);
+  const iid = card.iid;
+  const move = (to: Zone, extra: { index?: number; faceDown?: boolean } = {}): void => ui.send({ t: 'move', iid, to, ...extra });
+  const entries: MenuEntry[] = [{ header: `${card.ref?.name ?? 'Face-down card'} · ${ZONE_LABEL[zone]}` }];
+
+  if (zone === 'battlefield') {
+    entries.push({ label: card.tapped ? 'Untap' : 'Tap', action: () => ui.send({ t: 'tap', iid, tapped: !card.tapped }) });
+  }
+  if (zone === 'battlefield' || zone === 'exile') {
+    entries.push({ label: card.faceDown ? 'Turn face up' : 'Turn face down', action: () => ui.send({ t: 'faceDown', iid, down: !card.faceDown }) });
+  }
+  if (zone === 'battlefield') {
+    const flip = transformChoice(card, ui.index);
+    if (flip) {
+      const label = flip.ref === null ? 'Transform back' : 'Transform';
+      entries.push({ label, hint: flip.ref?.name ?? '', action: () => ui.send({ t: 'transform', iid, ref: flip.ref }) });
+    }
+    if (card.ref !== null) {
+      const name = data?.name ?? card.ref.name; // overrides are kept per card name
+      entries.push({ label: 'Set what this taps for…', action: () => ui.editSource(name) });
+      if (ui.overrides.get(name)) entries.push({ label: 'Clear mana override', action: () => ui.clearSource(name) });
+    }
+  }
+  if (zone === 'hand' || zone === 'library') {
+    entries.push({ label: 'Reveal to everyone', action: () => ui.send({ t: 'reveal', iids: [iid] }) });
+  }
+
+  entries.push({ separator: true }, { header: 'Move to' });
+  const targets: [Zone, string][] = [
+    ['hand', 'Hand'],
+    ['battlefield', 'Battlefield'],
+    ['graveyard', 'Graveyard'],
+    ['exile', 'Exile'],
+    ['command', 'Command zone'],
+  ];
+  for (const [to, label] of targets) if (to !== zone) entries.push({ label, action: () => move(to) });
+  if (zone !== 'battlefield') entries.push({ label: 'Battlefield, face down', action: () => move('battlefield', { faceDown: true }) });
+  if (zone !== 'exile') entries.push({ label: 'Exile, face down', action: () => move('exile', { faceDown: true }) });
+  entries.push({ label: 'Top of library', action: () => move('library', { index: 0 }) });
+  entries.push({ label: 'Bottom of library', action: () => move('library', { index: -1 }) });
+
+  if (zone === 'battlefield' || zone === 'command') {
+    entries.push({ separator: true }, { header: zone === 'command' ? 'Commander tax' : 'Counters' });
+    const change = (kind: string) => (delta: number) => ui.send({ t: 'counter', iid, kind, delta });
+    if (zone === 'command') entries.push({ element: counterRow('tax', card.counters.tax ?? 0, change('tax'), 2) });
+    else {
+      const kinds = new Set(['+1/+1', ...Object.keys(card.counters).filter((k) => k !== 'tax')]);
+      for (const kind of kinds) entries.push({ element: counterRow(kind, card.counters[kind] ?? 0, change(kind)) });
+      entries.push({ element: customCounter((kind) => change(kind)(1)) });
+    }
+  }
+
+  const tokens = data ? relatedTokenNames(data) : [];
+  if (tokens.length > 0) {
+    entries.push({ separator: true }, { header: 'Create token' });
+    for (const name of tokens) {
+      const tokenCard = ui.index.byName.get(name);
+      entries.push({ label: name, action: () => ui.send({ t: 'token', ref: tokenCard ? tokenRefFor(tokenCard) : { name, set: '', num: '' } }) });
+    }
+  }
+  return entries;
+}
+
+/** "Add counter: [name] [Add]" for any counter kind (charge, loyalty, -1/-1 ...). */
+function customCounter(add: (kind: string) => void): HTMLElement {
+  const input = h('input.menu-text', { type: 'text', placeholder: 'other counter', maxLength: 32, list: 'counter-kinds' });
+  const go = (): void => {
+    const kind = input.value.trim();
+    if (/^[A-Za-z0-9+-][A-Za-z0-9:+/_ .-]{0,31}$/.test(kind)) {
+      add(kind);
+      input.value = '';
+    }
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') go();
+  });
+  return h('div.menu-field', null, input, h('button.mini', { type: 'button', onclick: go }, 'Add'));
+}

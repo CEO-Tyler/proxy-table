@@ -1,0 +1,102 @@
+// The custom playmats of the players in each room, kept apart from the game: they are never part of
+// a state packet. Memory is bounded across all rooms; a room's mats move with its seats and are
+// dropped with it.
+import { parsePlaymat, type Playmat, type ServerMsg } from '@proxytable/shared';
+import { TokenBucket } from './rateLimit.js';
+import { closeGap } from './seatShift.js';
+
+/** Most picture text held for all rooms together. */
+export const DEFAULT_MAX_PLAYMAT_BYTES = 64 * 1024 * 1024;
+/** Per socket: this many playmat messages at once, then one every two seconds. */
+const BURST = 8;
+const PER_SECOND = 0.5;
+
+const sizeOf = (mat: Playmat | undefined): number => (mat?.kind === 'image' ? mat.data.length : 0);
+
+/** The memory all rooms share for playmat pictures. */
+export class PlaymatBudget {
+  used = 0;
+
+  constructor(readonly max: number = DEFAULT_MAX_PLAYMAT_BYTES) {}
+
+  /** Trades `before` bytes for `after`; false (and nothing changes) when that would not fit. */
+  swap(before: number, after: number): boolean {
+    if (after > before && this.used - before + after > this.max) return false;
+    this.used += after - before;
+    return true;
+  }
+}
+
+/** What the server remembers about one socket. */
+export class PlaymatSocket {
+  /** Set once the client has asked for the others' mats, and cleared when it hides them. */
+  wants = false;
+  readonly bucket: TokenBucket;
+
+  constructor(now: () => number) {
+    this.bucket = new TokenBucket(PER_SECOND, BURST, now);
+  }
+}
+
+export interface PlaymatPeer {
+  send(msg: ServerMsg): void;
+  readonly playmat: PlaymatSocket;
+}
+
+/** One room's mats by seat. `peers` is the room's live seat -> connection map. */
+export class RoomPlaymats {
+  private readonly mats = new Map<number, Playmat>();
+
+  constructor(
+    private readonly budget: PlaymatBudget,
+    private readonly peers: ReadonlyMap<number, unknown>,
+  ) {}
+
+  /** A `playmat` message from the player in `seat`. Returns why it was refused, or null. */
+  receive(seat: number, peer: PlaymatPeer, m: Record<string, unknown>): { error: string; abuse: boolean } | null {
+    if (!peer.playmat.bucket.take()) return { error: 'Too many playmat changes; wait a moment.', abuse: true };
+    if (typeof m.hideOthers !== 'boolean') return { error: 'Malformed playmat message.', abuse: true };
+    let mat: Playmat | null | undefined;
+    if (m.mat !== undefined) {
+      mat = m.mat === null ? null : parsePlaymat(m.mat);
+      if (m.mat !== null && mat === null) return { error: 'That playmat was not accepted (PNG, JPEG or WebP up to 256 KB).', abuse: true };
+    }
+
+    const subscribed = peer.playmat.wants;
+    peer.playmat.wants = !m.hideOthers;
+    if (!subscribed && peer.playmat.wants) {
+      for (const [other, stored] of this.mats) if (other !== seat) peer.send({ t: 'playmat', seat: other, mat: stored });
+    }
+
+    if (mat === undefined) return null;
+    const before = this.mats.get(seat);
+    if (before === undefined && mat === null) return null;
+    if (!this.budget.swap(sizeOf(before), sizeOf(mat ?? undefined))) {
+      return { error: 'The server has no room for more playmat pictures right now. Choose a built-in mat instead.', abuse: false };
+    }
+    if (mat) this.mats.set(seat, mat);
+    else this.mats.delete(seat);
+    this.tell({ t: 'playmat', seat, mat }, peer);
+    return null;
+  }
+
+  /** `seat` was freed: its mat goes and the later ones move down, here and on every screen. */
+  removeSeat(seat: number): void {
+    this.budget.swap(sizeOf(this.mats.get(seat)), 0);
+    closeGap(this.mats, seat);
+    this.tell({ t: 'playmat', seat, mat: null, removed: true });
+  }
+
+  /** The room is going away. */
+  clear(): void {
+    for (const mat of this.mats.values()) this.budget.swap(sizeOf(mat), 0);
+    this.mats.clear();
+  }
+
+  private tell(msg: ServerMsg, except?: PlaymatPeer): void {
+    for (const holder of this.peers.values()) {
+      const peer = holder as PlaymatPeer;
+      if (peer !== except && peer.playmat?.wants) peer.send(msg);
+    }
+  }
+}
