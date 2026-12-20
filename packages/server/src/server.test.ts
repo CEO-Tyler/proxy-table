@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket, type ClientOptions } from 'ws';
 import type { CardRef, PlayerView, ServerMsg } from '@proxytable/shared';
+import { ManualClock } from './clock.js';
 import { startServer, type RunningServer, type ServerOptions } from './server.js';
 
 // ---- harness ---------------------------------------------------------------------------------
@@ -26,6 +27,15 @@ async function boot(opts: Partial<ServerOptions> = {}): Promise<RunningServer> {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * A server whose clock and timers move only when the test says: no timing test depends on load.
+ * Pings are off unless asked for, since one advance can span several ping intervals.
+ */
+async function bootClocked(opts: Partial<ServerOptions> = {}): Promise<{ server: RunningServer; clock: ManualClock }> {
+  const clock = new ManualClock();
+  return { server: await boot({ now: clock.now, timers: clock, pingIntervalMs: 0, ...opts }), clock };
+}
 
 const isReply = (m: ServerMsg) => m.t === 'seat' || m.t === 'error';
 
@@ -375,6 +385,69 @@ describe('rooms and play over websockets', () => {
   });
 });
 
+describe('what a message sends back', () => {
+  it('drops a client that stops reading, mid-broadcast, and the others still get every update', async () => {
+    const server = await boot({ rateLimit: { perSecond: 1e6, burst: 1e6 } });
+    const [a, b, c] = [await TestClient.connect(server), await TestClient.connect(server), await TestClient.connect(server)];
+    await a.join('ABCD', 'Ann');
+    await b.join('ABCD', 'Bob'); // seat 1: in the middle of every broadcast
+    await c.join('ABCD', 'Cy');
+    await syncThrough(a, [a, b, c], 'ready');
+    const socket = (b.ws as unknown as { _socket: { pause(): void; resume(): void } })._socket;
+    socket.pause(); // Bob's tab stops reading; the server buffers for him until it gives up
+
+    const text = 'x'.repeat(490);
+    let sent = 0;
+    while (c.view.players[1]!.connected && sent < 5000) {
+      for (let i = 0; i < 50; i++) a.send({ t: 'chat', text: `${text} ${sent++}` });
+      await syncThrough(a, [a, c], `batch ${sent}`);
+    }
+    expect(c.view.players[1]!.connected).toBe(false);
+    const lines = (client: TestClient) => client.msgs.filter((m) => m.t === 'log' && m.text.startsWith(`Ann: ${text} `)).length;
+    expect(lines(a)).toBe(sent);
+    expect(lines(c)).toBe(sent);
+    socket.resume();
+    expect((await b.closed()).code).toBe(1006);
+  });
+
+  it('answers a refused message with the error alone, to the sender alone', async () => {
+    const { a, b } = await startedPair(await boot());
+    await syncThrough(a, [a, b], 'before');
+    const aMark = a.msgs.length;
+    const bMark = b.msgs.length;
+    b.send({ t: 'move', iid: 'no-such-card', to: 'hand' }); // refused
+    b.send({ t: 'draw', n: 0 }); // refused
+    await syncThrough(b, [a, b], 'after');
+    expect(b.msgs.slice(bMark).map((m) => m.t)).toEqual(['error', 'error', 'log', 'state']);
+    expect(a.msgs.slice(aMark).map((m) => m.t)).toEqual(['log', 'state']);
+  });
+
+  it('sends nothing at all for a message that changes nothing anyone can see', async () => {
+    const { a, b } = await startedPair(await boot());
+    await syncThrough(a, [a, b], 'before');
+    const aMark = a.msgs.length;
+    const bMark = b.msgs.length;
+    a.send({ t: 'closeLook' }); // nothing was being looked at
+    a.send({ t: 'hideRevealed' }); // nothing was revealed
+    await syncThrough(a, [a, b], 'after');
+    expect(a.msgs.slice(aMark).map((m) => m.t)).toEqual(['log', 'state']);
+    expect(b.msgs.slice(bMark).map((m) => m.t)).toEqual(['log', 'state']);
+  });
+
+  it('still sends a change to everyone, including a change only the sender can see', async () => {
+    const { a, b } = await startedPair(await boot());
+    await syncThrough(a, [a, b], 'before');
+    const bMark = b.msgs.length;
+    a.send({ t: 'look', n: 2 }); // logged, so both get a state
+    await a.until(() => a.view.looking.length === 2, 'the looked-at cards');
+    await b.until(() => b.msgs.slice(bMark).some((m) => m.t === 'state'), 'a state for Bob');
+    const mark = a.msgs.length;
+    a.send({ t: 'closeLook' }); // only Ann's own view changes
+    await a.until(() => a.view.looking.length === 0, 'the look closed');
+    expect(a.msgs.slice(mark).map((m) => m.t)).toEqual(['state']);
+  });
+});
+
 // ---- hostile input ---------------------------------------------------------------------------
 
 describe('bad input never reaches the game', () => {
@@ -424,21 +497,22 @@ describe('bad input never reaches the game', () => {
   });
 
   it('rate limits per socket: extra messages get an error and are dropped', async () => {
-    const server = await boot({ rateLimit: { perSecond: 1, burst: 3 }, maxStrikes: 1000 });
+    const { server, clock } = await bootClocked({ rateLimit: { perSecond: 1, burst: 3 }, maxStrikes: 1000 });
     const a = await TestClient.connect(server);
     const b = await TestClient.connect(server);
-    await a.join('ABCD', 'Ann'); // one token spent
+    await a.join('ABCD', 'Ann'); // one token spent, two left: the clock stands still, so none come back
     await b.join('ABCD', 'Bob');
 
     const mark = a.msgs.length;
     for (let i = 0; i < 10; i++) a.send({ t: 'chat', text: `spam ${i}` });
-    await a.until(() => a.errorsSince(mark).length >= 7, 'rate limit errors');
-    await sleep(100);
+    await a.until(() => a.errorsSince(mark).length === 8, 'rate limit errors');
+    await b.until(() => b.msgs.filter((m) => m.t === 'log' && /Ann: spam/.test(m.text)).length === 2, 'the two that fit');
     expect(a.errorsSince(mark).every((e) => /slow down/i.test(e))).toBe(true);
-    const delivered = b.msgs.filter((m) => m.t === 'log' && /Ann: spam/.test(m.text)).length;
-    expect(delivered).toBeGreaterThanOrEqual(1);
-    expect(delivered).toBeLessThanOrEqual(3);
-    expect(delivered + a.errorsSince(mark).length).toBe(10);
+
+    // A second later one token has come back.
+    clock.advance(1000);
+    await syncThrough(a, b, 'refilled');
+    expect(a.errorsSince(mark)).toHaveLength(8);
   });
 
   it('counts every click of a very fast burst under the default limits', async () => {
@@ -457,7 +531,7 @@ describe('bad input never reaches the game', () => {
     expect((await c.closed()).code).toBe(1008);
 
     // Flooding past the rate limit counts as abuse too.
-    const strict = await boot({ rateLimit: { perSecond: 1, burst: 3 }, maxStrikes: 5 });
+    const { server: strict } = await bootClocked({ rateLimit: { perSecond: 1, burst: 3 }, maxStrikes: 5 });
     const flood = await TestClient.connect(strict);
     await flood.join('ABCD', 'Ann');
     for (let i = 0; i < 40; i++) flood.send({ t: 'chat', text: `flood ${i}` });
@@ -465,12 +539,12 @@ describe('bad input never reaches the game', () => {
   });
 
   it('forgives old strikes: only sustained abuse closes the socket', async () => {
-    const server = await boot({ maxStrikes: 3, strikeForgiveMs: 100 });
+    const { server, clock } = await bootClocked({ maxStrikes: 3, strikeForgiveMs: 100 });
     const c = await TestClient.connect(server);
     c.ws.send('not json');
     c.ws.send('not json'); // two strikes, one short of closing
     await c.until(() => c.msgs.length === 2, 'two errors');
-    await sleep(350); // both forgiven by now
+    clock.advance(350); // both forgiven by now
     c.ws.send('not json');
     c.ws.send('not json');
     await c.until(() => c.msgs.length === 4, 'two more errors');
@@ -577,12 +651,12 @@ describe('seats and reconnects', () => {
   });
 
   it('keeps the seat of a player who leaves a started game', async () => {
-    const server = await boot({ seatGraceMs: 30 });
+    const { server, clock } = await bootClocked({ seatGraceMs: 30_000 });
     const { a, b } = await startedPair(server);
     b.send({ t: 'leave' });
     b.ws.close();
     await a.until(() => a.view.players[1]!.connected === false, 'Bob shown as disconnected');
-    await sleep(100);
+    clock.advance(10 * 30_000);
     await syncThrough(a, a, 'still two');
     expect(a.view.players).toHaveLength(2);
 
@@ -591,42 +665,58 @@ describe('seats and reconnects', () => {
   });
 
   it('frees a lobby seat whose socket closed, after seatGraceMs', async () => {
-    const server = await boot({ seatGraceMs: 50 });
+    const { server, clock } = await bootClocked({ seatGraceMs: 60_000 });
     const a = await TestClient.connect(server);
     const b = await TestClient.connect(server);
     await a.join('ROOM', 'Ann');
     await b.join('ROOM', 'Bob');
     await a.until(() => a.view.players.length === 2, 'two players');
     b.ws.close();
+    await a.until(() => a.view.players[1]?.connected === false, 'Bob shown as disconnected'); // the countdown is running
+    clock.advance(60_000 - 1);
+    await syncThrough(a, a, 'not yet');
+    expect(a.view.players).toHaveLength(2);
+    clock.advance(1);
     await a.until(() => a.view.players.length === 1, "Bob's seat freed");
     expect(a.msgs.some((m) => m.t === 'log' && m.text === 'Bob left')).toBe(true);
   });
 
   it('terminates a client that stops answering pings and shows its seat as disconnected', async () => {
-    const server = await boot({ pingIntervalMs: 40 });
+    const { server, clock } = await bootClocked({ pingIntervalMs: 30_000 });
     const mute = await TestClient.connect(server, { autoPong: false });
     const live = await TestClient.connect(server);
     await mute.join('ABCD', 'Ann');
     await live.join('ABCD', 'Bob');
+
+    const pinged = new Promise((resolve) => live.ws.once('ping', resolve));
+    clock.advance(30_000); // every socket is pinged
+    await pinged;
+    // The live client answered with a pong at once. The server's answer to a ping of its own, sent
+    // after that pong, proves the server has read the pong (a ping does not count as being alive).
+    await new Promise((resolve) => {
+      live.ws.once('pong', resolve);
+      live.ws.ping();
+    });
+    expect(mute.closeInfo).toBeNull();
+
+    clock.advance(30_000); // the silent one missed a whole interval
+    expect((await mute.closed()).code).toBe(1006);
     await live.until(() => live.view.players[0]!.connected === false, 'the silent client dropped');
     expect(live.view.players[1]!.connected).toBe(true); // the one that answers pings stays
-    expect((await mute.closed()).code).toBe(1006);
+    expect(live.ws.readyState).toBe(WebSocket.OPEN);
   });
 
   it('deletes a room once every seat has been disconnected for roomTtlMs', async () => {
-    const server = await boot({ roomTtlMs: 400 });
+    const { server, clock } = await bootClocked({ roomTtlMs: 60_000 }); // a lobby: unstartedRoomTtlMs is capped at this
     const a = await TestClient.connect(server);
     await a.join('ABCD', 'Ann');
     expect(server.roomCount()).toBe(1);
-    const left = Date.now();
     a.ws.close();
-    await a.closed();
-    await sleep(60);
+    await eventually(() => server.stats().emptyRooms === 1, 'the room to be empty');
+    clock.advance(60_000 - 1);
     expect(server.roomCount()).toBe(1); // not yet
-    const deadline = Date.now() + 3000;
-    while (server.roomCount() > 0 && Date.now() < deadline) await sleep(20);
+    clock.advance(1);
     expect(server.roomCount()).toBe(0);
-    expect(Date.now() - left).toBeGreaterThanOrEqual(380);
 
     // The same code starts a fresh room afterwards (the old seat key means nothing).
     const again = await TestClient.connect(server);
@@ -637,30 +727,64 @@ describe('seats and reconnects', () => {
   });
 
   it('keeps a room while anyone is connected and when its players return in time', async () => {
-    const server = await boot({ roomTtlMs: 300 });
+    const TTL = 60_000;
+    // The seats are held longer than the room, so the lobby keeps both of them throughout.
+    const { server, clock } = await bootClocked({ roomTtlMs: TTL, unstartedRoomTtlMs: TTL, seatGraceMs: 10 * TTL });
     const a = await TestClient.connect(server);
     const b = await TestClient.connect(server);
     await a.join('ABCD', 'Ann');
     await b.join('ABCD', 'Bob');
 
     a.ws.close(); // Bob is still there
-    await a.closed();
-    await sleep(450);
+    await b.until(() => b.view.players[0]!.connected === false, 'Ann shown as disconnected');
+    clock.advance(2 * TTL);
     expect(server.roomCount()).toBe(1);
 
     b.ws.close(); // now the room is empty, and the clock starts
-    await b.closed();
-    await sleep(120);
+    await eventually(() => server.stats().emptyRooms === 1, 'the room to be empty');
+    clock.advance(TTL / 2);
     const back = await TestClient.connect(server);
     expect(await back.join('ABCD', 'Ann', a.seatKey)).toMatchObject({ t: 'seat', seat: 0 });
-    await sleep(450); // would have expired by now if the clock had not been cancelled
+    clock.advance(2 * TTL); // would have expired by now if the clock had not been cancelled
     expect(server.roomCount()).toBe(1);
 
     back.ws.close();
-    await back.closed();
-    const deadline = Date.now() + 3000;
-    while (server.roomCount() > 0 && Date.now() < deadline) await sleep(20);
+    await eventually(() => server.stats().emptyRooms === 1, 'the room to be empty again');
+    clock.advance(TTL);
     expect(server.roomCount()).toBe(0);
+  });
+
+  it('a seat key from another room opens nothing of the seat it belongs to', async () => {
+    const server = await boot();
+    const { a } = await startedPair(server, 'GAME');
+    const other = await TestClient.connect(server);
+    await other.join('OTHR', 'Cy');
+
+    // Into a started game: refused, and no state at all.
+    const intruder = await TestClient.connect(server);
+    expect(await intruder.join('GAME', 'Cy', other.seatKey)).toMatchObject({ t: 'error', text: expect.stringMatching(/started/i) });
+    expect(intruder.msgs.some((m) => m.t === 'state')).toBe(false);
+
+    // Into a lobby: just a new seat with a new key; Ann's seat, hand and key stay hers.
+    const stray = await TestClient.connect(server);
+    expect(await stray.join('OTHR', 'Ann', a.seatKey)).toMatchObject({ t: 'seat', seat: 1 });
+    expect(stray.seatKey).not.toBe(a.seatKey);
+    expect(stray.view.hand).toEqual([]);
+    expect(stray.frames.join('')).not.toContain('ALPHA-card-');
+    await syncThrough(a, a, 'still mine');
+    expect(a.view.players[0]!.connected).toBe(true);
+  });
+
+  it('close() leaves no timer behind, also for lobby seats whose sockets it closes', async () => {
+    const { server, clock } = await bootClocked({ pingIntervalMs: 30_000 });
+    const a = await TestClient.connect(server);
+    const b = await TestClient.connect(server);
+    await TestClient.connect(server); // never joins: its join timer is running
+    await a.join('ABCD', 'Ann');
+    await b.join('ABCD', 'Bob');
+    expect(clock.pending).toBeGreaterThan(0);
+    await server.close();
+    expect(clock.pending).toBe(0);
   });
 
   it('close() disconnects clients, frees the port and may be called twice', async () => {
@@ -751,6 +875,43 @@ describe('static files', () => {
     expect([403, 404]).toContain((await rawRequest(server.port, '/../package.json')).status);
   });
 
+  it('serves no dot-file or dot-folder', async () => {
+    const root = makeSite();
+    writeFileSync(path.join(root, '.env'), 'DOT-MARKER');
+    mkdirSync(path.join(root, '.git'));
+    writeFileSync(path.join(root, '.git', 'config'), 'DOT-MARKER');
+    writeFileSync(path.join(root, 'assets', '.hidden.js'), 'DOT-MARKER');
+    const server = await boot({ staticDir: root });
+    for (const attempt of ['/.env', '/%2eenv', '/.git/config', '/.git/', '/assets/.hidden.js', '/assets/%2Ehidden.js', '/.git']) {
+      const r = await rawRequest(server.port, attempt);
+      expect(r.status, attempt).toBe(404);
+      expect(r.body, attempt).not.toContain('DOT-MARKER');
+    }
+  });
+
+  it('follows no symbolic link out of the static directory, but does follow one inside it', async (ctx) => {
+    const root = makeSite();
+    try {
+      symlinkSync(path.join(root, '..', 'package.json'), path.join(root, 'outside.json'));
+      symlinkSync(path.join(root, '..'), path.join(root, 'up'), 'dir');
+      symlinkSync(path.join(root, 'assets', 'app-1a2b3c.js'), path.join(root, 'alias.js'));
+    } catch {
+      ctx.skip(); // making links needs extra rights on some Windows setups
+    }
+    const server = await boot({ staticDir: root });
+    for (const attempt of ['/outside.json', '/up/package.json']) {
+      const r = await rawRequest(server.port, attempt);
+      expect(r.status, attempt).toBe(404);
+      expect(r.body, attempt).not.toContain('OUTSIDE-MARKER');
+    }
+    // An extensionless path through an outside link gets the app, never the file.
+    const route = await rawRequest(server.port, '/up');
+    expect(route.body).toContain('SPA-MARKER');
+    const inside = await rawRequest(server.port, '/alias.js');
+    expect(inside.status).toBe(200);
+    expect(inside.body).toContain('APP-MARKER');
+  });
+
   it('serves the websocket on the same port, and answers 404 over HTTP without a staticDir', async () => {
     const withSite = await boot({ staticDir: makeSite() });
     const c = await TestClient.connect(withSite);
@@ -766,25 +927,30 @@ describe('static files', () => {
 
 describe('room and connection limits', () => {
   it('deletes an empty lobby after unstartedRoomTtlMs, but a started game only after roomTtlMs', async () => {
-    const server = await boot({ roomTtlMs: 1500, unstartedRoomTtlMs: 150 });
+    const MIN = 60_000;
+    const { server, clock } = await bootClocked({ roomTtlMs: 30 * MIN, unstartedRoomTtlMs: 2 * MIN });
     const { a, b } = await startedPair(server, 'GAME');
     const lobby = await TestClient.connect(server);
     await lobby.join('LOBB', 'Cy');
     expect(server.roomCount()).toBe(2);
 
-    const left = Date.now();
     a.ws.close();
     b.ws.close();
     lobby.ws.close();
-    await eventually(() => server.roomCount() === 1, 'the empty lobby to be deleted');
-    expect(Date.now() - left).toBeGreaterThanOrEqual(130);
+    await eventually(() => server.stats().emptyRooms === 2, 'both rooms to be empty');
+    clock.advance(2 * MIN - 1);
+    expect(server.roomCount()).toBe(2);
+    clock.advance(1);
+    expect(server.roomCount()).toBe(1); // the lobby went
     // The started game is still there: its player can come back.
     const back = await TestClient.connect(server);
     expect(await back.join('GAME', 'Ann', a.seatKey)).toMatchObject({ t: 'seat', seat: 0, seatKey: a.seatKey });
     back.ws.close();
-    const closedAt = Date.now();
-    await eventually(() => server.roomCount() === 0, 'the started game to be deleted', 5000);
-    expect(Date.now() - closedAt).toBeGreaterThanOrEqual(1400);
+    await eventually(() => server.stats().emptyRooms === 1, 'the game to be empty again');
+    clock.advance(30 * MIN - 1);
+    expect(server.roomCount()).toBe(1);
+    clock.advance(1);
+    expect(server.roomCount()).toBe(0);
   });
 
   it('at maxRooms, a new room evicts the oldest empty unstarted one and the join succeeds', async () => {
@@ -807,34 +973,79 @@ describe('room and connection limits', () => {
     expect(await a2.join('AAAA', 'Ann', a!.seatKey)).toMatchObject({ t: 'error', text: expect.stringMatching(/too many rooms/i) });
   });
 
-  it('at maxRooms, refuses when every room is occupied or has a game in progress', async () => {
+  it('at maxRooms with no empty lobby, evicts the started game everyone left; refuses when every room is in use', async () => {
     const server = await boot({ maxRooms: 2 });
     const lone = await TestClient.connect(server);
     await lone.join('LONE', 'Ann');
     const { a, b } = await startedPair(server, 'GAME');
-    a.ws.close();
-    b.ws.close();
-    await eventually(() => server.stats().emptyRooms === 1, 'the game room to be empty');
 
     const late = await TestClient.connect(server);
     expect(await late.join('NEWW', 'Cy')).toMatchObject({ t: 'error', text: expect.stringMatching(/too many rooms/i) });
     expect(server.roomCount()).toBe(2);
-    // Nothing was evicted: the game's player can still come back.
+
+    a.ws.close();
+    b.ws.close();
+    await eventually(() => server.stats().emptyRooms === 1, 'the game room to be empty');
+    expect(await late.join('NEWW', 'Cy')).toMatchObject({ t: 'seat', seat: 0 });
+    expect(server.roomCount()).toBe(2);
+    // GAME went to make room: its old key starts nothing.
     const back = await TestClient.connect(server);
-    expect(await back.join('GAME', 'Ann', a.seatKey)).toMatchObject({ t: 'seat', seat: 0, seatKey: a.seatKey });
+    expect(await back.join('GAME', 'Ann', a.seatKey)).toMatchObject({ t: 'error', text: expect.stringMatching(/too many rooms/i) });
+  });
+
+  it('keeps a started game with one seat for soloRoomTtlMs once its player has gone', async () => {
+    const MIN = 60_000;
+    const { server, clock } = await bootClocked({ roomTtlMs: 30 * MIN, soloRoomTtlMs: 5 * MIN });
+    const a = await TestClient.connect(server);
+    await a.join('SOLO', 'Ann');
+    a.send(deck('ALPHA'));
+    a.send({ t: 'start' });
+    await a.until(() => a.view.started, 'the start');
+    a.ws.close();
+    await eventually(() => server.stats().emptyRooms === 1, 'the room to be empty');
+    clock.advance(5 * MIN - 1);
+    expect(server.roomCount()).toBe(1);
+    clock.advance(1);
+    expect(server.roomCount()).toBe(0);
   });
 
   it('closes a socket that has not joined within joinTimeoutMs (4000) and leaves joined ones alone', async () => {
-    const server = await boot({ joinTimeoutMs: 300 });
+    const { server, clock } = await bootClocked({ joinTimeoutMs: 10_000 });
     const idle = await TestClient.connect(server);
     const joined = await TestClient.connect(server);
     await joined.join('ABCD', 'Ann');
 
+    clock.advance(10_000 - 1);
+    // Still open: the server still answers it (a closing socket's messages are ignored).
+    idle.send({ t: 'draw', n: 1 });
+    await idle.until(() => idle.msgs.length === 1, 'an answer');
+    expect(idle.closeInfo).toBeNull();
+
+    clock.advance(1);
     expect((await idle.closed()).code).toBe(4000);
     expect(idle.msgs.at(-1)).toMatchObject({ t: 'error', text: expect.stringMatching(/join/i) });
-    await sleep(150);
+    clock.advance(10 * 10_000);
+    await syncThrough(joined, joined, 'still here');
     expect(joined.ws.readyState).toBe(WebSocket.OPEN); // its timer was cancelled by the join
-    expect(server.stats().sockets).toBe(1);
+    await eventually(() => server.stats().sockets === 1, 'the idle socket to be gone');
+  });
+
+  it('gives a socket whose join was refused a fresh joinTimeoutMs to try again', async () => {
+    const { server, clock } = await bootClocked({ joinTimeoutMs: 10_000 });
+    const c = await TestClient.connect(server);
+    clock.advance(9_000);
+    expect(await c.join('ab1d', 'Ann')).toMatchObject({ t: 'error' }); // refused: bad code
+    clock.advance(9_000); // 18 s after connecting, 9 s after the refusal
+    expect(await c.join('ABCD', 'Ann')).toMatchObject({ t: 'seat', seat: 0 });
+    clock.advance(60_000);
+    await syncThrough(c, c, 'seated');
+    expect(c.closeInfo).toBeNull();
+
+    // A refusal is not a way to stay unjoined for ever: the new window runs out too.
+    const d = await TestClient.connect(server);
+    expect(await d.join('ab1d', 'Dee')).toMatchObject({ t: 'error' });
+    clock.advance(10_000);
+    expect((await d.closed()).code).toBe(4000);
   });
 
   it('caps open sockets per address: the excess gets an error and a close, and room frees up when one leaves', async () => {
@@ -852,6 +1063,17 @@ describe('room and connection limits', () => {
     await eventually(() => server.stats().sockets === 1, 'the first socket to be released');
     const c4 = await TestClient.connect(server);
     expect(await c4.join('ABCD', 'Bob')).toMatchObject({ t: 'seat', seat: 1 });
+  });
+
+  it('ignores X-Forwarded-For: the TCP peer address is what is counted', async () => {
+    const server = await boot({ maxSocketsPerAddress: 2, maxRoomCreatesPerMinute: 1 });
+    const forwarded = (ip: string) => ({ headers: { 'X-Forwarded-For': ip } });
+    const c1 = await TestClient.connect(server, forwarded('203.0.113.1'));
+    const c2 = await TestClient.connect(server, forwarded('203.0.113.2'));
+    const c3 = await TestClient.connect(server, forwarded('203.0.113.3'));
+    expect((await c3.closed()).code).toBe(1008); // all three are 127.0.0.1
+    expect(await c1.join('AAAA', 'Ann')).toMatchObject({ t: 'seat' });
+    expect(await c2.join('BBBB', 'Bob')).toMatchObject({ t: 'error', text: expect.stringMatching(/created too many rooms/i) });
   });
 
   it('caps room creations per address per minute, and recovers when the window passes', async () => {

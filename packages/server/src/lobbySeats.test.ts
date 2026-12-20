@@ -275,4 +275,16 @@ describe('a lobby seat nobody is on', () => {
     second.reg.dispose();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('starts no countdown once the room has been disposed, as sockets close during shutdown', () => {
+    vi.useFakeTimers();
+    const { reg, room } = openRoom();
+    const ann = sit(room, 'Ann');
+    const bob = sit(room, 'Bob');
+    reg.dispose();
+    drop(room, ann);
+    drop(room, bob);
+    reg.release(room);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

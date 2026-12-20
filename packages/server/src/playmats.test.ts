@@ -172,6 +172,41 @@ describe('playmats over websockets', () => {
     expect(a.errors).toHaveLength(1);
   });
 
+  it('gives each room only its share of the picture memory', async () => {
+    const size = (picture(1000) as { data: string }).data.length;
+    const server = await boot({ maxPlaymatBytesPerRoom: size + 10 });
+    const a = await join(server, 'Ann', 'AAAA');
+    const b = await join(server, 'Bob', 'AAAA');
+    const c = await join(server, 'Cat', 'CCCC');
+    a.mat(picture(1000));
+    await a.sync();
+    b.mat(picture(1000));
+    await until(() => b.errors.length === 1, 'no room in this room');
+    expect(b.errors[0]).toMatch(/this room/i);
+    c.mat(picture(1000)); // another room has its own share
+    await c.sync();
+    expect(c.errors).toEqual([]);
+    a.mat(preset); // Ann's picture gives its share back
+    await a.sync();
+    b.mat(picture(1000));
+    await b.sync();
+    expect(b.errors).toHaveLength(1);
+  });
+
+  it('frees a room\'s pictures once nobody is connected; players send their own again on return', async () => {
+    const size = (picture(1000) as { data: string }).data.length;
+    const server = await boot({ maxPlaymatBytes: size + 10 });
+    const a = await join(server, 'Ann', 'AAAA');
+    a.mat(picture(1000));
+    await a.sync();
+    a.ws.close();
+    await until(() => server.stats().emptyRooms === 1, 'the room to be empty');
+    const b = await join(server, 'Bob', 'BBBB');
+    b.mat(picture(1000)); // fits: the empty room holds nothing
+    await b.sync();
+    expect(b.errors).toEqual([]);
+  });
+
   it('bounds the picture memory of all rooms together', async () => {
     const size = (picture(1000) as { data: string }).data.length;
     const server = await boot({ maxPlaymatBytes: size + 10 });
@@ -192,6 +227,21 @@ describe('playmats over websockets', () => {
 });
 
 describe('playmat memory', () => {
+  it('is returned when the last connection leaves a room', () => {
+    const budget = new PlaymatBudget();
+    const registry = new RoomRegistry({ ttlMs: 1000, unstartedTtlMs: 1000, maxRooms: 5, seatGraceMs: 1000, playmatBudget: budget, makeGame: () => new Game({ rng: () => 0.5 }) });
+    const room = registry.create('ABCD')!;
+    room.game.join('Ann');
+    const peer = { send: () => {}, evict: () => {}, playmat: { wants: false, bucket: { take: () => true } } };
+    room.attach(0, peer as never);
+    room.playmats.receive(0, peer as never, { hideOthers: false, mat: picture() });
+    expect(budget.used).toBeGreaterThan(0);
+    room.detach(0, peer as never);
+    registry.release(room);
+    expect(budget.used).toBe(0);
+    registry.dispose();
+  });
+
   it('is returned when a room is dropped', () => {
     const budget = new PlaymatBudget();
     const registry = new RoomRegistry({ ttlMs: 1000, unstartedTtlMs: 1000, maxRooms: 5, seatGraceMs: 1000, playmatBudget: budget, makeGame: () => new Game({ rng: () => 0.5 }) });

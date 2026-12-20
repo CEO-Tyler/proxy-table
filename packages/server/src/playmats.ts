@@ -1,23 +1,29 @@
 // The custom playmats of the players in each room, kept apart from the game: they are never part of
-// a state packet. Memory is bounded across all rooms; a room's mats move with its seats and are
-// dropped with it.
-import { parsePlaymat, type Playmat, type ServerMsg } from '@proxytable/shared';
+// a state packet. Memory is bounded across all rooms and per room; a room's mats move with its seats
+// and are dropped once nobody in it is connected (each client sends its own mat again after every
+// join, see client/src/playmat/sync.ts) and when the room goes.
+import { LIMITS, PLAYMAT_LIMITS, parsePlaymat, type Playmat, type ServerMsg } from '@proxytable/shared';
 import { TokenBucket } from './rateLimit.js';
 import { closeGap } from './seatShift.js';
 
 /** Most picture text held for all rooms together. */
 export const DEFAULT_MAX_PLAYMAT_BYTES = 64 * 1024 * 1024;
+/** Most picture text one room may hold: a full table of the largest pictures. */
+export const DEFAULT_MAX_PLAYMAT_BYTES_PER_ROOM = LIMITS.maxPlayers * PLAYMAT_LIMITS.maxMessageBytes;
 /** Per socket: this many playmat messages at once, then one every two seconds. */
 const BURST = 8;
 const PER_SECOND = 0.5;
 
 const sizeOf = (mat: Playmat | undefined): number => (mat?.kind === 'image' ? mat.data.length : 0);
 
-/** The memory all rooms share for playmat pictures. */
+/** The memory all rooms share for playmat pictures, and the most one room may take of it. */
 export class PlaymatBudget {
   used = 0;
 
-  constructor(readonly max: number = DEFAULT_MAX_PLAYMAT_BYTES) {}
+  constructor(
+    readonly max: number = DEFAULT_MAX_PLAYMAT_BYTES,
+    readonly perRoom: number = DEFAULT_MAX_PLAYMAT_BYTES_PER_ROOM,
+  ) {}
 
   /** Trades `before` bytes for `after`; false (and nothing changes) when that would not fit. */
   swap(before: number, after: number): boolean {
@@ -46,6 +52,8 @@ export interface PlaymatPeer {
 /** One room's mats by seat. `peers` is the room's live seat -> connection map. */
 export class RoomPlaymats {
   private readonly mats = new Map<number, Playmat>();
+  /** Picture text this room holds, all of it counted in the budget too. */
+  private used = 0;
 
   constructor(
     private readonly budget: PlaymatBudget,
@@ -71,9 +79,14 @@ export class RoomPlaymats {
     if (mat === undefined) return null;
     const before = this.mats.get(seat);
     if (before === undefined && mat === null) return null;
-    if (!this.budget.swap(sizeOf(before), sizeOf(mat ?? undefined))) {
+    const [was, now] = [sizeOf(before), sizeOf(mat ?? undefined)];
+    if (now > was && this.used - was + now > this.budget.perRoom) {
+      return { error: 'This room has no room for more playmat pictures. Choose a built-in mat instead.', abuse: false };
+    }
+    if (!this.budget.swap(was, now)) {
       return { error: 'The server has no room for more playmat pictures right now. Choose a built-in mat instead.', abuse: false };
     }
+    this.used += now - was;
     if (mat) this.mats.set(seat, mat);
     else this.mats.delete(seat);
     this.tell({ t: 'playmat', seat, mat }, peer);
@@ -82,15 +95,20 @@ export class RoomPlaymats {
 
   /** `seat` was freed: its mat goes and the later ones move down, here and on every screen. */
   removeSeat(seat: number): void {
-    this.budget.swap(sizeOf(this.mats.get(seat)), 0);
+    this.giveBack(sizeOf(this.mats.get(seat)));
     closeGap(this.mats, seat);
     this.tell({ t: 'playmat', seat, mat: null, removed: true });
   }
 
-  /** The room is going away. */
+  /** The room is going away, or nobody in it is connected: its mats and their memory go. */
   clear(): void {
-    for (const mat of this.mats.values()) this.budget.swap(sizeOf(mat), 0);
+    for (const mat of this.mats.values()) this.giveBack(sizeOf(mat));
     this.mats.clear();
+  }
+
+  private giveBack(bytes: number): void {
+    this.budget.swap(bytes, 0);
+    this.used -= bytes;
   }
 
   private tell(msg: ServerMsg, except?: PlaymatPeer): void {
