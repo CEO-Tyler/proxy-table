@@ -243,6 +243,13 @@ These need setting today (checked on 19 December 2026):
 - **Real cards in the Reality Fracture Jace deck:** Arcane Signet, Azorius Signet, Command Tower, Dimir
   Signet, Exotic Orchard, Fellwar Stone, Izzet Signet, Path of Ancestry, Rakdos Signet, Reflecting Pool
 
+## Table extras
+
+The gear button (**Settings**) holds sound volumes and your own sound files, card magnification,
+**Reset layout**, and your playmat. Drag the borders between panels to resize them. Opponents' hands
+show as card backs, and on your turn **Attack** tells an opponent you are attacking them.
+Command Tower and similar cards count your commander's colours.
+
 ## Known issues
 
 **Mana and highlights**
