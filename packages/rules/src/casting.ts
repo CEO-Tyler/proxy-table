@@ -180,6 +180,18 @@ export const startCast: CastingModule['startCast'] = (state, lib, seat, id, face
   const problem = castProblem(state, lib, seat, id, face);
   if (problem !== null) return no(problem);
   const card = getObject(state, id);
+  // CR 601.2b, 601.2h: an additional cost nobody could pay is refused at once, not after the rewind.
+  for (const a of chars(state, lib, id).abilities) {
+    if (a.ir.kind !== 'static') continue;
+    for (const m of a.ir.mods) {
+      if (!('rule' in m) || m.rule.k !== 'additionalCost') continue;
+      for (const part of m.rule.cost.parts) {
+        if (part.k === 'life' || part.k === 'removeCounters' || part.k === 'unread' || part.what.t === 'self') continue;
+        const n = typeof part.n === 'number' ? part.n : 1;
+        if (costs.candidatesFor(state, lib, seat, part, id).length < n) return no('You cannot pay the additional cost of that spell.');
+      }
+    }
+  }
   const info = faceInfo(state, lib, card, face) as FaceInfo;
   const from = card.zone;
 

@@ -165,7 +165,8 @@ function usable(state: GameState, lib: CardLibrary, seat: Seat, part: ObjectPart
 export function candidatesFor(state: GameState, lib: CardLibrary, seat: Seat, part: ObjectPart, source: ObjId | null): ObjId[] {
   if (part.what.t === 'self') return source !== null && usable(state, lib, seat, part, source, source, null) ? [source] : [];
   const zone = zoneOfPart(part);
-  const ids = [...zoneList(state, zone, seat)];
+  // A spell is not in hand any more when its costs are paid (CR 601.2a): it cannot be discarded to itself.
+  const ids = zoneList(state, zone, seat).filter((id) => zone !== 'hand' || id !== source);
   return ids.filter((id) => usable(state, lib, seat, part, source, id, (part.what as { filter: ObjectFilter }).filter));
 }
 

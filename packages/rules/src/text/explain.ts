@@ -45,6 +45,13 @@ function list(items: readonly string[], joiner: 'or' | 'and'): string {
 // ---------------------------------------------------------------------------------------------
 
 function nounOf(f: ObjectFilter, many: boolean): string {
+  if (f.allTypes || f.allSubtypes) {
+    // Both at once: "artifact creature", "Human Soldier".
+    const words = [...(f.allSubtypes ?? []), ...(f.subtypes ?? []), ...(f.allTypes ?? []), ...(f.types ?? [])];
+    const last = words.length - 1;
+    const tail = f.zone === 'stack' ? ' spell' + (many ? 's' : '') : f.token === true ? ' token' + (many ? 's' : '') : '';
+    return words.map((w, i) => (i === last && many && tail === '' ? plural(w) : w)).join(' ') + tail;
+  }
   const types = f.types ?? [];
   const subs = f.subtypes ?? [];
   const kind = f.zone === 'stack' ? 'spell' : f.token === true ? 'token' : null;
@@ -178,6 +185,7 @@ function tokenText(spec: TokenSpec, n: Quantity, tapped?: true, attacking?: true
   const tail = amountTail(n);
   const ta = attacking ? (many ? ' that are tapped and attacking' : " that's tapped and attacking") : '';
   const tappedWord = tapped && !attacking ? 'tapped ' : '';
+  if (spec.copyOf) return "a token that's a copy of " + refText(spec.copyOf);
   if (spec.predefined) return count + ' ' + tappedWord + spec.predefined + ' ' + (many ? 'tokens' : 'token') + ta + tail;
   if (spec.power === undefined && spec.name) return count + ' ' + tappedWord + spec.name + ' ' + (many ? 'tokens' : 'token') + ta + tail;
   const colors = spec.colors.length === 0 ? 'colorless' : list(spec.colors.map((c: Color) => COLOR_NAMES[c]), 'and');
@@ -281,7 +289,7 @@ function stepText(s: StepIR, next?: StepIR): { text: string; used: number } {
     }
     case 'shuffle': return one('shuffle your library');
     case 'move':
-      if (s.to === 'battlefield') return one('return ' + refText(s.what) + ' to the battlefield' + (s.tapped ? ' tapped' : ''));
+      if (s.to === 'battlefield') return one('return ' + refText(s.what) + ' to the battlefield' + (s.transformed ? ' transformed' : '') + (s.under === 'owner' ? " under its owner's control" : s.under === 'you' ? ' under your control' : '') + (s.tapped ? ' tapped' : ''));
       if (s.to === 'library') return one('put ' + refText(s.what) + (s.pos === 'bottom' ? " on the bottom of its owner's library" : " on top of its owner's library"));
       return one('move ' + refText(s.what));
     case 'addMana': return one(addManaText(s));
@@ -383,18 +391,21 @@ const STEP_WORDS: Partial<Record<Step, string>> = { upkeep: 'upkeep', draw: 'dra
 
 function triggerText(w: TriggerIR): string {
   const f = w.filter;
-  const subject = f ? aFilter(f) : '~';
+  const subject = w.subject === 'attached' ? 'the creature this is attached to' : w.oneOrMore && f ? 'one or more ' + filterText(f, true) : f ? aFilter(f) : '~';
   const whoseP = w.whose === 'opponent' ? 'an opponent' : w.whose === 'each' ? 'a player' : 'you';
   switch (w.ev) {
     case 'enters': return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' enters';
     case 'dies': return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' dies';
     case 'leaves': return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' leaves the battlefield';
-    case 'attacks': return 'Whenever ' + subject + ' attacks';
+    case 'attacks': return 'Whenever ' + subject + (w.oneOrMore ? ' attack' : ' attacks') + (w.alone ? ' alone' : '');
     case 'blocks': return 'Whenever ' + subject + ' blocks';
     case 'dealsDamage':
       return 'Whenever ' + subject + ' deals ' + (w.combat ? 'combat damage' : 'damage') + (w.whose === 'each' ? ' to a player' : w.whose === 'opponent' ? ' to an opponent' : '');
     case 'dealtDamage': return 'Whenever ' + subject + ' is dealt damage';
     case 'becomesTarget': return 'Whenever ' + subject + ' becomes the target of a spell or ability';
+    case 'becomesBlocked': return 'Whenever ' + subject + ' becomes blocked';
+    case 'untapped': return 'Whenever ' + subject + ' becomes untapped';
+    case 'transforms': return 'Whenever ' + subject + ' transforms';
     case 'tapped': return 'Whenever ' + subject + ' becomes tapped';
     case 'cast':
       if (f?.nameIsSelf) return 'When you cast ~';
@@ -510,6 +521,8 @@ function ruleText(r: Extract<StaticIR, { rule: unknown }>['rule']): string {
       if (r.zone === 'library') return 'You may cast ' + filterText({ ...r.cards, zone: 'stack' }, true) + ' from the top of your library';
       return 'You may play ' + filterText(r.cards, true) + ' from your ' + r.zone;
     case 'manual': return r.text;
+    case 'cantBeCountered': return "~ can't be countered";
+    case 'additionalCost': return 'As an additional cost to cast ~, ' + costText(r.cost).replace(/^[A-Z]/, (ch) => ch.toLowerCase());
     default: return r.k;
   }
 }

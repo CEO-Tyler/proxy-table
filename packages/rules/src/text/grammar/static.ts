@@ -6,7 +6,8 @@ import type { AbilityIR, ConditionIR, ObjectFilter, Quantity, ReplacementIR, Rul
 import type { P } from './kit.js';
 import { alt, lit, map, number, opt, punct, seq, tok, word } from './kit.js';
 import { manaRun } from './cost.js';
-import { asLongAs } from './condition.js';
+import { asLongAs, condition } from './condition.js';
+import { cost } from './cost.js';
 import { granted } from './effect.js';
 import { filterPhrase, sortFilter } from './filter.js';
 import { count } from './quantity.js';
@@ -113,6 +114,15 @@ const ruleChange: P<StaticRead> = alt<P<StaticRead>[]>(
 
 export const staticAbility: P<StaticRead> = alt(affectedChanges, ruleChange);
 
+/**
+ * Rules about casting the card itself, which an instant or sorcery can have too: "~ can't be
+ * countered" (CR 101.2) and an additional cost (CR 601.2b, 601.2f). The cost is read whole or not at all.
+ */
+export const spellRule: P<StaticRead> = alt<P<StaticRead>[]>(
+  map(seq(alt(lit("~ can't be countered"), lit("this spell can't be countered")), opt(lit('by spells or abilities'))), () => ({ mods: [rule({ k: 'cantBeCountered' })] })),
+  map(seq(lit('as an additional cost to cast'), alt(lit('~'), lit('this spell')), punct(','), cost), ([, , , c]) => ({ mods: [rule({ k: 'additionalCost', cost: c })] })),
+);
+
 const counterKind: P<string> = tok((tk) => (tk.k === 'pt' ? tk.p + '/' + tk.t : tk.k === 'word' && !['counter', 'counters'].includes(tk.w) && tk.n === undefined ? tk.w : null));
 
 /** "~ enters tapped", "~ enters with N <kind> counters on it" (CR 614.1c). */
@@ -121,7 +131,16 @@ export const entersReplacement: P<ReplacementIR[]> = alt<P<ReplacementIR[]>[]>(
     { event: 'enter', match: { what: 'self' }, apply: { k: 'entersTapped' } },
     { event: 'enter', match: { what: 'self' }, apply: { k: 'entersWithCounters', kind, n } },
   ]),
+  // "~ enters tapped unless you control ..." (CR 614.1c): only with a condition that is read.
+  map(seq(lit('~ enters tapped'), opt(punct(',')), word('unless'), condition), ([, , , unless]) =>
+    [{ event: 'enter' as const, match: { what: 'self' as const }, apply: { k: 'entersTapped' as const }, unless }]),
   map(lit('~ enters tapped'), () => [{ event: 'enter', match: { what: 'self' }, apply: { k: 'entersTapped' } }]),
+  // "If ~ would die, exile it instead" (CR 614.1a, 614.6).
+  map(seq(lit('if ~ would die'), opt(punct(',')), lit('exile it instead')), () =>
+    [{ event: 'zoneChange' as const, match: { what: 'self' as const, to: ['graveyard' as const] }, apply: { k: 'moveInstead' as const, to: 'exile' as const } }]),
+  // "Prevent all (combat) damage that would be dealt to ~" (CR 615.1a).
+  map(seq(lit('prevent all'), opt(word('combat')), lit('damage that would be dealt to'), alt(map(lit('~'), () => 'self' as const), map(filterPhrase, (f) => (f.plural ? f.f : null)))), ([, combat, , what]) =>
+    [{ event: 'damage' as const, match: combat ? { what, combat: true } : { what }, apply: { k: 'prevent' as const, n: 'all' as const } }]),
   map(seq(filterPhrase, lit('enter tapped')), ([f]) => (f.plural ? [{ event: 'enter' as const, match: { what: f.f }, apply: { k: 'entersTapped' as const } }] : null)),
   map(seq(lit('~ enters with'), count, opt(word('additional')), counterKind, word('counter', 'counters'), lit('on it')), ([, n, , kind]) =>
     [{ event: 'enter', match: { what: 'self' }, apply: { k: 'entersWithCounters', kind, n } }]),

@@ -21,8 +21,40 @@ const theBattlefield = opt(lit('the battlefield'));
 const withController = (f: ObjectFilter, yours: unknown): ObjectFilter =>
   (yours === undefined ? f : sortFilter({ ...f, controller: 'you' }));
 
+/** What an event is about, as the part of the trigger it fills in. */
+type About = Pick<TriggerIR, 'filter' | 'oneOrMore' | 'subject'>;
+
+/** "equipped creature", "enchanted creature": whatever the source is attached to. */
+const attachedSubject: P<About> = map(alt(lit('equipped creature'), lit('enchanted (creature|permanent|land|artifact)')), () => ({ subject: 'attached' as const }));
+
+/** "one or more creatures you control": once however many did it at the same time (CR 603.2c). */
+const groupSubject: P<About> = map(seq(lit('one or more'), filterPhrase), ([, f]) => ({ filter: f.f, oneOrMore: true as const }));
+
+/** Events whose subject is the attached permanent or a group; the verbs may be plural. */
+const aboutEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
+  map(seq(alt(attachedSubject, groupSubject), word('enters', 'enter'), theBattlefield, underYourControl), ([a, , , y]) =>
+    (a.subject ? null : { ev: 'enters' as const, ...a, ...(y === undefined || !a.filter ? {} : { filter: withController(a.filter, y) }) })),
+  map(seq(alt(attachedSubject, groupSubject), word('dies', 'die')), ([a]) => ({ ev: 'dies' as const, ...a })),
+  map(seq(alt(attachedSubject, groupSubject), lit('(attacks|attack) alone')), ([a]) => (a.oneOrMore ? null : { ev: 'attacks' as const, ...a, alone: true as const })),
+  map(seq(alt(attachedSubject, groupSubject), word('attacks', 'attack')), ([a]) => ({ ev: 'attacks' as const, ...a })),
+  map(seq(alt(attachedSubject, groupSubject), word('blocks', 'block')), ([a]) => ({ ev: 'blocks' as const, ...a })),
+  map(seq(alt(attachedSubject, groupSubject), lit('(becomes|become) blocked')), ([a]) => ({ ev: 'becomesBlocked' as const, ...a })),
+  map(seq(alt(attachedSubject, groupSubject), lit('(becomes|become) tapped')), ([a]) => ({ ev: 'tapped' as const, ...a })),
+  map(seq(alt(attachedSubject, groupSubject), lit('(deals|deal) combat damage to a player')), ([a]) => ({ ev: 'dealsDamage' as const, ...a, whose: 'each' as const, combat: true as const })),
+  map(seq(alt(attachedSubject, groupSubject), lit('(deals|deal) combat damage to an opponent')), ([a]) => ({ ev: 'dealsDamage' as const, ...a, whose: 'opponent' as const, combat: true as const })),
+  map(seq(alt(attachedSubject, groupSubject), lit('(deals|deal) combat damage')), ([a]) => ({ ev: 'dealsDamage' as const, ...a, combat: true as const })),
+  map(seq(alt(attachedSubject, groupSubject), lit('(deals|deal) damage')), ([a]) => ({ ev: 'dealsDamage' as const, ...a })),
+  map(seq(alt(attachedSubject, groupSubject), lit('is dealt damage')), ([a]) => ({ ev: 'dealtDamage' as const, ...a })),
+  // "Whenever you attack": one or more creatures you control attack (CR 508.1).
+  map(alt(lit('you attack with one or more creatures'), lit('you attack')), () => ({ ev: 'attacks' as const, filter: { types: ['creature' as const], controller: 'you' as const }, oneOrMore: true as const })),
+);
+
 /** "~ enters", "a creature dies", "another Soldier you control attacks" and the like. */
 const objectEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
+  map(seq(subject, lit('attacks alone')), ([f]) => ({ ev: 'attacks' as const, filter: f, alone: true as const })),
+  map(seq(subject, lit('becomes blocked')), ([f]) => ({ ev: 'becomesBlocked' as const, filter: f })),
+  map(seq(subject, lit('becomes untapped')), ([f]) => ({ ev: 'untapped' as const, filter: f })),
+  map(seq(subject, word('transforms')), ([f]) => ({ ev: 'transforms' as const, filter: f })),
   map(seq(subject, word('enters'), theBattlefield, underYourControl), ([f, , , y]) => ({ ev: 'enters' as const, filter: withController(f, y) })),
   map(seq(subject, word('dies')), ([f]) => ({ ev: 'dies' as const, filter: f })),
   map(seq(subject, lit('is put into a graveyard from the battlefield')), ([f]) => ({ ev: 'dies' as const, filter: f })),
@@ -89,6 +121,6 @@ const stepEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
 
 /** The whole trigger: "When/Whenever <event>" or "At <step>", without the comma. */
 export const trigger: P<TriggerIR> = alt<P<TriggerIR>[]>(
-  map(seq(word('when', 'whenever'), alt(objectEvent, playerEvent)), ([, e]) => e),
+  map(seq(word('when', 'whenever'), alt(aboutEvent, objectEvent, playerEvent)), ([, e]) => e),
   map(seq(word('at'), stepEvent), ([, e]) => e),
 );

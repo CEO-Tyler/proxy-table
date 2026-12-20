@@ -1,9 +1,13 @@
-// What the ability IR (ir.ts) cannot yet express, found while building the text compiler. Each
-// entry: what is missing, an invented example of the wording, how often the group's cards use it
-// (the survey of 1,482 abilities on 665 homemade cards; counts are of abilities whose text shows the
-// wording, so they are approximate), and what the compiler does with it today. The engine core
-// owns ir.ts; this list is the request. Until a gap is closed the ability compiles as partial (the
-// unread clause becomes a step the players carry out) or as unread, never as a guess.
+// What the ability IR (ir.ts) cannot yet express, or the text reader cannot yet reach. Each entry:
+// what is missing, an invented example of the wording, about how many of the group's abilities use
+// it (from the survey of 1,482 abilities on 665 homemade cards; after Stage 4 the counts are
+// estimates of what is left of each family), and what the compiler does with it today. Until a
+// gap is closed the ability compiles as partial (the unread clause becomes a step the players
+// carry out) or as unread, never as a guess. Closed in Stage 4: payments inside an effect, enters
+// tapped unless a condition, activation conditions and limits, trigger limits, looking at the top
+// cards, playing exiled cards, one-shot rule changes on objects, the attached creature as a
+// trigger's subject, two types at once in a filter, token copies, transform, sacrifices chosen by
+// a player, "can't be countered", fixed additional costs, and several trigger events.
 
 export interface IrGap {
   id: string;
@@ -20,98 +24,100 @@ export interface IrGap {
 
 export const IR_GAPS: readonly IrGap[] = [
   {
-    id: 'pay-unless',
-    what: 'An optional or forced payment inside an effect: "you may pay {2}. If you do, ...", "... unless that player pays {1}" (CR 118.12). No StepIR pays a cost.',
-    example: 'When ~ enters, you may pay {1}{G}. If you do, create a Treasure token.',
-    survey: 35,
-    compiledAs: 'partial: "pay ..." is a manual step inside the may',
+    id: 'group-payments',
+    what: 'A payment by a group, or one with a choice in it: "each opponent may pay {2}", "any player may pay", "pay {X}" inside an effect (CR 118.12). StepIR pay names one player and a fixed cost.',
+    example: 'When ~ enters, each opponent may pay {2}. If no one does, draw a card.',
+    survey: 6,
+    compiledAs: 'partial: the payment is a manual step',
   },
   {
     id: 'conditional-replacement',
-    what: 'A condition on a replacement effect, chiefly "~ enters tapped unless you control ..." (CR 614.1c, 614.12). ReplacementIR has no condition.',
-    example: '~ enters tapped unless you control two or more other lands.',
-    survey: 28,
+    what: 'A replacement whose "unless" is an action or a choice, not a state of the game: "~ enters tapped unless you pay 2 life", "unless you reveal a card" (CR 614.1c). ReplacementIR.unless is a condition.',
+    example: '~ enters tapped unless you reveal a Forest card from your hand.',
+    survey: 9,
     compiledAs: 'partial: entersTapped is kept out and the whole line is a manual replacement',
   },
   {
     id: 'activation-conditions',
-    what: 'Activation restrictions other than sorcery timing and once per turn: "Activate only if ...", "Activate only during your turn", "only once each turn and only as a sorcery" combined with a condition (CR 602.5).',
-    example: '{T}: Draw a card. Activate only if you control three or more artifacts.',
-    survey: 28,
+    what: 'Activation restrictions about what happened earlier in the turn or about a step: "Activate only if you attacked this turn", "only during combat" (CR 602.5). ConditionIR has no history.',
+    example: '{T}: Draw a card. Activate only if you attacked with a creature this turn.',
+    survey: 12,
     compiledAs: 'partial: the restriction sentence is a manual step',
   },
   {
     id: 'trigger-limit',
-    what: 'A trigger that fires only once each turn, or only on the first spell or card each turn (CR 603.2h).',
-    example: 'Whenever you draw your first card each turn, scry 1. This ability triggers only once each turn.',
-    survey: 30,
-    compiledAs: 'unread when the trigger names the first card or spell; partial (a manual step) for the limit sentence',
+    what: 'A trigger on the first, second or Nth event of a turn ("your first card each turn", "your second spell each turn", CR 603.2h). The sentence "This ability triggers only once each turn" is read.',
+    example: 'Whenever you draw your first card each turn, scry 1.',
+    survey: 14,
+    compiledAs: 'unread',
   },
   {
     id: 'library-look',
     spell: true,
-    what: 'Looking at, revealing or exiling the top N cards of a library and choosing among them; "exile the top card, you may play it this turn" (impulse draw).',
-    example: 'Look at the top three cards of your library. Put one of them into your hand and the rest on the bottom in any order.',
-    survey: 26,
+    what: 'Revealing cards until one of a kind turns up, and looking at an opponent\'s library or hand. dig and impulse cover a fixed number from the top of your own library.',
+    example: 'Reveal cards from the top of your library until you reveal a creature card. Put that card into your hand and the rest on the bottom of your library in a random order.',
+    survey: 8,
     compiledAs: 'unread, or partial when other clauses are read',
   },
   {
     id: 'one-shot-rules',
     spell: true,
-    what: 'Rule changes made by a resolving effect for a duration: "target creature can\'t block this turn", "it doesn\'t untap during its controller\'s next untap step". RuleModIR exists only as a static ability, with no duration step.',
-    example: "Tap target creature. It doesn't untap during its controller's next untap step.",
-    survey: 17,
-    compiledAs: 'partial: manual step',
-  },
-  {
-    id: 'attached-trigger-subject',
-    what: 'A trigger whose subject is the equipped or enchanted creature ("Whenever equipped creature attacks"). TriggerIR.filter cannot say "the permanent this is attached to".',
-    example: 'Whenever equipped creature deals combat damage to a player, draw a card.',
-    survey: 17,
-    compiledAs: 'unread',
-  },
-  {
-    id: 'prevent-damage',
-    spell: true,
-    what: 'Preventing damage as a one-shot step or shield (CR 615). ReplacementIR has prevent, but no step creates a prevention shield for a duration.',
-    example: 'Prevent all combat damage that would be dealt this turn.',
-    survey: 15,
-    compiledAs: 'partial or unread',
-  },
-  {
-    id: 'two-types-in-filter',
-    what: 'A filter needing all of several card types or subtypes at once ("artifact creature", "Human Soldier"): ObjectFilter.types and subtypes are alternatives (any of).',
-    example: 'Other artifact creatures you control get +1/+1.',
-    survey: 14,
-    compiledAs: 'the filter is refused, so the ability is unread or partial',
+    what: 'Rule changes about players made by a resolving effect: "players can\'t gain life this turn", "you may play an additional land this turn". StepIR rule covers objects (can\'t block, can\'t be blocked, doesn\'t untap).',
+    example: "Players can't gain life this turn.",
+    survey: 5,
+    compiledAs: 'unread or partial: manual step',
   },
   {
     id: 'copy',
-    what: 'Copying a spell or a permanent, token copies (CR 707).',
-    example: 'When ~ enters, create a token that\'s a copy of target creature you control.',
-    survey: 14,
-    compiledAs: 'none (an unread target) or partial',
+    spell: true,
+    what: 'Copying a spell or ability (CR 707.10) and copies with changes ("except it\'s a 1/1"). A plain token copy of an object is read (TokenSpec.copyOf).',
+    example: 'Copy target instant or sorcery spell. You may choose new targets for the copy.',
+    survey: 8,
+    compiledAs: 'unread or partial',
   },
   {
     id: 'keyword-actions',
-    what: 'Keyword actions with no step: proliferate, transform, explore, connive, amass, populate, adapt and similar (CR 701).',
+    what: 'Keyword actions with no step: proliferate, explore, connive, amass, populate, adapt and similar (CR 701). Transform has a step.',
     example: 'Whenever ~ attacks, proliferate.',
-    survey: 12,
+    survey: 10,
     compiledAs: 'partial: manual step',
   },
   {
     id: 'other-cr-keywords',
-    what: 'CR keyword abilities not in KeywordId: riot, devoid, horsemanship, melee, storm, kicker, suspend, cycling, escape, renown, vanishing, spectacle, ascend and others (CR 702).',
+    what: 'CR keyword abilities not in KeywordId: riot, melee, storm, kicker, suspend, escape, renown, vanishing, spectacle, ascend, crew, cascade and others (CR 702).',
     example: 'Riot',
-    survey: 13,
+    survey: 10,
     compiledAs: 'unread, with why naming the keyword',
   },
   {
-    id: 'blocked-and-other-trigger-events',
-    what: 'Trigger events with no TriggerIR.ev: becomes blocked, becomes untapped, "whenever you attack", "one or more creatures attack", "kills a creature", "enters or attacks" (two events in one trigger).',
-    example: 'Whenever ~ becomes blocked, it gets +2/+0 until end of turn.',
-    survey: 30,
+    id: 'other-trigger-events',
+    what: 'Trigger events with no TriggerIR.ev or two at once: "blocks or becomes blocked", "enters or dies", a creature dealt damage by the source dying, "whenever you sacrifice", "whenever a counter is put on". (Enters-or-attacks, becomes blocked, attacks alone, "whenever you attack", "one or more" and the attached creature as subject are read.)',
+    example: 'Whenever you sacrifice a permanent, put a +1/+1 counter on ~.',
+    survey: 14,
     compiledAs: 'unread',
+  },
+  {
+    id: 'chosen-object-ref',
+    what: 'An object a player chooses as the effect resolves without targeting ("choose a creature an opponent controls", "a creature of your choice"): Ref has no chosen-by-a-player object. Sacrifices chosen by a player are read (playerSacrifices).',
+    example: 'When ~ enters, choose a creature an opponent controls. Destroy it.',
+    survey: 5,
+    compiledAs: 'partial: manual step',
+  },
+  {
+    id: 'additional-cost-choices',
+    spell: true,
+    what: 'Additional and alternative costs with a choice in them ("sacrifice a creature or pay 3 life", "you may pay {0} rather than pay this spell\'s mana cost", CR 118.9, 601.2b). A fixed additional cost and "can\'t be countered" are read.',
+    example: 'As an additional cost to cast ~, reveal a Dragon card from your hand or pay {1}.',
+    survey: 5,
+    compiledAs: 'unread: none of it is read, so a cost is never mistaken for an effect',
+  },
+  {
+    id: 'prevent-damage',
+    spell: true,
+    what: 'Preventing damage as a one-shot step or shield (CR 615). A static "prevent all damage that would be dealt to ~" is read; no step creates a prevention shield for a duration.',
+    example: 'Prevent all combat damage that would be dealt this turn.',
+    survey: 15,
+    compiledAs: 'partial or unread',
   },
   {
     id: 'where-x',
@@ -122,26 +128,11 @@ export const IR_GAPS: readonly IrGap[] = [
     compiledAs: 'partial: the definition is a manual step',
   },
   {
-    id: 'chosen-object-ref',
-    what: 'An object a player chooses as the effect resolves ("each opponent sacrifices a creature", "choose a creature an opponent controls"): Ref has no chosen-by-a-player object.',
-    example: 'When ~ enters, each opponent sacrifices a creature.',
-    survey: 7,
-    compiledAs: 'partial: manual step',
-  },
-  {
     id: 'defending-player-filter',
     what: 'A filter on what the defending player controls ("creatures defending player controls"): ObjectFilter.controller is you, opponent or any.',
     example: "Whenever ~ attacks, tap target creature defending player controls.",
     survey: 8,
     compiledAs: 'none (an unread target)',
-  },
-  {
-    id: 'cant-be-countered-and-additional-costs',
-    spell: true,
-    what: '"This spell can\'t be countered" and additional costs to cast ("As an additional cost to cast ~, sacrifice a creature", CR 601.2b, 601.2f).',
-    example: 'As an additional cost to cast ~, discard a card.',
-    survey: 12,
-    compiledAs: 'unread: none of it is read, so a cost is never mistaken for an effect',
   },
   {
     id: 'mana-that-lasts',

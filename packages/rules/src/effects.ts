@@ -257,13 +257,13 @@ function players(run: Run, who: PlayerRef, whoRef?: Ref): Seat[] {
 /** The characteristics a reference speaks of, also for an object that is gone (CR 608.2h). */
 function derivedOf(run: Run, ref: Ref): Derived | null {
   const id = objectsOf(run, ref)[0];
+  const here = id === undefined ? undefined : findObject(run.state, id);
+  // What left the battlefield is spoken of as it last was there (CR 603.10a, 608.2h), not as the card it is now.
+  const itLki = run.st.bindings.itLki;
+  const past = ref.t === 'self' ? run.st.sourceLki : ref.t === 'it' && itLki && 'lki' in itLki ? itLki.lki : null;
+  if (past && (!here || here.zone !== 'battlefield')) return past;
   if (id !== undefined) return chars(run.state, run.lib, id);
-  if (ref.t === 'self') return run.st.sourceLki;
-  if (ref.t === 'it') {
-    const lki = run.st.bindings.itLki;
-    return lki && 'lki' in lki ? lki.lki : null;
-  }
-  return null;
+  return past;
 }
 
 /** A number, worked out now (CR 608.2h); null when the engine cannot tell. */
@@ -1096,6 +1096,44 @@ export function fullyAutomatic(steps: readonly StepIR[]): boolean {
       default: return true;
     }
   });
+}
+
+/** Keywords the engine knows by name but does not carry out (the table does). */
+const KEYWORDS_BY_HAND: readonly string[] = ['crew', 'cascade'];
+
+/**
+ * Whether the engine carries out the whole ability with no "resolve by hand" in it: it was
+ * understood, every step has an executor, every cost can be paid by the engine, and a static or
+ * replacement ability is one the engine applies itself.
+ */
+export function isAutomatic(a: import('./ir.js').AbilityIR): boolean {
+  type AbilityIR = import('./ir.js').AbilityIR;
+  if (a.conf !== 'understood') return false;
+  const costOk = (c: CostIR | undefined): boolean => c === undefined || c.parts.every((p) => p.k !== 'unread');
+  const nested = (abs: readonly AbilityIR[]): boolean => abs.every(isAutomatic);
+  const stepsOk = (steps: readonly StepIR[]): boolean => fullyAutomatic(steps) && steps.every((s) => {
+    if (s.op === 'grant') return nested(s.abilities);
+    if (s.op === 'token') return nested(s.spec.abilities);
+    if (s.op === 'may') return stepsOk(s.body.steps) && stepsOk(s.ifYouDo?.steps ?? []) && stepsOk(s.whenYouDo?.steps ?? []);
+    if (s.op === 'modal') return s.modes.every((m) => stepsOk(m.steps));
+    if (s.op === 'pay' || s.op === 'if') return (s.op === 'if' ? s.cond.c !== 'manual' : costOk(s.cost)) && stepsOk(s.then?.steps ?? []) && stepsOk(s.otherwise?.steps ?? []);
+    if (s.op === 'delayed') return stepsOk(s.body.steps);
+    if (s.op === 'addMana') return s.restriction?.k !== 'manual';
+    return true;
+  });
+  switch (a.kind) {
+    case 'keyword': return !KEYWORDS_BY_HAND.includes(a.kw) && costOk(a.cost);
+    case 'spell': return stepsOk(a.effect.steps);
+    case 'activated': return costOk(a.cost) && a.cond?.c !== 'manual' && stepsOk(a.effect.steps);
+    case 'triggered': return a.ifCond?.c !== 'manual' && stepsOk(a.effect.steps);
+    case 'static':
+      return a.cond?.c !== 'manual' && a.mods.every((m) => ('rule' in m
+        ? m.rule.k !== 'manual' && m.rule.k !== 'mustBlock' && m.rule.k !== 'castFrom'
+        : m.modify.k !== 'addAbilities' || nested(m.modify.abilities)));
+    case 'replacement': return ['entersTapped', 'entersWithCounters', 'moveInstead', 'prevent'].includes(a.rep.apply.k) && (a.rep.event === 'enter' || a.rep.event === 'zoneChange' || a.rep.event === 'damage');
+    case 'deckRule': return true;
+    default: return false;
+  }
 }
 
 export type { ObjectFilter };
