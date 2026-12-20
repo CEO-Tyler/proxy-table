@@ -18,8 +18,13 @@
 /* ---- battlefields ---- */
 .pt-layout .me > .bf { --card-h: var(--own-card-h); --card-w: calc(var(--own-card-h) * 96 / 134); }
 .pt-layout .opp-body .card.small { --card-h: var(--opp-card-h); --card-w: calc(var(--opp-card-h) * 56 / 78); }
+.pt-layout .opp-body .opp-revealed .card.small { --card-h: 61px; --card-w: 44px; }
 /* The pile column is narrow and also holds three buttons. */
 .pt-layout .opp-piles .card.small { --card-h: min(var(--opp-card-h), 78px); --card-w: calc(var(--card-h) * 56 / 78); }
+
+/* ---- pile viewer: below the opponents, so their pile buttons stay in reach ---- */
+/* It starts under the turn bar and leaves the lower part of your battlefield free to drop cards on. */
+.pt-layout .pile-viewer { top: calc(var(--opp-h) + 46px); max-height: calc((100% - var(--opp-h) - var(--strip-h) - 56px) * 0.85); }
 
 /* ---- side panel ---- */
 .pt-layout aside.side { min-width: 0; overflow: hidden; }
