@@ -74,7 +74,7 @@ function parseMessage(data: unknown): ServerMsg | null {
   try {
     const value: unknown = JSON.parse(data);
     const type = (value as { t?: unknown } | null)?.t;
-    return type === 'state' || type === 'log' || type === 'error' || type === 'seat' ? (value as ServerMsg) : null;
+    return type === 'state' || type === 'log' || type === 'error' || type === 'seat' || type === 'playmat' ? (value as ServerMsg) : null;
   } catch {
     return null;
   }

@@ -4,6 +4,7 @@
 import type { ServerMsg } from '@proxytable/shared';
 import type { Game } from './game.js';
 import { LobbyGrace } from './lobbyGrace.js';
+import { PlaymatBudget, RoomPlaymats } from './playmats.js';
 import { closeGap } from './seatShift.js';
 
 export interface Peer {
@@ -20,11 +21,15 @@ export class Room {
   /** Frees disconnected seats while no game is running. */
   private readonly grace: LobbyGrace;
 
+  readonly playmats: RoomPlaymats;
+
   constructor(
     readonly code: string,
     readonly game: Game,
     seatGraceMs: number,
+    playmatBudget = new PlaymatBudget(),
   ) {
+    this.playmats = new RoomPlaymats(playmatBudget, this.peers);
     this.grace = new LobbyGrace(seatGraceMs, (seatKey) => {
       if (this.free(game.seatOfKey(seatKey))) this.broadcast();
     });
@@ -53,12 +58,14 @@ export class Room {
   private free(seat: number): boolean {
     if (!this.game.removeSeat(seat)) return false;
     closeGap(this.peers, seat);
+    this.playmats.removeSeat(seat);
     return true;
   }
 
   /** Stops the seat countdowns, for a room that is going away. */
   dispose(): void {
     this.grace.clear();
+    this.playmats.clear();
   }
 
   /** Puts a connection on a seat and returns the one it replaces, if any. */
@@ -100,6 +107,8 @@ export interface RegistryOptions {
   /** How long a disconnected seat is held in a room with no game running. */
   seatGraceMs: number;
   makeGame: () => Game;
+  /** Shared by every room; default: one of the default size per room. */
+  playmatBudget?: PlaymatBudget;
 }
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -131,7 +140,7 @@ export class RoomRegistry {
    */
   create(code: string): Room | null {
     if (this.rooms.size >= this.opts.maxRooms && !this.evictOldestEmptyLobby()) return null;
-    const room = new Room(code, this.opts.makeGame(), this.opts.seatGraceMs);
+    const room = new Room(code, this.opts.makeGame(), this.opts.seatGraceMs, this.opts.playmatBudget);
     this.rooms.set(code, room);
     return room;
   }

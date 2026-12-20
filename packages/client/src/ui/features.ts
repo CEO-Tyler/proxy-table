@@ -4,4 +4,5 @@ import './opponentHand.js';
 import './layout/feature.js';
 import '../audio/register.js';
 import './attackControl.js';
+import '../playmat/index.js';
 export {};

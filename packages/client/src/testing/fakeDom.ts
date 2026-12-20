@@ -137,6 +137,11 @@ export class FakeElement extends FakeNode {
     return this.childNodes.flatMap((n) => (n instanceof FakeElement ? [n, ...n.elements()] : []));
   }
 
+  /** Class selectors only (`.name`). */
+  querySelector(selector: string): FakeElement | null {
+    return this.elements().find((el) => el.classList.contains(selector.slice(1))) ?? null;
+  }
+
   /** The first element below this one that matches; fails loudly when there is none. */
   find(what: string, matches: (el: FakeElement) => boolean): FakeElement {
     const found = this.elements().find(matches);
