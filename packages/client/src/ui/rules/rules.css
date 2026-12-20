@@ -116,9 +116,13 @@
 .r-summary { margin: 4px 0; padding-left: 18px; }
 .r-report summary { cursor: pointer; font-weight: 700; margin: 6px 0; }
 .r-report-part h4 { margin: 8px 0 4px; }
-.r-report-part[data-reading='full'] h4 { color: var(--good); }
-.r-report-part[data-reading='partly'] h4 { color: var(--warn); }
-.r-report-part[data-reading='none'] h4 { color: var(--bad); }
+.r-report-part[data-group='auto'] h4 { color: var(--good); }
+.r-report-part[data-group='part'] h4 { color: var(--warn); }
+.r-report-part[data-group='hand'] h4 { color: var(--bad); }
+.r-report-part > p.muted { margin: 0 0 4px; font-size: 12px; }
+.r-deck-ok { color: var(--good); margin: 6px 0; }
+.r-deck-warnings { margin: 6px 0; }
+.r-deck-warnings ul { margin: 2px 0; padding-left: 18px; font-size: 13px; }
 .r-report-cards { margin: 0; padding-left: 18px; }
 .r-report-name { font-weight: 700; }
 .r-report-abilities { margin: 2px 0 6px; padding-left: 16px; font-size: 12px; }
@@ -134,3 +138,8 @@ li[data-conf='none'] > .r-conf { color: var(--bad); }
 .r-stops-cols { display: flex; gap: 24px; margin: 6px 0; }
 .r-stops-cols > div { display: flex; flex-direction: column; gap: 2px; }
 .r-stops > label.check { display: flex; align-items: flex-start; gap: 6px; margin: 3px 0; }
+
+/* The log of a rules room: one heading per turn; step and mana lines only with "Every step". */
+.log-line.log-turn { color: var(--accent); font-weight: 700; margin-top: 6px; border-top: 1px solid var(--line, #333); padding-top: 3px; }
+.log-line.log-detail { opacity: 0.65; font-size: 11px; }
+.log-steps { margin-left: auto; font-size: 12px; color: var(--muted); display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
