@@ -4,6 +4,7 @@ import { DeckLoadError, type IndexCard } from '../data/cardIndex.js';
 import {
   commanderChoices,
   deckChoice,
+  deckProblem,
   isRoomCode,
   randomRoomCode,
   roomCodeInput,
@@ -291,5 +292,18 @@ describe('the deck in force on a picker', () => {
   it('is nothing when there was nothing to fall back on', () => {
     expect(settleDeck(null, new Error('Broken.'))).toEqual({ selection: null, problem: 'Broken.', changed: false });
     expect(settleDeck(null, null)).toEqual({ selection: null, problem: null, changed: false });
+  });
+});
+
+describe('deckProblem', () => {
+  it('keeps the words of a deck that cannot be played', () => {
+    expect(deckProblem(new DeckLoadError('The deck "X" has no cards.'))).toBe('The deck "X" has no cards.');
+  });
+
+  it('turns anything else into plain words, with no raw error in them', () => {
+    for (const error of [new DOMException('x', 'NotReadableError'), new DOMException('y', 'NotFoundError'), new TypeError('boom'), 'odd']) {
+      const text = deckProblem(error);
+      expect(text).toBe('That deck file cannot be read any more. Choose your Cockatrice folder again (reload this page, then choose the folder), then pick the deck.');
+    }
   });
 });

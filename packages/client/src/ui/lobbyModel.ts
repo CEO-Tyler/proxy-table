@@ -86,6 +86,13 @@ export async function selectDeck(
   return { file, summary, commanders: deckChoice(summary, commanders ?? summary.commanderZone).commanders };
 }
 
+/** Why a deck could not be read, in words for the player. A raw browser error never reaches them. */
+export function deckProblem(error: unknown): string {
+  if (error instanceof DeckLoadError) return error.message;
+  // Most often the folder was chosen as a snapshot (the file-input way) and the file has changed or gone since.
+  return 'That deck file cannot be read any more. Choose your Cockatrice folder again (reload this page, then choose the folder), then pick the deck.';
+}
+
 /**
  * The deck in force after a picker change: `attempt` is what was read, why it could not be, or null
  * for a cleared choice. A deck already in force stays (in the waiting room the server still holds
