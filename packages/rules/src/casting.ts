@@ -9,7 +9,7 @@
 // can be started meanwhile because the agenda is not empty.
 import type { CostSymbol } from '@proxytable/shared';
 import { ask, dropPending, makePrompt, openPrompts, pushTask, pushTasks, takeAnswer } from './agenda.js';
-import { chars } from './characteristics.js';
+import { chars, controlledBy, controllerOf } from './characteristics.js';
 import { clone } from './clone.js';
 import { tax as commanderTax } from './commander.js';
 import type { ActionHint, CastingModule, Refusal } from './contracts.js';
@@ -140,7 +140,7 @@ export function activateProblem(state: GameState, lib: CardLibrary, seat: Seat, 
   if (ability.mana) return 'A mana ability does not use the stack: activate it as a mana ability.';
   if (obj.zone !== (ability.zone ?? 'battlefield')) return 'That ability cannot be activated from there.';
   // CR 602.2: the controller of the source, or its owner where it has no controller.
-  if ((obj.zone === 'battlefield' ? obj.controller : obj.owner) !== seat) return 'You do not control that.';
+  if ((obj.zone === 'battlefield' ? controllerOf(state, lib, obj) : obj.owner) !== seat) return 'You do not control that.';
   if (ability.timing === 'sorcery' || ability.loyalty !== undefined) {
     // CR 602.5d, 606.3.
     const timing = sorcerySpeedProblem(state, seat, 'activate that');
@@ -200,10 +200,8 @@ export const startActivate: CastingModule['startActivate'] = (state, lib, seat, 
   // CR 602.2a: the ability is created on the stack, independent of its source (CR 113.7a).
   const made = zones.createStackAbility(state, lib, {
     kind: 'activated', controller: seat, source: id, ability: clone(ability), abilityIndex: index,
-    text: ability.span.text, confidence: ability.conf, bindings: {},
+    text: ability.span.text, confidence: ability.conf, bindings: {}, sourceLki: null,
   });
-  const st = getObject(state, made).stack;
-  if (st && st.sourceLki === null) st.sourceLki = source;
   state.casting = { obj: made, seat, checkpoint };
   pushTask(state, task({ k: 'cast', obj: made, sub: 'modes' }));
   return { ok: true };
@@ -353,16 +351,23 @@ export const canCancel: CastingModule['canCancel'] = (state, seat) =>
 /**
  * Puts the state back to the checkpoint taken when the cast in progress began (CR 734.1): the
  * card is where it was, mana abilities activated for it are undone, prompts and tasks are as
- * they were. Done in place, so it works on the draft from anywhere; only v is kept.
+ * they were. Done in place, so it works on the draft from anywhere. Emits 'cancelled'.
  */
 export function rollbackCast(state: GameState): void {
   const casting = state.casting;
   if (!casting) throw new Error('rollbackCast: nothing is being cast');
-  const v = state.v;
+  // What is NOT put back: v, and the event history. A seq already handed to clients is never
+  // reused, so the events of the undone cast stay in the ring and a 'cancelled' event follows
+  // them. Triggers must not see undone events (CR 734.1), so the cursor skips past them.
+  const { v, events, eventSeq } = state;
   const target = state as unknown as Record<string, unknown>;
   for (const key of Object.keys(target)) delete target[key];
   Object.assign(target, casting.checkpoint);
   state.v = v;
+  state.events = events;
+  state.eventSeq = eventSeq;
+  emit(state, 'public', { k: 'cancelled', seat: casting.seat, obj: casting.obj });
+  state.triggerCursor = state.eventSeq;
 }
 
 /**
@@ -534,7 +539,7 @@ export const checkAnswer: CastingModule['checkAnswer'] = (state, lib, prompt, an
       // CR 115.3: the same target only once for one instance of the word "target".
       if (chosen.slice(0, a).some((other) => sameTarget(other, target))) return 'The same target cannot be chosen twice for "' + req.text + '".';
       if (!(legal[i] ?? []).some((offered) => sameTarget(offered, target)) || !isLegalTarget(state, lib, obj, req, target)) {
-        return 'That is not a legal target for "' + req.text + '".';
+        return 'That is not a legal target for ' + req.text + '.';
       }
     }
   }
@@ -573,7 +578,7 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
         }
       }
     }
-    for (const perm of permanentsOf(state, seat)) {
+    for (const perm of controlledBy(state, lib, seat)) {
       const d = chars(state, lib, perm.id);
       d.abilities.forEach((a, i) => {
         if (a.ir.kind !== 'activated' || a.ir.mana) return;

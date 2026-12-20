@@ -1,41 +1,43 @@
-// Turn structure (CR 500-514, 703, 103.8), with the neighbours' modules faked (testing/fakesB.ts).
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkAnswer } from './casting.js';
+// Turn structure (CR 500-514, 703, 103.8), driven through engine.apply with every module real.
+import { describe, expect, it } from 'vitest';
+import { openPrompts } from './agenda.js';
 import * as engine from './engine.js';
 import type { GameEvent } from './events.js';
 import { advance } from './priority.js';
-import { removeFromStack } from './stack.js';
-import type { ContinuousEffect, EffectDuration, GameState, Step } from './state.js';
+import type { ContinuousEffect, EffectDuration, GameState, ObjId, Step, Target } from './state.js';
 import { isSummoningSick, STEPS, zoneList } from './state.js';
-import { driver, everyoneStopsEverywhere, resetFakes, script, wire } from './testing/fakesB.js';
+import { driver, everyoneStopsEverywhere } from './testing/harness.js';
 import { basic, creature, expectInvariants, placed, scenario, type ScenarioOptions } from './testing/scenario.js';
 
-vi.mock('./answers.js', async () => (await import('./testing/fakesB.js')).answers);
-vi.mock('./characteristics.js', async () => (await import('./testing/fakesB.js')).characteristics);
-vi.mock('./combat.js', async () => (await import('./testing/fakesB.js')).combat);
-vi.mock('./commander.js', async () => (await import('./testing/fakesB.js')).commander);
-vi.mock('./costs.js', async () => (await import('./testing/fakesB.js')).costs);
-vi.mock('./fix.js', async () => (await import('./testing/fakesB.js')).fix);
-vi.mock('./mana.js', async () => (await import('./testing/fakesB.js')).mana);
-vi.mock('./mulligan.js', async () => (await import('./testing/fakesB.js')).mulligan);
-vi.mock('./multiplayer.js', async () => (await import('./testing/fakesB.js')).multiplayer);
-vi.mock('./sba.js', async () => (await import('./testing/fakesB.js')).sba);
-vi.mock('./triggers.js', async () => (await import('./testing/fakesB.js')).triggers);
-vi.mock('./zones.js', async () => (await import('./testing/fakesB.js')).zones);
-
-beforeEach(() => {
-  resetFakes();
-  wire({ checkTargets: checkAnswer, removeFromStack });
-});
-
 const bear = creature('Test Bear', '{1}{G}', 2, 2);
+const striker = creature('Test Bear', '{1}{G}', 2, 2, { keywords: ['firstStrike'] });
 const filler = (n: number) => Array.from({ length: n }, (_, i) => creature('Filler ' + i, '{1}', 1, 1));
 
 /** A mid-game table where every seat stops in every step, with a driver for it. */
 function table(opts: ScenarioOptions = {}) {
   const sc = scenario(opts);
   everyoneStopsEverywhere(sc.state);
-  return { sc, d: driver(engine, sc) };
+  return {
+    sc, d: driver(sc),
+    /** What the active player declares when asked for attackers; null: nothing. */
+    attacks: null as (() => { id: ObjId; target: Target }[]) | null,
+    /** Every question the turn asked, as 'kind:seat', in order. */
+    asked: [] as string[],
+  };
+}
+
+/** One action: the answer to the question that waits (the default, or the scripted attack), else a pass by whoever has priority. */
+function act(t: ReturnType<typeof table>, held: Step[] = []): GameEvent[] {
+  const prompt = openPrompts(t.sc.state)[0];
+  if (prompt) {
+    t.asked.push(prompt.body.k + ':' + prompt.seat);
+    const answer = prompt.body.k === 'attackers' && t.attacks ? { k: 'attackers' as const, attacks: t.attacks() } : prompt.default;
+    return t.d.act(prompt.seat, { t: 'answer', prompt: prompt.id, answer }).events;
+  }
+  const seat = t.sc.state.turn.priority;
+  if (seat === null) throw new Error('nobody has priority in ' + t.sc.state.turn.step);
+  if (!held.includes(t.sc.state.turn.step)) held.push(t.sc.state.turn.step);
+  return t.d.pass(seat).events;
 }
 
 const stepsOf = (events: readonly GameEvent[]): Step[] => events.flatMap((ev) => (ev.e.k === 'step' ? [ev.e.step] : []));
@@ -45,18 +47,13 @@ function passThroughTurn(t: ReturnType<typeof table>): { steps: Step[]; held: St
   const turn = t.sc.state.turn.number;
   const steps: Step[] = [];
   const held: Step[] = [];
-  for (let i = 0; i < 200 && t.sc.state.turn.number === turn; i++) {
-    const seat = t.sc.state.turn.priority;
-    if (seat === null) throw new Error('nobody has priority in ' + t.sc.state.turn.step);
-    if (!held.includes(t.sc.state.turn.step)) held.push(t.sc.state.turn.step);
-    steps.push(...stepsOf(t.d.pass(seat).events));
-  }
+  for (let i = 0; i < 200 && t.sc.state.turn.number === turn; i++) steps.push(...stepsOf(act(t, held)));
   return { steps, held };
 }
 
 const effect = (id: string, duration: EffectDuration, controller = 0): ContinuousEffect => ({
   id, layer: '7c', timestamp: 0, source: null, controller, affected: { locked: [] },
-  modify: { k: 'addPT', power: 1, toughness: 1 }, duration, createdTurn: 1, origin: 'resolved',
+  modify: { k: 'addPT', power: 1, toughness: 1 }, cda: false, duration, createdTurn: 1, origin: 'resolved',
 });
 
 describe('the steps of a turn (CR 500.1)', () => {
@@ -68,12 +65,11 @@ describe('the steps of a turn (CR 500.1)', () => {
     ['attackers and first strike: both damage steps', true, true,
       ['beginCombat', 'declareAttackers', 'declareBlockers', 'firstStrikeDamage', 'combatDamage', 'endCombat', 'main2', 'end', 'cleanup', 'untap', 'upkeep', 'draw', 'main1']],
   ])('%s', (_name, attack, firstStrike, expected) => {
-    const t = table({ battlefield: [[bear], []], libraries: [filler(3), filler(3)] });
-    if (attack) script.attacks = () => [{ id: t.sc.id('Test Bear'), target: { player: 1 } }];
-    script.firstStrike = firstStrike;
+    const t = table({ battlefield: [[firstStrike ? striker : bear], []], libraries: [filler(3), filler(3)] });
+    if (attack) t.attacks = () => [{ id: t.sc.id('Test Bear'), target: { player: 1 } }];
     const { steps, held } = passThroughTurn(t);
     // From main1 of seat 0 to the untap step of seat 1, then on to seat 1's main phase.
-    while (t.sc.state.turn.step !== 'main1') steps.push(...stepsOf(t.d.pass(t.sc.state.turn.priority as number).events));
+    while (t.sc.state.turn.step !== 'main1') steps.push(...stepsOf(act(t)));
     expect(steps).toStrictEqual(expected);
     // CR 502.4, 514.3: nobody receives priority in the untap step or a quiet cleanup step.
     expect(held).not.toContain('untap');
@@ -82,9 +78,8 @@ describe('the steps of a turn (CR 500.1)', () => {
   });
 
   it('runs all thirteen steps in the order of STEPS when there is combat with first strike', () => {
-    const t = table({ battlefield: [[bear], []], libraries: [filler(3), filler(3)], turn: { step: 'end', active: 1 } });
-    script.attacks = () => [{ id: t.sc.id('Test Bear'), target: { player: 1 } }];
-    script.firstStrike = true;
+    const t = table({ battlefield: [[striker], []], libraries: [filler(3), filler(3)], turn: { step: 'end', active: 1 } });
+    t.attacks = () => [{ id: t.sc.id('Test Bear'), target: { player: 1 } }];
     // The end of seat 1's turn, then the whole of seat 0's.
     const steps = [...passThroughTurn(t).steps, ...passThroughTurn(t).steps];
     const start = steps.indexOf('untap');
@@ -92,22 +87,26 @@ describe('the steps of a turn (CR 500.1)', () => {
     expect(steps[start + STEPS.length]).toBe('untap');
   });
 
-  it('queues the combat tasks in order, with the defending players in APNAP order (CR 802.4)', () => {
-    const t = table({ players: 4, battlefield: [[], [bear, creature('Second Bear', '{G}', 1, 1)], [], []], turn: { active: 1 } });
-    script.attacks = () => [{ id: t.sc.id('Test Bear'), target: { player: 0 } }, { id: t.sc.id('Second Bear'), target: { player: 3 } }];
-    script.firstStrike = true;
-    passThroughTurn(t);
-    expect(script.log.filter((l) => l !== 'emptyPools')).toStrictEqual(['declareAttackers:2', 'declareBlockers:3,0', 'combatDamage:first', 'combatDamage:regular']);
+  it('runs the combat tasks in order, with the defending players asked in APNAP order (CR 802.4)', () => {
+    const wall = (name: string) => creature(name, '{W}', 0, 4);
+    const t = table({ players: 4, battlefield: [[wall('West Wall')], [striker, creature('Second Bear', '{G}', 1, 1)], [wall('Idle Wall')], [wall('East Wall')]], turn: { active: 1 } });
+    t.attacks = () => [{ id: t.sc.id('Test Bear'), target: { player: 0 } }, { id: t.sc.id('Second Bear'), target: { player: 3 } }];
+    const { steps } = passThroughTurn(t);
+    // Seat 2 is not attacked and is not asked; seat 3 comes before seat 0 in APNAP order from seat 1.
+    expect(t.asked).toStrictEqual(['attackers:1', 'blockers:3', 'blockers:0']);
+    expect(steps.slice(0, 5)).toStrictEqual(['beginCombat', 'declareAttackers', 'declareBlockers', 'firstStrikeDamage', 'combatDamage']);
+    // First strike damage, then regular damage (CR 510.4).
+    expect(t.sc.state.players.map((p) => p.life)).toStrictEqual([38, 40, 40, 39]);
   });
 
   it('keeps turn.combat from the beginning of combat to the end of combat step (CR 506.1)', () => {
     const t = table({ battlefield: [[bear], []] });
-    script.attacks = () => [{ id: t.sc.id('Test Bear'), target: { player: 1 } }];
+    t.attacks = () => [{ id: t.sc.id('Test Bear'), target: { player: 1 } }];
     const seen: Partial<Record<Step, boolean>> = {};
     const turn = t.sc.state.turn.number;
     while (t.sc.state.turn.number === turn) {
       seen[t.sc.state.turn.step] = t.sc.state.turn.combat !== null;
-      t.d.pass(t.sc.state.turn.priority as number);
+      act(t);
     }
     expect(seen).toStrictEqual({ main1: false, beginCombat: true, declareAttackers: true, declareBlockers: true, combatDamage: true, endCombat: true, main2: false, end: false });
     expect(t.sc.state.turn.combat).toBeNull();
@@ -120,7 +119,6 @@ describe('the steps of a turn (CR 500.1)', () => {
     t.d.pass(1);
     expect(t.sc.state.turn.step).toBe('beginCombat');
     expect(t.sc.state.players.map((p) => p.pool.length)).toStrictEqual([0, 0]);
-    expect(script.log).toContain('emptyPools');
   });
 });
 
@@ -147,7 +145,7 @@ describe('turn order (CR 101.4, 500.7, 800.4k)', () => {
   });
 
   it('takes a waiting extra turn first, and skips one of a player who left', () => {
-    const t = table({ players: 3 });
+    const t = table({ players: 3, libraries: [filler(3), filler(3), filler(3)] });
     t.sc.state.turn.extraTurns = [1, 0];
     Object.assign(t.sc.state.players[1] as object, { status: 'left', lossReason: 'conceded' });
     passThroughTurn(t);
@@ -163,7 +161,7 @@ describe('turn order (CR 101.4, 500.7, 800.4k)', () => {
     const { steps } = passThroughTurn(t);
     expect(steps).toStrictEqual(['beginCombat', 'declareAttackers', 'endCombat', 'main2', 'end', 'cleanup', 'untap', 'upkeep']);
     // No attack declaration and no discard were asked of the player who left.
-    expect(script.log.filter((l) => l.startsWith('declare'))).toStrictEqual([]);
+    expect(t.asked).toStrictEqual([]);
     expect(t.sc.state.turn.active).toBe(1);
   });
 });
@@ -179,7 +177,7 @@ describe('beginning of the game and the first draw (CR 103.8)', () => {
     const sc = scenario({ players, decks, draw: 7, settings });
     sc.state.turn.startingPlayer = 1;
     advance(sc.state, sc.lib);
-    const d = driver(engine, sc);
+    const d = driver(sc);
     d.run((s) => s.stage === 'playing' && s.turn.step === 'main1');
     expectInvariants(sc.state, sc.lib);
     expect(sc.state.turn).toMatchObject({ number: 1, active: 1, step: 'main1', priority: 1 });
@@ -246,7 +244,7 @@ describe('the cleanup step (CR 514)', () => {
     // Too few, too many, a card that is not in the hand, the wrong player.
     expect(t.d.refuse(0, { t: 'answer', prompt: prompt!.id, answer: { k: 'chooseObjects', objs: hand.slice(0, 1) } })).toMatch(/Choose 2/);
     expect(t.d.refuse(0, { t: 'answer', prompt: prompt!.id, answer: { k: 'chooseObjects', objs: hand.slice(0, 3) } })).toMatch(/Choose 2/);
-    expect(t.d.refuse(0, { t: 'answer', prompt: prompt!.id, answer: { k: 'chooseObjects', objs: [hand[0]!, zoneList(t.sc.state, 'hand', 1)[0]!] } })).toMatch(/Choose 2/);
+    expect(t.d.refuse(0, { t: 'answer', prompt: prompt!.id, answer: { k: 'chooseObjects', objs: [hand[0]!, zoneList(t.sc.state, 'hand', 1)[0]!] } })).toMatch(/Choose from the choices shown/);
     expect(t.d.refuse(1, { t: 'answer', prompt: prompt!.id, answer: prompt!.default })).toBe('That question is for another player.');
     const chosen = [hand[3]!, hand[8]!];
     const r = t.d.act(0, { t: 'answer', prompt: prompt!.id, answer: { k: 'chooseObjects', objs: chosen } });
@@ -303,15 +301,13 @@ describe('the cleanup step (CR 514)', () => {
   });
 
   it('gives priority in cleanup when a state-based action happens there, then repeats the step (CR 514.3a)', () => {
-    const t = table({ libraries: [filler(2), filler(2)], turn: { step: 'end' } });
-    // One state-based action, the first time it is checked in a cleanup step.
-    script.sba = (s) => {
-      const p = s.players[0] as GameState['players'][number];
-      if (s.turn.step !== 'cleanup' || p.poison > 0) return false;
-      p.poison = 1;
-      return true;
-    };
+    // Kept alive by an "until end of turn" effect: when that ends in cleanup, its toughness is 0
+    // and a state-based action puts it into the graveyard (CR 704.5f).
+    const t = table({ battlefield: [[placed(bear, { counters: { '-1/-1': 2 } })], []], libraries: [filler(2), filler(2)], turn: { step: 'end' } });
+    t.sc.state.effects.push({ ...effect('prop', 'untilEOT'), createdTurn: t.sc.state.turn.number, affected: { locked: [t.sc.id('Test Bear')] }, modify: { k: 'addPT', power: 2, toughness: 2 } });
+    expect(t.sc.find('Test Bear').zone).toBe('battlefield');
     const events = toCleanup(t).events;
+    expect(t.sc.find('Test Bear').zone).toBe('graveyard');
     expect(t.sc.state.turn).toMatchObject({ step: 'cleanup', priority: 0, extraCleanup: true, active: 0 });
     events.push(...t.d.pass(0).events, ...t.d.pass(1).events);
     // A second cleanup step, quiet this time, and then the next turn.

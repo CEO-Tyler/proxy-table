@@ -66,9 +66,11 @@ function declare(state: GameState, t: MulliganTask): void {
   if (t.stage === 0) {
     // CR 103.5: the starting player first, then the others in turn order.
     const order = apnapOrder(state, state.turn.startingPlayer).filter((s) => !playerOf(state, s).kept);
-    const forced = order.filter((s) => mustKeep(state, s));
-    for (const s of forced) keep(state, s);
-    const asked = order.filter((s) => !forced.includes(s));
+    const newlyForced = order.filter((s) => mustKeep(state, s));
+    for (const s of newlyForced) keep(state, s);
+    // Asked again after a fix (reaskPrompt): those who already kept this round stay in the memo.
+    const forced = [...seatsIn(t.memo, 'kept'), ...newlyForced];
+    const asked = order.filter((s) => !newlyForced.includes(s));
     if (asked.length === 0) {
       pushTask(state, { ...task({ k: 'mulligan', round: t.round, phase: 'redraw' }), memo: { mull: [], kept: forced } });
       return;

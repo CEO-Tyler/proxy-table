@@ -1,5 +1,5 @@
-// Casting, activating, playing lands and cancelling (CR 601, 602, 116.2a, 305, 734), with the neighbours' modules faked (testing/fakesB.ts).
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+// Casting, activating, playing lands and cancelling (CR 601, 602, 116.2a, 305, 734), driven through engine.apply with every module real.
+import { describe, expect, it } from 'vitest';
 import { validateAnswer } from './answers.js';
 import { checkAnswer, matchesFilter, targetReqs } from './casting.js';
 import { chars } from './characteristics.js';
@@ -10,31 +10,13 @@ import type { GameEvent } from './events.js';
 import type { AbilityIR, ObjectFilter, StepIR, TargetReq } from './ir.js';
 import { dataSpan, keywordAbility } from './ir.js';
 import type { Answer, Prompt } from './prompts.js';
-import { removeFromStack } from './stack.js';
 import type { GameState, Seat, Target } from './state.js';
 import { getObject, makeMoveRequest, stackTop } from './state.js';
-import { driver, everyoneStopsEverywhere, resetFakes, script, wire, zones as fakeZones } from './testing/fakesB.js';
+import { costOf, driver, everyoneStopsEverywhere } from './testing/harness.js';
 import {
   artifact, basic, commander, creature, instant, land, placed, planeswalker, scenario, sorcery, type CardSpec, type Scenario, type ScenarioOptions,
 } from './testing/scenario.js';
-
-vi.mock('./answers.js', async () => (await import('./testing/fakesB.js')).answers);
-vi.mock('./characteristics.js', async () => (await import('./testing/fakesB.js')).characteristics);
-vi.mock('./combat.js', async () => (await import('./testing/fakesB.js')).combat);
-vi.mock('./commander.js', async () => (await import('./testing/fakesB.js')).commander);
-vi.mock('./costs.js', async () => (await import('./testing/fakesB.js')).costs);
-vi.mock('./fix.js', async () => (await import('./testing/fakesB.js')).fix);
-vi.mock('./mana.js', async () => (await import('./testing/fakesB.js')).mana);
-vi.mock('./mulligan.js', async () => (await import('./testing/fakesB.js')).mulligan);
-vi.mock('./multiplayer.js', async () => (await import('./testing/fakesB.js')).multiplayer);
-vi.mock('./sba.js', async () => (await import('./testing/fakesB.js')).sba);
-vi.mock('./triggers.js', async () => (await import('./testing/fakesB.js')).triggers);
-vi.mock('./zones.js', async () => (await import('./testing/fakesB.js')).zones);
-
-beforeEach(() => {
-  resetFakes();
-  wire({ checkTargets: checkAnswer, removeFromStack });
-});
+import * as zones from './zones.js';
 
 const targetCreature: TargetReq = { what: 'object', filter: { types: ['creature'] }, min: 1, max: 1, text: 'target creature' };
 const targetArtifact: TargetReq = { what: 'object', filter: { types: ['artifact'] }, min: 1, max: 1, text: 'target artifact' };
@@ -60,18 +42,28 @@ const choice = instant('Test Choice', '{1}{U}', { abilities: [spellText('Choose 
 const volley = instant('Test Volley', '{R}', { abilities: [spellText('Tap up to two target creatures you do not control.', [{ op: 'tap', what: { t: 'target', i: 0, req: upToTwo } }])] });
 const pinger = creature('Test Pinger', '{R}', 1, 1, { abilities: [activated('{T}: This deals 1 damage to any target.', { cost: { tap: true, parts: [] }, effect: { steps: [{ op: 'damage', n: 1, to: { t: 'target', i: 0, req: anyTarget } }] } })] });
 const hasty = creature('Hasty Pinger', '{R}', 1, 1, { abilities: [keywordAbility('haste'), activated('{T}: Nothing.', { cost: { tap: true, parts: [] } })] });
-const slowpoke = creature('Test Slowpoke', '{G}', 1, 1, { abilities: [activated('{1}: Nothing. Activate only as a sorcery.', { timing: 'sorcery' }), activated('{2}: Nothing. Activate only once each turn.', { limit: 'oncePerTurn' })] });
+const slowpoke = creature('Test Slowpoke', '{G}', 1, 1, { abilities: [activated('{1}: Nothing. Activate only as a sorcery.', { cost: costOf('{1}'), timing: 'sorcery' }), activated('{2}: Nothing. Activate only once each turn.', { cost: costOf('{2}'), limit: 'oncePerTurn' })] });
 const walker = planeswalker('Test Walker', '{3}', 4, { abilities: [activated('+1: Nothing.', { loyalty: 1 }), activated('-2: Nothing.', { loyalty: -2 })] });
 
 function table(opts: ScenarioOptions = {}) {
   const sc = scenario(opts);
   everyoneStopsEverywhere(sc.state);
-  return { sc, d: driver(engine, sc) };
+  return { sc, d: driver(sc) };
+}
+/** The same, with mana of every colour floating for every seat: a cast is paid by the proposed plan. */
+function funded(opts: ScenarioOptions = {}) {
+  return table({ pools: Array.from({ length: opts.players ?? 2 }, () => 'WWUUBBRRGG'), ...opts });
+}
+/** Pays with the proposed plan when the cost is being asked for. */
+function pay(t: T): void {
+  const p = t.sc.state.pending?.prompts[0];
+  if (p?.body.k === 'pay') t.d.answerDefault(p.seat);
 }
 type T = ReturnType<typeof table>;
 
 const kinds = (events: readonly GameEvent[], k: string): GameEvent[] => events.filter((ev) => ev.e.k === k);
-const snapshot = (state: GameState): string => hashState(state, ['v']);
+/** The state without what a cancel keeps: the version and the event history (events.ts, 'cancelled'). */
+const snapshot = (state: GameState): string => hashState(state, ['v', 'events', 'eventSeq', 'triggerCursor']);
 const prompt0 = (t: T): Prompt => {
   const p = t.sc.state.pending?.prompts[0];
   if (!p) throw new Error('no prompt is waiting');
@@ -127,17 +119,18 @@ describe('when a spell may be cast (CR 117.1a, 307.1, 702.8a, 903.8)', () => {
   });
 
   it('a sorcery-speed spell needs an empty stack; an instant does not', () => {
-    const t = table({ hands: [[trick, bear, instant('Second Trick', '{U}')], []] });
+    const t = funded({ hands: [[trick, bear, instant('Second Trick', '{U}')], []] });
     t.d.act(0, { t: 'cast', obj: t.sc.id('Odd Trick'), face: 'front' });
+    pay(t);
     expect(t.d.refuse(0, { t: 'cast', obj: t.sc.id('Test Bear'), face: 'front' })).toBe('You can cast Test Bear only while the stack is empty.');
     t.d.act(0, { t: 'cast', obj: t.sc.id('Second Trick'), face: 'front' });
+    pay(t);
     expect(t.sc.state.zones.stack).toHaveLength(2);
   });
 });
 
 describe('casting a spell from announcement to resolution (CR 601.2)', () => {
   it('moves the card to the stack, takes the payment, becomes cast, resolves', () => {
-    script.payMode = 'prompt';
     const t = table({ hands: [[bear], []], battlefield: [[basic('Forest'), basic('Forest', 'Second Forest')], []] });
     const card = t.sc.id('Test Bear');
 
@@ -183,22 +176,21 @@ describe('casting a spell from announcement to resolution (CR 601.2)', () => {
   });
 
   it('counts casts of a commander from the command zone and adds the tax to the total cost (CR 903.8)', () => {
-    script.payMode = 'prompt';
-    const t = table({ command: [[chief], []] });
+    const t = funded({ command: [[chief], []] });
     const costNow = () => (prompt0(t).body.k === 'pay' ? (prompt0(t).body as Extract<Prompt['body'], { k: 'pay' }>).cost.mana : null);
     t.d.act(0, { t: 'cast', obj: t.sc.id('Test Chief'), face: 'front' });
     expect(stackTop(t.sc.state)?.stack?.castFrom).toBe('command');
     expect(costNow()).toStrictEqual([{ kind: 'generic', n: 2 }, { kind: 'color', c: 'R' }]);
     // Not counted until it is cast.
     expect(t.sc.card('Test Chief').castsFromCommand).toBe(0);
-    answer(t, 0, { k: 'pay', plan: null });
+    pay(t);
     expect(t.sc.card('Test Chief').castsFromCommand).toBe(1);
     passAround(t);
     // Back to the command zone (the commander rule itself is commander.ts and zones.ts).
-    fakeZones.moveObject(t.sc.state, t.sc.lib, makeMoveRequest(t.sc.id('Test Chief'), 'command', 'effect'));
+    zones.moveObject(t.sc.state, t.sc.lib, makeMoveRequest(t.sc.id('Test Chief'), 'command', 'effect'));
 
     t.d.act(0, { t: 'cast', obj: t.sc.id('Test Chief'), face: 'front' });
-    expect(costNow()).toStrictEqual([{ kind: 'generic', n: 2 }, { kind: 'color', c: 'R' }, { kind: 'generic', n: 2 }]);
+    expect(costNow()).toStrictEqual([{ kind: 'generic', n: 4 }, { kind: 'color', c: 'R' }]);
     // A cancelled cast does not count (CR 734.1).
     t.d.act(0, { t: 'cancel' });
     expect(t.sc.card('Test Chief').castsFromCommand).toBe(1);
@@ -214,7 +206,7 @@ describe('casting a spell from announcement to resolution (CR 601.2)', () => {
 
 describe('X, modes and targets (CR 601.2b-c, 107.3, 115)', () => {
   it('asks for X, then for targets among the legal candidates only', () => {
-    const t = table({ hands: [[blast], []], battlefield: [[bear, basic('Forest')], [creature('Their Bear', '{G}', 2, 2), relic]] });
+    const t = funded({ hands: [[blast], []], battlefield: [[bear, basic('Forest')], [creature('Their Bear', '{G}', 2, 2), relic]] });
     t.d.act(0, { t: 'cast', obj: t.sc.id('X Blast'), face: 'front' });
     expect(prompt0(t)).toMatchObject({ seat: 0, title: 'choosing a value for X', body: { k: 'x', max: null }, default: { k: 'x', x: 0 } });
     expectLegalDefault(t);
@@ -224,23 +216,27 @@ describe('X, modes and targets (CR 601.2b-c, 107.3, 115)', () => {
     const theirs = t.sc.id('Their Bear');
     expect(prompt0(t)).toMatchObject({ seat: 0, title: 'choosing targets', body: { k: 'targets', reqs: [targetCreature], legal: [[{ obj: mine }, { obj: theirs }]] }, default: { k: 'targets', chosen: [[{ obj: mine }]] } });
     expectLegalDefault(t);
-    expect(refuseAnswer(t, 0, { k: 'targets', chosen: [[{ obj: t.sc.id('Test Relic') }]] })).toBe('That is not a legal target for "target creature".');
-    expect(refuseAnswer(t, 0, { k: 'targets', chosen: [[{ player: 1 }]] })).toBe('That is not a legal target for "target creature".');
-    expect(refuseAnswer(t, 0, { k: 'targets', chosen: [[]] })).toBe('Choose 1 for "target creature".');
-    expect(refuseAnswer(t, 0, { k: 'targets', chosen: [[{ obj: mine }, { obj: theirs }]] })).toBe('Choose 1 for "target creature".');
+    expect(refuseAnswer(t, 0, { k: 'targets', chosen: [[{ obj: t.sc.id('Test Relic') }]] })).toBe('That is not a legal target for target creature.');
+    expect(refuseAnswer(t, 0, { k: 'targets', chosen: [[{ player: 1 }]] })).toBe('That is not a legal target for target creature.');
+    expect(refuseAnswer(t, 0, { k: 'targets', chosen: [[]] })).toBe('Choose 1 target for target creature.');
+    expect(refuseAnswer(t, 0, { k: 'targets', chosen: [[{ obj: mine }, { obj: theirs }]] })).toBe('Choose 1 target for target creature.');
     expect(refuseAnswer(t, 1, { k: 'targets', chosen: [[{ obj: theirs }]] })).toBe('That question is for another player.');
 
-    const done = answer(t, 0, { k: 'targets', chosen: [[{ obj: theirs }]] });
+    answer(t, 0, { k: 'targets', chosen: [[{ obj: theirs }]] });
+    // CR 601.2f: X is part of the total cost.
+    expect(prompt0(t).body).toMatchObject({ k: 'pay', cost: { mana: [{ kind: 'generic', n: 3 }, { kind: 'color', c: 'R' }] } });
+    const done = t.d.answerDefault(0);
     expect(kinds(done.events, 'cast')).toHaveLength(1);
+    expect(stackTop(t.sc.state)?.stack?.paid?.mana).toHaveLength(4);
     expect(stackTop(t.sc.state)?.stack).toMatchObject({ x: 3, targets: [[{ obj: theirs }]], complete: true });
   });
 
   it.each<[string, Target[], string | null]>([
     ['no target, for "up to two"', [], null],
     ['two targets', ['a', 'b'].map((n) => ({ obj: n })), null],
-    ['the same target twice (CR 115.3)', ['a', 'a'].map((n) => ({ obj: n })), 'The same target cannot be chosen twice for "up to two target creatures you do not control".'],
-    ['your own creature, which the description excludes', [{ obj: 'mine' }], 'That is not a legal target for "up to two target creatures you do not control".'],
-    ['three targets', ['a', 'b', 'c'].map((n) => ({ obj: n })), 'Choose 0 to 2 for "up to two target creatures you do not control".'],
+    ['the same target twice (CR 115.3)', ['a', 'a'].map((n) => ({ obj: n })), 'Choose each target only once for up to two target creatures you do not control.'],
+    ['your own creature, which the description excludes', [{ obj: 'mine' }], 'That is not a legal target for up to two target creatures you do not control.'],
+    ['three targets', ['a', 'b', 'c'].map((n) => ({ obj: n })), 'Choose 0 to 2 targets for up to two target creatures you do not control.'],
   ])('up to two targets: %s', (_name, picks, reason) => {
     const t = table({ hands: [[volley], []], battlefield: [[bear], [creature('A', '{G}', 1, 1), creature('B', '{G}', 1, 1), creature('C', '{G}', 1, 1)]] });
     t.d.act(0, { t: 'cast', obj: t.sc.id('Test Volley'), face: 'front' });
@@ -257,7 +253,7 @@ describe('X, modes and targets (CR 601.2b-c, 107.3, 115)', () => {
   });
 
   it('"any target" offers creatures, planeswalkers and players, not other permanents (CR 115.4)', () => {
-    const t = table({ players: 3, battlefield: [[placed(pinger, {}), basic('Forest')], [walker, relic], []] });
+    const t = table({ players: 3, battlefield: [[placed(pinger, {}), basic('Forest')], [placed(walker, { counters: { loyalty: 4 } }), relic], []] });
     Object.assign(t.sc.state.players[2] as object, { status: 'lost', lossReason: 'life' });
     t.d.act(0, { t: 'activate', obj: t.sc.id('Test Pinger'), ability: 0 });
     const body = prompt0(t).body as Extract<Prompt['body'], { k: 'targets' }>;
@@ -277,26 +273,28 @@ describe('X, modes and targets (CR 601.2b-c, 107.3, 115)', () => {
     t.d.act(0, { t: 'cancel' });
     expect(t.sc.find('X Blast').zone).toBe('hand');
 
-    const none = table({ hands: [[volley, instant('Test Dart', '{R}', { abilities: [spellText('Deals 1 damage to target creature.', [{ op: 'damage', n: 1, to: { t: 'target', i: 0, req: targetCreature } }])] })], []] });
+    const none = funded({ hands: [[volley, instant('Test Dart', '{R}', { abilities: [spellText('Deals 1 damage to target creature.', [{ op: 'damage', n: 1, to: { t: 'target', i: 0, req: targetCreature } }])] })], []] });
     const start = snapshot(none.sc.state);
     expect(none.d.refuse(0, { t: 'cast', obj: none.sc.id('Test Dart'), face: 'front' })).toBe('There is no legal target for that.');
     expect(snapshot(none.sc.state)).toBe(start);
     // "Up to two" needs none: it can be cast with no target at all.
     none.d.act(0, { t: 'cast', obj: none.sc.id('Test Volley'), face: 'front' });
     none.d.answerDefault(0);
+    pay(none);
     expect(stackTop(none.sc.state)?.stack).toMatchObject({ complete: true, targets: [[]] });
   });
 
   it('a modal spell asks for its modes first and wants targets only for the chosen ones (CR 601.2b, 700.2)', () => {
-    const t = table({ hands: [[choice], []] });
+    const t = funded({ hands: [[choice], []] });
     t.d.act(0, { t: 'cast', obj: t.sc.id('Test Choice'), face: 'front' });
     expect(prompt0(t)).toMatchObject({ title: 'choosing modes', body: { k: 'modes', min: 1, max: 1, texts: ['Mode 1', 'Mode 2'] }, default: { k: 'modes', modes: [0] } });
     expectLegalDefault(t);
-    expect(refuseAnswer(t, 0, { k: 'modes', modes: [0, 1] })).toBe('Choose 1 to 1 of the modes.');
+    expect(refuseAnswer(t, 0, { k: 'modes', modes: [0, 1] })).toBe('Choose 1 to 1 modes.');
     // There is no artifact to destroy: that mode cannot be chosen, and the prompt is still there.
     expect(refuseAnswer(t, 0, { k: 'modes', modes: [0] })).toBe('With that choice there is no legal target, so it cannot be cast.');
     expect(prompt0(t).body.k).toBe('modes');
-    const r = answer(t, 0, { k: 'modes', modes: [1] });
+    answer(t, 0, { k: 'modes', modes: [1] });
+    const r = t.d.answerDefault(0);
     expect(kinds(r.events, 'cast')).toHaveLength(1);
     expect(stackTop(t.sc.state)?.stack).toMatchObject({ modes: [1], targets: [], complete: true });
   });
@@ -353,7 +351,6 @@ describe('X, modes and targets (CR 601.2b-c, 107.3, 115)', () => {
 
 describe('cancelling (CR 734.1)', () => {
   it('restores exactly the state from before the cast, mana abilities included', () => {
-    script.payMode = 'prompt';
     const t = table({ hands: [[bear, trick], []], battlefield: [[basic('Forest'), land('Twin Peaks', ['R', 'G'])], []], pools: ['U', ''] });
     const before = snapshot(t.sc.state);
     const v = t.sc.state.v;
@@ -363,11 +360,18 @@ describe('cancelling (CR 734.1)', () => {
     expect(t.sc.state.players[0]?.pool.map((m) => m.type)).toStrictEqual(['U', 'G', 'G']);
     expect(snapshot(t.sc.state)).not.toBe(before);
     expect(t.d.refuse(1, { t: 'cancel' })).toBe('You are not casting or activating anything.');
+    const seq = t.sc.state.eventSeq;
+    const spell = stackTop(t.sc.state)!.id;
 
     const r = t.d.act(0, { t: 'cancel' });
     expect(snapshot(t.sc.state)).toBe(before);
     expect(t.sc.state.v).toBe(v + 4);
-    expect(r).toMatchObject({ events: [], final: false });
+    // The undone events are not taken back; one 'cancelled' follows them, and no seq is reused.
+    expect(r.events.map((ev) => ev.e)).toStrictEqual([{ k: 'cancelled', seat: 0, obj: spell }]);
+    expect(r.events[0]?.seq).toBe(seq);
+    expect(t.sc.state.eventSeq).toBe(seq + 1);
+    expect(t.sc.state.triggerCursor).toBe(seq + 1);
+    expect(r.final).toBe(false);
     expect(t.sc.find('Test Bear').zone).toBe('hand');
     expect(t.sc.find('Forest').status.tapped).toBe(false);
     expect(t.sc.state).toMatchObject({ casting: null, pending: null, agenda: [] });
@@ -399,18 +403,23 @@ describe('cancelling (CR 734.1)', () => {
   });
 
   it('a cost that cannot be paid leaves cancel as the default way on (CR 601.2h)', () => {
-    script.payMode = 'unpayable';
     const t = table({ hands: [[bear], []] });
     const before = snapshot(t.sc.state);
     t.d.act(0, { t: 'cast', obj: t.sc.id('Test Bear'), face: 'front' });
-    expect(refuseAnswer(t, 0, { k: 'pay', plan: null })).toBe('You cannot pay that cost.');
+    // No proposal: there is no way to pay. Answering anyway pays nothing and asks again.
+    expect(prompt0(t)).toMatchObject({ body: { k: 'pay', plan: null }, default: { k: 'pay', plan: null } });
+    expectLegalDefault(t);
+    const asked = prompt0(t).id;
+    answer(t, 0, { k: 'pay', plan: null });
+    expect(prompt0(t)).toMatchObject({ body: { k: 'pay', plan: null } });
+    expect(prompt0(t).id).not.toBe(asked);
+    expect(t.sc.state.players[0]?.pool).toStrictEqual([]);
     expect(engine.defaultAnswer(t.sc.state, t.sc.lib, 0)).toStrictEqual({ t: 'cancel' });
     t.d.run((s) => s.pending === null, 1);
     expect(snapshot(t.sc.state)).toBe(before);
   });
 
   it('keeps stop settings changed during the cast, and a player who conceded stays out', () => {
-    script.payMode = 'prompt';
     const t = table({ players: 3, hands: [[bear], [], []] });
     t.d.act(0, { t: 'cast', obj: t.sc.id('Test Bear'), face: 'front' });
     const stops = { ...t.sc.state.players[1]!.stops, own: [], opponents: [] };
@@ -423,7 +432,6 @@ describe('cancelling (CR 734.1)', () => {
   });
 
   it('a caster who concedes takes the cast with them', () => {
-    script.payMode = 'prompt';
     const t = table({ players: 3, hands: [[bear], [], []] });
     t.d.act(0, { t: 'cast', obj: t.sc.id('Test Bear'), face: 'front' });
     t.d.act(0, { t: 'concede' });
@@ -483,8 +491,9 @@ describe('playing a land (CR 116.2a, 305.1-305.3)', () => {
   });
 
   it('not while a spell is on the stack', () => {
-    const t = table({ hands: [[basic('Forest'), trick], []] });
+    const t = funded({ hands: [[basic('Forest'), trick], []] });
     t.d.act(0, { t: 'cast', obj: t.sc.id('Odd Trick'), face: 'front' });
+    pay(t);
     expect(t.d.refuse(0, { t: 'playLand', obj: t.sc.id('Forest'), face: 'front' })).toBe('You can play a land only while the stack is empty.');
   });
 });
@@ -505,7 +514,7 @@ describe('activating an ability (CR 602)', () => {
     ['a sorcery-speed ability in your main phase', { battlefield: [[slowpoke], []] }, 0, 'Test Slowpoke', 0, null],
     ['a sorcery-speed ability in your end step (CR 602.5d)', { battlefield: [[slowpoke], []], turn: { step: 'end' } }, 0, 'Test Slowpoke', 0, 'You can activate that only during a main phase.'],
     ['a sorcery-speed ability on another turn', { battlefield: [[], [slowpoke]], turn: { priority: 1 } }, 1, 'Test Slowpoke', 0, 'You can activate that only on your own turn.'],
-    ['a loyalty ability on another turn (CR 606.3)', { battlefield: [[], [walker]], turn: { priority: 1 } }, 1, 'Test Walker', 0, 'You can activate that only on your own turn.'],
+    ['a loyalty ability on another turn (CR 606.3)', { battlefield: [[], [placed(walker, { counters: { loyalty: 4 } })]], turn: { priority: 1 } }, 1, 'Test Walker', 0, 'You can activate that only on your own turn.'],
     ['an ability of a card in hand', { hands: [[pinger], []] }, 0, 'Test Pinger', 0, 'That ability cannot be activated from there.'],
   ])('%s', (_name, opts, seat, name, index, reason) => {
     const t = table(opts);
@@ -539,32 +548,35 @@ describe('activating an ability (CR 602)', () => {
   });
 
   it('a once-per-turn ability, once each turn (CR 602.5b)', () => {
-    const t = table({ battlefield: [[slowpoke], []], libraries: [[bear, bear], [bear, bear]] });
+    const t = funded({ battlefield: [[slowpoke, basic('Forest'), basic('Forest', 'Second Forest')], []], libraries: [[bear, bear], [bear, bear]] });
     const action = (): Action => ({ t: 'activate', obj: t.sc.id('Test Slowpoke'), ability: 1 });
     t.d.act(0, action());
+    pay(t);
     expect(t.sc.find('Test Slowpoke').usedAbilities).toStrictEqual([1]);
     expect(t.d.refuse(0, action())).toBe('That ability can be activated only once each turn.');
     // The other ability is not limited by it.
     passAround(t);
     t.d.act(0, { t: 'activate', obj: t.sc.id('Test Slowpoke'), ability: 0 });
+    pay(t);
     passAround(t);
     t.d.run((s) => s.turn.active === 1);
     t.d.run((s) => s.turn.active === 0 && s.turn.step === 'main1');
     t.d.act(0, action());
+    pay(t);
+    expect(t.sc.find('Test Slowpoke').usedAbilities).toStrictEqual([1]);
   });
 
   it('one loyalty ability of a planeswalker each turn (CR 606.3)', () => {
-    const t = table({ battlefield: [[walker], []] });
+    const t = table({ battlefield: [[placed(walker, { counters: { loyalty: 4 } })], []] });
     t.d.act(0, { t: 'activate', obj: t.sc.id('Test Walker'), ability: 0 });
     passAround(t);
     expect(t.d.refuse(0, { t: 'activate', obj: t.sc.id('Test Walker'), ability: 1 })).toBe('A loyalty ability of Test Walker was already activated this turn.');
   });
 
   it('a cancelled activation does not use up the once-per-turn limit', () => {
-    script.payMode = 'prompt';
     const t = table({ battlefield: [[slowpoke], []] });
     t.d.act(0, { t: 'activate', obj: t.sc.id('Test Slowpoke'), ability: 1 });
-    expect(prompt0(t).body).toMatchObject({ k: 'pay', cost: { parts: [] } });
+    expect(prompt0(t).body).toMatchObject({ k: 'pay', cost: { mana: [{ kind: 'generic', n: 2 }], parts: [] } });
     t.d.act(0, { t: 'cancel' });
     expect(t.sc.find('Test Slowpoke').usedAbilities).toStrictEqual([]);
     t.d.act(0, { t: 'activate', obj: t.sc.id('Test Slowpoke'), ability: 1 });
@@ -575,6 +587,7 @@ describe('legalActions', () => {
   const list = (t: T, seat: Seat): string[] =>
     engine.legalActions(t.sc.state, t.sc.lib, seat).map((h) => h.action.t + ':' + (h.obj === null ? '' : chars(t.sc.state, t.sc.lib, h.obj).name) + ':' + h.label).sort();
   const full: ScenarioOptions = {
+    pools: ['UGGRRR', 'U'],
     hands: [[bear, basic('Forest'), trick], [trick, bear]],
     battlefield: [[land('Twin Peaks', ['R', 'G']), pinger, placed(basic('Island'), { tapped: true })], [basic('Mountain')]],
     command: [[chief], []],
@@ -592,9 +605,12 @@ describe('legalActions', () => {
   });
 
   it('leaves out what the quick affordability check rules out', () => {
-    const t = table(full);
-    script.canPay = false;
-    expect(list(t, 0)).toStrictEqual(['manaAbility:Twin Peaks:Add {G}', 'manaAbility:Twin Peaks:Add {R}', 'pass::Pass', 'playLand:Forest:Play']);
+    // One land and no floating mana: nothing in hand or the command zone can be paid for.
+    const t = table({ ...full, pools: ['', ''] });
+    expect(list(t, 0)).toStrictEqual([
+      'activate:Test Pinger:{T}: This deals 1 damage to any target.',
+      'manaAbility:Twin Peaks:Add {G}', 'manaAbility:Twin Peaks:Add {R}', 'pass::Pass', 'playLand:Forest:Play',
+    ]);
   });
 
   it('on another player\'s turn: instants and instant-speed abilities only', () => {
@@ -638,7 +654,7 @@ describe('checkAnswer', () => {
     t.d.act(0, { t: 'cast', obj: t.sc.id('X Blast'), face: 'front' });
     t.d.answerDefault(0);
     const bearId = t.sc.id('Test Bear');
-    fakeZones.moveObject(t.sc.state, t.sc.lib, makeMoveRequest(bearId, 'graveyard', 'destroy'));
-    expect(refuseAnswer(t, 0, { k: 'targets', chosen: [[{ obj: bearId }]] })).toBe('That is not a legal target for "target creature".');
+    zones.moveObject(t.sc.state, t.sc.lib, makeMoveRequest(bearId, 'graveyard', 'destroy'));
+    expect(refuseAnswer(t, 0, { k: 'targets', chosen: [[{ obj: bearId }]] })).toBe('That is not a legal target for target creature.');
   });
 });

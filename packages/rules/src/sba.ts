@@ -8,11 +8,6 @@
 //
 // Covered: CR 704.5a-d, f-j, m, n, p, q and 704.6c-d. Not covered: 704.5e (spell copies; zones
 // makes them cease to exist as they leave the stack), k (world rule), r-aa.
-//
-// Switching one action off: some homemade cards are meant to break a rule (a planeswalker that
-// starts with no loyalty). Any object rule below can be turned off for the whole game with the
-// settings key SBA_OFF_SETTING, or for one object with the marker SBA_EXEMPT_MARK in its chosen
-// record; see exempt(). Both hold a list of rule numbers: ['704.5i'].
 import { ask, makePrompt, pushTasks, takeAnswers } from './agenda.js';
 import * as characteristics from './characteristics.js';
 import type { AnswerChecker, SbaModule } from './contracts.js';
@@ -33,24 +28,6 @@ import * as zones from './zones.js';
 export type SbaRule =
   | '704.5a' | '704.5b' | '704.5c' | '704.5d' | '704.5f' | '704.5g' | '704.5h' | '704.5i' | '704.5j'
   | '704.5m' | '704.5n' | '704.5p' | '704.5q' | '704.6c' | '704.6d';
-
-/**
- * RulesSettings has no field for this yet, so it is read as an extra key of state.settings:
- * { ...settings, sbaOff: ['704.5i'] } turns the rule off for every object in the game.
- */
-export const SBA_OFF_SETTING = 'sbaOff';
-/** The key in GameObject.chosen that exempts one object: obj.chosen.sbaExempt = ['704.5i']. */
-export const SBA_EXEMPT_MARK = 'sbaExempt';
-/** The key in GameObject.chosen recording that the owner chose to leave this commander where it is (CR 704.6d). */
-export const COMMANDER_STAYS_MARK = 'sbaCommanderStays';
-
-const listHas = (list: unknown, rule: string): boolean => Array.isArray(list) && list.includes(rule);
-
-/** Whether a rule is switched off for this object, game-wide or by its own marker. */
-export function exempt(state: GameState, obj: GameObject, rule: SbaRule): boolean {
-  const settings = state.settings as unknown as Record<string, unknown>;
-  return listHas(settings[SBA_OFF_SETTING], rule) || listHas(obj.chosen[SBA_EXEMPT_MARK], rule);
-}
 
 /** Everything one pass found, before any of it is done. */
 export interface SbaFindings {
@@ -154,7 +131,7 @@ export function findSBAs(state: GameState, lib: CardLibrary): SbaFindings {
   // CR 704.5d: a token anywhere but the battlefield ceases to exist (zones makes it cease as it moves).
   for (const zone of ['hand', 'library', 'graveyard', 'exile', 'command', 'stack'] as const) {
     for (const obj of objectsIn(state, zone)) {
-      if (obj.kind === 'token' && !exempt(state, obj, '704.5d')) move(obj.id, 'exile', 'sba', '704.5d');
+      if (obj.kind === 'token') move(obj.id, 'exile', 'sba', '704.5d');
     }
   }
 
@@ -163,26 +140,25 @@ export function findSBAs(state: GameState, lib: CardLibrary): SbaFindings {
   for (const d of derived) {
     const obj = findObject(state, d.id);
     if (!obj) continue;
-    const off = (rule: SbaRule): boolean => exempt(state, obj, rule);
     if (hasType(d, 'creature')) {
       const toughness = d.toughness ?? 0;
       const indestructible = hasKeyword(d, 'indestructible');
       if (toughness <= 0) {
         // CR 704.5f: not destruction, so indestructible does not help.
-        if (!off('704.5f')) move(d.id, 'graveyard', 'sba', '704.5f');
+        move(d.id, 'graveyard', 'sba', '704.5f');
       } else if (d.damage > 0 && d.damage >= toughness) {
         // CR 704.5g, 702.12b.
-        if (!indestructible && !off('704.5g')) move(d.id, 'graveyard', 'destroy', '704.5g');
+        if (!indestructible) move(d.id, 'graveyard', 'destroy', '704.5g');
       } else if (obj.deathtouched) {
         // CR 704.5h, 702.2b.
-        if (!indestructible && !off('704.5h')) move(d.id, 'graveyard', 'destroy', '704.5h');
+        if (!indestructible) move(d.id, 'graveyard', 'destroy', '704.5h');
       }
     }
     // CR 704.5i, 306.9: Derived.loyalty is the loyalty counters on the battlefield.
-    if (hasType(d, 'planeswalker') && (d.loyalty ?? 0) <= 0 && !off('704.5i')) move(d.id, 'graveyard', 'sba', '704.5i');
+    if (hasType(d, 'planeswalker') && (d.loyalty ?? 0) <= 0) move(d.id, 'graveyard', 'sba', '704.5i');
 
     const attach = attachmentLegal(state, d, byId);
-    if (attach && !attach.legal && !off(attach.rule)) {
+    if (attach && !attach.legal) {
       if (attach.leaves) move(d.id, 'graveyard', 'sba', attach.rule);
       else found.unattach.push({ obj: d.id, rule: attach.rule });
     }
@@ -190,7 +166,7 @@ export function findSBAs(state: GameState, lib: CardLibrary): SbaFindings {
     // CR 704.5q.
     const plus = d.counters['+1/+1'] ?? 0;
     const minus = d.counters['-1/-1'] ?? 0;
-    if (plus > 0 && minus > 0 && !off('704.5q')) found.cancel.push({ obj: d.id, n: Math.min(plus, minus) });
+    if (plus > 0 && minus > 0) found.cancel.push({ obj: d.id, n: Math.min(plus, minus) });
   }
 
   // CR 704.5j: by controller and name. Permanents already leaving in this pass are left out;
@@ -200,7 +176,7 @@ export function findSBAs(state: GameState, lib: CardLibrary): SbaFindings {
   for (const d of derived) {
     if (!hasSupertype(d, 'legendary') || moving.has(d.id)) continue;
     const obj = findObject(state, d.id);
-    if (!obj || exempt(state, obj, '704.5j')) continue;
+    if (!obj) continue;
     const key = d.controller + '|' + d.name;
     groups.set(key, [...(groups.get(key) ?? []), d]);
   }
@@ -218,7 +194,7 @@ export function findSBAs(state: GameState, lib: CardLibrary): SbaFindings {
     for (const zone of ['graveyard', 'exile'] as const) {
       const objs = zone === 'graveyard' ? objectsIn(state, zone, seat) : objectsIn(state, zone).filter((o) => o.owner === seat);
       for (const obj of objs) {
-        if (!isCommander(state, obj) || obj.chosen[COMMANDER_STAYS_MARK] === true || queued.has(obj.id) || exempt(state, obj, '704.6d')) continue;
+        if (!isCommander(state, obj) || obj.commanderStays || queued.has(obj.id)) continue;
         if (playerOf(state, seat).stops.autoCommanderToCommand) move(obj.id, 'command', 'sba', '704.6d');
         else found.commanderAsk.push(obj.id);
       }
@@ -370,7 +346,7 @@ function runCommander(state: GameState, lib: CardLibrary, t: TaskOf<'sbaChoice'>
     const obj = findObject(state, p.body.obj);
     if (!obj || obj.zone !== p.body.from) return;
     if (a.move) moves.push(toCommand(obj.id));
-    else obj.chosen[COMMANDER_STAYS_MARK] = true;
+    else obj.commanderStays = true;
   });
   if (moves.length > 0) zones.moveObjects(state, lib, moves);
 }

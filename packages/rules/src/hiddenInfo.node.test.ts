@@ -20,15 +20,12 @@ import { commander, creature, expectInvariants, scenario, token, tokenDefOf } fr
 import { viewFor } from './view.js';
 import { createStackAbility, createToken, draw, moveObject, moveObjects, runTask, shuffleLibrary } from './zones.js';
 
-vi.mock('./characteristics.js', async () => (await import('./testing/mocksA.js')).characteristicsMock);
-vi.mock('./combat.js', async () => (await import('./testing/mocksA.js')).combatMock);
-vi.mock('./stack.js', async () => (await import('./testing/mocksA.js')).stackMockWith(await import('./zones.js')));
-vi.mock('./engine.js', async () => (await import('./testing/mocksA.js')).engineMock);
 
 const SEATS = 3;
 /** null is a spectator; -1 is an unseated viewer, who must see exactly what a spectator sees. */
 const VIEWERS: (Seat | null)[] = [0, 1, 2, null];
-const SEQUENCES = 300;
+/** RULES_PROPERTY_RUNS=300 for the long run; the default keeps `npm test` quick. */
+const SEQUENCES = Math.max(10, Number(process.env.RULES_PROPERTY_RUNS ?? '') || 20);
 const STEPS_PER = 60;
 const NAMES = ['P0', 'P1', 'P2'];
 /** Every card name matches this, and no name is a prefix of another. Token names do not. */
@@ -155,7 +152,7 @@ function runSequence(seed: number): Failure | null {
     } else if (roll < 12) {
       const source = one(objectsIn(state, 'battlefield'));
       actions.push('ability from ' + (source?.id ?? 'none'));
-      createStackAbility(state, lib, { kind: 'triggered', controller: seat, source: source?.id ?? null, ability: null, abilityIndex: null, text: 'It triggers.', confidence: 'none', bindings: {} });
+      createStackAbility(state, lib, { kind: 'triggered', controller: seat, source: source?.id ?? null, ability: null, abilityIndex: null, text: 'It triggers.', confidence: 'none', bindings: {}, sourceLki: null });
     } else {
       const op = randomFix(seat);
       const result = applyFix(state, lib, seat, op);

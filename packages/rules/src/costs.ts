@@ -5,8 +5,8 @@
 // state untouched, and only then is anything done. The 'pay' task asks the player to accept the
 // planner's proposal (payment.ts) or to pay from the pool after tapping by hand (CR 605.3a).
 import type { CostSymbol } from '@proxytable/shared';
-import { ask, makePrompt, takeAnswer, takeAnswers } from './agenda.js';
-import { allChars, chars } from './characteristics.js';
+import { ask, makePrompt, openPrompts, takeAnswer, takeAnswers } from './agenda.js';
+import { allChars, chars, controllerOf } from './characteristics.js';
 import { clone } from './clone.js';
 import { tax } from './commander.js';
 import type { AnswerChecker, CostsModule, Refusal, TaskRunner } from './contracts.js';
@@ -140,7 +140,7 @@ function zoneOfPart(part: ObjectPart): ZoneName {
 function usable(state: GameState, lib: CardLibrary, seat: Seat, part: ObjectPart, source: ObjId | null, id: ObjId, filter: ObjectFilter | null): boolean {
   const obj = findObject(state, id);
   if (!obj || obj.zone !== zoneOfPart(part)) return false;
-  if (obj.zone === 'battlefield' ? obj.controller !== seat : obj.owner !== seat) return false;
+  if (obj.zone === 'battlefield' ? controllerOf(state, lib, obj) !== seat : obj.owner !== seat) return false;
   if (part.k === 'tapOther' && obj.status.tapped) return false;
   if (filter === null) return true;
   return matchesFilter(filter, chars(state, lib, id), { controller: seat, source });
@@ -266,13 +266,7 @@ function lifeOfParts(cost: CostIR, x: number | null): number {
 // Paying
 // ---------------------------------------------------------------------------------------------
 
-/**
- * payCost for a payment made for the stack object forObj (what spending restrictions are checked
- * against, CR 106.6). payCost itself uses the spell or ability being cast, state.casting.
- */
-export function payCostFor(
-  state: GameState, lib: CardLibrary, seat: Seat, cost: CostIR, source: ObjId | null, choices: Parameters<CostsModule['payCost']>[5], forObj: ObjId | null,
-): ReturnType<CostsModule['payCost']> {
+export const payCost: CostsModule['payCost'] = (state, lib, seat, cost, source, choices, forObj) => {
   const symbols = cost.mana ?? [];
   const x = choices.x ?? choices.plan?.x ?? null;
   if (symbols.some((s) => s.kind === 'x') && x === null) return refuse('Announce X first.');
@@ -283,7 +277,7 @@ export function payCostFor(
   let sourceObj: ReturnType<typeof findObject> = undefined;
   if (cost.tap || cost.untap) {
     sourceObj = source === null ? undefined : findObject(state, source);
-    if (!sourceObj || sourceObj.zone !== 'battlefield' || sourceObj.controller !== seat) return refuse('There is nothing of yours to tap for this cost.');
+    if (!sourceObj || sourceObj.zone !== 'battlefield' || controllerOf(state, lib, sourceObj) !== seat) return refuse('There is nothing of yours to tap for this cost.');
     if (cost.tap && sourceObj.status.tapped) return refuse(chars(state, lib, sourceObj.id).name + ' is already tapped.');
     if (cost.untap && !sourceObj.status.tapped) return refuse(chars(state, lib, sourceObj.id).name + ' is not tapped.');
     if (sickForTap(state, sourceObj, chars(state, lib, sourceObj.id))) return refuse('It came under your control this turn, so it cannot use {T} yet.');
@@ -334,10 +328,7 @@ export function payCostFor(
   }
   if (moves.length > 0) moveObjects(state, lib, moves);
   return { ok: true, paid };
-}
-
-export const payCost: CostsModule['payCost'] = (state, lib, seat, cost, source, choices) =>
-  payCostFor(state, lib, seat, cost, source, choices, state.casting?.obj ?? null);
+};
 
 /** Pays life (CR 118.3b): lowers the total and tells everyone. Returns the amount. */
 function pay(state: GameState, seat: Seat, n: number): number {
@@ -355,7 +346,7 @@ function pay(state: GameState, seat: Seat, n: number): number {
 export function canPayFor(state: GameState, lib: CardLibrary, seat: Seat, cost: CostIR, source: ObjId | null, forObj: ObjId | null, x: number | null): boolean {
   if (cost.tap || cost.untap) {
     const obj = source === null ? undefined : findObject(state, source);
-    if (!obj || obj.zone !== 'battlefield' || obj.controller !== seat) return false;
+    if (!obj || obj.zone !== 'battlefield' || controllerOf(state, lib, obj) !== seat) return false;
     if (cost.tap && obj.status.tapped) return false;
     if (cost.untap && !obj.status.tapped) return false;
     if (sickForTap(state, obj, chars(state, lib, obj.id))) return false;
@@ -389,14 +380,41 @@ function contextOf(state: GameState, t: TaskOf<'pay'>): PayContext {
   return { obj: t.obj, seat: t.seat, cost: t.cost, source: sourceOf(state, t.obj), x: obj.stack?.x ?? null };
 }
 
-/** The question: the planner's proposal, or none when there is no way (the prompt then waits for a cancel, CR 601.2h). */
+/**
+ * The planner's proposal for the payment, or null when there is no way to pay as things stand:
+ * any part of the cost that cannot be paid, not only the mana. A prompt with plan null is how
+ * engine.defaultAnswer knows that the way on is to cancel (CR 601.2h, 734.1).
+ */
+function proposal(state: GameState, lib: CardLibrary, t: TaskOf<'pay'>, ctx: PayContext, memo: Record<string, Json>): PaymentPlan | null {
+  const parts = checkParts(state, lib, ctx.seat, t.cost, ctx.source, chosenOf(t.cost, memo), ctx.x);
+  const tapOk = !(t.cost.tap || t.cost.untap) || canPayFor(state, lib, ctx.seat, { parts: [], ...(t.cost.tap ? { tap: true as const } : {}), ...(t.cost.untap ? { untap: true as const } : {}) }, ctx.source, ctx.obj, ctx.x);
+  return parts.ok && tapOk ? planFor(state, lib, ctx) : null;
+}
+
+/** The question, with the proposal as its default. */
 function askToPay(state: GameState, lib: CardLibrary, t: TaskOf<'pay'>, ctx: PayContext, memo: Record<string, Json>): void {
-  const plan = planFor(state, lib, ctx);
+  const plan = proposal(state, lib, t, ctx, memo);
   const prompt = makePrompt(state, {
-    seat: ctx.seat, title: 'Pay the cost', for: ctx.obj,
+    seat: ctx.seat, title: 'paying a cost', for: ctx.obj,
     body: { k: 'pay', cost: t.cost, plan }, default: { k: 'pay', plan },
   });
-  ask(state, prompt, { ...t, stage: 2, memo });
+  ask(state, prompt, { ...t, stage: 3, memo });
+}
+
+/**
+ * Brings the proposal of a waiting 'pay' prompt up to date. engine.apply calls it after every
+ * accepted action: the payer may have made mana by hand (CR 605.3a) or the board may have been
+ * fixed since the question was asked, and the prompt's default must stay a legal answer that
+ * pays (contracts.ts, "Prompts"). The prompt keeps its id.
+ */
+export function refreshPayPrompt(state: GameState, lib: CardLibrary): void {
+  const prompt = openPrompts(state).find((p) => p.body.k === 'pay');
+  const t = state.agenda.at(-1);
+  if (!prompt || prompt.body.k !== 'pay' || !t || t.k !== 'pay') return;
+  if (!findObject(state, t.obj)?.stack) return;
+  const plan = proposal(state, lib, t, contextOf(state, t), t.memo);
+  prompt.body.plan = plan;
+  prompt.default = { k: 'pay', plan };
 }
 
 function planFor(state: GameState, lib: CardLibrary, ctx: PayContext): PaymentPlan | null {
@@ -407,6 +425,11 @@ function planFor(state: GameState, lib: CardLibrary, ctx: PayContext): PaymentPl
 const SAY: Record<ObjectPart['k'], string> = {
   sacrifice: 'Choose what to sacrifice', discard: 'Choose what to discard', exile: 'Choose what to exile',
   returnToHand: 'Choose what to return to your hand', tapOther: 'Choose what to tap',
+};
+/** Prompt titles: what the player is doing, as the table reads it after their name (prompts.ts). */
+const DOING: Record<ObjectPart['k'], string> = {
+  sacrifice: 'choosing what to sacrifice', discard: 'choosing what to discard', exile: 'choosing what to exile',
+  returnToHand: 'choosing what to return to their hand', tapOther: 'choosing what to tap',
 };
 
 const isEmptyCost = (cost: CostIR): boolean => (cost.mana?.length ?? 0) === 0 && !cost.tap && !cost.untap && cost.parts.length === 0;
@@ -421,10 +444,19 @@ function choosingParts(cost: CostIR, x: number | null): { i: number; part: Objec
   return found;
 }
 
+/**
+ * The 'pay' task. Stages (contracts.ts, "Tasks that ask": a task that asks comes back one stage
+ * on, and run one stage back it asks the same question again):
+ *   0  ask which objects pay the parts that need choosing (comes back at 1), or go to 2;
+ *   1  take those choices into the memo, then as 2;
+ *   2  pay at once when the cost has no mana in it; else ask the 'pay' prompt (comes back at 3);
+ *   3  take the answer and pay; a payment that fails pays nothing and asks again as 2.
+ */
 export const runTask: TaskRunner<'pay'> = (state, lib, t) => {
   const ctx = contextOf(state, t);
   const sd = getObject(state, t.obj).stack;
   if (!sd) throw new Error('pay: ' + t.obj + ' is not on the stack');
+  let memo = t.memo;
 
   if (t.stage === 0) {
     if (isEmptyCost(t.cost)) { finish(state, ctx, emptyPaid()); return; }
@@ -434,7 +466,7 @@ export const runTask: TaskRunner<'pay'> = (state, lib, t) => {
       const prompts: Prompt[] = choose.map((c) => {
         const from = candidatesFor(state, lib, ctx.seat, c.part, ctx.source);
         return makePrompt(state, {
-          seat: ctx.seat, title: SAY[c.part.k], for: ctx.obj, private: c.part.k === 'discard',
+          seat: ctx.seat, title: DOING[c.part.k], for: ctx.obj, private: c.part.k === 'discard',
           body: { k: 'chooseObjects', from, min: c.n, max: c.n, text: SAY[c.part.k] },
           default: { k: 'chooseObjects', objs: from.slice(0, c.n) },
         });
@@ -442,11 +474,8 @@ export const runTask: TaskRunner<'pay'> = (state, lib, t) => {
       ask(state, prompts, { ...t, stage: 1, memo: { choose: choose.map((c) => c.i) } });
       return;
     }
-    askToPay(state, lib, t, ctx, {});
-    return;
-  }
-
-  if (t.stage === 1) {
+    memo = {};
+  } else if (t.stage === 1) {
     const { answers } = takeAnswers(state);
     const idxs = (t.memo.choose ?? []) as number[];
     const chosen: Json = idxs.map((_i, k) => {
@@ -454,24 +483,37 @@ export const runTask: TaskRunner<'pay'> = (state, lib, t) => {
       if (!a || a.k !== 'chooseObjects') throw new Error('pay: expected a chooseObjects answer');
       return a.objs;
     });
-    askToPay(state, lib, t, ctx, { choose: idxs, chosen });
-    return;
+    memo = { choose: idxs, chosen };
+  } else if (t.stage >= 3) {
+    const answer = takeAnswer(state, 'pay');
+    const out = payCost(state, lib, ctx.seat, t.cost, ctx.source, { plan: answer.plan, x: ctx.x, chosen: chosenOf(t.cost, memo) }, ctx.obj);
+    if (out.ok) {
+      finish(state, ctx, out.paid);
+      return;
+    }
+    // CR 601.2h: no partial payment. Nothing was paid; ask again until it can be, or is cancelled.
   }
-
-  // Stage 2: the answer to the pay prompt.
-  const answer = takeAnswer(state, 'pay');
-  const idxs = (t.memo.choose ?? []) as number[];
-  const stored = (t.memo.chosen ?? []) as ObjId[][];
-  const chosen: ObjId[][] = t.cost.parts.map(() => []);
-  idxs.forEach((i, k) => { chosen[i] = stored[k] ?? []; });
-  const out = payCostFor(state, lib, ctx.seat, t.cost, ctx.source, { plan: answer.plan, x: ctx.x, chosen }, ctx.obj);
-  if (!out.ok) {
-    // CR 601.2h: no partial payment. Nothing was paid; ask again until it can be.
-    askToPay(state, lib, t, ctx, t.memo);
-    return;
+  if (t.stage < 3 && (t.cost.mana ?? []).length === 0) {
+    // Nothing to decide about a cost without mana ({T}, a sacrifice already chosen, life): it
+    // is paid at once, with no question. When it cannot be paid the question is asked after
+    // all, with no proposal, so that the player can cancel (CR 601.2h, 734.1).
+    const out = payCost(state, lib, ctx.seat, t.cost, ctx.source, { plan: null, x: ctx.x, chosen: chosenOf(t.cost, memo) }, ctx.obj);
+    if (out.ok) {
+      finish(state, ctx, out.paid);
+      return;
+    }
   }
-  finish(state, ctx, out.paid);
+  askToPay(state, lib, t, ctx, memo);
 };
+
+/** The objects chosen for each part of the cost, from the task memo. */
+function chosenOf(cost: CostIR, memo: Record<string, Json>): ObjId[][] {
+  const idxs = (memo.choose ?? []) as number[];
+  const stored = (memo.chosen ?? []) as ObjId[][];
+  const chosen: ObjId[][] = cost.parts.map(() => []);
+  idxs.forEach((i, k) => { chosen[i] = stored[k] ?? []; });
+  return chosen;
+}
 
 /** Records what was paid on the stack object (CR 601.2h) and the commander tax inside it. */
 function finish(state: GameState, ctx: PayContext, paid: PaidRecord): void {

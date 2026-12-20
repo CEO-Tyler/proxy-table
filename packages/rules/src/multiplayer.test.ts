@@ -6,9 +6,6 @@ import { makeObject, makeStackData, stamp, task } from './state.js';
 import type { Scenario } from './testing/scenario.js';
 import { commander, creature, expectInvariants, instant, placed, scenario } from './testing/scenario.js';
 
-vi.mock('./zones.js', async () => (await import('./testing/mocksE.js')).zonesMock);
-vi.mock('./characteristics.js', async () => (await import('./testing/mocksE.js')).characteristicsMock);
-vi.mock('./combat.js', async () => (await import('./testing/mocksE.js')).combatMock);
 
 const bear = creature('Grove Bear', '{1}{G}', 2, 2);
 const giant = creature('Hill Giant', '{3}{R}', 5, 5);
@@ -68,7 +65,7 @@ describe('a player leaving the game (CR 800.4a)', () => {
     });
     sc.state.effects.push({
       id: 'esteal', layer: '2', timestamp: stamp(sc.state), source: null, controller: 1, affected: { locked: [sc.id('Old Rock')] },
-      modify: { k: 'control', to: 1 }, duration: 'permanent', createdTurn: 1, origin: 'resolved',
+      modify: { k: 'control', to: 1 }, cda: false, duration: 'permanent', createdTurn: 1, origin: 'resolved',
     });
     // Commander damage seat 1's commander dealt to seat 0 stays on the books.
     sc.state.players[0]!.commanderDamage[sc.card('Captain Vale').key] = 7;
@@ -127,7 +124,7 @@ describe('a player leaving the game (CR 800.4a)', () => {
   it('removes their creatures from combat', () => {
     const sc = scenario({ players: 3, battlefield: [[bear], [giant], []] });
     sc.state.turn.combat = {
-      attackers: [{ id: sc.id('Grove Bear'), target: { player: 1 }, blockedBy: [sc.id('Hill Giant')], blocked: true }],
+      attackers: [{ id: sc.id('Grove Bear'), target: { player: 1 }, defender: 1, blockedBy: [sc.id('Hill Giant')], blocked: true }],
       blockers: [{ id: sc.id('Hill Giant'), blocking: [sc.id('Grove Bear')] }],
       attackersDeclared: true, blockersDeclared: true, firstStrikeStep: false, dealtFirstStrike: [],
     };

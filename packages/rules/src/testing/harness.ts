@@ -1,0 +1,180 @@
+// Shared helpers for the engine's tests: driving a game through the public API, and small
+// builders that put a state into a shape a unit test needs. Everything here runs against the
+// real modules; there are no stand-ins.
+import { parseManaCost } from '@proxytable/shared';
+import type { Action } from '../actions.js';
+import { validateAnswer } from '../answers.js';
+import { chars } from '../characteristics.js';
+import { clone } from '../clone.js';
+import type { ApplyResult } from '../contracts.js';
+import { apply, defaultAnswer, waitingOn } from '../engine.js';
+import type { GameEvent } from '../events.js';
+import type { AbilityIR, CostIR, KeywordId } from '../ir.js';
+import { keywordAbility } from '../ir.js';
+import type { CardLibrary } from '../library.js';
+import { getDef } from '../library.js';
+import { isAnswerShape } from '../prompts.js';
+import { newId, newObjId } from '../rng.js';
+import type { GameState, ObjId, Seat, StackData, StopPrefs } from '../state.js';
+import { defaultStops, getObject, invariants, makeObject, makeStackData, stamp, STEPS, zoneList } from '../state.js';
+
+export interface Table { state: GameState; lib: CardLibrary }
+export type Applied = Extract<ApplyResult, { ok: true }>;
+
+/** Applies actions to table.state through engine.apply, checking the invariants after every one. */
+export function driver(table: Table) {
+  const check = (state: GameState): void => {
+    const bad = invariants(state, table.lib);
+    if (bad.length > 0) throw new Error('state invariants broken:\n  ' + bad.join('\n  '));
+  };
+  const d = {
+    /** Applies an action that must be accepted; table.state becomes the new state. */
+    act(seat: Seat, action: Action): Applied {
+      const r = apply(table.state, table.lib, seat, action, table.state.v);
+      if (!r.ok) throw new Error('seat ' + seat + ' ' + action.t + ' was refused: ' + r.reason);
+      check(r.state);
+      table.state = r.state;
+      return r;
+    },
+    /** Applies an action that must be refused, and returns the reason. */
+    refuse(seat: Seat, action: Action): string {
+      const r = apply(table.state, table.lib, seat, action, table.state.v);
+      if (r.ok) throw new Error('seat ' + seat + ' ' + action.t + ' was accepted');
+      return r.reason;
+    },
+    pass(seat: Seat): Applied {
+      return d.act(seat, { t: 'pass' });
+    },
+    /** Answers the seat's open prompt with its default. */
+    answerDefault(seat: Seat): Applied {
+      const action = defaultAnswer(table.state, table.lib, seat);
+      if (!action || action.t !== 'answer') throw new Error('seat ' + seat + ' has no prompt to answer');
+      return d.act(seat, action);
+    },
+    /** Whoever holds priority passes, until nobody holds it or done() holds. Prompts stop it. */
+    passAll(done: (state: GameState) => boolean = () => false, max = 200): GameEvent[] {
+      const events: GameEvent[] = [];
+      for (let i = 0; i < max && !done(table.state); i++) {
+        const holder = table.state.turn.priority;
+        if (holder === null || table.state.pending !== null || table.state.stage !== 'playing') break;
+        events.push(...d.pass(holder).events);
+      }
+      return events;
+    },
+    /**
+     * The "all defaults" policy: whoever the game waits for takes their default, until done()
+     * holds or max actions were taken. Returns the events of every action.
+     */
+    run(done: (state: GameState) => boolean, max = 2000): GameEvent[] {
+      const events: GameEvent[] = [];
+      for (let i = 0; i < max && !done(table.state); i++) {
+        const waiting = waitingOn(table.state)[0];
+        if (!waiting) break;
+        const action = defaultAnswer(table.state, table.lib, waiting.seat);
+        if (!action) throw new Error('the game waits for seat ' + waiting.seat + ' (' + waiting.what + ') but has no default for it');
+        events.push(...d.act(waiting.seat, action).events);
+      }
+      return events;
+    },
+  };
+  return d;
+}
+
+/** The object a card or token became, by following 'zone' events from its old id. */
+export function follow(events: readonly GameEvent[], id: ObjId): ObjId | null {
+  let now: ObjId | null = id;
+  for (const ev of events) {
+    if (ev.e.k === 'zone' && ev.e.old === now) now = ev.e.new;
+  }
+  return now;
+}
+
+/** Stops in every step of every turn, so that a test passes priority by hand, one pass at a time. */
+export function stopEverywhere(): StopPrefs {
+  return { ...defaultStops(), own: [...STEPS], opponents: [...STEPS] };
+}
+
+/** Gives every seat stopEverywhere() directly in the state (a scenario state is the test's to edit). */
+export function everyoneStopsEverywhere(state: GameState): void {
+  for (const p of state.players) p.stops = stopEverywhere();
+}
+
+/** Never stops anywhere: the seat passes whenever it may. */
+export function stopNowhere(): StopPrefs {
+  return { ...defaultStops(), own: [], opponents: [], onOpponentStack: false, whenAttacked: false };
+}
+
+/** The printed name of a card or token object, for assertions. */
+export function nameOf(state: GameState, lib: CardLibrary, id: ObjId): string {
+  const obj = getObject(state, id);
+  return obj.card === null ? (obj.tokenDef?.values.name ?? '') : getDef(lib, (state.cards[obj.card] as { def: string }).def).name;
+}
+
+/** Throws unless every waiting prompt's default answer is well formed and legal (answers.validateAnswer). */
+export function expectDefaultsValid(state: GameState, lib: CardLibrary): void {
+  const group = state.pending;
+  if (!group) throw new Error('no prompts are waiting');
+  for (const p of group.prompts) {
+    if (!isAnswerShape(p.body, p.default)) throw new Error('default of ' + p.body.k + ' has the wrong shape');
+    const why = validateAnswer(state, lib, p, p.default);
+    if (why !== null) throw new Error('default of ' + p.body.k + ' is illegal: ' + why);
+  }
+}
+
+/** A cost from mana text: costOf('{1}{G}'); parts are added by the caller. */
+export function costOf(mana: string, parts: CostIR['parts'] = [], flags: { tap?: true; untap?: true } = {}): CostIR {
+  const symbols = parseManaCost(mana);
+  if (symbols === null) throw new Error('costOf: cannot read ' + mana);
+  return { mana: symbols, parts, ...flags };
+}
+
+/**
+ * Puts a card on the stack as a spell by hand, the way casting.ts would at CR 601.2a, for unit
+ * tests of payment that need a stack object to pay for without running a whole cast.
+ */
+export function putOnStack(state: GameState, id: ObjId, init: Partial<StackData> = {}): void {
+  const obj = getObject(state, id);
+  const list = zoneList(state, obj.zone, obj.owner);
+  list.splice(list.indexOf(id), 1);
+  obj.zone = 'stack';
+  obj.timestamp = stamp(state);
+  state.zones.stack.push(id);
+  obj.stack = makeStackData({ kind: 'spell', text: '', confidence: 'understood', castFrom: 'hand', ...init });
+}
+
+/** An activated ability of source on the stack, as casting.ts would put it there (CR 602.2a). */
+export function putAbilityOnStack(state: GameState, lib: CardLibrary, source: ObjId, ability: AbilityIR, init: Partial<StackData> = {}): ObjId {
+  const id = newObjId(state);
+  const src = getObject(state, source);
+  const obj = makeObject({ id, kind: 'ability', owner: src.controller, zone: 'stack', timestamp: stamp(state) });
+  obj.controller = src.controller;
+  obj.stack = makeStackData({
+    kind: 'activated', source, sourceLki: clone(chars(state, lib, source)), ability: clone(ability),
+    abilityIndex: 0, text: 'ability', confidence: 'understood', ...init,
+  });
+  state.objects[id] = obj;
+  state.zones.stack.push(id);
+  return id;
+}
+
+/** Changes a permanent's keywords for the rest of the game with layer-6 effects, the way a resolved effect would. */
+export function setKeywords(state: GameState, id: ObjId, keywords: readonly KeywordId[]): void {
+  const effect = (modify: GameState['effects'][number]['modify']): void => {
+    state.effects.push({
+      id: newId(state, 'e', (x) => state.effects.some((e) => e.id === x)), layer: '6', timestamp: stamp(state), source: null,
+      controller: getObject(state, id).controller, affected: { locked: [id] }, modify, cda: false, duration: 'permanent',
+      createdTurn: state.turn.number, origin: 'resolved',
+    });
+  };
+  effect({ k: 'removeAbilities', which: 'all' });
+  effect({ k: 'addAbilities', abilities: keywords.map((kw) => keywordAbility(kw)) });
+}
+
+/** Sets a permanent's power and toughness for the rest of the game with a layer-7b effect. */
+export function setPT(state: GameState, id: ObjId, power: number, toughness: number): void {
+  state.effects.push({
+    id: newId(state, 'e', (x) => state.effects.some((e) => e.id === x)), layer: '7b', timestamp: stamp(state), source: null,
+    controller: getObject(state, id).controller, affected: { locked: [id] }, modify: { k: 'setPT', power, toughness }, cda: false,
+    duration: 'permanent', createdTurn: state.turn.number, origin: 'resolved',
+  });
+}

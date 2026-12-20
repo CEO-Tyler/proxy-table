@@ -9,9 +9,9 @@
 // with one public 'fix' event, emitted before its effects so the log reads in order.
 import type { Action, FixOp, FixOf } from './actions.js';
 import { dropPending, pushTask } from './agenda.js';
-import { chars } from './characteristics.js';
+import { chars, controllerOf } from './characteristics.js';
 import { clone, findNonJson } from './clone.js';
-import { removeFromCombat } from './combat.js';
+import { defenderFor, removeFromCombat } from './combat.js';
 import type { FixModule, Outcome, Refusal } from './contracts.js';
 import { emit } from './events.js';
 import type { KeywordId } from './ir.js';
@@ -23,7 +23,7 @@ import { removeFromStack } from './stack.js';
 import type {
   ContinuousEffect, EffectDuration, GameObject, GameState, Layer, ManaType, Modification, ObjId, Seat, Target, TokenDef,
 } from './state.js';
-import { MANA_TYPES, STEPS, ZONE_NAMES, findObject, isPlaying, makeMoveRequest, phaseOf, stamp, zoneList } from './state.js';
+import { MANA_TYPES, STEPS, ZONE_NAMES, findObject, isPlaying, makeCombat, makeMoveRequest, phaseOf, stamp, zoneList } from './state.js';
 import { canSee } from './view.js';
 import { createStackAbility, createToken, draw, moveObject, moveObjects, shuffleLibrary } from './zones.js';
 
@@ -203,6 +203,7 @@ function addEffect(state: GameState, seat: Seat, obj: ObjId, layer: Layer, modif
     controller: seat,
     affected: { locked: [obj] },
     modify,
+    cda: false,
     duration,
     createdTurn: state.turn.number,
     origin: 'fix',
@@ -239,19 +240,22 @@ function setCounters(state: GameState, on: Target, kind: string, delta: number):
   if (applied !== 0) emit(state, 'public', { k: 'counters', on: clone(on), kind, delta: applied });
 }
 
-function addAttacker(state: GameState, op: FixOf<'addAttacker'>): void {
+function addAttacker(state: GameState, lib: CardLibrary, op: FixOf<'addAttacker'>): void {
+  const defender = defenderFor(state, lib, op.target);
+  if (defender === null) return;
   if (!state.turn.combat) {
-    state.turn.combat = {
-      attackers: [], blockers: [], attackersDeclared: true, blockersDeclared: false, firstStrikeStep: false, dealtFirstStrike: [],
-    };
+    state.turn.combat = { ...makeCombat(), attackersDeclared: true };
   }
   const combat = state.turn.combat;
   const existing = combat.attackers.find((a) => a.id === op.obj);
-  if (existing) existing.target = clone(op.target);
+  if (existing) {
+    existing.target = clone(op.target);
+    existing.defender = defender;
+  }
   else {
     // A blocker made to attack stops blocking: a creature is one or the other here.
     removeFromCombat(state, op.obj);
-    combat.attackers.push({ id: op.obj, target: clone(op.target), blockedBy: [], blocked: false });
+    combat.attackers.push({ id: op.obj, target: clone(op.target), defender, blockedBy: [], blocked: false });
   }
   emit(state, 'public', { k: 'attack', obj: op.obj, target: clone(op.target) });
 }
@@ -311,7 +315,7 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
       return;
     case 'control': {
       const obj = findObject(state, op.obj) as GameObject;
-      const from = obj.controller;
+      const from = controllerOf(state, lib, obj);
       if (op.until === 'permanent') {
         // Control is not a characteristic (CR 109.3): a lasting change is the object's own controller.
         obj.controller = op.to;
@@ -340,12 +344,12 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
       return;
     }
     case 'removeFromCombat': removeFromCombat(state, op.obj); return;
-    case 'addAttacker': addAttacker(state, op); return;
+    case 'addAttacker': addAttacker(state, lib, op); return;
     case 'addBlocker': addBlocker(state, op); return;
     case 'removeStackItem': removeFromStack(state, lib, op.obj, 'fix', op.to); return;
     case 'addStackItem':
       createStackAbility(state, lib, {
-        kind: 'manual', controller: seat, source: op.source, ability: null, abilityIndex: null, text: op.text, confidence: 'none', bindings: {},
+        kind: 'manual', controller: seat, source: op.source, ability: null, abilityIndex: null, text: op.text, confidence: 'none', bindings: {}, sourceLki: null,
       });
       return;
     case 'token': createToken(state, lib, clone(op.def), op.controller, { n: op.n, tapped: op.tapped, attacking: null }); return;

@@ -50,7 +50,10 @@ export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
       }
       const steps = effectSteps(state, lib, obj);
       // No executor exists for any instruction yet, so "can do it by itself" means "nothing to do".
-      const automatic = st.kind !== 'manual' && st.confidence !== 'none' && steps.length === 0;
+      // A triggered item without an ability (PendingTrigger.builtin: a rule-made trigger) would
+      // be carried out by triggers.ts; Stage 1 has none, so one put there by hand is resolved by hand.
+      const noAbility = st.kind !== 'spell' && st.ability === null;
+      const automatic = st.kind !== 'manual' && !noAbility && st.confidence !== 'none' && steps.length === 0;
       if (!automatic) return go('byHand');
       if (st.confidence === 'partial' && !state.settings.trustPartial) return go('confirm');
       return go('effects');

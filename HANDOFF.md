@@ -47,17 +47,26 @@ Open work, decisions waiting on Tyler and known limits are in [TODO.md](TODO.md)
 
 **Rules engine (in progress, branch `feature/rules-engine`).** The table is manual today. A
 Commander-only rules engine that also reads card text is being built in stages as a new pure package,
-`packages/rules`, with the manual table kept as a room setting. The architecture, the stages and the
-decisions still open are in [docs/RULES-ENGINE.md](docs/RULES-ENGINE.md).
+`packages/rules`, with the manual table kept as a room setting. Stage 1 is done: the engine core
+plays whole Commander games in tests (turns, priority, the stack, mana and payment, combat with
+keywords, state-based actions, commander rules, mulligans, leaving, the fix tool, per-seat views),
+with abilities given as data and anything with an effect resolved by hand. Nothing uses it yet: it
+does not read card text (Stage 2) and the server and client do not know it (Stage 3). What it does,
+what it does not, its public API and where the next stages start are in section 6 of
+[docs/RULES-ENGINE.md](docs/RULES-ENGINE.md). Its random-game tests run small by default;
+`RULES_PROPERTY_RUNS=300 npm test` is the long run. Its golden replay is
+`packages/rules/src/__snapshots__/golden.txt`: change it only on purpose.
 
 ## Map
 
 - `packages/shared`: pure logic (Cockatrice XML, mana costs and sources, affordability, decks,
   picture paths, protocol types). `fixtures/` holds invented sets and decks for tests.
-- `packages/rules`: the rules engine being built (pure, no Node or DOM). So far the contract:
-  state and ability types, card library, prompts, actions, seeded generator, the test DSL in
-  `src/testing/scenario.ts`, and `src/contracts.ts`, which says what each module still to be
-  written must export. The modules themselves are stubs that throw "not implemented".
+- `packages/rules`: the rules engine (pure, no Node or DOM, plain JSON state). `src/index.ts` is
+  the public API (`newGame`, `apply`, `viewFor`, `legalActions`, `defaultAnswer`, `waitingOn`);
+  `src/contracts.ts` says what each module exports and lists the decisions made when they were put
+  together; one file per rules area (`turn`, `priority`, `stack`, `casting`, `costs`, `combat`,
+  `sba`, `triggers`, `zones`, `layers`, `fix`, `view`, ...). `src/testing/` builds invented cards,
+  whole games and a random table for tests.
 - `packages/server`: authoritative WebSocket server.
   - `src/game.ts` routes messages; the rules are in `src/game/` (view, cards, seats, library, moves,
     lobby, turns, undo). `game/view.ts` decides what each seat may see.

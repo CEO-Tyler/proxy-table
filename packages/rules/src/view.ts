@@ -7,7 +7,7 @@
 //  - a spectator (seat null, or a seat number that is not at the table) sees only public things.
 // A hidden object never appears at all, not even by id: counts stand in for it.
 import { openPrompts } from './agenda.js';
-import { chars } from './characteristics.js';
+import { chars, controllerOf } from './characteristics.js';
 import { clone } from './clone.js';
 import type { ActionHint, ObjectRulesView, ObjectView, PlayerView, ReadingView, StackItemView, ViewModule } from './contracts.js';
 import { legalActions, waitingOn } from './engine.js';
@@ -45,6 +45,9 @@ export function knownSource(state: GameState, obj: GameObject, seat: Seat | null
   if (!lki) return null;
   const source = obj.stack?.source;
   const now = source === null || source === undefined ? undefined : findObject(state, source);
+  // An ability has no name of its own: one whose source is another ability names nothing
+  // (its last known "name" would be that ability's source, which may be hidden).
+  if (lki.kind === 'ability') return null;
   const wasPublic = !lki.faceDown && !HIDDEN_ZONES.includes(lki.zone);
   return wasPublic || (now !== undefined && canSee(state, now, seat)) ? { key: lki.def ?? '', name: lki.name } : null;
 }
@@ -135,7 +138,7 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
       kind: obj.kind,
       zone: obj.zone,
       owner: obj.owner,
-      controller: obj.controller,
+      controller: controllerOf(state, lib, obj),
       // A token without a definition of its own has no key: '' says so.
       def: values ? { key: key ?? '', name: values.name, face: obj.face } : null,
       // Only commanders: a stable key on any other card would link it across hidden zones (CR 400.7).

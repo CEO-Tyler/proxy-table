@@ -4,13 +4,10 @@ import { activateManaAbility, addMana, emptyPools, manaSources, readManaAbility 
 import type { AbilityOf, SpendRestrictionIR } from './ir.js';
 import { dataSpan, tapForMana } from './ir.js';
 import { eventsSince } from './events.js';
-import { mockChars } from './testing/mocksC.js';
+import { chars } from './characteristics.js';
 import { artifact, asCommander, basic, creature, expectInvariants, land, placed, scenario, type Placement, type Scenario } from './testing/scenario.js';
 import { task } from './state.js';
 
-vi.mock('./characteristics.js', async () => (await import('./testing/mocksC.js')).characteristicsMock);
-vi.mock('./commander.js', async () => (await import('./testing/mocksC.js')).commanderMock);
-vi.mock('./zones.js', async () => (await import('./testing/mocksC.js')).zonesMock);
 
 /** A mana ability written out: cost parts and effect, for the odd ones. */
 function manaAbility(over: Partial<AbilityOf<'activated'>> & { choices?: ('W' | 'U' | 'B' | 'R' | 'G' | 'C')[][] | 'anyColor' | 'commanderIdentity'; n?: number; restriction?: SpendRestrictionIR }): AbilityOf<'activated'> {
@@ -105,8 +102,8 @@ describe('activating a mana ability (CR 605.3)', () => {
     chief.card.colorIdentity = ['U', 'G'];
     const sc = board(chief);
     const stone = sc.id('Chief’s Stone');
-    expect(mockChars(sc.state, sc.lib, stone).abilities).toHaveLength(1);
-    expect(readManaAbility(sc.state, sc.lib, mockChars(sc.state, sc.lib, stone), 0)!.options).toStrictEqual([['U'], ['G']]);
+    expect(chars(sc.state, sc.lib, stone).abilities).toHaveLength(1);
+    expect(readManaAbility(sc.state, sc.lib, chars(sc.state, sc.lib, stone), 0)!.options).toStrictEqual([['U'], ['G']]);
     activateManaAbility(sc.state, sc.lib, 0, stone, 0, 1);
     expect(types(sc)).toBe('G');
   });

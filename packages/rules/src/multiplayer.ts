@@ -3,7 +3,7 @@
 // Stage 1 item E. Players never leave state.players: a player who is out keeps a status and a
 // loss reason, and everything they owned is gone from every zone (their PhysicalCards stay, with
 // obj null, so commander damage they dealt still names a card that exists).
-import { dropPending, pushTask } from './agenda.js';
+import { dropPending } from './agenda.js';
 import * as characteristics from './characteristics.js';
 import * as combat from './combat.js';
 import type { MultiplayerModule, Outcome } from './contracts.js';
@@ -11,8 +11,9 @@ import { emit } from './events.js';
 import type { CardLibrary } from './library.js';
 import type { GameObject, GameState, LossReason, ObjId, Seat } from './state.js';
 import {
-  findObject, isPlaying, livingSeats, makeMoveRequest, nextSeat, objectsIn, playerOf, task, ZONE_NAMES,
+  findObject, isPlaying, livingSeats, makeMoveRequest, objectsIn, playerOf, ZONE_NAMES,
 } from './state.js';
+import { moveOn } from './priority.js';
 import * as zones from './zones.js';
 
 /** One player leaving, and why. */
@@ -129,19 +130,12 @@ function movePriorityOn(state: GameState, seats: readonly Seat[]): void {
   const turn = state.turn;
   turn.passes = turn.passes.filter((s) => !seats.includes(s));
   if (turn.priority === null || !seats.includes(turn.priority)) return;
-  const leaver = turn.priority;
-  const living = livingSeats(state);
-  if (living.length === 0 || state.stage !== 'playing') {
+  if (livingSeats(state).length === 0 || state.stage !== 'playing') {
     turn.priority = null;
     return;
   }
-  if (living.every((s) => turn.passes.includes(s))) {
-    turn.priority = null;
-    turn.passes = [];
-    pushTask(state, state.zones.stack.length > 0 ? task({ k: 'resolveTop', phase: 'check', step: 0 }) : task({ k: 'endStep' }));
-    return;
-  }
-  turn.priority = nextSeat(state, leaver);
+  // priority.moveOn is the one place that decides what a round of passes leads to.
+  moveOn(state, turn.priority);
 }
 
 /** CR 800.4a: one player leaves the game; see eliminatePlayers. */

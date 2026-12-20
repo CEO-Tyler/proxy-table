@@ -1,9 +1,8 @@
-// The contract between the Stage 1 modules: the functions each module must export, as types.
+// The contract between the Stage 1 modules: the functions each module exports, as types.
 //
-// Six people build these modules in parallel (docs/RULES-ENGINE.md section 6, items A-F). Each
-// module file already exists as a stub whose functions throw "not implemented"; its owner
-// replaces the bodies and may add exports, but keeps these names and signatures, because the
-// other modules call them. contracts.test.ts checks every module against its interface here.
+// The modules were built in parallel against this file (docs/RULES-ENGINE.md section 6, items
+// A-F) and then integrated; contracts.test.ts checks every module against its interface here.
+// A module may export more, but keeps these names and signatures, because the others call them.
 //
 // Conventions for every function below:
 //  - (state, lib, ...): state is the DRAFT GameState of the action being applied and is
@@ -15,6 +14,86 @@
 //  - Data copied from the library into state (a token's values, an ability put on the stack)
 //    must be cloned first: library data is frozen.
 //  - CR numbers say which rules the function is responsible for getting right.
+//
+// DECISIONS MADE AT INTEGRATION. Each settles a gap or an open question from the Stage 1
+// reports; the types and comments named in brackets carry the detail.
+//
+// Tasks and prompts
+//  1. A task that asks comes back one stage on, and run one stage back it asks the same
+//     question again [agenda.ask, "the stage rule"]. A task whose answer is no longer legal
+//     when it runs (the board was fixed meanwhile) asks again; it never guesses.
+//  2. Every prompt's default is a legal answer at all times. One prompt is kept up to date
+//     for that: a waiting 'pay' prompt gets a fresh proposal after every accepted action
+//     [costs.refreshPayPrompt], because the payer may make mana while it waits (CR 605.3a).
+//  3. A cost that cannot be paid as things stand is asked with plan null. Answering it pays
+//     nothing and asks again (CR 601.2h); engine.defaultAnswer returns { t: 'cancel' } for it,
+//     so taking defaults can never spin [costs.ts, engine.defaultAnswer].
+//  4. A cost with no mana in it and nothing left to choose ({T}, life, a sacrifice already
+//     chosen) is paid without a question [costs.runTask]. The 'pay' prompt's for is the stack
+//     object being paid for.
+//  5. Prompt titles say what the player is doing, to be read after their name ("paying a
+//     cost"): engine.waitingOn hands them to everyone.
+//
+// Priority and the driver
+//  6. A seat never passes by itself while its own spell or ability is on top of the stack,
+//     unless it set passUntil or yields to it (CR 117.3c: holding priority is the caster's
+//     choice) [priority.ts autoPass].
+//  7. Automatic passes leave no event. 'pass' is emitted only for a player's own pass action;
+//     'priority' only by advance, once, when the game stops at a holder and either the holder
+//     changed or something happened on the way [events.ts].
+//  8. priority.moveOn is the one place that turns a round of passes into 'resolveTop'
+//     (always { phase: 'check', step: 0 }) or 'endStep'; multiplayer.ts calls it when the
+//     player holding priority leaves.
+//  9. turn.ts owns turn.combat: it makes it at the beginning of combat (state.makeCombat) and
+//     nulls it as the end of combat step ends. combat.ts fills it in, and only makes one
+//     itself when a fix jumped into a combat step. The combat tasks never touch priority:
+//     turn.stepTurnBasedActions gives it to the active player once a step's tasks are done.
+// 10. newGame queues the mulligan task; commander.setup queues nothing and asks nothing.
+// 11. skipWhenNothingToDo does not count mana abilities as something to do.
+//
+// Casting
+// 12. Cancel (CR 734.1) puts the state back to the checkpoint EXCEPT v and the event history:
+//     seqs are never reused. The undone events stay in the ring, a public 'cancelled' event
+//     follows them, and triggerCursor skips past them so nothing triggers on what was undone
+//     [casting.rollbackCast]. Clients drop what they showed for the cancelled object.
+// 13. A cast that turns out to be illegal while a choice is made (no legal target) is a
+//     Refusal that leaves the state as it was before the action; apply recognises it by the
+//     'cancelled' event of the object being cast.
+// 14. A triggered or manual stack item with no ability data resolves by hand. Stage 1 has no
+//     built-in rule triggers (PendingTrigger.builtin is unused); Stage 4 keywords that make
+//     them must carry out their effect in triggers.ts or give the item an ability.
+//
+// Objects and zones
+// 15. GameObject.controller is the BASE controller. Who controls a permanent now is
+//     characteristics.controllerOf / controlledBy or chars().controller (layer 2, CR 613.1b).
+//     When a control effect ends, the permanent leaves combat and is summoning sick again.
+// 16. An attacker whose planeswalker left combat attacks nothing: CombatAttacker.target is
+//     null and CombatAttacker.defender keeps its defending player (CR 506.4c, 508.5).
+//     zones.ts calls combat.removeFromCombat BEFORE it deletes the object.
+// 17. Per-object rule markers have typed fields (GameObject.commanderStays); GameObject.chosen
+//     is card data only ("as it enters, choose a colour").
+// 18. Objects moved in one zones.moveObjects call left at the same time: their zone events
+//     share a batch number, which triggers.ts reads for leaves-the-battlefield abilities
+//     that see each other (CR 603.10a) [events.ts].
+// 19. A token ceases to exist when it leaves the battlefield for anywhere, and so does every
+//     object owned by a player who has left, from any zone (CR 111.7, 800.4a) [zones.ts].
+// 20. An ability on the stack has no name of its own: the log and the views name its source
+//     only when that source was public when the ability was made, or is visible to the
+//     viewer now [view.knownSource].
+// 21. A delayed trigger sees only events at or after DelayedTrigger.created (CR 603.7a).
+// 22. Effects from characteristic-defining abilities apply first within their layer
+//     (ContinuousEffect.cda, CR 613.3).
+//
+// Players
+// 23. CR 704.5i applies as written: a planeswalker with no loyalty goes to the graveyard.
+//     There is no switch and no exemption (owner decision, 2026-12-20).
+// 24. Nobody waits for a player who is out of the game. When a player leaves, their unanswered
+//     prompts get the prompts' defaults so the waiting task can go on (every task tolerates
+//     an answer from a player who is out), and a cast or payment whose object is gone is
+//     dropped with its prompt [multiplayer.ts]; a question asked of one later is answered
+//     with its default at once [agenda.ask].
+// 25. payCost names the stack object it pays for (forObj): spending restrictions are checked
+//     against it (CR 106.6). There is no hidden "the cast in progress" default.
 import type { Color } from '@proxytable/shared';
 import type { Action, FixOp } from './actions.js';
 import type { GameEvent } from './events.js';
@@ -101,11 +180,6 @@ export const PROMPT_OWNER: Readonly<Partial<Record<PromptKind, ModuleName>>> = {
   assignDamage: 'combat',
 };
 
-/** What every stub throws until its owner writes it. */
-export function notImplemented(name: string, item: string): never {
-  throw new Error(name + ': not implemented (Stage 1 item ' + item + ')');
-}
-
 // ---------------------------------------------------------------------------------------------
 // A: zones, view, log, fix
 // ---------------------------------------------------------------------------------------------
@@ -186,6 +260,11 @@ export interface StackAbilityInit {
   text: string;
   confidence: Confidence;
   bindings: Record<string, Binding>;
+  /**
+   * The source as it was when the ability triggered (CR 603.10: a leaves-the-battlefield
+   * trigger's source is already gone). null: zones takes it from the source as it is now.
+   */
+  sourceLki: Derived | null;
 }
 
 /** Everything one seat may see. Built only by view.viewFor: the engine's single exit for information. */
@@ -403,8 +482,12 @@ export interface PriorityModule {
    * TASK_OWNER); else, when nobody has priority, turn.stepTurnBasedActions; else the CR 117.5
    * sequence: sba.performSBAs until nothing happens (CR 704.3), triggers.collect and
    * triggers.putPendingTriggers (CR 603.3), repeating if anything changed; then auto-pass by
-   * StopPrefs (CR 117.3d) or return. Guarded: at most 500 rounds, and a repeated
-   * hashState(state, LOOP_HASH_OMIT), push a 'loopStopped' task (CR 104.4b, 731).
+   * StopPrefs (CR 117.3d, with no event) or return, emitting 'priority' when the game now
+   * waits for someone new or something happened. Guarded: the rounds of one step are counted
+   * (priority.MAX_ROUNDS; a new step starts the count again, so a table that passes for many
+   * turns never trips it), and in some of them hashState(state, LOOP_HASH_OMIT) is compared;
+   * at the cap or a repeated hash it pushes a 'loopStopped' task, which asks the active
+   * player to sort the loop out by hand (CR 104.4b, 733.4). It always returns.
    */
   advance(state: GameState, lib: CardLibrary): void;
   /**
@@ -549,9 +632,11 @@ export interface CostsModule {
    * Refusal the state is untouched. Carries out plan.taps through mana.activateManaAbility,
    * spends mana (honouring restrictions, CR 106.6), pays life, taps or untaps the source
    * (source is the object whose {T} is meant), and moves sacrificed, discarded and exiled
-   * objects through zones. Returns what was paid.
+   * objects through zones. forObj is the spell or ability on the stack being paid for: spending
+   * restrictions are checked against it (CR 106.6); null for a cost tied to no stack object,
+   * which only unrestricted mana can pay. Returns what was paid.
    */
-  payCost(state: GameState, lib: CardLibrary, seat: Seat, cost: CostIR, source: ObjId | null, choices: PaymentChoices): { ok: true; paid: PaidRecord } | Refusal;
+  payCost(state: GameState, lib: CardLibrary, seat: Seat, cost: CostIR, source: ObjId | null, choices: PaymentChoices, forObj: ObjId | null): { ok: true; paid: PaidRecord } | Refusal;
   /** Whether the seat could pay the cost now, by any means (the planner finds a way). No state change. */
   canPay(state: GameState, lib: CardLibrary, seat: Seat, cost: CostIR, source: ObjId | null): boolean;
   /**

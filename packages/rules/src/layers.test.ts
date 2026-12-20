@@ -17,7 +17,7 @@ function effects(sc: Scenario) {
   return (spec: Spec): ContinuousEffect => {
     n += 1;
     const e: ContinuousEffect = {
-      id: 'fx' + n, timestamp: 100 + n, source: null, controller: 0, duration: 'permanent',
+      id: 'fx' + n, timestamp: 100 + n, source: null, controller: 0, cda: false, duration: 'permanent',
       createdTurn: sc.state.turn.number, origin: 'resolved', ...spec,
     };
     sc.state.effects.push(e);
@@ -541,7 +541,7 @@ describe('property: the order of application depends only on layer and timestamp
     }
     const made: ContinuousEffect[] = stamps.map((timestamp, i) => {
       const who = pick(4) === 3 ? { filter: { types: ['creature' as const] } } : on(ids[pick(3)] as ObjId);
-      const base = { id: 'p' + i, timestamp, source: null, controller: 0, duration: 'permanent' as const, createdTurn: 3, origin: 'resolved' as const, affected: who };
+      const base = { id: 'p' + i, timestamp, source: null, controller: 0, cda: false, duration: 'permanent' as const, createdTurn: 3, origin: 'resolved' as const, affected: who };
       switch (pick(8)) {
         case 0: return { ...base, layer: '7b', modify: setPT(pick(5), pick(5)) };
         case 1: return { ...base, layer: '7b', modify: setPT(pick(5), null) };
@@ -583,25 +583,27 @@ describe('property: the order of application depends only on layer and timestamp
     return { pt: [power, toughness], base, abilities };
   }
 
-  it.each(Array.from({ length: 40 }, (_, i) => i + 1))('seed %i: any storage order gives the same result as sorting by layer and timestamp', (seed) => {
-    const { sc, ids, made, next } = randomBoard(seed * 7919);
-    const results: Derived[][] = [];
-    for (let round = 0; round < 4; round++) {
-      const order = [...made];
-      for (let i = order.length - 1; i > 0; i--) {
-        const j = Math.floor(next() * (i + 1));
-        [order[i], order[j]] = [order[j] as ContinuousEffect, order[i] as ContinuousEffect];
+  it('over 40 seeded boards, any storage order gives the same result as sorting by layer and timestamp', () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      const { sc, ids, made, next } = randomBoard(seed * 7919);
+      const results: Derived[][] = [];
+      for (let round = 0; round < 4; round++) {
+        const order = [...made];
+        for (let i = order.length - 1; i > 0; i--) {
+          const j = Math.floor(next() * (i + 1));
+          [order[i], order[j]] = [order[j] as ContinuousEffect, order[i] as ContinuousEffect];
+        }
+        sc.state.effects = round === 0 ? [...made] : order;
+        results.push(allChars(sc.state, sc.lib));
       }
-      sc.state.effects = round === 0 ? [...made] : order;
-      results.push(allChars(sc.state, sc.lib));
-    }
-    for (const r of results) expect(r).toStrictEqual(results[0]);
-    for (const [idx] of ids.entries()) {
-      const d = (results[0] as Derived[])[idx] as Derived;
-      const want = oracle(ids, made, idx);
-      expect(pt(d), 'power/toughness of ' + NAMES[idx]).toStrictEqual(want.pt);
-      expect([d.basePower, d.baseToughness]).toStrictEqual(want.base);
-      expect(abilityNames(d)).toStrictEqual(want.abilities);
+      for (const r of results) expect(r, 'seed ' + seed).toStrictEqual(results[0]);
+      for (const [idx] of ids.entries()) {
+        const d = (results[0] as Derived[])[idx] as Derived;
+        const want = oracle(ids, made, idx);
+        expect(pt(d), 'seed ' + seed + ': power/toughness of ' + NAMES[idx]).toStrictEqual(want.pt);
+        expect([d.basePower, d.baseToughness], 'seed ' + seed).toStrictEqual(want.base);
+        expect(abilityNames(d), 'seed ' + seed).toStrictEqual(want.abilities);
+      }
     }
   });
 });

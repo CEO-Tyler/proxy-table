@@ -7,6 +7,7 @@ import { validateAnswer } from './answers.js';
 import * as casting from './casting.js';
 import { clone } from './clone.js';
 import * as commander from './commander.js';
+import { refreshPayPrompt } from './costs.js';
 import type { EngineModule, Outcome, Refusal } from './contracts.js';
 import type { Action } from './actions.js';
 import type { GameEvent } from './events.js';
@@ -42,6 +43,18 @@ export const newGame: EngineModule['newGame'] = (lib, setup, seed) => {
 // Apply
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * The copy an action works on. Events are never changed once emitted (events.ts), and they
+ * are half of a mid-game state, so the draft shares them with the old state: only the list
+ * itself is new.
+ */
+function draftOf(state: GameState): GameState {
+  const { events, ...rest } = state;
+  const draft = clone(rest) as GameState;
+  draft.events = events.slice();
+  return draft;
+}
+
 export const apply: EngineModule['apply'] = (state, lib, seat, action, v) => {
   if (v !== state.v) return no('The table changed before that arrived. Look again and retry.');
   if (!Number.isInteger(seat) || seat < 0 || seat >= state.seats) return no('There is no such seat.');
@@ -53,7 +66,7 @@ export const apply: EngineModule['apply'] = (state, lib, seat, action, v) => {
   }
 
   try {
-    const draft = clone(state);
+    const draft = draftOf(state);
     const seq0 = draft.eventSeq;
     const outcome = carryOut(draft, lib, seat, action);
     if (!outcome.ok) {
@@ -64,13 +77,16 @@ export const apply: EngineModule['apply'] = (state, lib, seat, action, v) => {
     draft.v = state.v + 1;
     const castBegun = draft.casting?.obj ?? null;
     priority.advance(draft, lib);
+    // A payment still being asked gets a proposal for the board as it is now.
+    refreshPayPrompt(draft, lib);
 
     const events = eventsSince(draft, seq0);
-    if (castBegun !== null && draft.casting === null && draft.eventSeq <= seq0 && findObject(draft, castBegun) === undefined
-      && (action.t === 'cast' || action.t === 'activate' || action.t === 'answer')) {
+    if (castBegun !== null && draft.casting === null && findObject(draft, castBegun) === undefined
+      && (action.t === 'cast' || action.t === 'activate' || action.t === 'answer')
+      && events.some((ev) => ev.e.k === 'cancelled' && ev.e.obj === castBegun)) {
       // CR 601.2c, 601.2e: it turned out it could not be cast, and casting.ts went back to
-      // before it began (CR 734.1): the object is gone and no event is left of it. Saying no,
-      // with the original state kept, tells the player why and lets them choose again.
+      // before it began (CR 734.1). Saying no, with the original state kept (the draft and its
+      // 'cancelled' event are dropped), tells the player why and lets them choose again.
       return no(action.t === 'answer' ? 'With that choice there is no legal target, so it cannot be cast.' : 'There is no legal target for that.');
     }
     const final = events.some(isFinal);
@@ -193,8 +209,9 @@ export const defaultAnswer: EngineModule['defaultAnswer'] = (state, lib, seat) =
   if (state.stage === 'over' || !isPlaying(state, seat)) return null;
   const prompt = openPrompts(state, seat)[0];
   if (prompt) {
-    // A payment nobody can make has no legal answer (CR 601.2h): the way on is to cancel (CR 734.1).
-    if (prompt.body.k === 'pay' && casting.canCancel(state, seat) && validateAnswer(state, lib, prompt, prompt.default) !== null) return { t: 'cancel' };
+    // A payment with no proposal cannot be made as things stand (costs.ts: plan null). Its
+    // default answer is legal but only asks again (CR 601.2h), so the way on is to cancel (CR 734.1).
+    if (prompt.body.k === 'pay' && prompt.body.plan === null && casting.canCancel(state, seat)) return { t: 'cancel' };
     return { t: 'answer', prompt: prompt.id, answer: prompt.default };
   }
   if (!isWaiting(state) && state.turn.priority === seat && casting.priorityProblem(state, seat) === null) return { t: 'pass' };

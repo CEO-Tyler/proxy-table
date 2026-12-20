@@ -9,10 +9,6 @@ import { task, zoneList } from './state.js';
 import { commander, creature, expectInvariants, land, scenario, token, tokenDefOf } from './testing/scenario.js';
 import type { Scenario } from './testing/scenario.js';
 
-vi.mock('./characteristics.js', async () => (await import('./testing/mocksA.js')).characteristicsMock);
-vi.mock('./combat.js', async () => (await import('./testing/mocksA.js')).combatMock);
-vi.mock('./stack.js', async () => (await import('./testing/mocksA.js')).stackMockWith(await import('./zones.js')));
-vi.mock('./engine.js', async () => (await import('./testing/mocksA.js')).engineMock);
 
 const c = (name: string, p = 2, t = 2) => creature(name, '{1}', p, t);
 
@@ -120,7 +116,7 @@ describe('applyFix: each op', () => {
 
   it('control for good changes the controller, restarts summoning sickness and leaves combat (CR 302.6, 506.4)', () => {
     const sc = table();
-    sc.state.turn.combat = { attackers: [{ id: sc.id('Ape'), target: { player: 1 }, blockedBy: [], blocked: false }], blockers: [], attackersDeclared: true, blockersDeclared: false, firstStrikeStep: false, dealtFirstStrike: [] };
+    sc.state.turn.combat = { attackers: [{ id: sc.id('Ape'), target: { player: 1 }, defender: 1, blockedBy: [], blocked: false }], blockers: [], attackersDeclared: true, blockersDeclared: false, firstStrikeStep: false, dealtFirstStrike: [] };
     fix(sc, 0, { op: 'control', obj: sc.id('Ape'), to: 1, until: 'permanent' });
     expect(sc.find('Ape')).toMatchObject({ controller: 1, controlSinceTurn: sc.state.turn.number });
     expect(sc.state.turn.combat.attackers).toStrictEqual([]);
@@ -151,7 +147,7 @@ describe('applyFix: each op', () => {
     const sc = table();
     const [ape, bat] = [sc.id('Ape'), sc.id('Bat')];
     fix(sc, 0, { op: 'addAttacker', obj: ape, target: { player: 1 } });
-    expect(sc.state.turn.combat!.attackers).toStrictEqual([{ id: ape, target: { player: 1 }, blockedBy: [], blocked: false }]);
+    expect(sc.state.turn.combat!.attackers).toStrictEqual([{ id: ape, target: { player: 1 }, defender: 1, blockedBy: [], blocked: false }]);
     fix(sc, 1, { op: 'addBlocker', obj: bat, blocking: ape });
     expect(sc.state.turn.combat!.blockers).toStrictEqual([{ id: bat, blocking: [ape] }]);
     expect(sc.state.turn.combat!.attackers[0]).toMatchObject({ blockedBy: [bat], blocked: true });

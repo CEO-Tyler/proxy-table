@@ -77,36 +77,49 @@ export function assertJson(value: unknown, what = 'value'): void {
  * state is caught at the next action instead of corrupting a replay.
  */
 export function clone<T>(value: T): T {
-  return copy(value, '$', 0) as T;
+  try {
+    return copy(value, 0) as T;
+  } catch (err) {
+    if (err === NOT_JSON) throw new Error('clone: ' + (findNonJson(value) ?? 'the value is not plain JSON'));
+    if (err === TOO_DEEP) throw new Error('clone: the value is nested too deep (a cycle?)');
+    throw err;
+  }
 }
 
 /** Deeper than any real state; reaching it means a cycle. */
 const MAX_DEPTH = 200;
 
-function copy(value: unknown, path: string, depth: number): unknown {
+// The copy and the hash run once or more per action over the whole state, so the walk itself
+// carries no path: it throws one of these, and the caller finds the path for the message.
+const NOT_JSON = { why: 'not plain JSON' };
+const TOO_DEEP = { why: 'too deep' };
+
+function copy(value: unknown, depth: number): unknown {
   if (value === null) return null;
   const type = typeof value;
   if (type === 'string' || type === 'boolean') return value;
   if (type === 'number') {
-    if (!Number.isFinite(value)) throw new Error('clone: ' + path + ' is ' + String(value));
+    if (!Number.isFinite(value)) throw NOT_JSON;
     return value;
   }
-  if (type !== 'object') throw new Error('clone: ' + path + ' is ' + describe(value));
-  if (depth > MAX_DEPTH) throw new Error('clone: ' + path + ' is nested too deep (a cycle?)');
+  if (type !== 'object') throw NOT_JSON;
+  if (depth > MAX_DEPTH) throw TOO_DEEP;
   if (Array.isArray(value)) {
-    const out = new Array<unknown>(value.length);
-    for (let i = 0; i < value.length; i++) {
-      if (!(i in value)) throw new Error('clone: ' + path + '[' + i + '] is a hole in a sparse array');
-      out[i] = copy(value[i], path + '[' + i + ']', depth + 1);
+    const n = value.length;
+    const out = new Array<unknown>(n);
+    for (let i = 0; i < n; i++) {
+      const item: unknown = value[i];
+      if (item === undefined) throw NOT_JSON;
+      out[i] = copy(item, depth + 1);
     }
     return out;
   }
-  const proto = protoProblem(value as object);
-  if (proto !== null) throw new Error('clone: ' + path + ' is ' + proto);
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) throw NOT_JSON;
   const out: Record<string, unknown> = {};
   const src = value as Record<string, unknown>;
-  for (const key of Object.keys(src)) {
-    out[key] = copy(src[key], path + '.' + key, depth + 1);
+  for (const key in src) {
+    if (Object.hasOwn(src, key)) out[key] = copy(src[key], depth + 1);
   }
   return out;
 }
@@ -116,50 +129,47 @@ function copy(value: unknown, path: string, depth: number): unknown {
  * whatever order their keys were added in. Throws on non-JSON values.
  */
 export function canonicalJson(value: unknown): string {
-  const parts: string[] = [];
-  canon(value, parts, '$', 0);
-  return parts.join('');
+  try {
+    return canon(value, 0);
+  } catch (err) {
+    if (err === NOT_JSON) throw new Error('hash: ' + (findNonJson(value) ?? 'the value is not plain JSON'));
+    if (err === TOO_DEEP) throw new Error('hash: the value is nested too deep (a cycle?)');
+    throw err;
+  }
 }
 
-function canon(value: unknown, out: string[], path: string, depth: number): void {
-  if (value === null) {
-    out.push('null');
-    return;
-  }
+function canon(value: unknown, depth: number): string {
+  if (value === null) return 'null';
   const type = typeof value;
-  if (type === 'string' || type === 'boolean') {
-    out.push(JSON.stringify(value));
-    return;
-  }
+  if (type === 'string') return JSON.stringify(value);
+  if (type === 'boolean') return value === true ? 'true' : 'false';
   if (type === 'number') {
-    if (!Number.isFinite(value)) throw new Error('hash: ' + path + ' is ' + String(value));
+    if (!Number.isFinite(value)) throw NOT_JSON;
     // -0 and 0 are the same JSON number.
-    out.push(JSON.stringify(value === 0 ? 0 : value));
-    return;
+    return value === 0 ? '0' : String(value);
   }
-  if (type !== 'object') throw new Error('hash: ' + path + ' is ' + describe(value));
-  if (depth > MAX_DEPTH) throw new Error('hash: ' + path + ' is nested too deep (a cycle?)');
+  if (type !== 'object') throw NOT_JSON;
+  if (depth > MAX_DEPTH) throw TOO_DEEP;
   if (Array.isArray(value)) {
-    out.push('[');
+    let out = '[';
     for (let i = 0; i < value.length; i++) {
-      if (i > 0) out.push(',');
-      canon(value[i], out, path + '[' + i + ']', depth + 1);
+      const item: unknown = value[i];
+      if (item === undefined) throw NOT_JSON;
+      out += (i > 0 ? ',' : '') + canon(item, depth + 1);
     }
-    out.push(']');
-    return;
+    return out + ']';
   }
-  const proto = protoProblem(value as object);
-  if (proto !== null) throw new Error('hash: ' + path + ' is ' + proto);
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) throw NOT_JSON;
   const src = value as Record<string, unknown>;
-  out.push('{');
-  let first = true;
-  for (const key of Object.keys(src).sort()) {
-    if (!first) out.push(',');
-    first = false;
-    out.push(JSON.stringify(key), ':');
-    canon(src[key], out, path + '.' + key, depth + 1);
+  const keys = Object.keys(src);
+  if (keys.length > 1) keys.sort();
+  let out = '{';
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i] as string;
+    out += (i > 0 ? ',' : '') + JSON.stringify(key) + ':' + canon(src[key], depth + 1);
   }
-  out.push('}');
+  return out + '}';
 }
 
 /** A 64-bit hash of a string as 16 hex digits (two independent 32-bit mixes; not cryptographic). */

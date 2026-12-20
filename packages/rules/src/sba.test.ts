@@ -1,21 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { openPrompts, recordAnswer } from './agenda.js';
 import type { Answer } from './prompts.js';
 import { keywordAbility } from './ir.js';
 import * as sba from './sba.js';
-import type { GameState, RulesSettings, TaskOf } from './state.js';
+import type { GameState, TaskOf } from './state.js';
 import { makeObject, stamp } from './state.js';
-import { mockState, expectDefaultsValid } from './testing/mocksE.js';
+import { expectDefaultsValid } from './testing/harness.js';
 import type { Scenario } from './testing/scenario.js';
 import {
   artifact, commander, creature, enchantment, expectInvariants, land, placed, planeswalker, scenario, token,
 } from './testing/scenario.js';
 
-vi.mock('./zones.js', async () => (await import('./testing/mocksE.js')).zonesMock);
-vi.mock('./characteristics.js', async () => (await import('./testing/mocksE.js')).characteristicsMock);
-vi.mock('./combat.js', async () => (await import('./testing/mocksE.js')).combatMock);
 
-beforeEach(() => { mockState.deferCommanders = false; });
 
 const bear = creature('Grove Bear', '{1}{G}', 2, 2);
 const wall = creature('Stone Wall', '{2}{W}', 0, 5, { keywords: ['indestructible'] });
@@ -240,28 +236,12 @@ describe('several state-based actions in one pass (CR 704.3)', () => {
   });
 });
 
-describe('switching an action off for a homemade card (704.5i)', () => {
-  const zeroWalker = planeswalker('Blank Oracle', '{1}', 0);
-
-  it('the settings switch keeps a planeswalker with no loyalty', () => {
-    const sc = scenario({ battlefield: [[zeroWalker]], settings: { sbaOff: ['704.5i'] } as unknown as Partial<RulesSettings> });
-    expect(pass(sc)).toBe(false);
-    expect(onField(sc, 'Blank Oracle')).toBe(true);
-  });
-
-  it('the per-object marker keeps that one planeswalker only', () => {
-    const sc = scenario({ battlefield: [[zeroWalker, walker]] });
-    sc.find('Blank Oracle').chosen[sba.SBA_EXEMPT_MARK] = ['704.5i'];
+describe('a planeswalker with no loyalty (CR 704.5i)', () => {
+  it('goes to the graveyard as the rule says, with no way to switch that off', () => {
+    const sc = scenario({ battlefield: [[planeswalker('Blank Oracle', '{1}', 0), placed(walker, { counters: { loyalty: 3 } })]] });
     expect(pass(sc)).toBe(true);
-    expect(onField(sc, 'Blank Oracle')).toBe(true);
-    expect(inGrave(sc, 'Spark Mage')).toBe(true);
-  });
-
-  it('the marker for one rule does not switch off another', () => {
-    const sc = scenario({ battlefield: [[placed(bear, { damage: 3 })]] });
-    sc.find('Grove Bear').chosen[sba.SBA_EXEMPT_MARK] = ['704.5i'];
-    expect(pass(sc)).toBe(true);
-    expect(inGrave(sc, 'Grove Bear')).toBe(true);
+    expect(inGrave(sc, 'Blank Oracle')).toBe(true);
+    expect(onField(sc, 'Spark Mage')).toBe(true);
   });
 });
 
@@ -295,7 +275,7 @@ describe('the legend rule (CR 704.5j)', () => {
     const prompt = openPrompts(sc.state, 0)[0]!;
     expect(prompt.body).toStrictEqual({ k: 'legend', objs: [oldest, newest] });
     expect(prompt.default).toStrictEqual({ k: 'legend', keep: newest });
-    expectDefaultsValid(sc.state, sc.lib, sba.checkAnswer);
+    expectDefaultsValid(sc.state, sc.lib);
     const keep = which === 'newest' ? newest : oldest;
     answer(sc, 0, { k: 'legend', keep });
     runChoice(sc);
@@ -341,7 +321,7 @@ describe('a commander in a graveyard or exile (CR 704.6d, 903.9a)', () => {
     const p = openPrompts(sc.state, 1)[0]!;
     expect(p.body).toMatchObject({ k: 'commanderToCommand', from: zone, to: 'command' });
     expect(p.default).toStrictEqual({ k: 'commanderToCommand', move: true });
-    expectDefaultsValid(sc.state, sc.lib, sba.checkAnswer);
+    expectDefaultsValid(sc.state, sc.lib);
     answer(sc, 1, { k: 'commanderToCommand', move });
     runChoice(sc);
     expect(sc.find('Captain Vale').zone).toBe(move ? 'command' : zone);
@@ -360,7 +340,7 @@ describe('a commander in a graveyard or exile (CR 704.6d, 903.9a)', () => {
     sc.state.zones.graveyard[0] = [];
     delete sc.state.objects[old.id];
     const id = 'onewgrave0001';
-    sc.state.objects[id] = { ...old, id, chosen: {} };
+    sc.state.objects[id] = { ...old, id, commanderStays: false };
     sc.state.zones.graveyard[0] = [id];
     sc.state.cards[old.card!]!.obj = id;
     check(sc);

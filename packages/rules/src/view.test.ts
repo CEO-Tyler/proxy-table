@@ -1,25 +1,17 @@
 // The per-seat view (the hidden-information boundary): tables per zone and viewer.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { makePrompt } from './agenda.js';
 import { hashState } from './clone.js';
 import type { SeatView } from './contracts.js';
 import { keywordAbility } from './ir.js';
 import type { ObjId, Seat } from './state.js';
 import { makeMoveRequest, makeStackData, task, zoneList } from './state.js';
-import { engineHooks } from './testing/mocksA.js';
 import { commander, creature, expectInvariants, land, placed, scenario } from './testing/scenario.js';
 import type { Scenario } from './testing/scenario.js';
 import { canSee, viewFor } from './view.js';
 import { createStackAbility, moveObject } from './zones.js';
 
-vi.mock('./characteristics.js', async () => (await import('./testing/mocksA.js')).characteristicsMock);
-vi.mock('./combat.js', async () => (await import('./testing/mocksA.js')).combatMock);
-vi.mock('./stack.js', async () => (await import('./testing/mocksA.js')).stackMockWith(await import('./zones.js')));
-vi.mock('./engine.js', async () => (await import('./testing/mocksA.js')).engineMock);
 
-afterEach(() => {
-  engineHooks.legalActions = () => [];
-});
 
 const c = (name: string) => creature(name, '{1}', 1, 1, { keywords: ['haste'] });
 
@@ -118,7 +110,6 @@ describe('viewFor: per zone', () => {
 
   it.each([null, -1, 3, 99, 0.5])('viewer %s is a spectator: no hand, no stops, no prompt, no actions', (seat) => {
     const sc = table();
-    engineHooks.legalActions = () => [{ action: { t: 'pass' }, obj: null, label: 'Pass' }];
     const v = viewFor(sc.state, sc.lib, seat as Seat | null);
     expect(v.viewer).toBeNull();
     expect(v.hand).toStrictEqual([]);
@@ -171,13 +162,12 @@ describe('viewFor: rules readings', () => {
   it('fills rules from characteristics, with usable abilities from legalActions', () => {
     const sc = scenario({ battlefield: [[placed(land('Grove', ['G']), {}), placed(creature('Ape', '{G}', 2, 3, { keywords: ['trample'] }), { sick: true, counters: { '+1/+1': 1 }, damage: 1 })]] });
     const grove = sc.id('Grove');
-    engineHooks.legalActions = (_s, _l, seat) => (seat === 0 ? [{ action: { t: 'manaAbility', obj: grove, ability: 0, choice: null }, obj: grove, label: '{T}: Add {G}' }] : []);
     const v = viewFor(sc.state, sc.lib, 0);
     const g = v.battlefield.find((o) => o.id === grove)!;
     expect(g.rules!.abilities).toStrictEqual([{ i: 0, text: '{T}: Add {G}.', conf: 'understood', usable: true }]);
     const ape = v.battlefield.find((o) => o.def!.name === 'Ape')!.rules!;
     expect(ape).toMatchObject({ pt: [3, 4], basePt: [2, 3], damage: 1, sick: true, keywords: ['trample'], token: false, commander: false, types: ['creature'] });
-    expect(v.myActions).toHaveLength(1);
+    expect(v.myActions.map((a) => a.action.t).sort()).toStrictEqual(['manaAbility', 'pass']);
     expect(viewFor(sc.state, sc.lib, 1).battlefield.find((o) => o.id === grove)!.rules!.abilities[0]!.usable).toBe(false);
     expect(v.readings['0/ape']).toStrictEqual({ name: 'Ape', conf: 'understood', lines: [{ text: 'trample', conf: 'understood', reads: null }] });
   });
@@ -200,7 +190,7 @@ describe('viewFor: rules readings', () => {
   it('shows combat as it is', () => {
     const sc = scenario({ battlefield: [[c('Runner')], [c('Wall')]] });
     sc.state.turn.combat = {
-      attackers: [{ id: sc.id('Runner'), target: { player: 1 }, blockedBy: [sc.id('Wall')], blocked: true }],
+      attackers: [{ id: sc.id('Runner'), target: { player: 1 }, defender: 1, blockedBy: [sc.id('Wall')], blocked: true }],
       blockers: [{ id: sc.id('Wall'), blocking: [sc.id('Runner')] }], attackersDeclared: true, blockersDeclared: true, firstStrikeStep: false, dealtFirstStrike: [],
     };
     const v = viewFor(sc.state, sc.lib, null);
@@ -223,7 +213,7 @@ describe('viewFor: the stack', () => {
     const spell = cast('Bolt', false);
     const down = cast('Morph', true);
     const source = sc.id('Source');
-    const ability = createStackAbility(sc.state, sc.lib, { kind: 'activated', controller: 0, source, ability: null, abilityIndex: 0, text: 'Source does a thing.', confidence: 'partial', bindings: {} });
+    const ability = createStackAbility(sc.state, sc.lib, { kind: 'activated', controller: 0, source, ability: null, abilityIndex: 0, text: 'Source does a thing.', confidence: 'partial', bindings: {}, sourceLki: null });
     expectInvariants(sc.state, sc.lib);
     return { sc, spell, down, ability, hiddenTarget };
   }
@@ -257,7 +247,7 @@ describe('viewFor: the stack', () => {
   it('does not name the source of an ability whose source was face down', () => {
     const sc = scenario({ battlefield: [[c('Masked')]] });
     sc.find('Masked').status.faceDown = true;
-    const ab = createStackAbility(sc.state, sc.lib, { kind: 'triggered', controller: 0, source: sc.id('Masked'), ability: null, abilityIndex: null, text: 'It triggers.', confidence: 'none', bindings: {} });
+    const ab = createStackAbility(sc.state, sc.lib, { kind: 'triggered', controller: 0, source: sc.id('Masked'), ability: null, abilityIndex: null, text: 'It triggers.', confidence: 'none', bindings: {}, sourceLki: null });
     expect(viewFor(sc.state, sc.lib, 1).stack.find((s) => s.id === ab)!.source).toBeNull();
   });
 });

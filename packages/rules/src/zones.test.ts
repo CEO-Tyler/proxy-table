@@ -10,10 +10,6 @@ import { commander, creature, enchantment, expectInvariants, placed, scenario, t
 import type { Scenario } from './testing/scenario.js';
 import { createStackAbility, createToken, draw, moveObject, moveObjects, runTask, shuffleLibrary } from './zones.js';
 
-vi.mock('./characteristics.js', async () => (await import('./testing/mocksA.js')).characteristicsMock);
-vi.mock('./combat.js', async () => (await import('./testing/mocksA.js')).combatMock);
-vi.mock('./stack.js', async () => (await import('./testing/mocksA.js')).stackMockWith(await import('./zones.js')));
-vi.mock('./engine.js', async () => (await import('./testing/mocksA.js')).engineMock);
 
 const bear = creature('Bear', '{1}{G}', 2, 2);
 const wolf = creature('Wolf', '{2}{G}', 3, 3);
@@ -169,7 +165,7 @@ describe('moveObject: what a new object forgets (CR 400.7, 122.2, 110.5, 506.4)'
     const sc = scenario({ battlefield: [[bear, wolf], []] });
     const [b, w] = [sc.id('Bear'), sc.id('Wolf')];
     sc.state.turn.combat = {
-      attackers: [{ id: b, target: { player: 1 }, blockedBy: [], blocked: false }, { id: w, target: { player: 1 }, blockedBy: [], blocked: false }],
+      attackers: [{ id: b, target: { player: 1 }, defender: 1, blockedBy: [], blocked: false }, { id: w, target: { player: 1 }, defender: 1, blockedBy: [], blocked: false }],
       blockers: [], attackersDeclared: true, blockersDeclared: false, firstStrikeStep: false, dealtFirstStrike: [],
     };
     moveObject(sc.state, sc.lib, makeMoveRequest(b, 'graveyard', 'destroy'));
@@ -289,7 +285,7 @@ describe('tokens, abilities and players who left cease to exist (CR 111.8, 704.5
   it('an ability leaving the stack ceases to exist', () => {
     const sc = scenario({ battlefield: [[bear]] });
     const ab = createStackAbility(sc.state, sc.lib, {
-      kind: 'triggered', controller: 0, source: sc.id('Bear'), ability: null, abilityIndex: null, text: 'Bear triggers.', confidence: 'none', bindings: {},
+      kind: 'triggered', controller: 0, source: sc.id('Bear'), ability: null, abilityIndex: null, text: 'Bear triggers.', confidence: 'none', bindings: {}, sourceLki: null,
     });
     const r = moveObject(sc.state, sc.lib, makeMoveRequest(ab, 'graveyard', 'resolve'));
     expect(r).toStrictEqual({ k: 'moved', old: ab, obj: null, to: 'graveyard' });
@@ -507,7 +503,7 @@ describe('createToken (CR 111.1-111.4)', () => {
     const sc = scenario({ turn: { step: 'declareBlockers' } });
     sc.state.turn.combat = { attackers: [], blockers: [], attackersDeclared: true, blockersDeclared: true, firstStrikeStep: false, dealtFirstStrike: [] };
     const [id] = createToken(sc.state, sc.lib, tokenDefOf(soldier), 0, { n: 1, tapped: true, attacking: { player: 1 } });
-    expect(sc.state.turn.combat.attackers).toStrictEqual([{ id, target: { player: 1 }, blockedBy: [], blocked: false }]);
+    expect(sc.state.turn.combat.attackers).toStrictEqual([{ id, target: { player: 1 }, defender: 1, blockedBy: [], blocked: false }]);
     expect(sc.state.events.some((ev) => ev.e.k === 'attack')).toBe(false);
     expectInvariants(sc.state, sc.lib);
   });
@@ -519,8 +515,8 @@ describe('createStackAbility (CR 113.3, 113.7a, 405.1)', () => {
     const ability = sc.lib.defs['0/bear']!.faces[0]!.abilities[0] ?? { kind: 'unread' as const, text: 'x', conf: 'none' as const, span: { line: 0, from: 0, to: 1, text: 'x' } };
     const lower = moveObject(sc.state, sc.lib, makeMoveRequest(sc.id('Bear'), 'battlefield', 'effect'));
     const src = (lower as { obj: ObjId }).obj;
-    const first = createStackAbility(sc.state, sc.lib, { kind: 'activated', controller: 0, source: src, ability, abilityIndex: 0, text: 'Do it.', confidence: 'understood', bindings: { n: { n: 2 } } });
-    const second = createStackAbility(sc.state, sc.lib, { kind: 'manual', controller: 1, source: null, ability: null, abilityIndex: null, text: 'By hand.', confidence: 'none', bindings: {} });
+    const first = createStackAbility(sc.state, sc.lib, { kind: 'activated', controller: 0, source: src, ability, abilityIndex: 0, text: 'Do it.', confidence: 'understood', bindings: { n: { n: 2 } }, sourceLki: null });
+    const second = createStackAbility(sc.state, sc.lib, { kind: 'manual', controller: 1, source: null, ability: null, abilityIndex: null, text: 'By hand.', confidence: 'none', bindings: {}, sourceLki: null });
     expect(sc.state.zones.stack).toStrictEqual([first, second]);
     const s = sc.state.objects[first]!.stack!;
     expect(s).toMatchObject({ kind: 'activated', source: src, abilityIndex: 0, text: 'Do it.', confidence: 'understood', bindings: { n: { n: 2 } }, complete: false });

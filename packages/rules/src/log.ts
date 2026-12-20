@@ -54,13 +54,15 @@ function nameOf(state: GameState, lib: CardLibrary, id: ObjId): string {
 
 /** The name a public zone change gives its card: the last known name, else the card's own. */
 function zoneName(state: GameState, lib: CardLibrary, e: EventOf<'zone'>): string {
+  // An ability's last known name is its source's, which the table may never have seen.
+  if (e.lki.kind === 'ability') return 'an ability';
   if (!e.lki.faceDown && e.lki.name !== '') return e.lki.name;
   if (e.new !== null) {
     const now = findObject(state, e.new);
     if (now && canSee(state, now, null)) return printedName(state, lib, now) ?? 'a card';
   }
-  const def = e.card !== null ? state.cards[e.card]?.def : undefined;
-  return (def !== undefined ? findDef(lib, def)?.name : undefined) ?? 'a card';
+  // Face down before and hidden now: the table never learned which card it is (CR 708.5).
+  return e.lki.faceDown ? 'a face-down card' : 'a card';
 }
 
 export const describe: LogModule['describe'] = (state, lib, event, names) => {
@@ -125,6 +127,7 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
     case 'control': return who(e.to) + ' gains control of ' + obj(e.obj) + ' from ' + who(e.from) + '.';
     case 'step': return 'Turn ' + e.turn + ' (' + who(e.active) + '): ' + STEP_NAMES[e.step] + '.';
     case 'priority': case 'pass': return null;
+    case 'cancelled': return who(e.seat) + ' takes back what they were casting.';
     case 'landPlayed': return who(e.seat) + ' plays ' + obj(e.obj) + '.';
     case 'mulligan': return e.keep ? who(e.seat) + ' keeps ' + count(e.handSize, 'card') + '.' : who(e.seat) + ' takes a mulligan.';
     case 'lost': return who(e.seat) + ' loses the game ' + LOSS[e.why] + '.';

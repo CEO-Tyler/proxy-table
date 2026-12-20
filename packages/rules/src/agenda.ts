@@ -45,13 +45,23 @@ export function makePrompt(
  * Asks one or more prompts and queues the task that will take the answers. order is
  * 'sequential' unless given; pass 'parallel' only for choices hidden from each other (CR 101.4a).
  * Throws if prompts are already waiting: finish one question before asking the next.
+ *
+ * THE STAGE RULE, which every task that asks must follow: a task running at stage n that asks
+ * passes itself as the continuation at stage n + 1, with everything it needs to go on in its
+ * own fields and memo. And the other way round: the continuation run again at stage n (one
+ * less than it was queued with, other fields unchanged) must ask the same question again, for
+ * the board as it then is. fix.ts relies on it ('reaskPrompt' drops the prompts and re-queues
+ * the continuation one stage back), and so does a stale answer (a task that finds its answer
+ * no longer legal asks again the same way).
  */
 export function ask(state: GameState, prompts: Prompt | readonly Prompt[], continuation: Task, order: PromptGroup['order'] = 'sequential'): void {
   if (state.pending) throw new Error('ask: prompts are already waiting');
   const list = Array.isArray(prompts) ? [...(prompts as readonly Prompt[])] : [prompts as Prompt];
   if (list.length === 0) throw new Error('ask: no prompts');
   state.agenda.push(continuation);
-  state.pending = { order, prompts: list, answers: list.map(() => null) };
+  // Nobody waits for a player who is out of the game (CR 800.4): their question is answered
+  // at once with its default, which every task accepts.
+  state.pending = { order, prompts: list, answers: list.map((p) => (state.players[p.seat]?.status === 'playing' ? null : p.default)) };
 }
 
 /** True while at least one prompt has no answer: the game is waiting for players. */

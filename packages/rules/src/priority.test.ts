@@ -1,33 +1,13 @@
-// Priority and the driver loop (CR 117, 733, 104.4b), with the neighbours' modules faked (testing/fakesB.ts).
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkAnswer } from './casting.js';
-import * as engine from './engine.js';
+// Priority and the driver loop (CR 117, 733), driven through engine.apply with every module real.
+// The loop guard, which needs a loop no Stage 1 card can make, is in priority.loop.test.ts.
+import { describe, expect, it } from 'vitest';
 import type { GameEvent } from './events.js';
 import { dataSpan } from './ir.js';
-import { advance, givePriority, HASH_AFTER_ROUNDS, LOOP_TEXT, MAX_ROUNDS, pass } from './priority.js';
-import { removeFromStack } from './stack.js';
+import { givePriority, pass } from './priority.js';
 import type { GameState, PendingTrigger, Seat } from './state.js';
 import { defaultStops, task, yieldKey } from './state.js';
-import { driver, everyoneStopsEverywhere, resetFakes, script, wire, zones as fakeZones } from './testing/fakesB.js';
-import { basic, creature, expectInvariants, instant, scenario, type CardSpec, type ScenarioOptions } from './testing/scenario.js';
-
-vi.mock('./answers.js', async () => (await import('./testing/fakesB.js')).answers);
-vi.mock('./characteristics.js', async () => (await import('./testing/fakesB.js')).characteristics);
-vi.mock('./combat.js', async () => (await import('./testing/fakesB.js')).combat);
-vi.mock('./commander.js', async () => (await import('./testing/fakesB.js')).commander);
-vi.mock('./costs.js', async () => (await import('./testing/fakesB.js')).costs);
-vi.mock('./fix.js', async () => (await import('./testing/fakesB.js')).fix);
-vi.mock('./mana.js', async () => (await import('./testing/fakesB.js')).mana);
-vi.mock('./mulligan.js', async () => (await import('./testing/fakesB.js')).mulligan);
-vi.mock('./multiplayer.js', async () => (await import('./testing/fakesB.js')).multiplayer);
-vi.mock('./sba.js', async () => (await import('./testing/fakesB.js')).sba);
-vi.mock('./triggers.js', async () => (await import('./testing/fakesB.js')).triggers);
-vi.mock('./zones.js', async () => (await import('./testing/fakesB.js')).zones);
-
-beforeEach(() => {
-  resetFakes();
-  wire({ checkTargets: checkAnswer, removeFromStack });
-});
+import { driver, everyoneStopsEverywhere } from './testing/harness.js';
+import { basic, creature, instant, placed, scenario, type CardSpec, type ScenarioOptions } from './testing/scenario.js';
 
 /** An instant the engine fully understands and that does nothing: it resolves by itself. */
 const blank = (name: string): CardSpec =>
@@ -36,15 +16,26 @@ const blank = (name: string): CardSpec =>
 function table(opts: ScenarioOptions = {}, stopAll = true) {
   const sc = scenario(opts);
   if (stopAll) everyoneStopsEverywhere(sc.state);
-  return { sc, d: driver(engine, sc) };
+  return { sc, d: driver(sc) };
+}
+type T = ReturnType<typeof table>;
+
+/** Mana of every colour floating for every seat, so that a cast is paid by the proposed plan. */
+const rich = (players: number): string[] => Array.from({ length: players }, () => 'WWUUBBRRGG');
+/** Casts a card from hand and pays with the proposed plan. */
+function cast(t: T, seat: Seat, name: string): void {
+  t.d.act(seat, { t: 'cast', obj: t.sc.id(name), face: 'front' });
+  if (t.sc.state.pending?.prompts[0]?.body.k === 'pay') t.d.answerDefault(seat);
 }
 
 const out = (state: GameState, seat: Seat): void => {
   Object.assign(state.players[seat] as object, { status: 'lost', lossReason: 'life' });
 };
 const kinds = (events: readonly GameEvent[], k: string): GameEvent[] => events.filter((ev) => ev.e.k === k);
+/** A trigger that waits to go on the stack, fully understood and doing nothing: it resolves by itself. */
 const trigger = (id: string, controller: Seat, text = 'A test trigger.'): PendingTrigger => ({
-  id, controller, source: null, sourceLki: null, ability: null, abilityIndex: null, delayed: null, builtin: 'test', event: 0,
+  id, controller, source: null, sourceLki: null, abilityIndex: null, delayed: null, builtin: null, event: 0,
+  ability: { kind: 'triggered', conf: 'understood', span: dataSpan(text), when: { ev: 'step' }, optional: false, effect: { steps: [] } },
   bindings: {}, confidence: 'understood', text,
 });
 
@@ -77,9 +68,9 @@ describe('passing priority (CR 117.3d, 117.4)', () => {
 
   it.each<[number, Seat[]]>([[2, []], [3, []], [4, []], [4, [1]]])('%i players (out: %j): all passing with a spell on the stack resolves it (CR 117.4, 405.5)', (players, gone) => {
     const hands = Array.from({ length: players }, (_, seat) => (seat === 0 ? [blank('Blank Trick')] : []));
-    const t = table({ players, hands });
+    const t = table({ players, hands, pools: rich(players) });
     for (const seat of gone) out(t.sc.state, seat);
-    t.d.act(0, { t: 'cast', obj: t.sc.id('Blank Trick'), face: 'front' });
+    cast(t, 0, 'Blank Trick');
     expect(t.sc.state.turn).toMatchObject({ priority: 0, passes: [] });
     const living = Array.from({ length: players }, (_, s) => s).filter((s) => !gone.includes(s));
     let last: GameEvent[] = [];
@@ -96,11 +87,11 @@ describe('passing priority (CR 117.3d, 117.4)', () => {
   });
 
   it('an action between passes starts the count again (CR 117.4 "in succession")', () => {
-    const t = table({ players: 3, hands: [[blank('First Trick')], [blank('Second Trick')], []] });
-    t.d.act(0, { t: 'cast', obj: t.sc.id('First Trick'), face: 'front' });
+    const t = table({ players: 3, hands: [[blank('First Trick')], [blank('Second Trick')], []], pools: rich(3) });
+    cast(t, 0, 'First Trick');
     t.d.pass(0);
     expect(t.sc.state.turn.passes).toStrictEqual([0]);
-    t.d.act(1, { t: 'cast', obj: t.sc.id('Second Trick'), face: 'front' });
+    cast(t, 1, 'Second Trick');
     // CR 117.3c: the caster has priority; the earlier pass no longer counts.
     expect(t.sc.state.turn).toMatchObject({ priority: 1, passes: [] });
     t.d.pass(1);
@@ -122,7 +113,8 @@ describe('passing priority (CR 117.3d, 117.4)', () => {
     out(state, 0);
     givePriority(state, 0);
     expect(state.turn.priority).toBe(1);
-    expect(state.events.at(-1)?.e).toStrictEqual({ k: 'priority', seat: 1 });
+    // It says nothing itself: advance emits 'priority' once, when the game stops at a holder.
+    expect(state.events.some((ev) => ev.e.k === 'priority')).toBe(false);
   });
 
   it('pass() queues resolveTop or endStep when the last player passes', () => {
@@ -147,29 +139,24 @@ describe('passing priority (CR 117.3d, 117.4)', () => {
 });
 
 describe('state-based actions and triggers before priority (CR 117.5)', () => {
-  it('repeats state-based actions until none apply, then puts triggers on the stack, then repeats', () => {
-    const t = table();
-    let sbaLeft = 2;
-    script.sba = (s) => {
-      script.log.push('sba');
-      if (sbaLeft === 0) return false;
-      sbaLeft -= 1;
-      (s.players[1] as GameState['players'][number]).life -= 1;
-      return true;
-    };
-    script.putTriggers = (s, lib) => {
-      script.log.push('triggers:' + s.pendingTriggers.length);
-      const waiting = s.pendingTriggers.splice(0);
-      for (const w of waiting) fakeZones.createStackAbility(s, lib, { kind: 'triggered', controller: w.controller, source: null, ability: null, abilityIndex: null, text: w.text, confidence: 'understood', bindings: {} });
-      return waiting.length > 0;
-    };
-    t.sc.state.pendingTriggers.push(trigger('t1', 1));
+  it('performs state-based actions, then puts the triggers they caused on the stack, before anybody gets priority', () => {
+    const mourner = creature('Test Mourner', '{B}', 1, 1, {
+      abilities: [{ kind: 'triggered', conf: 'understood', span: dataSpan('When this dies, nothing happens.'), when: { ev: 'dies', filter: { nameIsSelf: true } }, optional: false, effect: { steps: [] } }],
+    });
+    const t = table({ battlefield: [[], [placed(mourner, { damage: 1 })]] });
+    const old = t.sc.id('Test Mourner');
     // Any action will do: the checks run before anybody gets priority again.
-    t.d.act(1, { t: 'setStops', stops: t.sc.state.players[1]!.stops });
-    expect(script.log).toStrictEqual(['sba', 'sba', 'sba', 'triggers:1', 'sba', 'triggers:0']);
-    expect(t.sc.state.players[1]?.life).toBe(38);
+    const r = t.d.act(1, { t: 'setStops', stops: t.sc.state.players[1]!.stops });
+    expect(r.events.map((ev) => ev.e.k)).toStrictEqual(['zone', 'trigger', 'priority']);
+    expect(r.events[0]?.e).toMatchObject({ k: 'zone', old, cause: 'destroy', to: 'graveyard' });
+    expect(t.sc.find('Test Mourner').zone).toBe('graveyard');
     expect(t.sc.state.zones.stack).toHaveLength(1);
-    expect(t.sc.state.turn.priority).toBe(0);
+    expect(t.sc.state.objects[t.sc.state.zones.stack[0]!]).toMatchObject({ controller: 1, stack: { kind: 'triggered', source: old } });
+    // Things happened, so the game says once more whom it waits for.
+    expect(r.events.at(-1)?.e).toStrictEqual({ k: 'priority', seat: 0 });
+    // It resolves by itself once both have passed.
+    t.d.pass(0);
+    expect(kinds(t.d.pass(1).events, 'resolve')).toHaveLength(1);
   });
 });
 
@@ -189,20 +176,23 @@ describe('auto-passing by stops (CR 733.1)', () => {
     expect(t.sc.state.turn).toMatchObject({ active: 1, step: 'main1', priority: 1 });
   });
 
-  it('records the automatic passes as events too', () => {
+  it('leaves no pass or priority events for automatic passes, and one priority event where the game stops', () => {
     const t = defaults();
     const r = t.d.pass(0);
-    // Seat 0 by hand, seat 1 by itself, then both through the beginning of combat.
-    expect(kinds(r.events, 'pass').map((ev) => (ev.e.k === 'pass' ? ev.e.seat : -1))).toStrictEqual([0, 1, 0, 1]);
+    // Seat 0 passed by hand; seat 1 passed by itself, then both through the beginning of combat.
+    expect(kinds(r.events, 'pass').map((ev) => ev.e)).toStrictEqual([{ k: 'pass', seat: 0 }]);
+    expect(t.sc.state.turn).toMatchObject({ step: 'declareAttackers', priority: 0 });
+    expect(kinds(r.events, 'priority').map((ev) => ev.e)).toStrictEqual([{ k: 'priority', seat: 0 }]);
+    expect(r.events.at(-1)?.e).toStrictEqual({ k: 'priority', seat: 0 });
   });
 
   it.each<[string, boolean, Seat | null]>([
     ['stops for an opponent\'s spell by default', true, 1],
     ['passes it by when the stop is off', false, null],
   ])('%s', (_name, onOpponentStack, holder) => {
-    const t = defaults({ hands: [[blank('Blank Trick')], []] });
+    const t = defaults({ hands: [[blank('Blank Trick')], []], pools: rich(2) });
     (t.sc.state.players[1] as GameState['players'][number]).stops.onOpponentStack = onOpponentStack;
-    t.d.act(0, { t: 'cast', obj: t.sc.id('Blank Trick'), face: 'front' });
+    cast(t, 0, 'Blank Trick');
     // The caster keeps priority with their own spell on top (CR 117.3c): no automatic pass.
     expect(t.sc.state.turn.priority).toBe(0);
     t.d.pass(0);
@@ -266,89 +256,11 @@ describe('auto-passing by stops (CR 733.1)', () => {
     ['it passes when that spell cannot be paid for', [blank('Blank Trick')], true, false, 0],
     ['and with the option off the stop always holds', [], false, true, 1],
   ])('%s', (_name, hand, skip, canPay, holder) => {
-    const t = defaults({ hands: [[], hand], turn: { step: 'main2', active: 1, priority: 0 } });
+    const t = defaults({ hands: [[], hand], battlefield: [[], canPay ? [basic('Island')] : []], turn: { step: 'main2', active: 1, priority: 0 } });
     (t.sc.state.players[1] as GameState['players'][number]).stops = { ...defaultStops(), own: ['end'], skipWhenNothingToDo: skip };
-    script.canPay = canPay;
     t.d.pass(0);
     // Seat 1 stops in its own end step, unless it opted in and has nothing to do; then seat 0's stop there is next.
     expect(t.sc.state.turn).toMatchObject({ step: 'end', active: 1, priority: holder });
-  });
-});
-
-describe('the loop guard (CR 104.4b, 733.4; docs 2.1)', () => {
-  const endless = (): void => {
-    script.putTriggers = (s, lib) => {
-      fakeZones.createStackAbility(s, lib, { kind: 'triggered', controller: s.turn.active, source: null, ability: null, abilityIndex: null, text: 'Again.', confidence: 'understood', bindings: {} });
-      return true;
-    };
-  };
-
-  it('stops an endless chain of triggers after ' + MAX_ROUNDS + ' rounds and asks the active player', () => {
-    const t = table({ players: 3, turn: { active: 1 } });
-    endless();
-    const r = t.d.pass(1);
-    expect(kinds(r.events, 'loop')).toHaveLength(1);
-    const prompt = t.sc.state.pending?.prompts[0];
-    expect(prompt).toMatchObject({ seat: 1, body: { k: 'resolveByHand', obj: null, text: LOOP_TEXT }, default: { k: 'resolveByHand', done: true } });
-    expect(engine.waitingOn(t.sc.state)).toStrictEqual([{ seat: 1, what: 'sorting out a loop' }]);
-    expect(t.sc.state.zones.stack.length).toBeGreaterThan(MAX_ROUNDS - 10);
-    expect(t.sc.state.zones.stack.length).toBeLessThanOrEqual(MAX_ROUNDS);
-
-    // Still looping after "Done": it stops again instead of hanging.
-    const again = t.d.answerDefault(1);
-    expect(kinds(again.events, 'loop')).toHaveLength(1);
-    expect(t.sc.state.pending?.prompts[0]?.body.k).toBe('resolveByHand');
-
-    // Once the loop is broken, Done lets the game carry on where it was.
-    script.putTriggers = null;
-    t.d.answerDefault(1);
-    expect(t.sc.state.pending).toBeNull();
-    expect(t.sc.state.turn).toMatchObject({ step: 'main1', priority: 2, passes: [1] });
-  });
-
-  it('stops a loop that changes nothing as soon as a state repeats', () => {
-    const t = table();
-    let calls = 0;
-    script.sba = () => {
-      calls += 1;
-      return true;
-    };
-    const r = t.d.pass(0);
-    expect(kinds(r.events, 'loop')).toHaveLength(1);
-    expect(calls).toBeLessThan(HASH_AFTER_ROUNDS + 5);
-    expect(t.sc.state.pending?.prompts[0]).toMatchObject({ seat: 0, body: { k: 'resolveByHand', obj: null } });
-    script.sba = null;
-    t.d.answerDefault(0);
-    expect(t.sc.state.turn.priority).toBe(1);
-  });
-
-  it('asks the next player when the active player has left', () => {
-    const t = table({ players: 3 });
-    out(t.sc.state, 0);
-    t.sc.state.turn.priority = 1;
-    endless();
-    t.d.pass(1);
-    expect(t.sc.state.pending?.prompts[0]?.seat).toBe(1);
-  });
-
-  it('does not trip on a long quiet game: everybody passing for many turns', () => {
-    const filler = Array.from({ length: 30 }, (_, i) => creature('Filler ' + i, '{1}', 1, 1));
-    const t = table({ players: 4, libraries: [filler, filler, filler, filler] }, false);
-    for (const p of t.sc.state.players) p.maxHandSize = null;
-    const start = t.sc.state.turn.number;
-    const events = t.d.run((s) => s.turn.number >= start + 20);
-    expect(t.sc.state.turn.number).toBe(start + 20);
-    expect(kinds(events, 'loop')).toHaveLength(0);
-    expectInvariants(t.sc.state, t.sc.lib);
-  });
-
-  it('advance on a state that waits for an answer does nothing', () => {
-    const t = table();
-    endless();
-    t.d.pass(0);
-    const before = JSON.stringify(t.sc.state);
-    advance(t.sc.state, t.sc.lib);
-    expect(JSON.stringify(t.sc.state)).toBe(before);
   });
 });
 
@@ -357,7 +269,7 @@ describe('tasks', () => {
     const t = table();
     t.sc.state.agenda.push(task({ k: 'custom', module: 'nowhere', name: 'x' }));
     const before = JSON.stringify(t.sc.state);
-    expect(t.d.refuse(0, { t: 'fix', op: { op: 'tap', obj: 'none', tapped: true } })).toMatch(/could not be applied.*no module runs the task custom of nowhere/);
+    expect(t.d.refuse(0, { t: 'fix', op: { op: 'life', seat: 0, set: 40 } })).toMatch(/could not be applied.*no module runs the task custom of nowhere/);
     expect(JSON.stringify(t.sc.state)).toBe(before);
   });
 });

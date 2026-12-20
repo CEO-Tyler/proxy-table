@@ -14,7 +14,7 @@
 //                     made so far in memo.plan. Then all damage is dealt at once (CR 510.2).
 // Destruction is not done here: lethal damage and deathtouch are left for sba.ts (CR 704.5g-h).
 import { ask, makePrompt, takeAnswers } from './agenda.js';
-import { allChars } from './characteristics.js';
+import { allChars, chars } from './characteristics.js';
 import type { AnswerChecker, CombatModule } from './contracts.js';
 import { emit } from './events.js';
 import {
@@ -24,29 +24,17 @@ import type { CardLibrary } from './library.js';
 import type { Answer, AnswerOf, AttackOption, BlockOption, Prompt, PromptBodyOf } from './prompts.js';
 import type { CombatAttacker, CombatState, Derived, GameState, Json, ObjId, Seat, Target, TaskOf } from './state.js';
 import {
-  apnapOrder, countersOn, findObject, getObject, hasType, isCommander, isPlaying, isSummoningSick, opponentsOf, sameTarget,
+  apnapOrder, countersOn, findObject, getObject, hasType, isCommander, isPlaying, isSummoningSick, makeCombat, opponentsOf, sameTarget,
 } from './state.js';
 
 // ---------------------------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------------------------
 
-/**
- * The key, in GameObject.chosen of an attacking creature, that marks it as attacking nothing:
- * the planeswalker it attacked was removed from combat (CR 506.4c). Its value is the seat that
- * was the defending player, which CombatAttacker.target then names, because target cannot be
- * null. Such a creature can still be blocked by that player, but deals no combat damage when
- * unblocked (CR 510.1b) and none to that player with trample (CR 702.19f).
- */
-export const ATTACKING_NOTHING = 'combat.attackingNothing';
-
-/** A fresh combat (CR 506.1), for turn.ts at the beginning of combat or for the first combat task. */
-export function emptyCombat(): CombatState {
-  return { attackers: [], blockers: [], attackersDeclared: false, blockersDeclared: false, firstStrikeStep: false, dealtFirstStrike: [] };
-}
-
 function ensureCombat(state: GameState): CombatState {
-  if (!state.turn.combat) state.turn.combat = emptyCombat();
+  // turn.ts creates the combat at the beginning of combat (state.CombatState); this is for a
+  // fix that jumped straight into a later combat step.
+  if (!state.turn.combat) state.turn.combat = makeCombat();
   return state.turn.combat;
 }
 
@@ -64,23 +52,19 @@ const isCombatCreature = (d: Derived): boolean => hasType(d, 'creature') && !has
 const powerOf = (d: Derived): number => Math.max(0, d.power ?? 0);
 const nameOf = (b: Board, id: ObjId): string => at(b, id)?.name ?? 'That creature';
 
-function attackingNothing(state: GameState, id: ObjId): boolean {
-  const obj = findObject(state, id);
-  return obj !== undefined && Object.hasOwn(obj.chosen, ATTACKING_NOTHING);
-}
-
-function clearAttackingNothing(state: GameState, id: ObjId): void {
-  const obj = findObject(state, id);
-  if (obj && Object.hasOwn(obj.chosen, ATTACKING_NOTHING)) delete obj.chosen[ATTACKING_NOTHING];
-}
-
 /**
- * The defending player of an attacker (CR 506.2, 802.2a): the player it attacks or the
- * controller of the planeswalker it attacks. null when that planeswalker is gone.
+ * The defending player of an attacker (CR 506.2, 508.5, 802.2a): the player it attacks, or the
+ * controller of the planeswalker it attacked when it was declared. Kept when the planeswalker
+ * is removed from combat and the creature attacks nothing (CR 506.4c).
  */
-export function defenderOf(state: GameState, attacker: CombatAttacker): Seat | null {
-  if ('player' in attacker.target) return attacker.target.player;
-  return findObject(state, attacker.target.obj)?.controller ?? null;
+export function defenderOf(_state: GameState, attacker: CombatAttacker): Seat {
+  return attacker.defender;
+}
+
+/** The defending player for something a creature is to attack: the player, or the planeswalker's controller. */
+export function defenderFor(state: GameState, lib: CardLibrary, target: Target): Seat | null {
+  if ('player' in target) return target.player;
+  return findObject(state, target.obj) ? chars(state, lib, target.obj).controller : null;
 }
 
 /** Defending players being attacked, in APNAP order (CR 802.4). */
@@ -89,16 +73,15 @@ export function defendingPlayers(state: GameState): Seat[] {
   if (!combat) return [];
   const attacked = new Set<Seat>();
   for (const a of combat.attackers) {
-    const seat = defenderOf(state, a);
-    if (seat !== null) attacked.add(seat);
+    attacked.add(defenderOf(state, a));
   }
-  return apnapOrder(state).filter((s) => attacked.has(s) && s !== state.turn.active);
+  return apnapOrder(state).filter((s) => attacked.has(s));
 }
 
 /** Whether what an attacker attacks can still be dealt its combat damage (CR 506.4c, 510.1b, 800.4a). */
 function liveTarget(state: GameState, b: Board, attacker: CombatAttacker): Target | null {
-  if (attackingNothing(state, attacker.id)) return null;
   const t = attacker.target;
+  if (t === null) return null;
   if ('player' in t) return isPlaying(state, t.player) ? t : null;
   const pw = at(b, t.obj);
   const me = at(b, attacker.id);
@@ -162,8 +145,6 @@ function attackersProblem(state: GameState, lib: CardLibrary, body: PromptBodyOf
 function askAttackers(state: GameState, lib: CardLibrary, task: TaskOf<'declareAttackers'>): void {
   const combat = ensureCombat(state);
   if (combat.attackersDeclared) return;
-  // A mark left from an earlier combat means nothing now.
-  for (const id of state.zones.battlefield) if (!combat.attackers.some((a) => a.id === id)) clearAttackingNothing(state, id);
   const options = attackOptions(state, lib);
   if (options.length === 0) {
     combat.attackersDeclared = true;   // no possible attacker: none is declared
@@ -205,8 +186,9 @@ export const declareAttackers: CombatModule['declareAttackers'] = (state, lib, t
   }
   // CR 508.1k: they become attacking creatures.
   for (const { id, target } of answer.attacks) {
-    clearAttackingNothing(state, id);
-    combat.attackers.push({ id, target: { ...target }, blockedBy: [], blocked: false });
+    const defender = defenderFor(state, lib, target);
+    if (defender === null) continue;
+    combat.attackers.push({ id, target: { ...target }, defender, blockedBy: [], blocked: false });
     emit(state, 'public', { k: 'attack', obj: id, target: { ...target } });
   }
   combat.attackersDeclared = true;
@@ -297,30 +279,43 @@ function recordBlocks(state: GameState, blocks: AnswerOf<'blockers'>['blocks']):
 
 export const declareBlockers: CombatModule['declareBlockers'] = (state, lib, task) => {
   const combat = ensureCombat(state);
+  // An even stage asks the first defending player left; the odd stage after it takes that
+  // player's answer (contracts.ts, "Tasks that ask": back at stage + 1, and run at stage - 1
+  // the task asks the same question again).
   let remaining: Seat[];
-  if (task.stage === 0) {
-    // turn.ts may name the defenders or leave the list empty for this module to work out.
+  let stage = task.stage;
+  if (stage === 0) {
+    // turn.ts names the defenders, or leaves the list empty for this module to work out.
     remaining = task.defenders.length > 0 ? apnapOrder(state).filter((s) => task.defenders.includes(s)) : defendingPlayers(state);
-  } else {
+  } else if (stage % 2 === 1) {
     const { prompts, answers } = takeAnswers(state);
     const prompt = prompts[0];
     const answer = answers[0];
     if (!prompt || prompt.body.k !== 'blockers' || answer?.k !== 'blockers') throw new Error('declareBlockers: expected a blockers answer');
     remaining = [...task.defenders];
-    if (blockersProblem(state, lib, prompt.seat, prompt.body, answer) !== null) remaining.unshift(prompt.seat);   // the board changed (a fix): ask again
-    else recordBlocks(state, answer.blocks);
+    // An answer that was legal when given and is not now (the board changed: a fix) is asked again.
+    if (blockersProblem(state, lib, prompt.seat, prompt.body, answer) === null) {
+      recordBlocks(state, answer.blocks);
+      remaining = remaining.filter((s) => s !== prompt.seat);
+    }
+    stage += 1;
+  } else {
+    remaining = [...task.defenders];
   }
   while (remaining.length > 0) {
-    const seat = remaining.shift() as Seat;
+    const seat = remaining[0] as Seat;
     const options = blockOptions(state, lib, seat);
-    if (options.length === 0) continue;
+    if (options.length === 0) {
+      remaining.shift();
+      continue;
+    }
     const prompt = makePrompt(state, {
       seat,
       title: 'declaring blockers',
       body: { k: 'blockers', options },
       default: { k: 'blockers', blocks: [] },
     });
-    ask(state, prompt, { k: 'declareBlockers', defenders: remaining, stage: task.stage + 1, memo: {} });
+    ask(state, prompt, { k: 'declareBlockers', defenders: remaining, stage: stage + 1, memo: {} });
     return;
   }
   combat.blockersDeclared = true;
@@ -596,7 +591,6 @@ export const removeFromCombat: CombatModule['removeFromCombat'] = (state, obj) =
   if (combat.attackers.some((a) => a.id === obj)) {
     combat.attackers = combat.attackers.filter((a) => a.id !== obj);
     for (const x of combat.blockers) x.blocking = x.blocking.filter((id) => id !== obj);
-    clearAttackingNothing(state, obj);
   }
   if (combat.blockers.some((x) => x.id === obj)) {
     combat.blockers = combat.blockers.filter((x) => x.id !== obj);
@@ -605,12 +599,9 @@ export const removeFromCombat: CombatModule['removeFromCombat'] = (state, obj) =
   }
   combat.dealtFirstStrike = combat.dealtFirstStrike.filter((id) => id !== obj);
   // CR 506.4c: a planeswalker removed from combat leaves its attackers attacking nothing.
+  // Its defending player stays (CombatAttacker.defender, CR 508.5).
   for (const a of combat.attackers) {
-    if (!('obj' in a.target) || a.target.obj !== obj) continue;
-    const seat = findObject(state, obj)?.controller ?? opponentsOf(state, state.turn.active)[0] ?? state.turn.active;
-    a.target = { player: seat };
-    const attacker = findObject(state, a.id);
-    if (attacker) attacker.chosen[ATTACKING_NOTHING] = seat;
+    if (a.target !== null && 'obj' in a.target && a.target.obj === obj) a.target = null;
   }
 };
 

@@ -12,12 +12,9 @@ import { dataSpan, tapForMana } from './ir.js';
 import { maxAffordableX, planPayment } from './payment.js';
 import { nextInt, seedFrom, type HasRng } from './rng.js';
 import type { ManaType, ManaUnit } from './state.js';
-import { costOf } from './testing/mocksC.js';
+import { costOf } from './testing/harness.js';
 import { artifact, basic, creature, expectInvariants, land, placed, scenario, sorcery, type Placement, type Scenario } from './testing/scenario.js';
 
-vi.mock('./characteristics.js', async () => (await import('./testing/mocksC.js')).characteristicsMock);
-vi.mock('./commander.js', async () => (await import('./testing/mocksC.js')).commanderMock);
-vi.mock('./zones.js', async () => (await import('./testing/mocksC.js')).zonesMock);
 
 const COLORS = ['W', 'U', 'B', 'R', 'G'] as const;
 const TYPES = ['W', 'U', 'B', 'R', 'G', 'C'] as const;
@@ -170,12 +167,22 @@ function oracleCanPay(c: Case, symbols: readonly CostSymbol[]): boolean {
 }
 
 const seeds = (n: number): number[] => Array.from({ length: n }, (_, i) => i + 1);
+/** One test over many seeds, as the property tests of this package do; a failure names its seed. */
+function forSeeds(n: number, check: (seed: number) => void): void {
+  for (const seed of seeds(n)) {
+    try {
+      check(seed);
+    } catch (err) {
+      throw new Error('seed ' + seed + ': ' + (err as Error).message, { cause: err });
+    }
+  }
+}
 const parse = (text: string): CostSymbol[] => parseManaCost(text) as CostSymbol[];
 
 // --- The properties ----------------------------------------------------------------------------
 
 describe('mana paid equals cost', () => {
-  it.each(seeds(400))('seed %i', (seed) => {
+  it('holds for 400 seeded boards', () => forSeeds(400, (seed) => {
     const rng: HasRng = { rng: seedFrom([seed, 1]) };
     const c = randomCase(rng, { maxSources: 9, maxSymbols: 5, costly: true, snow: true, sick: true, x: true, phyrexian: true, pool: true });
     const sc = build(c);
@@ -188,7 +195,7 @@ describe('mana paid equals cost', () => {
 
     const before = sc.state.players[0]!.pool.map((u) => ({ ...u }));
     const lifeBefore = sc.state.players[0]!.life;
-    const result = payCost(sc.state, sc.lib, 0, cost, null, { plan, x: c.x, chosen: [] });
+    const result = payCost(sc.state, sc.lib, 0, cost, null, { plan, x: c.x, chosen: [] }, null);
     expect(result.ok, result.ok ? '' : result.reason).toBe(true);
     if (!result.ok) return;
     expectInvariants(sc.state, sc.lib);
@@ -210,7 +217,7 @@ describe('mana paid equals cost', () => {
       ];
       expect(oraclePays(symbols, c.x, units, plan.life, false), 'tap ' + i + ' of ' + JSON.stringify(plan.taps)).toBe(false);
     });
-  });
+  }));
 });
 
 /** Whether the source named by this id is a snow land of the case. */
@@ -219,17 +226,17 @@ function snowFlag(c: Case, sc: Scenario, id: string): boolean {
 }
 
 describe('the planner agrees with brute force on small boards', () => {
-  it.each(seeds(500))('seed %i', (seed) => {
+  it('holds for 500 seeded boards', () => forSeeds(500, (seed) => {
     const rng: HasRng = { rng: seedFrom([seed, 2]) };
     const c = randomCase(rng, { maxSources: 5, maxSymbols: 4, costly: true, snow: true, sick: true, x: true, phyrexian: true, pool: true });
     const sc = build(c);
     const plan = planPayment(sc.state, sc.lib, 0, costOf(c.cost), { x: c.x, forObj: null });
     expect(plan !== null, c.cost + ' on ' + JSON.stringify(c.sources) + ' pool ' + c.pool.join('') + ' life ' + c.life).toBe(oracleCanPay(c, parse(c.cost)));
-  });
+  }));
 });
 
 describe('the planner agrees with evaluateCast', () => {
-  it.each(seeds(500))('seed %i', (seed) => {
+  it('holds for 500 seeded boards', () => forSeeds(500, (seed) => {
     const rng: HasRng = { rng: seedFrom([seed, 3]) };
     const c = randomCase(rng, { maxSources: 8, maxSymbols: 5, costly: false, snow: false, sick: true, x: true, phyrexian: true, pool: false });
     const sc = build(c);
@@ -248,7 +255,7 @@ describe('the planner agrees with evaluateCast', () => {
         expect(maxAffordableX(sc.state, sc.lib, 0, costOf(c.cost), null)).toBe(verdict.maxX);
       }
     }
-  });
+  }));
 });
 
 describe('the generator reaches the interesting cases', () => {
