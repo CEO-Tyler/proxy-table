@@ -1,41 +1,77 @@
- # Handoff: Proxy Table
+# Handoff: Proxy Table
 
-For any Claude (or person) picking this up. Last updated: 2026-12-19, after the final review.
+For any Claude (or person) picking this up. Last updated: 2026-12-19.
 
 ## What this is
-An online browser tabletop for Tyler and friends to play their homemade Magic proxy cards. It reads their Cockatrice data folder, does bookkeeping (draw, untap, turns, life, counters) and highlights castable cards. It never judges or blocks a play. Original name and look, not a copy of any existing product.
 
-## State: built, not yet played for real
-All 12 planned tasks, their reviews, a whole-project review and one fix round are done. 714/714 tests pass with the real Cockatrice folder, typecheck is clean, and `npm run package` builds `release/ProxyTable.exe`.
+An online browser tabletop for Tyler and friends to play their homemade Magic proxy cards. It reads
+each player's own Cockatrice folder, does bookkeeping (draw, untap, turns, life, counters) and
+highlights castable cards. It never judges or blocks a play. Original name and look, not a copy of
+any existing product.
 
-Code is on branch `2026-12-18-proxy-table`. There is no `main` branch and no git remote; nothing has been pushed or published.
+## Get going
 
-**The next step is the real playtest (Tyler and one friend).** Fix what it turns up.
+1. Install [Git](https://git-scm.com) and [Node.js](https://nodejs.org) 22 or newer. Building
+   `ProxyTable.exe` needs Windows and Node 25.5 or newer (built here with Node 26).
+2. Clone and check:
+   ```
+   git clone https://github.com/CEO-Tyler/proxy-table
+   cd proxy-table
+   npm ci
+   npm test
+   npm run typecheck
+   ```
+   Expect every test to pass (those that need a real Cockatrice folder are skipped).
+3. See it with no Cockatrice folder: run `npm run server` and `npm run client` in two terminals, then
+   open the Vite address with `?demo` (sample table) or `?fixtures` (real multiplayer with invented
+   decks; open two tabs and join the same room code).
+4. Play for real: have Cockatrice with its card database downloaded (run Oracle), the group's custom
+   sets in `customsets\`, their pictures in `pics\CUSTOM\<Set>\`, and decks in `decks\`. **The full
+   sets, pictures and decks are not in this repo** (only a few sample cards): get them from the group.
+   Then follow [docs/PLAYING.md](docs/PLAYING.md).
 
-## Read these
-0. `START-HERE.html` - Tyler's illustrated guide: hosting, joining, internet links, updating. Keep it in step with the app. Its fact sheets are `guide-facts-*.md` in the build folder. Tyler wants to send friends a link; a tunnel needs no code change and is untried. Do not build anything for it unless Tyler asks.
-1. `design.md` - the approved design.
-2. `docs/PLAYING.md` - how to host and play, "Known issues" and "Still to do (not tried yet)".
-3. `docs/DECISIONS.md` - calls made on Tyler's behalf, and leftover minor issues.
-4. `docs/superpowers/plans/2026-12-18-proxy-table.md` - the 12-task plan.
-5. `.superpowers/sdd/2026-12-18-proxy-table/` - build ledger, per-task reports and screenshots. Git-ignored, so only on this PC.
+Tyler's public game link (Tailscale Funnel from Tyler's PC) is https://gametable.tail947478.ts.net.
+It works only while Tyler's server is running. Pushing code here does not update it.
 
-## How to work on it 
-- Node 26 is installed (winget, approved by Tyler). If a shell can't find it: add `C:\Program Files\nodejs` to PATH.
-- `npm test`, `npm run typecheck`, `npm run server`, `npm run client`, `npm run package`.
-- `npm test -w shared` does not work; use root `npm test`.
-- Real-data tests run when `COCKATRICE_DIR=C:\Users\tlert\AppData\Local\Cockatrice\Cockatrice`.
-- `?demo` and `?fixtures` on the Vite dev server show the app without a Cockatrice folder.
-- `packages/server/src/game.ts` is large; split it before adding much to it.
+## State
 
-## Rules
-- Cockatrice data (`%LOCALAPPDATA%\Cockatrice\Cockatrice`) and `F:\Card anvil` are read-only. Never upload card art or card data.
-- Ask Tyler before installing or downloading anything, or publishing or pushing anywhere.
-- Launching the server or the exe on the network can raise a Windows Firewall prompt on Tyler's screen. For automated checks use `HOST=127.0.0.1`.
+Built and tested by machine, not yet played in a full real game. The original 12 tasks, then
+resizable panels, hover magnify, opponent card backs, sounds with custom files and volumes, shared
+playmats, an Attack button and commander-colour mana are all in.
+[docs/UI-ENHANCEMENTS.md](docs/UI-ENHANCEMENTS.md) says how to check the newer ones.
 
-## Needs Tyler
-- In real Chrome: choose the Cockatrice folder with each button; check load time and card pictures.
-- Playtest with a friend (SGA Deck and Reality Fracture Jace).
-- Set mana overrides for the cards listed in `docs/PLAYING.md`.
-- Confirm the guess that a bare `{P}` cost means any one mana or 2 life.
-- Decide whether "room code + your name takes back a disconnected seat" is acceptable. It also lets anyone with the code see that hand while you are away (the log says so).
+**Not tried yet:** a real playtest with friends, three or four players, hearing the sounds, touch
+screens, play over the internet link, and choosing the real Cockatrice folder through Chrome's
+folder window.
+
+**Loose ends**
+- Cards the app can't read need "Set what this taps for…" (list in `docs/PLAYING.md`).
+- A bare `{P}` cost is guessed to mean any one mana or 2 life. Tyler has not confirmed it.
+- "Room code + your name takes back a disconnected seat" also lets anyone with the code see that
+  hand while you are away (the log says so).
+- Playmats: someone with the link could fill the server's 64 MB allowance with throwaway rooms, and
+  swapping pictures repeatedly could slow another player's connection.
+- A token leaving the battlefield plays the "destroyed" sound even if it was exiled.
+- There is no licence file, so the code is all rights reserved until Tyler adds one.
+
+## Map
+
+- `packages/shared`: pure logic (Cockatrice XML, mana, affordability, decks, protocol types).
+- `packages/server`: authoritative WebSocket server. It holds hidden information; never send a
+  client what its player may not see. `src/game.ts` is large: split it before adding much.
+- `packages/client`: Vite, plain DOM, no framework. New table features register through
+  `ui/features.ts`, `ui/tableFeatures.ts` and `ui/settingsDialog.ts`.
+- `design.md`: approved design. `docs/DECISIONS.md`: judgment calls and minor leftovers.
+  `docs/superpowers/plans/`: the original plan. `START-HERE.html`: the illustrated player guide
+  (it does not cover the newest features yet).
+
+## Working notes
+
+- `npm test -w shared` does not work; use the root `npm test`.
+- Real-data tests run when `COCKATRICE_DIR` points at a Cockatrice folder. Some expect this group's
+  own cards, so they may fail on another PC's data.
+- The app must work over plain `http://` (no secure-context-only browser APIs).
+- Treat the Cockatrice folder as read-only.
+- For automated checks start the server with `HOST=127.0.0.1`; listening on the network can raise
+  a Windows Firewall prompt.
+- The main line of work is the `main` branch on GitHub.

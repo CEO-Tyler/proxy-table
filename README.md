@@ -3,7 +3,7 @@
 A browser-based online Magic tabletop that reads Cockatrice custom sets and decks.
 Players use Chrome or Edge. 2-4 players per room, no accounts.
 
-See `design.md` for the spec and `docs/` for the implementation plan.
+Developers: start with [HANDOFF.md](HANDOFF.md). See `design.md` for the spec and `docs/` for the plan.
 
 ## Playing with friends
 
