@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { CardView, ClientMsg } from '@proxytable/shared';
-import { started, drain, errors, me, handCard } from './testkit.js';
+import type { CardView } from '@proxytable/shared';
+import { started, drain, errors, me, handCard, expectRefused } from './testkit.js';
 
 describe('library look, search, mill and reveal', () => {
   const names = (cards: CardView[]) => cards.map((c) => c.ref!.name);
@@ -93,8 +93,6 @@ describe('library look, search, mill and reveal', () => {
     for (const n of top) expect(log).toContain(n);
     game.applyMessage(0, { t: 'mill', n: 1, to: 'exile' });
     expect(me(game.viewFor(1), 0).zones.exile).toHaveLength(1);
-    game.applyMessage(0, { t: 'mill', n: 1, to: 'hand' } as unknown as ClientMsg);
-    expect(errors(game, 0)).toHaveLength(1);
   });
 
   it('reveal shows own hand or looked-at cards to everyone until hidden', () => {
@@ -122,26 +120,19 @@ describe('library look, search, mill and reveal', () => {
   it('refuses reveals of cards that are not your own hand or looked-at cards', () => {
     const { game } = started();
     game.applyMessage(1, { t: 'move', iid: handCard(game, 1).iid, to: 'battlefield' });
-    const before = [JSON.stringify(game.viewFor(0)), JSON.stringify(game.viewFor(1))];
-    const bad: ClientMsg[] = [
+    expectRefused(game, 0, [
       { t: 'reveal', iids: [handCard(game, 1).iid] }, // opponent's hand card
       { t: 'reveal', iids: [handCard(game, 0).iid, handCard(game, 1).iid] }, // mixed: nothing revealed
       { t: 'reveal', iids: [] },
-      { t: 'reveal', iids: 'x' } as unknown as ClientMsg,
-    ];
-    for (const m of bad) game.applyMessage(0, m);
-    expect(errors(game, 0)).toHaveLength(bad.length);
-    // Own battlefield card is public already; it is not a hand/looking card.
-    const field = me(game.viewFor(1)).zones.battlefield[0]!;
-    game.applyMessage(1, { t: 'reveal', iids: [field.iid] });
-    expect(errors(game, 1)).toHaveLength(1);
-    expect([JSON.stringify(game.viewFor(0)), JSON.stringify(game.viewFor(1))]).toEqual(before);
+      { t: 'reveal', iids: 'x' },
+    ]);
+    // An own battlefield card is public already: it is not a hand or looked-at card.
+    expectRefused(game, 1, [{ t: 'reveal', iids: [me(game.viewFor(1)).zones.battlefield[0]!.iid] }]);
   });
 
   it('rejects bad look and mill counts without changing state', () => {
     const { game } = started();
-    const before = JSON.stringify(game.viewFor(0));
-    const bad: unknown[] = [
+    expectRefused(game, 0, [
       { t: 'look', n: 0 },
       { t: 'look', n: -1 },
       { t: 'look', n: 53 },
@@ -150,9 +141,7 @@ describe('library look, search, mill and reveal', () => {
       { t: 'mill', n: 0, to: 'graveyard' },
       { t: 'mill', n: 53, to: 'graveyard' },
       { t: 'mill', n: 2.5, to: 'exile' },
-    ];
-    for (const m of bad) game.applyMessage(0, m as ClientMsg);
-    expect(errors(game, 0)).toHaveLength(bad.length);
-    expect(JSON.stringify(game.viewFor(0))).toBe(before);
+      { t: 'mill', n: 1, to: 'hand' },
+    ]);
   });
 });

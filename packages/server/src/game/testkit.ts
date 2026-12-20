@@ -1,4 +1,5 @@
 // Shared setup for the game tests: a seeded RNG, decks, and short ways to seat, start and read a game.
+import { expect } from 'vitest';
 import type { CardRef, CardView, ClientMsg, GameSettings, PlayerView, ServerMsg } from '@proxytable/shared';
 import { Game } from '../game.js';
 
@@ -78,4 +79,14 @@ export function findByName(game: Game, seat: number, name: string): CardView | u
   const p = me(v);
   const all = [...v.hand, ...p.zones.battlefield, ...p.zones.graveyard, ...p.zones.exile, ...p.zones.command];
   return all.find((c) => c.ref?.name === name);
+}
+
+/** Sends each message from `seat`: each one is refused with an error, none throws, and no seat's view changes. */
+export function expectRefused(game: Game, seat: number, msgs: unknown[]): void {
+  const views = () => game.seatStatus().map((_, s) => JSON.stringify(game.viewFor(s)));
+  const before = views();
+  drain(game, seat);
+  for (const msg of msgs) expect(() => game.applyMessage(seat, msg as ClientMsg)).not.toThrow();
+  expect(errors(game, seat)).toHaveLength(msgs.length);
+  expect(views()).toEqual(before);
 }

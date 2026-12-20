@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ClientMsg } from '@proxytable/shared';
-import { ref, newGame, joined, started, drain, errors, handCard } from './game/testkit.js';
+import { ref, newGame, joined, started, drain, errors, handCard, expectRefused } from './game/testkit.js';
 
 describe('dice, chat and malformed input', () => {
   it('rolls dice with the injected RNG and logs to every seat', () => {
@@ -17,9 +16,9 @@ describe('dice, chat and malformed input', () => {
     expect(errors(game, 0)).toHaveLength(3);
   });
 
-  it('never throws on malformed input', () => {
+  it('refuses malformed input without throwing or changing anything', () => {
     const { game } = started();
-    const junk: unknown[] = [
+    expectRefused(game, 0, [
       null,
       42,
       'draw',
@@ -40,11 +39,7 @@ describe('dice, chat and malformed input', () => {
       { t: 'join', room: 'r', name: 'x' },
       { t: 'deck', cards: [], commanders: [] }, // after start
       { t: 'start' }, // already started
-    ];
-    const before = JSON.stringify(game.viewFor(0).hand);
-    for (const msg of junk) expect(() => game.applyMessage(0, msg as ClientMsg)).not.toThrow();
-    expect(errors(game, 0)).toHaveLength(junk.length);
-    expect(JSON.stringify(game.viewFor(0).hand)).toBe(before);
+    ]);
     expect(() => game.applyMessage(9, { t: 'draw', n: 1 })).not.toThrow();
   });
 

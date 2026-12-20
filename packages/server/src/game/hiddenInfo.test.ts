@@ -6,17 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { CardRef, ClientMsg, Phase, PlayerView, Zone } from '@proxytable/shared';
 import { PHASES, PUBLIC_ZONES, ZONES } from '@proxytable/shared';
 import { Game } from '../game.js';
-
-function seeded(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+import { seeded } from './testkit.js';
 
 /** The parts of the game's private state the oracle reads. */
 interface InternalCard {
