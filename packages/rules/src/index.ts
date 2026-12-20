@@ -8,8 +8,9 @@
 //   if (r.ok) state = r.state; else show(r.reason, r.fix);
 //   send(seat, viewFor(state, lib, seat));               // the only way information leaves
 //
-// Stage 1 (docs/RULES-ENGINE.md section 6) is built: whole games run through these functions.
-// The engine does not read card text yet; abilities reach it as data in CardDef.extra.
+// Stages 1, 2, 4 and 5 (docs/RULES-ENGINE.md section 6) are built: whole games run through these
+// functions, card text is compiled by compileCard, and an understood effect is carried out by the
+// engine itself (effects.ts); what it cannot do is asked by hand, never a stall or a throw.
 
 // Types, state helpers and data builders (item 1a, the contract).
 export * from './state.js';
