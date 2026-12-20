@@ -1,0 +1,62 @@
+// Turn flow: passing the turn (with the automatic untap and draw), changing phase, and declaring
+// an attack.
+import type { ClientMsg, Phase } from '@proxytable/shared';
+import { PHASES } from '@proxytable/shared';
+import { declareAttack } from '../attack.js';
+import * as v from '../validate.js';
+import { draw } from './library.js';
+import { broadcastCue, log, name } from './seats.js';
+import { currentTurn, player, Refused, settings, type GameState, type Handler } from './state.js';
+
+const DRAW_INDEX = PHASES.indexOf('Draw');
+
+/**
+ * Active player only; any seat may pass for a disconnected active player. The next player
+ * untaps (autoUntap), draws (autoDraw), and lands in Main1.
+ */
+function passTurn(g: GameState, seat: number): void {
+  const turn = currentTurn(g);
+  if (turn.activeSeat !== seat && g.seats[turn.activeSeat]?.connected !== false) {
+    throw new Refused('Only the active player can pass the turn.');
+  }
+  const next = (turn.activeSeat + 1) % g.table.players.length;
+  g.table.turn = { activeSeat: next, phase: 'Untap', number: turn.number + 1 };
+  g.table.drewThisTurn = false;
+  if (settings(g).autoUntap) for (const c of player(g, next).zones.battlefield) c.tapped = false;
+  const passes = seat === turn.activeSeat ? 'passes the turn.' : `passes the turn for ${name(g, turn.activeSeat)}, who is disconnected.`;
+  log(g, `${name(g, seat)} ${passes} Turn ${turn.number + 1}: ${name(g, next)}`);
+  enterPhase(g, 'Main1');
+}
+
+/** Crossing into the Draw step (or later) for the first time this turn performs the turn draw. */
+function enterPhase(g: GameState, target: Phase): void {
+  const turn = currentTurn(g);
+  if (PHASES.indexOf(target) >= DRAW_INDEX && !g.table.drewThisTurn) {
+    g.table.drewThisTurn = true;
+    const skip = turn.number === 1 && settings(g).skipFirstDraw;
+    if (settings(g).autoDraw && !skip) draw(g, turn.activeSeat, 1);
+  }
+  turn.phase = target;
+}
+
+export const turnHandlers = {
+  phase(g, seat, m) {
+    const target = v.phase(m.phase);
+    if (!target) throw new Refused('Unknown phase.');
+    if (currentTurn(g).activeSeat !== seat) throw new Refused('Only the active player changes the phase.');
+    enterPhase(g, target);
+    log(g, `${name(g, seat)} moves to ${target}`);
+    return true;
+  },
+  attack(g, seat, m) {
+    const result = declareAttack(seat, m.seat, currentTurn(g).activeSeat, g.seats.length);
+    if ('refused' in result) throw new Refused(result.refused);
+    log(g, `${name(g, seat)} declares an attack on ${name(g, result.to)}`);
+    broadcastCue(g, { t: 'cue', cue: 'attack', from: seat, to: result.to });
+    return false;
+  },
+  passTurn(g, seat) {
+    passTurn(g, seat);
+    return true;
+  },
+} satisfies Partial<Record<ClientMsg['t'], Handler>>;
