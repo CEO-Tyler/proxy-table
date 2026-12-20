@@ -7,6 +7,8 @@ import { h, setChildren, setText } from './dom.js';
 import { heldDeckNotice, seatRows, shareHint, startState, type DeckSelection } from './lobbyModel.js';
 import { createRoomSettings } from './roomSettings.js';
 import { settingsButton } from './settingsDialog.js';
+import type { RulesRoomState } from '../net/roomClient.js';
+import { createRulesLobby, type RulesLobby } from './rules/lobbyPanel.js';
 
 /** How many recent log lines the waiting room shows. */
 const LOG_SHOWN = 6;
@@ -24,12 +26,16 @@ export interface WaitingRoomOptions {
   /** The player changed a game setting. */
   onSettings(change: Partial<GameSettings>): void;
   onLeave(): void;
+  /** Watching a rules room: no deck, no start, no settings. */
+  spectator?: boolean;
+  /** The host picked a card-reading file for a rules room (null: remove it). */
+  onOverrides?(file: unknown | null): void;
 }
 
 export interface WaitingRoom {
   element: HTMLElement;
-  /** `view` null: not seated yet. `connected` false greys out Start. */
-  update(view: PlayerView | null, connected: boolean): void;
+  /** `view` null: not seated yet. `connected` false greys out Start. `rules`: a rules room's own messages. */
+  update(view: PlayerView | null, connected: boolean, rules?: RulesRoomState): void;
   showError(text: string): void;
   /** A line that stays (not an error), such as "The host restarted…". */
   showNotice(text: string): void;
@@ -51,16 +57,27 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
     options.onDeck(selection);
   });
   const settings = createRoomSettings((change) => options.onSettings(change));
+  const rulesSlot = h('div.rules-slot');
+  const yourDeck = h('details.your-deck', { open: deck === null }, h('summary', null, 'Your deck'), picker.element);
+  const startRow = h('p.start-actions', null, start);
+  const watching = h('p.r-mode', { hidden: !options.spectator }, 'You are watching this room. The game appears here when it starts.');
+  let rulesLobby: RulesLobby | null = null;
+  if (options.spectator) {
+    yourDeck.hidden = true;
+    startRow.hidden = true;
+  }
   const seated = h(
     'div',
     { hidden: true },
+    watching,
     h('h3', null, 'Players'),
     seats,
     settings.element,
+    rulesSlot,
     startText,
-    h('p.start-actions', null, start),
+    startRow,
     held,
-    h('details.your-deck', { open: deck === null }, h('summary', null, 'Your deck'), picker.element),
+    yourDeck,
     recent,
   );
   const element = h(
@@ -81,7 +98,7 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
   let seatedNow = false;
   return {
     element,
-    update(view, connected) {
+    update(view, connected, rules) {
       // A refusal shown while still waiting to be seated replaces "Joining room…" instead of sitting beside it.
       joining.hidden = view !== null || errors.childNodes.length > 0;
       seated.hidden = view === null;
@@ -98,7 +115,14 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
           ),
         ),
       );
-      settings.update(view.settings, connected);
+      settings.update(view.settings, connected && !options.spectator);
+      if (view.settings.mode === 'rules' && rules) {
+        if (!rulesLobby) {
+          rulesLobby = createRulesLobby((file) => options.onOverrides?.(file));
+          rulesSlot.replaceChildren(rulesLobby.element);
+        }
+        rulesLobby.update(view, rules, connected);
+      }
       const state = startState(view);
       setText(startText, state.text);
       start.disabled = !state.canStart || !connected;

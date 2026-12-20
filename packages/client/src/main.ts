@@ -11,7 +11,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
   // Demo and fixtures exist only on the dev server; production builds leave them out.
   if (import.meta.env.DEV && params.has('demo')) {
     const { startDemo } = await import('./demo/demo.js');
-    startDemo(root, { lobby: params.get('demo') === 'lobby' });
+    startDemo(root, { lobby: params.get('demo') === 'lobby', rules: params.get('demo') === 'rules' });
     return;
   }
   if (import.meta.env.DEV && params.has('fixtures')) {

@@ -1,0 +1,342 @@
+// A prompt being answered: what the player has picked so far, for the prompt panel and for clicks
+// on the table (targets, cards to put on the bottom, attackers, blockers). Pure. It starts from the
+// prompt's default answer, so the suggestion is what the player sees first and OK sends it.
+import type { Answer, Prompt, Target } from '@proxytable/rules';
+import { sameTarget } from './words.js';
+
+const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
+
+export interface Marks {
+  objs: Set<string>;
+  players: Set<number>;
+}
+
+const none = (): Marks => ({ objs: new Set(), players: new Set() });
+
+function marksOf(targets: readonly Target[]): Marks {
+  const m = none();
+  for (const t of targets) {
+    if ('player' in t) m.players.add(t.player);
+    else m.objs.add(t.obj);
+  }
+  return m;
+}
+
+export class PromptDraft {
+  readonly id: string;
+  /** Bumped when a pick changes what the panel shows (a typed number does not). */
+  version = 0;
+  /** targets: one list per requirement. */
+  chosen: Target[][] = [];
+  /** targets: the requirement clicks on the table fill. */
+  activeReq = 0;
+  /** bottom, chooseObjects: picked objects in order. */
+  objs: string[] = [];
+  modes: number[] = [];
+  /** x, chooseNumber. */
+  n = 0;
+  /** divide, assignDamage. */
+  amounts: number[] = [];
+  /** attackers: what each attacking creature attacks. */
+  attacks = new Map<string, Target>();
+  /** attackers: what a creature clicked on the table attacks. */
+  attackTarget: Target | null = null;
+  /** blockers: the attackers each blocker blocks. */
+  blocks = new Map<string, string[]>();
+  /** blockers: the creature clicked first, waiting for an attacker to be clicked. */
+  activeBlocker: string | null = null;
+  order: string[] = [];
+  text = '';
+
+  constructor(readonly prompt: Prompt) {
+    this.id = prompt.id;
+    const body = prompt.body as Prompt['body'] & Record<string, unknown>;
+    const d = clone(prompt.default) as Answer & Record<string, unknown>;
+    switch (body.k) {
+      case 'targets':
+        this.chosen = d.k === 'targets' ? d.chosen : body.reqs.map(() => []);
+        break;
+      case 'bottom':
+      case 'chooseObjects':
+        this.objs = d.k === 'bottom' || d.k === 'chooseObjects' ? [...d.objs] : [];
+        break;
+      case 'modes':
+        this.modes = d.k === 'modes' ? [...d.modes] : [];
+        break;
+      case 'x':
+        this.n = d.k === 'x' ? d.x : 0;
+        break;
+      case 'chooseNumber':
+        this.n = d.k === 'chooseNumber' ? d.n : body.min;
+        break;
+      case 'divide':
+        this.amounts = d.k === 'divide' ? [...d.amounts] : body.among.map(() => 0);
+        break;
+      case 'assignDamage':
+        this.amounts = d.k === 'assignDamage' ? [...d.amounts] : body.recipients.map(() => 0);
+        break;
+      case 'attackers':
+        if (d.k === 'attackers') for (const a of d.attacks) this.attacks.set(a.id, a.target);
+        this.attackTarget = body.options.flatMap((o) => o.targets).find((t) => 'player' in t) ?? body.options[0]?.targets[0] ?? null;
+        break;
+      case 'blockers':
+        if (d.k === 'blockers') for (const b of d.blocks) this.blocks.set(b.id, [...b.attackers]);
+        break;
+      case 'orderTriggers':
+        this.order = d.k === 'orderTriggers' ? [...d.order] : body.items.map((i) => i.id);
+        break;
+      case 'chooseType':
+        this.text = d.k === 'chooseType' ? d.type : '';
+        break;
+      default:
+        break;
+    }
+  }
+
+  private bump(): true {
+    this.version += 1;
+    return true;
+  }
+
+  /** The candidates the table highlights. */
+  candidates(): Marks {
+    const b = this.prompt.body;
+    switch (b.k) {
+      case 'targets':
+        return marksOf(b.legal[this.activeReq] ?? b.legal.flat());
+      case 'bottom':
+        return { objs: new Set(b.from), players: new Set() };
+      case 'chooseObjects':
+        return { objs: new Set(b.from), players: new Set() };
+      case 'legend':
+        return { objs: new Set(b.objs), players: new Set() };
+      case 'choosePlayer':
+        return { objs: new Set(), players: new Set(b.options) };
+      case 'attackers': {
+        const m = none();
+        for (const o of b.options) m.objs.add(o.id);
+        return m;
+      }
+      case 'blockers': {
+        const m = none();
+        for (const o of b.options) {
+          m.objs.add(o.id);
+          if (this.activeBlocker === o.id) for (const a of o.canBlock) m.objs.add(a);
+        }
+        return m;
+      }
+      default:
+        return none();
+    }
+  }
+
+  /** What is picked, for the table to show as chosen. */
+  selected(): Marks {
+    const b = this.prompt.body;
+    switch (b.k) {
+      case 'targets':
+        return marksOf(this.chosen.flat());
+      case 'bottom':
+      case 'chooseObjects':
+        return { objs: new Set(this.objs), players: new Set() };
+      case 'attackers':
+        return { objs: new Set(this.attacks.keys()), players: new Set() };
+      case 'blockers': {
+        const m = none();
+        for (const id of this.blocks.keys()) m.objs.add(id);
+        if (this.activeBlocker) m.objs.add(this.activeBlocker);
+        return m;
+      }
+      default:
+        return none();
+    }
+  }
+
+  /** A click on an object on the table. True when it changed the draft. */
+  clickObj(id: string): boolean {
+    const b = this.prompt.body;
+    switch (b.k) {
+      case 'targets':
+        return this.toggleTarget({ obj: id });
+      case 'bottom':
+        return b.from.includes(id) ? this.toggleObj(id, b.n) : false;
+      case 'chooseObjects':
+        return b.from.includes(id) ? this.toggleObj(id, b.max) : false;
+      case 'attackers': {
+        const option = b.options.find((o) => o.id === id);
+        if (!option) return false;
+        if (this.attacks.has(id)) this.attacks.delete(id);
+        else {
+          const t = (this.attackTarget && option.targets.find((x) => sameTarget(x, this.attackTarget!))) ?? option.targets[0];
+          if (!t) return false;
+          this.attacks.set(id, t);
+        }
+        return this.bump();
+      }
+      case 'blockers': {
+        const mine = b.options.find((o) => o.id === id);
+        if (mine) {
+          this.activeBlocker = this.activeBlocker === id ? null : id;
+          if (this.activeBlocker === null) this.blocks.delete(id);
+          return this.bump();
+        }
+        const blocker = b.options.find((o) => o.id === this.activeBlocker);
+        if (blocker && blocker.canBlock.includes(id)) {
+          const now = this.blocks.get(blocker.id) ?? [];
+          const next = now.includes(id) ? now.filter((a) => a !== id) : [...now, id].slice(-Math.max(1, blocker.maxBlocks));
+          if (next.length === 0) this.blocks.delete(blocker.id);
+          else this.blocks.set(blocker.id, next);
+          if (blocker.maxBlocks <= 1) this.activeBlocker = null;
+          return this.bump();
+        }
+        return false;
+      }
+      default:
+        return false;
+    }
+  }
+
+  /** A click on a player (their area or a chip). */
+  clickPlayer(seat: number): boolean {
+    const b = this.prompt.body;
+    if (b.k === 'targets') return this.toggleTarget({ player: seat });
+    if (b.k === 'attackers') {
+      const t = b.options.flatMap((o) => o.targets).find((x) => 'player' in x && x.player === seat);
+      if (!t) return false;
+      this.attackTarget = t;
+      return this.bump();
+    }
+    return false;
+  }
+
+  toggleObj(id: string, max: number): boolean {
+    if (this.objs.includes(id)) this.objs = this.objs.filter((x) => x !== id);
+    else {
+      this.objs.push(id);
+      if (this.objs.length > max) this.objs.shift();
+    }
+    return this.bump();
+  }
+
+  /** Toggles a target in the active requirement, or the first one that offers it. */
+  toggleTarget(t: Target): boolean {
+    const b = this.prompt.body;
+    if (b.k !== 'targets') return false;
+    const has = (i: number): boolean => (this.chosen[i] ?? []).some((x) => sameTarget(x, t));
+    const offers = (i: number): boolean => (b.legal[i] ?? []).some((x) => sameTarget(x, t));
+    const order = [this.activeReq, ...b.reqs.map((_, i) => i).filter((i) => i !== this.activeReq)];
+    const already = order.find((i) => has(i));
+    if (already !== undefined) {
+      this.chosen[already] = (this.chosen[already] ?? []).filter((x) => !sameTarget(x, t));
+      return this.bump();
+    }
+    const i = order.find((k) => offers(k) && (this.chosen[k]?.length ?? 0) < (b.reqs[k]?.max ?? 1)) ?? order.find((k) => offers(k));
+    if (i === undefined) return false;
+    const list = [...(this.chosen[i] ?? []), t];
+    const max = b.reqs[i]?.max ?? 1;
+    this.chosen[i] = list.slice(Math.max(0, list.length - max));
+    return this.bump();
+  }
+
+  setAttack(id: string, target: Target | null): void {
+    if (target) this.attacks.set(id, target);
+    else this.attacks.delete(id);
+    this.bump();
+  }
+
+  setBlock(id: string, attackers: string[]): void {
+    if (attackers.length > 0) this.blocks.set(id, attackers);
+    else this.blocks.delete(id);
+    this.bump();
+  }
+
+  moveTrigger(i: number, by: -1 | 1): void {
+    const j = i + by;
+    if (j < 0 || j >= this.order.length) return;
+    [this.order[i], this.order[j]] = [this.order[j]!, this.order[i]!];
+    this.bump();
+  }
+
+  toggleMode(i: number): void {
+    const b = this.prompt.body;
+    const max = b.k === 'modes' ? b.max : 1;
+    if (this.modes.includes(i)) this.modes = this.modes.filter((m) => m !== i);
+    else {
+      this.modes.push(i);
+      if (this.modes.length > max) this.modes.shift();
+    }
+    this.modes.sort((a, c) => a - c);
+    this.bump();
+  }
+
+  /** Why the draft cannot be sent yet, or null when it can. The engine still has the last word. */
+  problem(): string | null {
+    const b = this.prompt.body;
+    switch (b.k) {
+      case 'targets': {
+        const bad = b.reqs.findIndex((r, i) => (this.chosen[i]?.length ?? 0) < r.min || (this.chosen[i]?.length ?? 0) > r.max);
+        return bad < 0 ? null : 'Choose ' + rangeText(b.reqs[bad]!.min, b.reqs[bad]!.max) + ' for "' + b.reqs[bad]!.text + '".';
+      }
+      case 'bottom':
+        return this.objs.length === b.n ? null : 'Choose ' + b.n + ' card' + (b.n === 1 ? '' : 's') + '.';
+      case 'chooseObjects':
+        return this.objs.length >= b.min && this.objs.length <= b.max ? null : 'Choose ' + rangeText(b.min, b.max) + '.';
+      case 'modes':
+        return this.modes.length >= b.min && this.modes.length <= b.max ? null : 'Choose ' + rangeText(b.min, b.max) + ' modes.';
+      case 'x':
+        return this.n >= 0 && (b.max === null || this.n <= b.max) ? null : 'X must be 0 to ' + (b.max ?? 'any') + '.';
+      case 'chooseNumber':
+        return this.n >= b.min && this.n <= b.max ? null : 'Choose a number from ' + b.min + ' to ' + b.max + '.';
+      case 'divide': {
+        const sum = this.amounts.reduce((a, c) => a + c, 0);
+        if (sum !== b.total) return 'Divide exactly ' + b.total + ' (now ' + sum + ').';
+        return this.amounts.some((a) => a < b.min) ? 'Each gets at least ' + b.min + '.' : null;
+      }
+      case 'assignDamage': {
+        const sum = this.amounts.reduce((a, c) => a + c, 0);
+        return sum === b.total ? null : 'Assign exactly ' + b.total + ' damage (now ' + sum + ').';
+      }
+      case 'chooseType':
+        return this.text.trim() !== '' ? null : 'Choose one.';
+      default:
+        return null;
+    }
+  }
+
+  /** The answer the draft makes, for the kinds the panel edits; null for the others. */
+  answer(): Answer | null {
+    const b = this.prompt.body;
+    switch (b.k) {
+      case 'targets':
+        return { k: 'targets', chosen: b.reqs.map((_, i) => clone(this.chosen[i] ?? [])) };
+      case 'bottom':
+        return { k: 'bottom', objs: [...this.objs] };
+      case 'chooseObjects':
+        return { k: 'chooseObjects', objs: [...this.objs] };
+      case 'modes':
+        return { k: 'modes', modes: [...this.modes] };
+      case 'x':
+        return { k: 'x', x: this.n };
+      case 'chooseNumber':
+        return { k: 'chooseNumber', n: this.n };
+      case 'divide':
+        return { k: 'divide', amounts: [...this.amounts] };
+      case 'assignDamage':
+        return { k: 'assignDamage', amounts: [...this.amounts] };
+      case 'attackers':
+        return { k: 'attackers', attacks: [...this.attacks].map(([id, target]) => ({ id, target: clone(target) })) };
+      case 'blockers':
+        return { k: 'blockers', blocks: [...this.blocks].map(([id, attackers]) => ({ id, attackers: [...attackers] })) };
+      case 'orderTriggers':
+        return { k: 'orderTriggers', order: [...this.order] };
+      case 'chooseType':
+        return { k: 'chooseType', type: this.text.trim() };
+      default:
+        return null;
+    }
+  }
+}
+
+export function rangeText(min: number, max: number): string {
+  return min === max ? String(min) : max >= 99 ? min + ' or more' : min + ' to ' + max;
+}

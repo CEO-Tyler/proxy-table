@@ -39,7 +39,11 @@ async function demoImages(ref: CardRef): Promise<string | null> {
   return hue === undefined ? null : picture(ref.name, hue);
 }
 
-export function startDemo(root: HTMLElement, options: { lobby?: boolean } = {}): void {
+export function startDemo(root: HTMLElement, options: { lobby?: boolean; rules?: boolean } = {}): void {
+  if (options.rules) {
+    void import('./rulesDemo.js').then(({ startRulesDemo }) => startRulesDemo(root, demoImages));
+    return;
+  }
   const game = createDemoGame(options);
 
   const render = (): void => {

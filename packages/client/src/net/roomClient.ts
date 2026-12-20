@@ -1,7 +1,10 @@
 // One player's time in a room, without any drawing: the latest view, server errors, and making sure
 // the seat has the chosen deck. The deck travels as card names, set codes and collector numbers
 // only, and only while the game has not started, so rejoining can never disturb a game.
-import type { CardRef, ClientMsg, PlayerView, ServerMsg } from '@proxytable/shared';
+import type { CardRef, PlayerView, RulesCard, RulesServerMsg, ServerMsg } from '@proxytable/shared';
+import type { SeatView } from '@proxytable/rules';
+import { chunkCards } from './rulesCards.js';
+import { isRulesMessage, type ClientOut, type RulesIn, type ServerIn } from './rulesTypes.js';
 import { emitServerMessage, noteSend } from './serverBus.js';
 import type { Connection, ConnectionStatus } from './connection.js';
 import type { SeatStore } from './seatStore.js';
@@ -15,15 +18,38 @@ export interface DeckChoice {
 /** How long a leaving player's connection waits for the server to confirm the seat was freed. */
 const LEAVE_WAIT_MS = 3000;
 
+/** What a rules room has told this client (all null in a manual room). */
+export interface RulesRoomState {
+  /** Every deck in numbers, for everyone in the room. */
+  summary: Extract<RulesServerMsg, { t: 'rulesSummary' }> | null;
+  /** How the engine reads each card of this player's own deck. */
+  report: Extract<RulesServerMsg, { t: 'rulesReport' }> | null;
+  /** The table as this seat may see it; null before the start. */
+  view: SeatView | null;
+  /** The answer to the last override file sent. */
+  overridesResult: Extract<RulesServerMsg, { t: 'rulesOverridesResult' }> | null;
+}
+
+export interface RoomClientOptions {
+  /** The rules data of a deck's cards, for a rules room (net/rulesCards.ts deckCardData). */
+  cardData?: (deck: DeckChoice) => RulesCard[];
+}
+
 export interface RoomClient {
   readonly room: string;
   /** The last state from the server; null until the first one. */
   readonly view: PlayerView | null;
+  /** Watching a rules room without a seat. */
+  readonly spectator: boolean;
+  /** A rules room's own messages, as they last came. */
+  readonly rules: RulesRoomState;
   readonly status: ConnectionStatus;
   /** Something the player should be told that is not an error, such as a lost seat; null when there is none. */
   readonly notice: string | null;
   /** False (and reported through `onError`) when there is no connection to send it on. */
-  send(m: ClientMsg): boolean;
+  send(m: ClientOut): boolean;
+  /** Every rules-room message, after the state above took it in. */
+  onRules(cb: (m: RulesIn) => void): () => void;
   /** Changes deck: sent now if the lobby is open, otherwise on the next lobby state. */
   setDeck(deck: DeckChoice): void;
   /** A new view or connection status. */
@@ -39,8 +65,11 @@ export function createRoomClient(
   initialDeck: DeckChoice | null,
   /** Where the seat key is forgotten once the server has confirmed the seat was given up. */
   seats?: Pick<SeatStore, 'seatKey' | 'forgetSeatKey'>,
+  options: RoomClientOptions = {},
 ): RoomClient {
   const changeListeners = new Set<() => void>();
+  const rulesListeners = new Set<(m: RulesIn) => void>();
+  const rules: RulesRoomState = { summary: null, report: null, view: null, overridesResult: null };
   const errorListeners = new Set<(text: string) => void>();
   let view: PlayerView | null = null;
   let deck = initialDeck;
@@ -62,18 +91,55 @@ export function createRoomClient(
     const me = view.players.find((p) => p.seat === view!.seat);
     // Without a new choice, only a seat that lost its deck (a restarted server) is given it again.
     if (!unsent && (offered || me?.hasDeck)) return;
+    if (conn.spectator) return;
+    // A rules room reads the cards' text first: a deck naming a card it has no data for is refused.
+    if (view.settings.mode === 'rules' && options.cardData) {
+      const chunks = chunkCards(options.cardData(deck));
+      for (const [i, cards] of chunks.entries()) if (!conn.send(i === 0 ? { t: 'rulesCards', cards, reset: true } : { t: 'rulesCards', cards })) return;
+    }
     if (conn.send({ t: 'deck', cards: deck.cards, commanders: deck.commanders })) {
       unsent = false;
       offered = true;
     }
   }
 
-  const offMessage = conn.onMessage((message: ServerMsg) => {
+  const takeRules = (message: RulesIn): void => {
+    switch (message.t) {
+      case 'rulesSummary':
+        rules.summary = message;
+        break;
+      case 'rulesReport':
+        rules.report = message;
+        break;
+      case 'rulesView':
+        rules.view = message.view;
+        break;
+      case 'rulesRefused':
+        // A stale action: the view in it is the table as it is now.
+        if (message.view) rules.view = message.view;
+        break;
+      case 'rulesOverridesResult':
+        rules.overridesResult = message;
+        break;
+      default:
+        break;
+    }
+    for (const cb of [...rulesListeners]) cb(message);
+    if (message.t !== 'rulesEvents') changed();
+  };
+
+  const offMessage = conn.onAnyMessage((message: ServerIn) => {
+    if (isRulesMessage(message)) {
+      if (message.t === 'spectator') offered = false;
+      return takeRules(message);
+    }
     if (message.t === 'seat') {
       offered = false;
       if (conn.replacedSeat) {
         // The server did not know our seat key: it restarted (or dropped the room). What we last saw is gone.
         view = null;
+        rules.view = null;
+        rules.report = null;
         notice = `The host restarted, so the old game is gone. You are in a new game in room ${conn.room}.`;
         changed();
       }
@@ -83,7 +149,7 @@ export function createRoomClient(
       offerDeck();
       changed();
     }
-    emitServerMessage(message, (m) => conn.send(m));
+    emitServerMessage(message as ServerMsg, (m) => conn.send(m));
   });
   const offStatus = conn.onStatus(changed);
 
@@ -97,6 +163,14 @@ export function createRoomClient(
     },
     get notice() {
       return notice;
+    },
+    get spectator() {
+      return conn.spectator;
+    },
+    rules,
+    onRules(cb) {
+      rulesListeners.add(cb);
+      return () => void rulesListeners.delete(cb);
     },
     send(m) {
       const sent = conn.send(m);
@@ -123,6 +197,7 @@ export function createRoomClient(
       offStatus();
       changeListeners.clear();
       errorListeners.clear();
+      rulesListeners.clear();
       // Without a state or a connection the seat cannot be given up here; the server frees an
       // abandoned lobby seat by itself, and the kept key gets it back if the player is quick.
       if (!view || view.started || !conn.send({ t: 'leave' })) return conn.close();

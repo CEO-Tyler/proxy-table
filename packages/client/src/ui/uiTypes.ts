@@ -4,6 +4,7 @@ import type { CardIndex } from '../data/cardIndex.js';
 import type { ImageCache } from './cardFace.js';
 import type { CastInfo } from './castable.js';
 import type { Overrides } from './overrides.js';
+import type { RulesController } from './rules/controller.js';
 
 /** Where a card is shown; the same card can be shown in two places (a pile top and its viewer). */
 export type Slot = 'main' | 'pile' | 'viewer' | 'look' | 'reveal' | 'opp';
@@ -15,6 +16,8 @@ export interface Ui {
   readonly images: ImageCache;
   /** Verdicts for the viewer's hand and command zone cards. */
   readonly casts: Map<string, CastInfo>;
+  /** The rules game, in a room played with the rules engine; undefined at a manual table. */
+  readonly rules?: RulesController | undefined;
   send(msg: ClientMsg): void;
   /** A card element for this card in this place, reused across renders. */
   card(slot: Slot, card: CardView, zone: Zone, opts?: { small?: boolean }): HTMLElement;

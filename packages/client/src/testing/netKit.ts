@@ -2,6 +2,7 @@
 // Not imported by app code.
 import type { ClientMsg, ServerMsg } from '@proxytable/shared';
 import type { Connection, ConnectionStatus, SocketLike } from '../net/connection.js';
+import { isRulesMessage, type ServerIn } from '../net/rulesTypes.js';
 
 /** A socket the test drives by hand: `open`, `receive`, `seat` and `drop` play the server. */
 export class FakeSocket implements SocketLike {
@@ -22,7 +23,7 @@ export class FakeSocket implements SocketLike {
   open(): void {
     this.onopen?.();
   }
-  receive(msg: ServerMsg | string): void {
+  receive(msg: ServerIn | string): void {
     this.onmessage?.({ data: typeof msg === 'string' ? msg : JSON.stringify(msg) });
   }
   seat(key = 'key-1', seat = 0): void {
@@ -48,9 +49,10 @@ export function socketPool(): { sockets: FakeSocket[]; create: (url: string) => 
 }
 
 /** A `Connection` the test scripts: `seat()` joins, `receive` and `setStatus` play the connection. */
-export function fakeConnection() {
-  const messages = new Set<(m: ServerMsg) => void>();
+export function fakeConnection(options: { spectator?: boolean } = {}) {
+  const messages = new Set<(m: ServerIn) => void>();
   const statuses = new Set<(s: ConnectionStatus) => void>();
+  /** Everything sent, rules messages included (typed as the manual protocol for the older tests). */
   const sent: ClientMsg[] = [];
   let status: ConnectionStatus = { state: 'connecting' };
   let closed = false;
@@ -61,15 +63,23 @@ export function fakeConnection() {
     },
     room: 'ABCD',
     name: 'Ann',
+    spectator: options.spectator === true,
     get status() {
       return status;
     },
     send(m) {
       if (status.state !== 'joined') return false;
-      sent.push(m);
+      sent.push(m as ClientMsg);
       return true;
     },
     onMessage(cb) {
+      const each = (m: ServerIn): void => {
+        if (!isRulesMessage(m)) cb(m);
+      };
+      messages.add(each);
+      return () => messages.delete(each);
+    },
+    onAnyMessage(cb) {
       messages.add(cb);
       return () => messages.delete(cb);
     },
@@ -86,7 +96,7 @@ export function fakeConnection() {
     status = next;
     for (const cb of statuses) cb(next);
   };
-  const receive = (m: ServerMsg) => {
+  const receive = (m: ServerIn) => {
     for (const cb of messages) cb(m);
   };
   const seat = (replacedSeat = false) => {

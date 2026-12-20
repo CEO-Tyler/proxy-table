@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@proxytable/rules": "*",
     "@proxytable/shared": "*",
     "idb-keyval": "^6.3.0"
   },

@@ -1,0 +1,110 @@
+// The fix tool's forms: every kind of fix the engine has, built from a filled-in form and sent to a
+// real game (the server's rules host run in the page). Each one is accepted, or refused for a reason
+// of the game (never as a malformed action).
+import type { FixKind } from '@proxytable/rules';
+import { describe, expect, it } from 'vitest';
+import { flush, rulesWorld } from '../../testing/rulesKit.js';
+import { useFakeDom } from '../../testing/tableKit.js';
+import { buildFixOp, FIX_FORMS, FIX_KINDS, parseMana } from './fixOps.js';
+
+useFakeDom();
+
+/** Seat 0's first main phase with a land and a creature on the battlefield (put there by fixes). */
+async function board() {
+  const w = await rulesWorld(2, 3);
+  await w.start();
+  await w.playUntil((v) => v.stage === 'playing' && v.turn.step === 'main1' && v.turn.priority === v.turn.active);
+  const a = w.view(0).turn.active;
+  const me = w.seats[a]!;
+  for (const want of [/Plains|Island|Forest|Swamp/, /Recruit|Adept|Whisperer|Keeper|Warden/]) {
+    const card = w.view(a).hand.find((o) => want.test(o.def?.name ?? ''));
+    if (card) {
+      me.rules.fix({ op: 'move', obj: card.id, to: 'battlefield', pos: 'top', controller: a, tapped: false });
+      await flush();
+    }
+  }
+  return { w, a, me };
+}
+
+describe('the fix forms', () => {
+  it('cover every fix the engine has', () => {
+    // FixKind in actions.ts; a kind added there without a form shows up here.
+    const all: FixKind[] = [
+      'move', 'tap', 'counters', 'damage', 'pt', 'keyword', 'control', 'attach', 'transform', 'removeFromCombat', 'addAttacker', 'addBlocker',
+      'removeStackItem', 'addStackItem', 'token', 'life', 'commanderDamage', 'commanderCasts', 'addMana', 'draw', 'mill', 'shuffle', 'reveal', 'look',
+      'setStep', 'setPriority', 'reaskPrompt', 'endGame',
+    ];
+    expect([...FIX_KINDS].sort()).toEqual([...all].sort());
+    for (const kind of FIX_KINDS) expect(FIX_FORMS[kind]!.label).not.toBe('');
+  });
+
+  it('builds the ops the engine expects from typed values', () => {
+    expect(buildFixOp('life', { seat: 1, set: '33' }, 0)).toEqual({ op: 'life', seat: 1, set: 33 });
+    expect(buildFixOp('draw', {}, 2)).toEqual({ op: 'draw', seat: 2, n: 1 });
+    expect(buildFixOp('addMana', { seat: 0, mana: 'g g c' }, 0)).toEqual({ op: 'addMana', seat: 0, mana: ['G', 'G', 'C'] });
+    expect(buildFixOp('tap', { obj: 'o1' }, 0)).toEqual({ op: 'tap', obj: 'o1', tapped: true });
+    expect(buildFixOp('counters', { on: { obj: 'o1' }, kind: 'charge', delta: -2 }, 0)).toEqual({ op: 'counters', on: { obj: 'o1' }, kind: 'charge', delta: -2 });
+    expect(buildFixOp('endGame', { winners: [1] }, 0)).toEqual({ op: 'endGame', winners: [1] });
+    expect(parseMana('{W}{U}x')).toEqual(['W', 'U']);
+    const token = buildFixOp('token', { name: 'Spirit', typeLine: 'Token Creature — Spirit', ptText: '1/1', controller: 1, n: 2 }, 0);
+    expect(token).toMatchObject({ op: 'token', controller: 1, n: 2, tapped: false, def: { values: { name: 'Spirit', types: ['creature'], subtypes: ['Spirit'], power: { n: 1, star: false }, toughness: { n: 1, star: false } } } });
+  });
+
+  it('every kind is accepted by a real game, or refused for a game reason', async () => {
+    const { w, a, me } = await board();
+    const v = w.view(a);
+    const land = v.battlefield.find((o) => o.controller === a && o.rules?.types.includes('land'))!;
+    const creature = v.battlefield.find((o) => o.controller === a && o.rules?.types.includes('creature'))!;
+    const inHand = v.hand[0]!;
+    const shown = v.hand[1]!;
+    const key = v.command.find((o) => o.owner === a)!.card!;
+    const values: Record<FixKind, Record<string, unknown>> = {
+      move: { obj: inHand.id, to: 'graveyard' },
+      tap: { obj: land.id, tapped: true },
+      counters: { on: { obj: creature.id }, kind: '+1/+1', delta: 1 },
+      damage: { obj: creature.id, set: 1 },
+      pt: { obj: creature.id, mode: 'add', power: 2, toughness: 2, until: 'endOfTurn' },
+      keyword: { obj: creature.id, kw: 'flying', grant: true, until: 'endOfTurn' },
+      control: { obj: creature.id, to: 1 - a, until: 'permanent' },
+      attach: { obj: land.id, to: null },
+      transform: { obj: creature.id },
+      removeFromCombat: { obj: creature.id },
+      addAttacker: { obj: creature.id, target: { player: 1 - a } },
+      addBlocker: { obj: creature.id, blocking: creature.id },
+      removeStackItem: { obj: 'nothing' },
+      addStackItem: { source: creature.id, text: 'Each player gains 1 life.' },
+      token: { name: 'Spirit', typeLine: 'Token Creature — Spirit', ptText: '1/1', controller: a, n: 1 },
+      life: { seat: 1 - a, set: 35 },
+      commanderDamage: { seat: 1 - a, card: key, set: 3 },
+      commanderCasts: { card: key, set: 1 },
+      addMana: { seat: a, mana: 'GG' },
+      draw: { seat: a, n: 1 },
+      mill: { seat: a, n: 1 },
+      shuffle: { seat: a },
+      reveal: { objs: [shown.id], to: 'all' },
+      look: { seat: a, n: 2 },
+      setStep: { step: 'main2', active: null },
+      setPriority: { seat: a },
+      reaskPrompt: {},
+      endGame: { winners: [a] },
+    };
+    const outcome: Record<string, string> = {};
+    for (const kind of FIX_KINDS) {
+      const before = me.client.rules.view!.v;
+      me.rules.refusal = null;
+      me.rules.fix(buildFixOp(kind, values[kind], a));
+      await flush();
+      const refusal = me.rules.refusal as { reason: string } | null;
+      outcome[kind] = refusal ? 'refused: ' + refusal.reason : me.client.rules.view!.v > before ? 'done' : 'nothing';
+    }
+    for (const [kind, what] of Object.entries(outcome)) {
+      expect(what, kind).not.toMatch(/malformed|not a valid|unknown|undefined|NaN/i);
+    }
+    expect(outcome.life).toBe('done');
+    expect(outcome.token).toBe('done');
+    expect(outcome.move).toBe('done');
+    expect(outcome.reveal).toBe('done');
+    expect(outcome.tap).toBe('done');
+    expect(outcome.draw).toBe('done');
+  });
+});

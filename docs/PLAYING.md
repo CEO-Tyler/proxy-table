@@ -264,6 +264,51 @@ With a commander chosen, 5g Tower, Command Tower, Arcane Signet (also the Ring o
 Ancestry work by themselves: they make the colors of your commander. Without a commander they need
 setting too.
 
+## Playing with rules
+
+When you make a new room you can tick **Play with rules (the game enforces turns, mana and combat)**.
+Only the first person to join a room code decides; everyone sees "This room plays with the rules engine"
+in the waiting room. Without the tick you get the normal table, where nothing is ever checked.
+
+**In the waiting room**
+
+- Pick your deck as usual. The page also sends the rules text of your deck's cards (never the pictures),
+  so the game can read them.
+- **How the game reads your deck** lists your cards in three parts: *reads fully*, *reads partly* and
+  *you resolve it by hand*, with what the game understood. "By hand" is fine: when such a card does
+  something, the game shows its text and you do it yourself (see **Fix** below). Everyone sees the numbers
+  for every deck.
+- The host (the first seat) can load a **card-reading file** that tells the game how to read cards it
+  gets wrong. It is optional.
+- Two settings appear: **Answer for a disconnected player after** (the game gives their usual answer
+  once they have been away that long) and **Turn timer per decision** (off unless you choose one).
+
+**At the table**
+
+- The bar in the middle shows the turn, each step, who may act ("You have priority") and whom the game
+  is waiting for.
+- The big button is **Pass** when you have nothing to answer, and **OK** when the game asks you
+  something: OK gives the suggested answer. **Space** (or **Enter**) presses it.
+- **Pass to end of turn** keeps passing for you until the turn ends; **Pass until something happens**
+  keeps passing until something changes. **Stops…** chooses the steps where the game stops for you.
+- Cards you can play glow green. Click one to play it: a land, a spell, an ability. A card with several
+  choices opens a small menu. Lands on your battlefield glow when they can make mana: click to tap them.
+- When you cast a spell the game asks you to pay and suggests which lands to tap: press **Pay**, or tap
+  lands yourself first and press **Pay from my pool as it is**. **Cancel** takes the spell back.
+- Questions (targets, attackers, blockers, choices) appear in a box over the top right of your
+  battlefield. Cards and players you can pick are outlined in blue; click them, or use the names in the box.
+- The stack is listed top first, with who controls each spell or ability and what it targets.
+- If the game refuses something, it says why next to where you clicked. **Do it anyway** does it anyway
+  (everyone sees that in the log); **Fix by hand…** opens the fix window.
+- **Fix…** (and right-click on any card or player) puts anything right: move a card anywhere, tap,
+  counters, damage, power and toughness, life, poison, commander damage, mana, tokens, control, combat,
+  the stack, whose turn it is. Every fix is written in the log for everyone.
+- **Undo** appears while you can take back your last action: only until someone else acts, and never after
+  a draw, a shuffle, a reveal or a mulligan.
+- If a player disconnects and the game waits for them, **Answer for …** gives their usual answer so the
+  game can go on. Rejoin the same room with the same name to come back.
+- **Watch** on the join form lets someone follow a rules game without a seat; they see no hands.
+
 ## Table extras
 
 The gear button (**Settings**) holds sound volumes and your own sound files, card magnification,
