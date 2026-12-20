@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ClientMsg } from '@proxytable/shared';
 import { LIMITS } from '@proxytable/shared';
-import { ref, started, errors, me, handCard, findByName } from './testkit.js';
+import { ref, started, errors, me, handCard, findByName, expectRefused } from './testkit.js';
 
 describe('moves and authorization', () => {
   it('never rejects the owner moving a card between any of their zones', () => {
@@ -25,19 +24,14 @@ describe('moves and authorization', () => {
     const { game } = started();
     game.applyMessage(1, { t: 'move', iid: handCard(game, 1).iid, to: 'battlefield' });
     const theirs = me(game.viewFor(1)).zones.battlefield[0]!.iid;
-    const theirHand = handCard(game, 1).iid;
-    const before = [JSON.stringify(game.viewFor(0)), JSON.stringify(game.viewFor(1))];
-    const attempts: ClientMsg[] = [
+    expectRefused(game, 0, [
       { t: 'move', iid: theirs, to: 'graveyard' },
-      { t: 'move', iid: theirHand, to: 'battlefield' },
+      { t: 'move', iid: handCard(game, 1).iid, to: 'battlefield' },
       { t: 'tap', iid: theirs, tapped: true },
       { t: 'faceDown', iid: theirs, down: true },
       { t: 'counter', iid: theirs, kind: '+1/+1', delta: 1 },
       { t: 'move', iid: 'c1', to: 'hand' }, // guessed id of a hidden card
-    ];
-    for (const msg of attempts) game.applyMessage(0, msg);
-    expect(errors(game, 0)).toHaveLength(attempts.length);
-    expect([JSON.stringify(game.viewFor(0)), JSON.stringify(game.viewFor(1))]).toEqual(before);
+    ]);
   });
 
   it('tokens live on the battlefield and cease to exist elsewhere', () => {
@@ -78,11 +72,7 @@ describe('life, counters, commander', () => {
     game.applyMessage(0, { t: 'life', delta: -3 });
     game.applyMessage(0, { t: 'life', delta: 1 });
     expect(me(game.viewFor(1), 0).life).toBe(38);
-    for (const delta of [1.5, Number.NaN, Infinity, 1e9, '3']) {
-      game.applyMessage(0, { t: 'life', delta } as unknown as ClientMsg);
-    }
-    expect(errors(game, 0)).toHaveLength(5);
-    expect(me(game.viewFor(0)).life).toBe(38);
+    expectRefused(game, 0, [1.5, Number.NaN, Infinity, 1e9, '3'].map((delta) => ({ t: 'life', delta })));
   });
 
   it('tracks player counters including commander damage and card counters', () => {

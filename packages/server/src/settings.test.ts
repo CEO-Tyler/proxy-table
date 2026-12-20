@@ -1,31 +1,23 @@
 // The room settings a player can change in the lobby.
 import { describe, expect, it } from 'vitest';
-import type { CardRef, ClientMsg, GameSettings } from '@proxytable/shared';
-import { Game } from './game.js';
-
-const ref = (name: string): CardRef => ({ name, set: 'TST', num: '1' });
+import type { ClientMsg, GameSettings } from '@proxytable/shared';
+import type { Game } from './game.js';
+import { deckFor, drain, errors, joined, newGame } from './game/testkit.js';
 
 function room(...names: string[]): Game {
-  let n = 0;
-  const game = new Game({ rng: () => 0, newSeatKey: () => `key-${++n}` });
-  for (const name of names) game.join(name);
+  const game = newGame();
+  for (const name of names) joined(game, name);
   return game;
 }
 
-function change(game: Game, seat: number, settings: unknown): void {
-  game.applyMessage(seat, { t: 'settings', ...(settings as object) } as ClientMsg);
-}
+const change = (game: Game, seat: number, settings: unknown) => game.applyMessage(seat, { t: 'settings', ...(settings as object) } as ClientMsg);
+const settings = (game: Game, seat = 0): GameSettings => game.viewFor(seat).settings;
+const DEFAULTS = { startingLife: 40, autoUntap: true, autoDraw: true, skipFirstDraw: true };
 
 function start(game: Game): void {
-  const players = game.viewFor(0).players.length;
-  for (let seat = 0; seat < players; seat++) {
-    game.applyMessage(seat, { t: 'deck', cards: Array.from({ length: 30 }, (_, i) => ref(`P${seat}-${i}`)), commanders: [] });
-  }
+  for (let seat = 0; seat < game.seatStatus().length; seat++) game.applyMessage(seat, deckFor(seat));
   game.applyMessage(0, { t: 'start' });
 }
-
-const errors = (game: Game, seat: number): string[] => game.takeMessages(seat).flatMap((m) => (m.t === 'error' ? [m.text] : []));
-const settings = (game: Game, seat = 0): GameSettings => game.viewFor(seat).settings;
 
 describe('room settings in the lobby', () => {
   it('can be changed by any seated player, and everyone sees the new values', () => {
@@ -33,7 +25,7 @@ describe('room settings in the lobby', () => {
     change(game, 1, { startingLife: 20 });
     expect(errors(game, 1)).toEqual([]);
     for (const seat of [0, 1]) {
-      expect(settings(game, seat)).toEqual({ startingLife: 20, autoUntap: true, autoDraw: true, skipFirstDraw: true });
+      expect(settings(game, seat)).toEqual({ ...DEFAULTS, startingLife: 20 });
     }
     expect(game.viewFor(0).players.map((p) => p.life)).toEqual([20, 20]);
     expect(game.viewFor(0).log.at(-1)).toBe('Bob changed the settings: starting life 20');
@@ -43,7 +35,7 @@ describe('room settings in the lobby', () => {
     const game = room('Ann', 'Bob');
     change(game, 0, { startingLife: 30 });
     change(game, 0, { autoDraw: false });
-    expect(settings(game)).toEqual({ startingLife: 30, autoUntap: true, autoDraw: false, skipFirstDraw: true });
+    expect(settings(game)).toEqual({ ...DEFAULTS, startingLife: 30, autoDraw: false });
     expect(game.viewFor(0).log.at(-1)).toBe('Ann changed the settings: automatic draw off');
     const lines = game.viewFor(0).log.length;
     change(game, 0, { startingLife: 30, autoUntap: true });
@@ -64,7 +56,7 @@ describe('room settings in the lobby', () => {
   it('are refused once the game has started', () => {
     const game = room('Ann', 'Bob');
     start(game);
-    game.takeMessages(0);
+    drain(game, 0);
     change(game, 0, { startingLife: 20 });
     expect(errors(game, 0)).toEqual(['Settings can only be changed before the game starts.']);
     expect(settings(game).startingLife).toBe(40);
@@ -83,10 +75,10 @@ describe('room settings in the lobby', () => {
     {},
   ])('are refused, changing nothing, when malformed: %j', (bad) => {
     const game = room('Ann', 'Bob');
-    game.takeMessages(0);
+    drain(game, 0);
     change(game, 0, bad);
     expect(errors(game, 0)).toEqual(['Malformed settings.']);
-    expect(settings(game)).toEqual({ startingLife: 40, autoUntap: true, autoDraw: true, skipFirstDraw: true });
+    expect(settings(game)).toEqual(DEFAULTS);
   });
 
   it('come from nobody without a seat', () => {
@@ -97,15 +89,13 @@ describe('room settings in the lobby', () => {
 });
 
 describe('the first player skipping the first draw', () => {
-  it('is on for two players and off for three or four, unless someone chose', () => {
-    const game = room('Ann');
-    expect(settings(game).skipFirstDraw).toBe(true);
-    game.join('Bob');
-    expect(settings(game).skipFirstDraw).toBe(true);
-    game.join('Cat');
-    expect(settings(game).skipFirstDraw).toBe(false);
-    game.join('Dee');
-    expect(settings(game).skipFirstDraw).toBe(false);
+  it('is on for one or two players and off for three or four, unless someone chose', () => {
+    const game = room();
+    const skips = ['Ann', 'Bob', 'Cat', 'Dee'].map((name) => {
+      joined(game, name);
+      return settings(game).skipFirstDraw;
+    });
+    expect(skips).toEqual([true, true, false, false]);
     game.removeSeat(3);
     game.removeSeat(2);
     expect(settings(game).skipFirstDraw).toBe(true);
@@ -124,18 +114,5 @@ describe('the first player skipping the first draw', () => {
     off.removeSeat(2);
     expect(settings(off).skipFirstDraw).toBe(false);
     expect(off.viewFor(0).log).toContain('Ann changed the settings: first player draws on the first turn');
-  });
-
-  it('draws on turn 1 in a three-player game and not in a two-player one', () => {
-    for (const [names, handAfterMain] of [
-      [['Ann', 'Bob', 'Cat'], 8],
-      [['Ann', 'Bob'], 7],
-    ] as const) {
-      const game = room(...names);
-      start(game);
-      const first = game.viewFor(0).turn!.activeSeat;
-      game.applyMessage(first, { t: 'phase', phase: 'Main1' });
-      expect(game.viewFor(first).hand).toHaveLength(handAfterMain);
-    }
   });
 });

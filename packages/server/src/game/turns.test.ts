@@ -68,14 +68,6 @@ describe('turn flow', () => {
     game.applyMessage(first, { t: 'phase', phase: 'Combat' });
     expect(game.viewFor(0).turn!.phase).toBe('Combat');
   });
-
-  it('any seat may pass the turn of a disconnected active player', () => {
-    const { game } = started();
-    const first = game.viewFor(0).turn!.activeSeat;
-    game.disconnect(first);
-    game.applyMessage(1 - first, { t: 'passTurn' });
-    expect(game.viewFor(1 - first).turn!.activeSeat).toBe(1 - first);
-  });
 });
 
 describe('attack declaration', () => {

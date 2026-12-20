@@ -6,18 +6,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { CardRef, ClientMsg, PlayerView, PublicZone } from '@proxytable/shared';
 import { Game } from '../game.js';
-
-/** mulberry32, as in game.test.ts. */
-function seeded(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+import { keys, seeded } from './testkit.js';
 
 const ref = (name: string, set = 'GLD', num = '1'): CardRef => ({ name, set, num });
 
@@ -32,14 +21,9 @@ const UNSEATED = 99;
 const CHECKPOINT = 50;
 
 class Driver {
-  readonly game = new Game({ rng: seeded(20261220), settings: {}, newSeatKey: this.keys() });
+  readonly game = new Game({ rng: seeded(20261220), settings: {}, newSeatKey: keys() });
   readonly lines: string[] = [];
   steps = 0;
-
-  private keys(): () => string {
-    let n = 0;
-    return () => 'key-' + ++n;
-  }
 
   seatCount(): number {
     return this.game.seatStatus().length;

@@ -26,13 +26,18 @@ describe('undo', () => {
     expect(game.viewFor(0).hand).toHaveLength(6);
   });
 
-  it('chat, dice and refused actions do not count as acting', () => {
+  const life: ClientMsg = { t: 'life', delta: -2 };
+  it.each<[string, [number, ClientMsg][]]>([
+    ['past chat, dice and refused actions, which are not acting', [[0, life], [1, { t: 'chat', text: 'hi' }], [1, { t: 'die', sides: 6 }], [1, { t: 'draw', n: 0 }]]],
+    ["past another player's closeLook and hideRevealed with nothing to close", [[0, life], [1, { t: 'closeLook' }], [1, { t: 'hideRevealed' }]]],
+    ['made after a shuffle', [[0, { t: 'shuffle' }], [0, life]]],
+    ['past a refused start', [[0, life], [0, { t: 'start' }]]],
+  ])('undoes a life change %s', (_, steps) => {
     const { game } = started();
-    game.applyMessage(0, { t: 'life', delta: -2 });
-    game.applyMessage(1, { t: 'chat', text: 'hi' });
-    game.applyMessage(1, { t: 'die', sides: 6 });
-    game.applyMessage(1, { t: 'draw', n: 0 });
+    for (const [seat, msg] of steps) game.applyMessage(seat, msg);
+    drain(game, 0);
     game.applyMessage(0, { t: 'undo' });
+    expect(errors(game, 0)).toEqual([]);
     expect(me(game.viewFor(0)).life).toBe(40);
   });
 
@@ -64,22 +69,6 @@ describe('undo', () => {
     fresh.applyMessage(0, { t: 'start' });
     fresh.applyMessage(0, { t: 'undo' });
     expect(fresh.viewFor(0).started).toBe(true);
-  });
-
-  it('works again for what comes after a shuffle', () => {
-    const { game } = started();
-    game.applyMessage(0, { t: 'shuffle' });
-    game.applyMessage(0, { t: 'life', delta: -2 });
-    game.applyMessage(0, { t: 'undo' });
-    expect(me(game.viewFor(0)).life).toBe(40);
-  });
-
-  it('keeps the earlier step when a shuffle is refused', () => {
-    const { game } = started();
-    game.applyMessage(0, { t: 'life', delta: -2 });
-    game.applyMessage(0, { t: 'start' }); // refused: already started
-    game.applyMessage(0, { t: 'undo' });
-    expect(me(game.viewFor(0)).life).toBe(40);
   });
 });
 
@@ -167,15 +156,5 @@ describe('undo never takes back what a player has seen', () => {
     game.applyMessage(0, { t: 'undo' });
     expect(errors(game, 0)).toEqual(NOTHING);
     expect(me(game.viewFor(0)).life).toBe(38);
-  });
-
-  it('closing a look or hiding reveals when there are none leaves another player\'s undo alone', () => {
-    const { game } = started();
-    game.applyMessage(0, { t: 'life', delta: -1 });
-    game.applyMessage(1, { t: 'closeLook' });
-    game.applyMessage(1, { t: 'hideRevealed' });
-    game.applyMessage(0, { t: 'undo' });
-    expect(errors(game, 0)).toEqual([]);
-    expect(me(game.viewFor(0)).life).toBe(40);
   });
 });
