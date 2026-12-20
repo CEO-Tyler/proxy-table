@@ -21,7 +21,7 @@ import type { CardLibrary } from './library.js';
 import { faceOf, getDef } from './library.js';
 import { manaSources } from './mana.js';
 import { givePriority } from './priority.js';
-import type { CardType, CastStage, Derived, GameObject, GameState, ObjId, Seat, Target, TaskOf } from './state.js';
+import type { CardType, CastStage, Derived, GameObject, GameState, ObjId, Seat, Target } from './state.js';
 import {
   cardOf, findObject, getObject, isCommander, isPlaying, isSummoningSick, livingSeats, makeMoveRequest, makeStackData, objectsIn,
   permanentsOf, sameTarget, task,

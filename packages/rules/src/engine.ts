@@ -7,7 +7,7 @@ import { validateAnswer } from './answers.js';
 import * as casting from './casting.js';
 import { clone } from './clone.js';
 import * as commander from './commander.js';
-import type { ApplyResult, EngineModule, Outcome, Refusal } from './contracts.js';
+import type { EngineModule, Outcome, Refusal } from './contracts.js';
 import type { Action } from './actions.js';
 import type { GameEvent } from './events.js';
 import { eventsSince } from './events.js';
