@@ -3,6 +3,7 @@ import type { CostIR, SpendRestrictionIR } from './ir.js';
 import { dataSpan, tapForMana } from './ir.js';
 import { planPayment, planPaymentWith, maxAffordableX } from './payment.js';
 import type { AbilityOf } from './ir.js';
+import { printedName } from './library.js';
 import { costOf, putOnStack } from './testing/mocksC.js';
 import { artifact, basic, creature, expectInvariants, land, placed, scenario, sorcery, type Placement, type Scenario } from './testing/scenario.js';
 
@@ -42,7 +43,7 @@ function setup(board: Placement[], pool = '', life = 20): Scenario {
   return sc;
 }
 
-const nameOf = (sc: Scenario, id: string): string => sc.state.objects[id] ? sc.find(sc.lib.defs[sc.state.cards[sc.state.objects[id]!.card ?? '']?.def ?? '']?.name ?? '', {}).id && (sc.lib.defs[sc.state.cards[sc.state.objects[id]!.card ?? '']?.def ?? '']?.name ?? '?') : '?';
+const nameOf = (sc: Scenario, id: string): string => printedName(sc.state, sc.lib, sc.state.objects[id]!) ?? '?';
 
 function plan(sc: Scenario, cost: CostIR, opts: { x?: number | null; forObj?: string | null } = {}) {
   return planPayment(sc.state, sc.lib, 0, cost, { x: opts.x ?? null, forObj: opts.forObj ?? null });

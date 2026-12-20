@@ -189,7 +189,7 @@ function checkParts(
       }
     }
     for (const id of objs) {
-      if (taken.has(id)) return refuse('The same object cannot pay two parts of a cost.');
+      if (taken.has(id)) return refuse('The same object cannot be chosen twice for a cost.');
       taken.add(id);
     }
     objects.push({ part, objs });

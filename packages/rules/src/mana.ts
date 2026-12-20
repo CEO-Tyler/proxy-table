@@ -15,11 +15,10 @@ import { clone } from './clone.js';
 import { identity } from './commander.js';
 import type { ManaSource, Outcome, Refusal } from './contracts.js';
 import { emit } from './events.js';
-import type { AbilityIR, AbilityOf, CostIR, ObjectFilter, Quantity, SpendRestrictionIR } from './ir.js';
-import type { DefKey } from './library.js';
-import type { CardLibrary } from './library.js';
+import type { AbilityOf, ObjectFilter, Quantity, SpendRestrictionIR } from './ir.js';
+import type { CardLibrary, DefKey } from './library.js';
 import type { Derived, GameObject, GameState, ManaType, ManaUnit, ObjId, Seat } from './state.js';
-import { COLORS, getObject, findObject, hasKeyword, isSummoningSick, makeMoveRequest, playerOf } from './state.js';
+import { COLORS, findObject, hasKeyword, isSummoningSick, makeMoveRequest, playerOf } from './state.js';
 import { moveObject } from './zones.js';
 
 export function refuse(reason: string): Refusal {

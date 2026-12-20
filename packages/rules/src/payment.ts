@@ -24,7 +24,7 @@
 // Bounds (documented, tested with 30 sources):
 //  - MAX_REQUIREMENTS = 4096 distinct ways to pay one cost (a cost would need 12 different
 //    hybrid symbols to get there); more are ignored, preferring the cheapest in life.
-//  - MAX_NODES = 1,500,000 search states per call. A real board stays under a few thousand: the
+//  - MAX_NODES = 1,500,000 search states per requirement searched. A real board stays under a few thousand: the
 //    30-source test visits well under 100,000. If the cap is hit the planner answers null, which
 //    is the one case where it may miss a plan; nothing in a real game comes near it.
 //  - A permanent is used at most once per plan (so a permanent with a tap ability AND a
