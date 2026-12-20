@@ -7,19 +7,18 @@ import type {
   GameSettings,
   Phase,
   PlayerView,
-  PublicZone,
   ServerMsg,
-  Zone,
 } from '@proxytable/shared';
-import { LIMITS, PHASES, PUBLIC_ZONES, ZONES } from '@proxytable/shared';
+import { LIMITS, PHASES } from '@proxytable/shared';
 import { declareAttack } from './attack.js';
 import { nameHolder, seatToReclaim } from './reclaim.js';
 import { closeGap } from './seatShift.js';
 import { changeSettings, initialSettings } from './settings.js';
 import { restoreFace, transform } from './transform.js';
 import * as v from './validate.js';
+import { clearCounters, enterHidden, forget, hide, isPublic, label, newCard, ownCard, setFaceDown } from './game/cards.js';
 import { viewFor } from './game/view.js';
-import { currentTurn, emptyZones, player, randomInt, Refused, settings, type CardState, type GameState, type PlayerState, type SeatInfo } from './game/state.js';
+import { currentTurn, emptyZones, player, randomInt, Refused, settings, type GameState, type PlayerState, type SeatInfo } from './game/state.js';
 
 export interface GameOptions {
   /** Uniform [0, 1) source for shuffles, dice and first-player choice. */
@@ -44,8 +43,6 @@ const LOG_KEEP = 200;
 const LOG_LINE_MAX = 600;
 /** A reveal or mill names this many cards and counts the rest. */
 const LOG_NAMES = 10;
-/** Each half of a card id is one draw from this many values (5 base-36 digits). */
-const IID_PART = 36 ** 5;
 const VALUE_LIMIT = 1_000_000;
 const TAX_STEP = 2;
 const DRAW_INDEX = PHASES.indexOf('Draw');
@@ -75,10 +72,6 @@ function libraryOf(deck: { cards: CardRef[]; commanders: CardRef[] }): CardRef[]
     if (i >= 0) library.splice(i, 1);
   }
   return library;
-}
-
-function isPublic(zone: Zone): zone is PublicZone {
-  return (PUBLIC_ZONES as readonly Zone[]).includes(zone);
 }
 
 export class Game {
@@ -282,8 +275,8 @@ export class Game {
       case 'mulligan': {
         const hand = p.zones.hand.splice(0);
         for (const card of hand) {
-          this.forget(p, card.iid);
-          this.enterHidden(card);
+          forget(p, card.iid);
+          enterHidden(this.g, card);
         }
         p.zones.library.push(...hand);
         this.shuffleLibrary(p);
@@ -324,7 +317,7 @@ export class Game {
         if (!v.intIn(m.n, 1, size)) throw new Refused(`Mill 1 to ${size} cards.`);
         const milled = p.zones.library.splice(0, m.n);
         for (const card of milled) {
-          this.forget(p, card.iid);
+          forget(p, card.iid);
           card.faceDown = false;
         }
         p.zones[m.to].push(...milled);
@@ -337,7 +330,7 @@ export class Game {
           throw new Refused('Reveal 1 to 100 cards.');
         }
         const cards = m.iids.map((id) => {
-          const found = this.ownCard(seat, id);
+          const found = ownCard(this.g, seat, id);
           if (found.zone !== 'hand' && found.zone !== 'library') {
             throw new Refused('Only cards in your hand or that you are looking at can be revealed.');
           }
@@ -354,28 +347,28 @@ export class Game {
         return true;
       case 'tap': {
         if (typeof m.tapped !== 'boolean') throw new Refused('Malformed tap.');
-        const { card } = this.ownCard(seat, m.iid);
+        const { card } = ownCard(this.g, seat, m.iid);
         card.tapped = m.tapped;
-        this.log(`${this.name(seat)} ${m.tapped ? 'taps' : 'untaps'} ${this.label(card)}`);
+        this.log(`${this.name(seat)} ${m.tapped ? 'taps' : 'untaps'} ${label(this.g, card)}`);
         return true;
       }
       case 'faceDown': {
         if (typeof m.down !== 'boolean') throw new Refused('Malformed face-down change.');
-        const { card } = this.ownCard(seat, m.iid);
-        const shown = this.label(card);
+        const { card } = ownCard(this.g, seat, m.iid);
+        const shown = label(this.g, card);
         const was = card.iid;
-        this.setFaceDown(card, m.down);
+        setFaceDown(this.g, card, m.down);
         if (card.iid !== was) {
           // The fresh iid stays in the owner's look; a card turned face down is no longer revealed.
           p.looking = p.looking.map((x) => (x === was ? card.iid : x));
           p.revealed = p.revealed.filter((x) => x !== was);
         }
-        this.log(`${this.name(seat)} turns ${m.down ? shown : this.label(card)} face ${m.down ? 'down' : 'up'}`);
+        this.log(`${this.name(seat)} turns ${m.down ? shown : label(this.g, card)} face ${m.down ? 'down' : 'up'}`);
         return true;
       }
       case 'transform': {
-        const { card, zone } = this.ownCard(seat, m.iid);
-        const was = this.label(card, zone);
+        const { card, zone } = ownCard(this.g, seat, m.iid);
+        const was = label(this.g, card, zone);
         const result = transform(card, zone, m.ref);
         if ('refused' in result) throw new Refused(result.refused);
         // A face-down card gets no log line: even "transforms" would say what kind of card it is.
@@ -398,9 +391,9 @@ export class Game {
           bump(p.counters, kind, m.delta);
           this.log(`${this.name(seat)}: ${kind} ${m.delta > 0 ? '+' : ''}${m.delta}`);
         } else {
-          const { card } = this.ownCard(seat, m.iid);
+          const { card } = ownCard(this.g, seat, m.iid);
           bump(card.counters, kind, m.delta);
-          this.log(`${this.name(seat)}: ${kind} ${m.delta > 0 ? '+' : ''}${m.delta} on ${this.label(card)}`);
+          this.log(`${this.name(seat)}: ${kind} ${m.delta > 0 ? '+' : ''}${m.delta} on ${label(this.g, card)}`);
         }
         return true;
       }
@@ -410,7 +403,7 @@ export class Game {
         if (p.zones.battlefield.length >= LIMITS.maxBattlefield) {
           throw new Refused(`Your battlefield is full (${LIMITS.maxBattlefield} cards); no more tokens.`);
         }
-        p.zones.battlefield.push(this.newCard(ref, seat, { token: true }));
+        p.zones.battlefield.push(newCard(this.g, ref, seat, { token: true }));
         this.log(`${this.name(seat)} creates a ${ref.name} token`);
         return true;
       }
@@ -470,8 +463,8 @@ export class Game {
     this.g.table.players.forEach((p, seat) => {
       const deck = p.deck!;
       p.zones = emptyZones();
-      p.zones.library = libraryOf(deck).map((ref) => this.newCard(ref, seat));
-      p.zones.command = deck.commanders.map((ref) => this.newCard(ref, seat, { commander: true }));
+      p.zones.library = libraryOf(deck).map((ref) => newCard(this.g, ref, seat));
+      p.zones.command = deck.commanders.map((ref) => newCard(this.g, ref, seat, { commander: true }));
       p.life = settings(this.g).startingLife;
       p.counters = {};
       p.mulligans = 0;
@@ -529,13 +522,13 @@ export class Game {
     if (m.index !== undefined && !v.intIn(m.index, -1000, 1000)) throw new Refused('Bad index.');
     if (m.faceDown !== undefined && typeof m.faceDown !== 'boolean') throw new Refused('Bad face-down flag.');
     const p = player(this.g, seat);
-    const { card, zone: from } = this.ownCard(seat, m.iid);
-    const before = this.label(card, from);
+    const { card, zone: from } = ownCard(this.g, seat, m.iid);
+    const before = label(this.g, card, from);
 
     const src = p.zones[from];
     src.splice(src.indexOf(card), 1);
     const staysHidden = !isPublic(from) && !isPublic(to);
-    if (!staysHidden) this.forget(p, card.iid);
+    if (!staysHidden) forget(p, card.iid);
 
     if (card.token && to !== 'battlefield') {
       // A face-down token is not named. That it was a token shows anyway: it turns up nowhere.
@@ -545,17 +538,17 @@ export class Game {
     if (card.commander && from === 'command' && to !== 'command') bump(card.counters, 'tax', TAX_STEP);
     if (from === 'battlefield' && to !== 'battlefield') {
       card.tapped = false;
-      this.clearCounters(card);
+      clearCounters(card);
       delete card.pos;
       restoreFace(card);
     }
     if (staysHidden) {
-      this.hide(p, card);
+      hide(this.g, p, card);
     } else if (to === 'hand' || to === 'library') {
-      this.enterHidden(card);
+      enterHidden(this.g, card);
     } else {
-      if (to === 'graveyard' || to === 'command') this.setFaceDown(card, false);
-      if (typeof m.faceDown === 'boolean') this.setFaceDown(card, m.faceDown);
+      if (to === 'graveyard' || to === 'command') setFaceDown(this.g, card, false);
+      if (typeof m.faceDown === 'boolean') setFaceDown(this.g, card, m.faceDown);
       if (to === 'battlefield' && pos) card.pos = pos;
     }
 
@@ -566,7 +559,7 @@ export class Game {
 
     // Only the bottom counts toward what a mulligan owes. (In an empty library it is also the top.)
     if (from === 'hand' && to === 'library' && at === dest.length - 1 && p.owedBottom > 0) p.owedBottom -= 1;
-    const shown = isPublic(to) && !card.faceDown ? this.label(card, to) : before;
+    const shown = isPublic(to) && !card.faceDown ? label(this.g, card, to) : before;
     const where = to === 'library' ? (at === 0 ? 'the top of their library' : at === dest.length - 1 ? 'the bottom of their library' : 'their library') : to;
     if (from !== to) this.log(`${this.name(seat)} moves ${shown} from ${from} to ${where}`);
   }
@@ -583,7 +576,7 @@ export class Game {
     while (drawn < n) {
       const card = p.zones.library.shift();
       if (!card) break;
-      this.hide(p, card);
+      hide(this.g, p, card);
       p.zones.hand.push(card);
       drawn += 1;
     }
@@ -600,105 +593,6 @@ export class Game {
       const j = randomInt(this.g, i + 1);
       [lib[i], lib[j]] = [lib[j]!, lib[i]!];
     }
-  }
-
-  private newCard(ref: CardRef, owner: number, flags: { token?: boolean; commander?: boolean } = {}): CardState {
-    return {
-      iid: this.nextIid(),
-      ref,
-      owner,
-      tapped: false,
-      faceDown: false,
-      counters: {},
-      token: flags.token ?? false,
-      commander: flags.commander ?? false,
-    };
-  }
-
-  /**
-   * A random id from the game's RNG: one that counted up would tell opponents how long ago a card
-   * was drawn. iids are never reused (the record is outside undo snapshots).
-   */
-  private nextIid(): string {
-    const part = (): string => randomInt(this.g, IID_PART).toString(36).padStart(5, '0');
-    let id = `c${part()}${part()}`;
-    // Only a random source that repeats itself gets here.
-    if (this.g.issued.has(id)) id = `${id}-${this.g.issued.size}`;
-    this.g.issued.add(id);
-    return id;
-  }
-
-  /**
-   * A card entering a hidden zone gets a fresh iid and loses its table state, so nobody can link
-   * it to what it was before (e.g. a bounced card later played face-down).
-   */
-  private enterHidden(card: CardState): void {
-    card.iid = this.nextIid();
-    card.tapped = false;
-    card.faceDown = false;
-    this.clearCounters(card);
-    delete card.pos;
-  }
-
-  /**
-   * A card moving between hand and library. One that is revealed stays revealed under the same
-   * iid, so the revealed list does not show that it moved (which would give away a draw).
-   */
-  private hide(p: PlayerState, card: CardState): void {
-    const iid = card.iid;
-    p.looking = p.looking.filter((x) => x !== iid);
-    this.enterHidden(card);
-    if (p.revealed.includes(iid)) card.iid = iid;
-  }
-
-  /** A card leaving its place stops being looked at or revealed. */
-  private forget(p: PlayerState, id: string): void {
-    p.looking = p.looking.filter((x) => x !== id);
-    p.revealed = p.revealed.filter((x) => x !== id);
-  }
-
-  /** Turning a card face-down gives it a fresh iid, so opponents cannot link it to its face. */
-  private setFaceDown(card: CardState, down: boolean): void {
-    if (down && !card.faceDown) card.iid = this.nextIid();
-    card.faceDown = down;
-  }
-
-  /** Counters go away when a card changes zones; a commander keeps its tax. */
-  private clearCounters(card: CardState): void {
-    const tax = Object.hasOwn(card.counters, 'tax') ? card.counters.tax : undefined;
-    card.counters = card.commander && tax !== undefined ? { tax } : {};
-  }
-
-  /**
-   * The seat's own card by iid, outside the library. The same refusal covers unknown ids and other
-   * players' cards, so probing ids learns nothing. Library cards are hidden from their owner too,
-   * so they are reached through draw / mulligan / shuffle, never by id.
-   */
-  private ownCard(seat: number, rawIid: unknown): { card: CardState; zone: Zone } {
-    const id = v.iid(rawIid);
-    const p = player(this.g, seat);
-    if (id !== null) {
-      for (const zone of ZONES) {
-        const card = p.zones[zone].find((c) => c.iid === id);
-        if (!card) continue;
-        if (zone === 'library' && !p.looking.includes(id)) {
-          throw new Refused('Cards in a library cannot be picked by id; look at or draw them.');
-        }
-        return { card, zone };
-      }
-    }
-    throw new Refused('You can only act on your own cards.');
-  }
-
-  /** How a card may be named in the public log. */
-  private label(card: CardState, zone?: Zone): string {
-    const where = zone ?? this.zoneOf(card);
-    return where !== undefined && isPublic(where) && !card.faceDown ? card.ref.name : card.faceDown ? 'a face-down card' : 'a card';
-  }
-
-  private zoneOf(card: CardState): Zone | undefined {
-    const p = this.g.table.players[card.owner];
-    return p ? ZONES.find((z) => p.zones[z].includes(card)) : undefined;
   }
 
   // ---- undo --------------------------------------------------------------------------------
