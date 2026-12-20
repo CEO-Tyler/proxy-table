@@ -3,11 +3,9 @@
 // every seat plus whatever takeMessages(seat) returns.
 import type {
   CardRef,
-  CardView,
   ClientMsg,
   GameSettings,
   Phase,
-  PlayerSummary,
   PlayerView,
   PublicZone,
   ServerMsg,
@@ -20,6 +18,7 @@ import { closeGap } from './seatShift.js';
 import { changeSettings, initialSettings } from './settings.js';
 import { restoreFace, transform } from './transform.js';
 import * as v from './validate.js';
+import { viewFor } from './game/view.js';
 import { currentTurn, emptyZones, player, randomInt, Refused, settings, type CardState, type GameState, type PlayerState, type SeatInfo } from './game/state.js';
 
 export interface GameOptions {
@@ -41,9 +40,6 @@ const FINAL = new Set(['start', 'mulligan', 'shuffle']);
 
 const HAND_SIZE = 7;
 const LOG_KEEP = 200;
-const LOG_VIEW = 100;
-/** The most characters of log a view carries, so no player can make every update huge. */
-const LOG_VIEW_CHARS = 20_000;
 /** A longer log line is cut short. */
 const LOG_LINE_MAX = 600;
 /** A reveal or mill names this many cards and counts the rest. */
@@ -721,83 +717,15 @@ export class Game {
 
   // ---- views -------------------------------------------------------------------------------
 
-  /** What one seat may see. An unknown seat gets the public view with no hand. */
+  /** What one seat may see (game/view.ts). An unknown seat gets the public view with no hand. */
   viewFor(seat: number): PlayerView {
-    const players: PlayerSummary[] = this.g.seats.map((info, i) => {
-      const p = this.g.table.players[i]!;
-      const zones = {} as Record<PublicZone, CardView[]>;
-      for (const z of PUBLIC_ZONES) zones[z] = p.zones[z].map((c) => this.cardView(c, seat));
-      return {
-        seat: i,
-        name: info.name,
-        connected: info.connected,
-        life: p.life,
-        counters: { ...p.counters },
-        handCount: p.zones.hand.length,
-        libraryCount: p.zones.library.length,
-        zones,
-        hasDeck: p.deck !== null,
-        ...(p.deck?.commanders.length ? { commanders: p.deck.commanders.map((c) => ({ ...c })) } : {}),
-        mulligans: p.mulligans,
-        owedBottom: p.owedBottom,
-      };
-    });
-    const own = this.g.table.players[seat];
-    return {
-      seat,
-      started: this.g.table.started,
-      turn: this.g.table.turn ? { ...this.g.table.turn } : null,
-      players,
-      hand: own ? own.zones.hand.map((c) => this.cardView(c, seat)) : [],
-      looking: own ? own.zones.library.filter((c) => own.looking.includes(c.iid)).map((c) => this.cardView(c, seat)) : [],
-      // In the order they were revealed, wherever each card is now: the order must not show a draw.
-      revealed: this.g.table.players.flatMap((p, owner) => {
-        const hidden = [...p.zones.hand, ...p.zones.library];
-        return p.revealed.flatMap((id) => {
-          const c = hidden.find((x) => x.iid === id);
-          return c ? [{ owner, card: { ...this.cardView(c, owner), ref: { ...c.ref } } }] : [];
-        });
-      }),
-      log: this.recentLog(),
-      settings: { ...settings(this.g) },
-    };
-  }
-
-  private cardView(card: CardState, viewer: number): CardView {
-    const hidden = card.faceDown && card.owner !== viewer;
-    const counters = { ...card.counters };
-    if (hidden) delete counters.tax;
-    const view: CardView = {
-      iid: card.iid,
-      ref: hidden ? null : { ...card.ref },
-      owner: card.owner,
-      tapped: card.tapped,
-      faceDown: card.faceDown,
-      counters,
-      token: hidden ? false : card.token,
-      commander: hidden ? false : card.commander,
-    };
-    if (card.pos) view.pos = { ...card.pos };
-    if (card.front && !hidden) view.transformed = true;
-    return view;
+    return viewFor(this.g, seat);
   }
 
   // ---- helpers -----------------------------------------------------------------------------
 
   private name(seat: number): string {
     return this.g.seats[seat]?.name ?? `Seat ${seat + 1}`;
-  }
-
-  /** The newest lines, oldest first: at most LOG_VIEW of them and LOG_VIEW_CHARS characters. */
-  private recentLog(): string[] {
-    let from = this.g.logLines.length;
-    let size = 0;
-    while (from > 0 && this.g.logLines.length - from < LOG_VIEW) {
-      size += this.g.logLines[from - 1]!.length;
-      if (size > LOG_VIEW_CHARS) break;
-      from -= 1;
-    }
-    return this.g.logLines.slice(from);
   }
 
   private log(line: string): void {
