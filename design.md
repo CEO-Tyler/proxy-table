@@ -13,6 +13,10 @@ Tyler and friends play Magic: The Gathering with homemade proxy cards (sets "Tyl
 - Manual play otherwise: players move, tap, flip, and tuck cards themselves.
 
 ## Non-goals
+
+> 2026-12-20: the first non-goal below no longer holds. A Commander-only rules engine is being built
+> beside the manual table; see `docs/RULES-ENGINE.md`. The manual table keeps every rule in this document.
+
 - No rules engine: no stack, priority, triggers or targeting. Forge and XMage need each custom card scripted, which is out of scope. **[you]**
 - No AI opponents, no deck builder, no accounts or matchmaking, no card creation (Card Anvil does that).
 - No mobile layout in v1. **[my call]**

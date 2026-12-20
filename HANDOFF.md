@@ -45,6 +45,11 @@ internet link.
 
 Open work, decisions waiting on Tyler and known limits are in [TODO.md](TODO.md).
 
+**Rules engine (in progress, branch `feature/rules-engine`).** The table is manual today. A
+Commander-only rules engine that also reads card text is being built in stages as a new pure package,
+`packages/rules`, with the manual table kept as a room setting. The architecture, the stages and the
+decisions still open are in [docs/RULES-ENGINE.md](docs/RULES-ENGINE.md).
+
 ## Map
 
 - `packages/shared`: pure logic (Cockatrice XML, mana costs and sources, affordability, decks,

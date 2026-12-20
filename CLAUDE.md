@@ -15,7 +15,12 @@ in `TODO.md`.
 
 ## Rules
 
-- The app never blocks or corrects a play. Do not add refusals of game actions.
+- The manual table never blocks or corrects a play. Do not add refusals of game actions to it.
+  The rules engine (`packages/rules`, see `docs/RULES-ENGINE.md`) may refuse, but every game state
+  must stay correctable by the players.
+- `packages/rules` is pure: no Node or DOM APIs, state is plain JSON, randomness comes from the
+  seeded generator in the state. Cite Comprehensive Rules numbers in comments (`CR 704.5g`); never
+  copy rules text into the repo.
 - The server never sends a player what they may not see (hands, library order, face-down cards).
   `game/golden.test.ts` and `game/hiddenInfo.test.ts` guard this: keep both passing.
 - Card data and art stay on the player's machine. Only card name, set and number go to the server.
