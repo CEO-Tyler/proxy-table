@@ -2,6 +2,27 @@
 
 Open work as of 2026-12-20. Remove an item when it is done; the history is in git.
 
+## Rules engine (branch `feature/rules-engine`)
+
+State and design are in `docs/RULES-ENGINE.md`; what the text reader cannot read yet is counted in
+`packages/rules/src/text/gaps.ts`.
+
+- Needs a playtest by people. Only scripted browser games have been played.
+- Not built: crew, cascade, storm, kicker, convoke, copying spells, extra turns and combats, casting
+  without paying a mana cost (suspend-style cards), state triggers, "becomes a ..." and "loses all
+  abilities" effects, monarch, dice, control exchange, enchant player. Each resolves by hand.
+- Simplified on purpose (see the stage notes in the design doc): dependencies between continuous
+  effects (CR 613.8), choosing between replacement effects (616.1), prevention shields (615),
+  distinct targets (601.2c), sagas (714.4), "choose another player" read as "choose an opponent".
+- Prompt kinds never seen in a real browser: divide, replacement, choosePlayer, chooseColor,
+  chooseNumber, chooseType, legend, confirmReading. Unit tests cover them.
+- A long random run once reported "newId: the generator keeps repeating itself" while casting
+  (seed 144 of a 300-game scan, before the last fixes). Not reproduced since; not explained.
+- Client: after a whole-library look fix the search panel returns on every library change until a
+  shuffle fix; no yield action ("pass until something happens" stands in); the lobby summary and
+  the deck report use different words; spectators' life buttons look active; little animation.
+- `npm test` takes about 25 s now, up from about 7 s. The property tests are the bulk.
+
 ## Server
 
 1. Behind Tailscale Funnel every visitor reaches the server from 127.0.0.1, so everyone on the public
