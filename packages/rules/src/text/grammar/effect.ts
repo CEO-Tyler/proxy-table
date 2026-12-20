@@ -444,7 +444,12 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
   return steps;
 }
 
-/** The sentences of an effect, split at full stops (quotes are single tokens, so they stay whole). */
+/**
+ * The sentences of an effect, split at full stops (quotes are single tokens, so they stay whole).
+ * A quoted ability carries the full stop of its sentence inside the quotation marks (create a
+ * token with "...". Then the next sentence): a sentence also ends after a quotation that ends one,
+ * when what follows starts like a sentence (a capital letter, or the card's own name).
+ */
 export function sentences(toks: readonly Token[]): [number, number][] {
   const out: [number, number][] = [];
   let start = 0;
@@ -453,6 +458,12 @@ export function sentences(toks: readonly Token[]): [number, number][] {
     if (tk.k === 'punct' && (tk.p === '.' || tk.p === ';')) {
       if (i > start) out.push([start, i]);
       start = i + 1;
+    } else if (tk.k === 'quote' && /[.!]$/.test(tk.text)) {
+      const next = toks[i + 1];
+      if (next && (next.k === 'self' || (next.k === 'word' && /^[A-Z]/.test(next.raw)))) {
+        out.push([start, i + 1]);
+        start = i + 1;
+      }
     }
   }
   if (start < toks.length) out.push([start, toks.length]);
@@ -461,7 +472,15 @@ export function sentences(toks: readonly Token[]): [number, number][] {
 
 /** Puts the quantity X stands for into steps read with a bare X ("where X is ...", CR 107.3). */
 function defineX(steps: StepIR[], q: Quantity): StepIR[] {
-  return JSON.parse(JSON.stringify(steps).replaceAll('{"x":true}', JSON.stringify(q))) as StepIR[];
+  const isX = (v: object): boolean => { const keys = Object.keys(v); return keys.length === 1 && keys[0] === 'x' && (v as { x: unknown }).x === true; };
+  const put = (v: unknown, key?: string): unknown => {
+    // The quoted abilities an instruction hands out have an X of their own (CR 113.3, 107.3).
+    if (Array.isArray(v)) return key === 'abilities' ? v : v.map((x) => put(x));
+    if (typeof v !== 'object' || v === null) return v;
+    if (isX(v)) return q;
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, put(x, k)]));
+  };
+  return put(steps) as StepIR[];
 }
 
 /**
@@ -602,7 +621,7 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     if (x !== null) {
       const start = out.steps.length > before ? before : Math.max(0, out.steps.length - 1);
       const defined = defineX(out.steps.slice(start), x);
-      const had = JSON.stringify(out.steps.slice(start)).includes('{"x":true}');
+      const had = JSON.stringify(defined) !== JSON.stringify(out.steps.slice(start));
       // An X nobody used is not understood: keep the words.
       out.steps = had ? [...out.steps.slice(0, start), ...defined] : [...out.steps, { op: 'manual', text: sliceText(text, toks, e, e0) }];
     }

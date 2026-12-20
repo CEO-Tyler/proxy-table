@@ -526,6 +526,11 @@ export function effectSteps(state: GameState, lib: CardLibrary, obj: GameObject)
 /**
  * The target requirements of an effect, in order of their index (CR 601.2c); of a modal
  * effect, only those of the chosen modes (CR 700.2).
+ *
+ * Only the instructions of the object itself count. An ability an instruction hands out (the
+ * quoted ability of a token or of "gains ...", CR 113.3) and one it sets up for later (a
+ * reflexive or delayed trigger, CR 603.12, 603.7) are objects of their own: their targets are
+ * chosen when THEY are activated or put on the stack (CR 602.2b, 603.3d), so they are not walked.
  */
 export function targetReqs(steps: readonly StepIR[], modes: readonly number[]): TargetReq[] {
   return targetSlots(steps, modes).map((slot) => slot.req);
@@ -546,6 +551,15 @@ export function targetSlots(steps: readonly StepIR[], modes: readonly number[]):
       return;
     }
     const rec = value as Record<string, unknown>;
+    if (typeof rec.op === 'string') {
+      for (const [key, part] of Object.entries(rec)) if (!LATER_ABILITIES[rec.op]?.includes(key)) walk(part);
+      return;
+    }
+    // A token's own abilities (TokenSpec.abilities).
+    if (Array.isArray(rec.abilities) && Array.isArray(rec.types) && Array.isArray(rec.subtypes)) {
+      for (const [key, part] of Object.entries(rec)) if (key !== 'abilities') walk(part);
+      return;
+    }
     if (rec.t === 'target' && typeof rec.i === 'number' && typeof rec.req === 'object' && rec.req !== null) {
       if (!found.has(rec.i)) found.set(rec.i, rec.req as TargetReq);
       return;
@@ -566,6 +580,11 @@ export function suggestedModes(state: GameState, lib: CardLibrary, as: GameObjec
   const able = modal.modes.map((_, i) => i).filter(there);
   return able.length >= min ? able.slice(0, min) : modal.modes.slice(0, min).map((_, i) => i);
 }
+
+/** The parts of an instruction that are abilities of another object, now or later: see targetReqs. */
+const LATER_ABILITIES: Readonly<Record<string, readonly string[]>> = {
+  grant: ['abilities'], delayed: ['body'], may: ['whenYouDo'], _reflexive: ['effect'],
+};
 
 /** What an Aura spell targets (CR 702.5a). An Aura whose enchant line was not read may target any permanent. */
 function auraTarget(d: Derived): TargetReq {

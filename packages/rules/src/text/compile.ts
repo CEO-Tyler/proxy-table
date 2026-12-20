@@ -268,7 +268,18 @@ export function confidenceOf(a: AbilityIR): Confidence {
 
 /** Numbers the targets of an ability in reading order (Ref target i, CR 115.1). */
 function numberTargets(body: AbilityBody): AbilityBody {
+  if (body.kind === 'spell' || body.kind === 'activated' || body.kind === 'triggered') return { ...body, effect: numberEffect(body.effect) };
+  return body;
+}
+
+/**
+ * The targets of one effect, numbered from 0. What the effect sets up for later, a reflexive
+ * "when you do" (CR 603.12) or a delayed trigger (CR 603.7), is a triggered ability of its own
+ * whose targets are chosen when it is put on the stack (CR 603.3d): numbered from 0 again.
+ */
+function numberEffect(effect: EffectIR): EffectIR {
   let next = 0;
+  const later = (e: EffectIR | undefined): EffectIR | undefined => (e === undefined ? undefined : numberEffect(e));
   const ref = (r: Ref): Ref => (r.t === 'target' ? { ...r, i: next++ } : r);
   const steps = (e: EffectIR): EffectIR => ({ steps: e.steps.map(step) });
   const opt = (e: EffectIR | undefined): EffectIR | undefined => (e === undefined ? undefined : steps(e));
@@ -305,15 +316,25 @@ function numberTargets(body: AbilityBody): AbilityBody {
         const w = who<{ who: PlayerRef; whoRef?: Ref }>({ who: copied.under });
         return w.whoRef ? { ...copied, underRef: w.whoRef } : copied;
       }
-      case 'may': return drop({ ...s, body: steps(s.body), ifYouDo: opt(s.ifYouDo), whenYouDo: opt(s.whenYouDo), ifYouDont: opt(s.ifYouDont) });
+      case 'may': return drop({ ...s, body: steps(s.body), ifYouDo: opt(s.ifYouDo), whenYouDo: later(s.whenYouDo), ifYouDont: opt(s.ifYouDont) });
       case 'flip': return drop({ ...s, win: opt(s.win), lose: opt(s.lose) });
       case 'modal': return { ...s, modes: s.modes.map(steps) };
-      case 'delayed': return { ...s, body: steps(s.body) };
+      case 'delayed': return { ...s, body: later(s.body) as EffectIR };
       default: return s;
     }
   };
-  if (body.kind === 'spell' || body.kind === 'activated' || body.kind === 'triggered') return { ...body, effect: steps(body.effect) };
-  return body;
+  return steps(effect);
+}
+
+/**
+ * A step without the abilities it hands to something else (a token's, or what "gains ..." grants,
+ * CR 113.3): those are read on their own, and their words ("that player", "target", X) say
+ * nothing about the effect that hands them out.
+ */
+function ownWords(s: StepIR): string {
+  if (s.op === 'grant') return JSON.stringify({ ...s, abilities: [] });
+  if (s.op === 'token') return JSON.stringify({ ...s, spec: { ...s.spec, abilities: [] } });
+  return JSON.stringify(s);
 }
 
 /** True when an effect names a target anywhere (a mana ability has none, CR 605.1a). */
@@ -332,6 +353,7 @@ const NAMES_A_PLAYER: readonly string[] = ['cast', 'draws', 'gainsLife', 'step',
 function settleThatPlayer(body: AbilityBody): AbilityBody {
   if (body.kind !== 'spell' && body.kind !== 'activated' && body.kind !== 'triggered') return body;
   if (!JSON.stringify(body.effect).includes('"thatPlayer"')) return body;
+  // (A quick way out only: quoted abilities are left out step by step below.)
   if (body.kind === 'triggered') {
     const w = body.when;
     if (NAMES_A_PLAYER.includes(w.ev) || (w.ev === 'dealsDamage' && !w.victim && w.whose !== undefined)) return body;
@@ -351,7 +373,7 @@ function settleThatPlayer(body: AbilityBody): AbilityBody {
       case 'modal': out = { ...s, modes: s.modes.map((m) => eff(m) as EffectIR) }; break;
       case 'delayed': out = { ...s, body: eff(s.body) as EffectIR }; break;
       default: {
-        const own = JSON.stringify(s);
+        const own = ownWords(s);
         if (!st.named && own.includes('"thatPlayer"')) {
           const plain = 'who' in s && s.who === 'thatPlayer' && !own.includes('"controller":"thatPlayer"');
           if (plain && st.prev?.op === 'returnToHand') out = { ...s, who: 'ownerOfIt' } as StepIR;
