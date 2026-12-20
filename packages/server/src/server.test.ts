@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -828,6 +828,43 @@ describe('static files', () => {
     }
     // The literal request from the brief.
     expect([403, 404]).toContain((await rawRequest(server.port, '/../package.json')).status);
+  });
+
+  it('serves no dot-file or dot-folder', async () => {
+    const root = makeSite();
+    writeFileSync(path.join(root, '.env'), 'DOT-MARKER');
+    mkdirSync(path.join(root, '.git'));
+    writeFileSync(path.join(root, '.git', 'config'), 'DOT-MARKER');
+    writeFileSync(path.join(root, 'assets', '.hidden.js'), 'DOT-MARKER');
+    const server = await boot({ staticDir: root });
+    for (const attempt of ['/.env', '/%2eenv', '/.git/config', '/.git/', '/assets/.hidden.js', '/assets/%2Ehidden.js', '/.git']) {
+      const r = await rawRequest(server.port, attempt);
+      expect(r.status, attempt).toBe(404);
+      expect(r.body, attempt).not.toContain('DOT-MARKER');
+    }
+  });
+
+  it('follows no symbolic link out of the static directory, but does follow one inside it', async (ctx) => {
+    const root = makeSite();
+    try {
+      symlinkSync(path.join(root, '..', 'package.json'), path.join(root, 'outside.json'));
+      symlinkSync(path.join(root, '..'), path.join(root, 'up'), 'dir');
+      symlinkSync(path.join(root, 'assets', 'app-1a2b3c.js'), path.join(root, 'alias.js'));
+    } catch {
+      ctx.skip(); // making links needs extra rights on some Windows setups
+    }
+    const server = await boot({ staticDir: root });
+    for (const attempt of ['/outside.json', '/up/package.json']) {
+      const r = await rawRequest(server.port, attempt);
+      expect(r.status, attempt).toBe(404);
+      expect(r.body, attempt).not.toContain('OUTSIDE-MARKER');
+    }
+    // An extensionless path through an outside link gets the app, never the file.
+    const route = await rawRequest(server.port, '/up');
+    expect(route.body).toContain('SPA-MARKER');
+    const inside = await rawRequest(server.port, '/alias.js');
+    expect(inside.status).toBe(200);
+    expect(inside.body).toContain('APP-MARKER');
   });
 
   it('serves the websocket on the same port, and answers 404 over HTTP without a staticDir', async () => {

@@ -102,6 +102,15 @@ describe('embedded web client', () => {
     }
   });
 
+  it('serves no dot-file, even one that is among the files', async () => {
+    const port = await boot(new Map([...SITE, ['.env', Buffer.from('DOT-MARKER')], ['assets/.x.js', Buffer.from('DOT-MARKER')]]));
+    for (const target of ['/.env', '/%2Eenv', '/assets/.x.js', '/.env/']) {
+      const r = await request(port, target);
+      expect(r.status, target).toBe(404);
+      expect(r.body, target).not.toContain('DOT-MARKER');
+    }
+  });
+
   it('answers 404 when there is no index.html to fall back to', async () => {
     const port = await boot(new Map());
     expect((await request(port, '/')).status).toBe(404);
