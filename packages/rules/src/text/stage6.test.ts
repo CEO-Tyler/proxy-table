@@ -7,7 +7,8 @@ import { defaultAnswer, waitingOn } from '../engine.js';
 import type { Step } from '../state.js';
 import { aimAt, both, fight, playTable, readings, say, written, type Chooser, type PlayTable } from '../testing/play.js';
 import { basic, type CardSpec } from '../testing/scenario.js';
-import { compileText } from './compile.js';
+import type { Card } from '@proxytable/shared';
+import { compileCards, compileText } from './compile.js';
 import { explainAbility } from './explain.js';
 import { withoutSpans } from './testing.js';
 
@@ -22,6 +23,15 @@ const card = (name: string, type: string, cost: string, text: string, pt?: strin
     expect(withoutSpans(compileText(english, { isSpell })), name + ' explained: ' + english).toStrictEqual(withoutSpans([ir]));
   }
   return c;
+};
+/** Cards read together, as a deck's are: what one explains, the others may use (compileCards). */
+const poolOf = (cards: { name: string; typeLine: string; manaCost: string; pt: string; text: string }[]): CardSpec[] => {
+  const full = cards.map((c) => ({ ...c, mainType: 'Creature', cmc: 0, printings: [] }) as unknown as Card);
+  const compiled = compileCards(full);
+  return cards.map((c, i) => {
+    const spec = written(c.name, c.typeLine, c.manaCost, c.text, { pt: c.pt });
+    return { ...spec, extra: compiled[i]?.faces[0]?.abilities ?? [] };
+  });
 };
 const again = (c: CardSpec, name: string): CardSpec => ({ ...c, card: { ...c.card, name } });
 const bear = card('Test Bear', 'Creature — Bear', '{1}{G}', '', '2/2');
@@ -436,5 +446,46 @@ describe('stun counters (CR 122.1d)', () => {
   it('"can\'t be blocked except by two or more creatures" is menace (CR 702.111b)', () => {
     const sharks = card('Test Sharks', 'Sorcery', '{3}{U}', 'Create two 2/2 blue Shark creature tokens with "This creature can\'t be blocked except by two or more creatures."');
     expect(sharks.extra[0]).toMatchObject({ effect: { steps: [{ op: 'token', spec: { abilities: [{ kind: 'keyword', kw: 'menace' }] } }] } });
+  });
+});
+
+describe('keyword actions a group invents and explains in reminder text (CR 207.2a)', () => {
+  const pool = (): CardSpec[] => {
+    const cards = [
+      { name: 'Test Scout', typeLine: 'Creature — Human', manaCost: '{1}{W}', pt: '1/1', text: 'When Test Scout enters, muster. (Draw a card, then discard a card. If you discard a nonland card this way, create a 1/1 white Soldier creature token.)' },
+      { name: 'Test Sergeant', typeLine: 'Creature — Human', manaCost: '{2}{W}', pt: '2/2', text: 'Whenever Test Sergeant attacks, muster.' },
+      { name: 'Test Thief', typeLine: 'Creature — Rogue', manaCost: '{1}{U}', pt: '1/2', text: 'Whenever Test Thief attacks, you may rummage. (To rummage, draw a card and then discard. If a nonland card was discarded this way, create a Treasure token.),\n{2}: Rummage twice.' },
+    ];
+    return poolOf(cards);
+  };
+
+  it('the word means its explanation, on the card that explains it and on the others', () => {
+    const [scout, sergeant] = pool() as [CardSpec, CardSpec, CardSpec];
+    expect([...readings(scout), ...readings(sergeant)]).toStrictEqual(['understood', 'understood']);
+    // A nonland card discarded: a token. A land discarded: none.
+    const t = playTable({ hands: [[scout, bear], []], libraries: [[basic('Forest')], []] });
+    t.cast(0, 'Test Scout', (p, tt) => (p.body.k === 'chooseObjects' ? { k: 'chooseObjects', objs: p.body.from.filter((id) => tt.names([id])[0] === 'Test Bear') } : undefined));
+    expect([tokens(t, 'Soldier'), t.names(t.hand(0))]).toStrictEqual([1, ['Forest']]);
+    const land = playTable({ battlefield: [[sergeant], []], hands: [[basic('Island')], []], libraries: [[basic('Forest')], []] });
+    fight(land, [['Test Sergeant', 1]]);
+    expect([tokens(land, 'Soldier'), land.hand(0).length]).toStrictEqual([0, 1]);
+  });
+
+  it('"rummage twice" does it twice, and "you may rummage" asks first', () => {
+    const thief = pool()[2] as CardSpec;
+    expect(readings(thief)).toStrictEqual(['understood', 'understood']);
+    const t = playTable({ battlefield: [[thief], []], hands: [[bear, cub], []], libraries: [[ogre, relic], []], shuffle: false, draw: 0 });
+    t.activate(0, 'Test Thief', abilityOf(t, 'Test Thief'));
+    expect([tokens(t, 'Treasure'), t.hand(0).length]).toStrictEqual([2, 2]);
+  });
+});
+
+describe('one object, two things said of it', () => {
+  it('"Target creature can\'t be blocked this turn and gains lifelink until end of turn"', () => {
+    const veil = card('Test Veil', 'Instant', '{1}{U}', "Target creature can't be blocked this turn and gains lifelink until end of turn.");
+    const t = playTable({ hands: [[veil], []], battlefield: [[bear], [ogre]] });
+    t.cast(0, 'Test Veil', aimAt(['Test Bear']));
+    fight(t, [['Test Bear', 1]]);
+    expect([t.life(1), t.life(0)]).toStrictEqual([38, 42]);
   });
 });

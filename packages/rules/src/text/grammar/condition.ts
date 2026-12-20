@@ -59,6 +59,9 @@ const itWords: P<Ref> = alt<P<Ref>[]>(
 
 /** "it's an Equipment", "that creature has flying", "it has two or more +1/+1 counters on it": only inside an effect. */
 const aboutIt: P<ConditionIR> = alt<P<ConditionIR>[]>(
+  // "If you discard a nonland card this way", "if a nonland card was discarded this way": the card the instruction before moved.
+  map(seq(alt(lit('you discard'), lit('you discarded')), isA, lit('this way')), ([, filter]) => ({ c: 'is' as const, what: IT, filter })),
+  map(seq(isA, lit('was discarded this way')), ([filter]) => ({ c: 'is' as const, what: IT, filter })),
   map(seq(word("it's", 'its'), isA), ([, filter]) => ({ c: 'is' as const, what: IT, filter })),
   map(seq(alt(map(lit('it is'), () => IT), map(seq(itWords, word('is', 'was')), ([r]) => r)), isA), ([what, filter]) => ({ c: 'is' as const, what, filter })),
   map(seq(alt(map(lit('it has'), () => IT), map(seq(itWords, word('has', 'had')), ([r]) => r)), atLeast, counterKind, onIt),

@@ -3,7 +3,7 @@
 // A parser takes the tokens, a position and the parse context, and gives a value with the next
 // position, or null. Choice is ordered (the first alternative that succeeds wins) unless longest()
 // is asked for. Parsers never throw and never mutate the tokens; the context is read-only.
-import type { AbilityIR } from '../../ir.js';
+import type { AbilityIR, StepIR } from '../../ir.js';
 import type { Token } from '../lexer.js';
 
 /** What every sub-grammar may need to know about the card being read. */
@@ -12,6 +12,8 @@ export interface ParseCtx {
   readonly ownSubtypes: readonly string[];
   /** Reads a quoted ability ("has \"{T}: Add {G}.\""), as a nested parse. */
   readonly compileQuoted: (text: string) => AbilityIR[];
+  /** The instructions an invented keyword action stands for ("loot"), from the reminder text that explains it; null when the word is none. */
+  readonly action?: (word: string) => StepIR[] | null;
 }
 
 export const PLAIN_CTX: ParseCtx = { ownSubtypes: [], compileQuoted: () => [] };

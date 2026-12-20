@@ -287,8 +287,21 @@ function cardFilter(f: NonNullable<Extract<StepIR, { op: 'dig' }>['filter']>): N
 /** Instructions that run over a full stop; effectBody tries them at the start of each sentence. */
 const acrossSentences: P<Steps> = alt(impulse, dig);
 
+/** An invented keyword action the cards explain in reminder text: "loot", "recruit twice". */
+const actionWord: P<Steps> = (toks, i, c) => {
+  const tk = toks[i];
+  if (!c.action || !tk || tk.k !== 'word') return null;
+  const steps = c.action(tk.w);
+  if (!steps) return null;
+  const twice = toks[i + 1];
+  const again = twice !== undefined && twice.k === 'word' && twice.w === 'twice';
+  const copy = (): StepIR[] => JSON.parse(JSON.stringify(steps)) as StepIR[];
+  return { v: again ? [...copy(), ...copy()] : copy(), i: i + (again ? 2 : 1) };
+};
+
 /** One clause; the longest reading wins. */
 export const clause: P<Steps> = longest<P<Steps>[]>(
+  actionWord,
   manaStep, draw, simplePlayerCards(['discard', 'discards'], 'discard'), simplePlayerCards(['mill', 'mills'], 'mill'), scry,
   life(['gain', 'gains'], 'gainLife'), life(['lose', 'loses'], 'loseLife'), damage, create, counters, pump,
   verbRef('destroy', 'destroy'), verbRef('exile', 'exile'), verbRef('tap', 'tap'), verbRef('untap', 'untap'), verbRef('counter', 'counter'),
@@ -369,6 +382,19 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
       steps.push(...r.v);
       i = r.i;
       continue;
+    }
+    // "... can't be blocked this turn and gains flying": the object of the clause before goes on ("it").
+    const verb = t[i];
+    const before = steps[steps.length - 1];
+    if (before && ['rule', 'pump', 'grant', 'tap', 'untap', 'counters'].includes(before.op) && verb && verb.k === 'word' && ['gains', 'gets', 'gain', 'get', 'loses'].includes(verb.w)) {
+      const it: Token = { k: 'word', w: 'it', raw: 'it', from: verb.from, to: verb.from };
+      const t2 = [...t.slice(0, i), it, ...t.slice(i)];
+      const r2 = clause(t2, i, c);
+      if (r2 && (r2.i === to + 1 || at(t2, r2.i, joiner, c) !== null || at(t2, r2.i, end, c) !== null)) {
+        steps.push(...r2.v);
+        i = r2.i - 1;
+        continue;
+      }
     }
     // Not read: skip to the next joiner after which a clause reads, and keep the words.
     let k = i + 1;

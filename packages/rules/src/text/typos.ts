@@ -36,6 +36,9 @@ export const TYPOS: readonly TypoRule[] = [
   re('\\btop (two|three|four|five|six|seven|eight|nine|ten|\\d+) card of\\b', 'top $1 cards of', 'spelling'),
   // "A: Sacrifice ~: effect": two colons for one cost (CR 602.1a).
   re('^((?:\\{[^}]+\\}\\s*,?\\s*)+):\\s*((?:sacrifice|discard|pay|remove|exile) [^:.]{1,60}):', '$1, $2:', 'loose wording'),
+  re(',\\s*$', '', 'stray comma'),
+  // "Draw a card, then discard.": a card (CR 701.9a).
+  re('\\bthen discard(?=\\s*[.,)]|\\s*$)', 'then discard a card', 'missing words'),
   // CR 702.111b: this is what menace means.
   re("(?:~|this creature|this token) can't be blocked except by two or more creatures", 'menace', 'CR 702.111b'),
   // Old templating.

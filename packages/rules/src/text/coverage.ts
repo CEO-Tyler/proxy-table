@@ -53,7 +53,7 @@ export function featuresOf(a: AbilityIR): string[] {
   const steps = (e: EffectIR): void => { for (const s of e.steps) step(s); };
   const step = (s: StepIR): void => {
     out.add('eff:' + s.op);
-    if (s.op === 'may') { steps(s.body); if (s.ifYouDo) steps(s.ifYouDo); }
+    if (s.op === 'may') { steps(s.body); if (s.ifYouDo) steps(s.ifYouDo); if (s.whenYouDo) steps(s.whenYouDo); if (s.ifYouDont) steps(s.ifYouDont); }
     if (s.op === 'modal') s.modes.forEach(steps);
     if (s.op === 'token') out.add(s.spec.predefined ? 'token:' + s.spec.predefined : 'token:described');
     if (s.op === 'addMana') out.add(typeof s.choices === 'string' ? 'mana:' + s.choices : 'mana:symbols');

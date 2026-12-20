@@ -24,6 +24,7 @@ import { alt, lit, many, map, opt, punct, seq, whole, word } from './grammar/kit
 import { cost as wholeCost, costPart, buildCost } from './grammar/cost.js';
 import { condition, ifCond } from './grammar/condition.js';
 import { effectBody } from './grammar/effect.js';
+import { RULES_WORDS } from './grammar/vocab.js';
 import { effectText } from './explain.js';
 import type { KeywordRead } from './grammar/keyword.js';
 import { keywordRead } from './grammar/keyword.js';
@@ -185,6 +186,16 @@ export function learnKeywords(cards: readonly Card[], base: KeywordBook = {}): K
       const dl = definitionLine(piece.text);
       if (dl && !Object.hasOwn(book, dl.name)) { book[dl.name] = dl.def; continue; }
       if (piece.reminders.length === 0) continue;
+      // An action word explained where it is used: "..., loot. (Draw a card, then discard a card. ...)".
+      const said = /^to ([a-z][a-z'-]+),/i.exec(piece.reminders[0] ?? '')?.[1] ?? /([A-Za-z][A-Za-z'-]{2,})[.,]?\s*$/.exec(piece.text)?.[1];
+      const action = said?.toLowerCase();
+      if (action !== undefined && piece.text.trim().split(/\s+/).length > 1 && !Object.hasOwn(book, action) && !KEYWORD_NAMES.includes(action) && !RULES_WORDS.has(action)) {
+        const def = piece.reminders.join(' ');
+        if (effectBody(action, lex(action), PLAIN_CTX_FOR_LEARNING).steps.every((s) => s.op === 'manual') && readAction(def, action, PLAIN_CTX_FOR_LEARNING) !== null) {
+          book[action] = def;
+          continue;
+        }
+      }
       const kw = inventedKeywordName(piece.text);
       if (kw && !Object.hasOwn(book, kw.name) && readKnownKeyword(piece.text, PLAIN_CTX_FOR_LEARNING) === null) {
         book[kw.name] = piece.reminders.join(' ');
@@ -209,7 +220,7 @@ export function manualTexts(a: AbilityIR): string[] {
   const steps = (e: EffectIR): void => { for (const s of e.steps) step(s); };
   const step = (s: StepIR): void => {
     if (s.op === 'manual') out.push(s.text);
-    else if (s.op === 'may') { steps(s.body); if (s.ifYouDo) steps(s.ifYouDo); if (s.whenYouDo) steps(s.whenYouDo); }
+    else if (s.op === 'may') { steps(s.body); if (s.ifYouDo) steps(s.ifYouDo); if (s.whenYouDo) steps(s.whenYouDo); if (s.ifYouDont) steps(s.ifYouDont); }
     else if (s.op === 'modal') for (const m of s.modes) steps(m);
     else if (s.op === 'delayed') steps(s.body);
     else if (s.op === 'pay') { if (s.then) steps(s.then); if (s.otherwise) steps(s.otherwise); for (const p of s.cost.parts) if (p.k === 'unread') out.push(p.text); }
@@ -249,7 +260,7 @@ export function confidenceOf(a: AbilityIR): Confidence {
     for (const s of e.steps) {
       if (s.op === 'grant') nested(s.abilities);
       else if (s.op === 'token') nested(s.spec.abilities);
-      else if (s.op === 'may') { walk(s.body); if (s.ifYouDo) walk(s.ifYouDo); if (s.whenYouDo) walk(s.whenYouDo); }
+      else if (s.op === 'may') { walk(s.body); if (s.ifYouDo) walk(s.ifYouDo); if (s.whenYouDo) walk(s.whenYouDo); if (s.ifYouDont) walk(s.ifYouDont); }
       else if (s.op === 'modal') s.modes.forEach(walk);
       else if (s.op === 'delayed') walk(s.body);
       else if (s.op === 'pay' || s.op === 'if') { if (s.then) walk(s.then); if (s.otherwise) walk(s.otherwise); }
@@ -293,7 +304,7 @@ function numberTargets(body: AbilityBody): AbilityBody {
       case 'fight': { const a = ref(s.a); return { ...s, a, b: ref(s.b) }; }
       case 'attach': { const what = ref(s.what); return { ...s, what, to: ref(s.to) }; }
       case 'token': return s.spec.copyOf ? { ...s, spec: { ...s.spec, copyOf: ref(s.spec.copyOf) } } : s;
-      case 'may': return drop({ ...s, body: steps(s.body), ifYouDo: opt(s.ifYouDo), whenYouDo: opt(s.whenYouDo) });
+      case 'may': return drop({ ...s, body: steps(s.body), ifYouDo: opt(s.ifYouDo), whenYouDo: opt(s.whenYouDo), ifYouDont: opt(s.ifYouDont) });
       case 'modal': return { ...s, modes: s.modes.map(steps) };
       case 'delayed': return { ...s, body: steps(s.body) };
       default: return s;
@@ -625,9 +636,33 @@ function compileDefinition(name: string, def: string, span: Span, f: FaceCtx, mo
   return out.map((a) => ({ ...a, span, why: a.why ? 'keyword ' + name + ': ' + a.why : 'keyword ' + name }));
 }
 
+/** The instructions of each invented keyword action, by book: read once, null when the explanation is no plain effect. */
+const ACTIONS = new WeakMap<KeywordBook, Map<string, StepIR[] | null>>();
+
+/** What an action word's explanation says to do ("Draw a card, then discard a card. If ..."); null when it does not read whole. */
+function readAction(def: string, word: string, c: ParseCtx): StepIR[] | null {
+  const own = def.replace(new RegExp('^to ' + word + ',\\s*', 'i'), '');
+  const text = splitAbilities(normalizeText(own, { name: '', subtypes: [] })).pieces.map((p) => p.text.replace(/[.,;]?\s*$/, '.')).join(' ');
+  const steps = effectBody(text, lex(text), c).steps;
+  return steps.length === 0 || JSON.stringify(steps).includes('"op":"manual"') ? null : steps;
+}
+
+function actionSteps(f: FaceCtx, word: string): StepIR[] | null {
+  if (f.depth > 2 || !Object.hasOwn(f.book, word)) return null;
+  let known = ACTIONS.get(f.book);
+  if (!known) { known = new Map(); ACTIONS.set(f.book, known); }
+  if (!known.has(word)) {
+    // Set first: an explanation that uses its own word reads as nothing.
+    known.set(word, null);
+    known.set(word, readAction(f.book[word] as string, word, { ownSubtypes: f.pool, compileQuoted: () => [] }));
+  }
+  return known.get(word) ?? null;
+}
+
 function parseCtxFor(f: FaceCtx): ParseCtx {
   return {
     ownSubtypes: [...f.subtypes, ...f.pool],
+    action: (word: string): StepIR[] | null => actionSteps(f, word),
     compileQuoted: (text: string): AbilityIR[] => {
       if (f.depth > 2) return [];
       const inner: FaceCtx = { ...f, depth: f.depth + 1, isSpell: false };
