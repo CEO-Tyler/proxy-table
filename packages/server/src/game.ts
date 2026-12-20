@@ -11,16 +11,16 @@ import type {
   PlayerView,
   PublicZone,
   ServerMsg,
-  TurnInfo,
   Zone,
 } from '@proxytable/shared';
 import { LIMITS, PHASES, PUBLIC_ZONES, ZONES } from '@proxytable/shared';
 import { declareAttack } from './attack.js';
 import { nameHolder, seatToReclaim } from './reclaim.js';
 import { closeGap } from './seatShift.js';
-import { changeSettings, initialSettings, settingsFor, type ChosenSettings } from './settings.js';
+import { changeSettings, initialSettings } from './settings.js';
 import { restoreFace, transform } from './transform.js';
 import * as v from './validate.js';
+import { currentTurn, emptyZones, player, randomInt, Refused, settings, type CardState, type GameState, type PlayerState, type SeatInfo } from './game/state.js';
 
 export interface GameOptions {
   /** Uniform [0, 1) source for shuffles, dice and first-player choice. */
@@ -32,54 +32,12 @@ export interface GameOptions {
 
 export type JoinResult = { seat: number; seatKey: string } | { error: string };
 
-interface CardState {
-  iid: string;
-  ref: CardRef;
-  /** The original face while another is showing (see transform.ts). */
-  front?: CardRef;
-  owner: number;
-  tapped: boolean;
-  faceDown: boolean;
-  counters: Record<string, number>;
-  pos?: { x: number; y: number };
-  token: boolean;
-  commander: boolean;
-}
-
-interface PlayerState {
-  deck: { cards: CardRef[]; commanders: CardRef[] } | null;
-  life: number;
-  counters: Record<string, number>;
-  zones: Record<Zone, CardState[]>;
-  mulligans: number;
-  owedBottom: number;
-  /** iids of library cards the owner is looking at (a set; the view orders them top first). */
-  looking: string[];
-  /** iids of hand or library cards the owner has revealed to everyone. */
-  revealed: string[];
-}
-
 /**
  * Actions nothing can be undone past: undoing them would roll the dice again, or take back cards
  * a player has already seen. Any action that shows hidden cards to anyone (a draw, a look, a mill,
  * a reveal, a pass or phase change that draws) is final in the same way: see `showedHidden`.
  */
 const FINAL = new Set(['start', 'mulligan', 'shuffle']);
-
-/** Everything an undo restores. Seats (names, keys, connection) and the log live outside it. */
-interface TableState {
-  started: boolean;
-  turn: TurnInfo | null;
-  /** The active player's Draw step has been passed this turn (drawn or skipped). */
-  drewThisTurn: boolean;
-  players: PlayerState[];
-}
-
-interface SeatInfo {
-  name: string;
-  seatKey: string;
-  connected: boolean;
-}
 
 const HAND_SIZE = 7;
 const LOG_KEEP = 200;
@@ -95,12 +53,6 @@ const IID_PART = 36 ** 5;
 const VALUE_LIMIT = 1_000_000;
 const TAX_STEP = 2;
 const DRAW_INDEX = PHASES.indexOf('Draw');
-
-class Refused extends Error {}
-
-function emptyZones(): Record<Zone, CardState[]> {
-  return { library: [], hand: [], battlefield: [], graveyard: [], exile: [], command: [] };
-}
 
 /** Adds delta to rec[key] (own properties only), dropping the key at 0. */
 function bump(rec: Record<string, number>, key: string, delta: number): void {
@@ -134,29 +86,22 @@ function isPublic(zone: Zone): zone is PublicZone {
 }
 
 export class Game {
-  private readonly rng: () => number;
-  /** Changed in the lobby by `settings` messages; outside the table, so undo leaves it alone. */
-  private chosen: ChosenSettings;
-  private readonly newSeatKey: () => string;
-  private table: TableState = { started: false, turn: null, drewThisTurn: false, players: [] };
-  private readonly seats: SeatInfo[] = [];
-  private readonly logLines: string[] = [];
-  private readonly outbox = new Map<number, ServerMsg[]>();
-  private undoSlot: { seat: number; table: TableState } | null = null;
-  /** Every iid handed out, so none is ever reused. */
-  private readonly issued = new Set<string>();
-  /** The message being applied has shown someone cards they could not see before. */
-  private showedHidden = false;
+  /** Everything the game holds (game/state.ts); the modules under game/ act on it. */
+  private readonly g: GameState;
 
   constructor(opts: GameOptions) {
-    this.rng = opts.rng;
-    this.chosen = initialSettings(opts.settings);
-    this.newSeatKey = opts.newSeatKey ?? (() => globalThis.crypto.randomUUID());
-  }
-
-  /** The settings in force; an unchosen first-draw skip follows the number of seats. */
-  private get settings(): GameSettings {
-    return settingsFor(this.chosen, this.seats.length);
+    this.g = {
+      rng: opts.rng,
+      chosen: initialSettings(opts.settings),
+      newSeatKey: opts.newSeatKey ?? (() => globalThis.crypto.randomUUID()),
+      table: { started: false, turn: null, drewThisTurn: false, players: [] },
+      seats: [],
+      logLines: [],
+      outbox: new Map(),
+      undoSlot: null,
+      issued: new Set(),
+      showedHidden: false,
+    };
   }
 
   // ---- seats -------------------------------------------------------------------------------
@@ -171,13 +116,13 @@ export class Game {
    */
   join(name: string, seatKey?: string): JoinResult {
     if (seatKey !== undefined) {
-      const seat = this.seats.findIndex((s) => s.seatKey === seatKey);
-      const info = this.seats[seat];
+      const seat = this.g.seats.findIndex((s) => s.seatKey === seatKey);
+      const info = this.g.seats[seat];
       if (info) {
         info.connected = true;
-        this.outbox.set(seat, []);
+        this.g.outbox.set(seat, []);
         const renamed = v.cleanText(name, 1, LIMITS.maxName);
-        if (renamed !== null && renamed !== info.name && nameHolder(this.seats, renamed, seat) === null) {
+        if (renamed !== null && renamed !== info.name && nameHolder(this.g.seats, renamed, seat) === null) {
           this.log(`${info.name} reconnected as ${renamed}`);
           info.name = renamed;
         } else {
@@ -186,25 +131,25 @@ export class Game {
         return { seat, seatKey: info.seatKey };
       }
     }
-    if (this.table.started) return this.reclaim(name);
-    const holder = nameHolder(this.seats, name);
+    if (this.g.table.started) return this.reclaim(name);
+    const holder = nameHolder(this.g.seats, name);
     if (holder !== null) {
       const taken = this.reclaim(name);
       return 'error' in taken ? { error: `Someone called "${holder}" is already at this table. Join with a different name.` } : taken;
     }
-    if (this.seats.length >= LIMITS.maxPlayers) return { error: 'The room is full.' };
-    const seat = this.seats.length;
+    if (this.g.seats.length >= LIMITS.maxPlayers) return { error: 'The room is full.' };
+    const seat = this.g.seats.length;
     let spare = 1;
-    while (nameHolder(this.seats, `Player ${spare}`) !== null) spare += 1;
+    while (nameHolder(this.g.seats, `Player ${spare}`) !== null) spare += 1;
     const info: SeatInfo = {
       name: v.cleanText(name, 1, LIMITS.maxName) ?? `Player ${spare}`,
-      seatKey: this.newSeatKey(),
+      seatKey: this.g.newSeatKey(),
       connected: true,
     };
-    this.seats.push(info);
-    this.table.players.push({
+    this.g.seats.push(info);
+    this.g.table.players.push({
       deck: null,
-      life: this.settings.startingLife,
+      life: settings(this.g).startingLife,
       counters: {},
       zones: emptyZones(),
       mulligans: 0,
@@ -213,30 +158,30 @@ export class Game {
       revealed: [],
     });
     // An earlier snapshot would not know this seat; drop it rather than restore a table without it.
-    this.undoSlot = null;
-    this.outbox.set(seat, []);
+    this.g.undoSlot = null;
+    this.g.outbox.set(seat, []);
     this.log(`${info.name} joined (seat ${seat + 1})`);
     return { seat, seatKey: info.seatKey };
   }
 
   /** A disconnected seat taken back by name (reclaim.ts). The old key stops working. */
   private reclaim(name: string): JoinResult {
-    const seat = seatToReclaim(this.seats, name);
+    const seat = seatToReclaim(this.g.seats, name);
     if (typeof seat !== 'number') return seat;
-    const info = this.seats[seat]!;
-    info.seatKey = this.newSeatKey();
+    const info = this.g.seats[seat]!;
+    info.seatKey = this.g.newSeatKey();
     info.connected = true;
-    this.outbox.set(seat, []);
+    this.g.outbox.set(seat, []);
     this.log(`${info.name}'s seat was rejoined from a new browser`);
     return { seat, seatKey: info.seatKey };
   }
 
   /** The seat stays reserved and its state kept; views show connected: false. */
   disconnect(seat: number): void {
-    const info = this.seats[seat];
+    const info = this.g.seats[seat];
     if (!info || !info.connected) return;
     info.connected = false;
-    this.outbox.set(seat, []);
+    this.g.outbox.set(seat, []);
     this.log(`${info.name} disconnected`);
   }
 
@@ -246,34 +191,34 @@ export class Game {
    * its player's.
    */
   removeSeat(seat: number): boolean {
-    const info = this.seats[seat];
-    if (!info || this.table.started) return false;
-    this.seats.splice(seat, 1);
-    this.table.players.splice(seat, 1);
-    closeGap(this.outbox, seat);
+    const info = this.g.seats[seat];
+    if (!info || this.g.table.started) return false;
+    this.g.seats.splice(seat, 1);
+    this.g.table.players.splice(seat, 1);
+    closeGap(this.g.outbox, seat);
     // A snapshot still holds the freed seat.
-    this.undoSlot = null;
+    this.g.undoSlot = null;
     this.log(`${info.name} left`);
     return true;
   }
 
   get started(): boolean {
-    return this.table.started;
+    return this.g.table.started;
   }
 
   /** The seat this key belongs to, or -1. */
   seatOfKey(seatKey: string): number {
-    return this.seats.findIndex((s) => s.seatKey === seatKey);
+    return this.g.seats.findIndex((s) => s.seatKey === seatKey);
   }
 
   seatStatus(): { seatKey: string; connected: boolean }[] {
-    return this.seats.map(({ seatKey, connected }) => ({ seatKey, connected }));
+    return this.g.seats.map(({ seatKey, connected }) => ({ seatKey, connected }));
   }
 
   /** Log lines and errors queued for this seat since the last call (empty while disconnected). */
   takeMessages(seat: number): ServerMsg[] {
-    const queue = this.outbox.get(seat) ?? [];
-    this.outbox.set(seat, []);
+    const queue = this.g.outbox.get(seat) ?? [];
+    this.g.outbox.set(seat, []);
     return queue;
   }
 
@@ -281,16 +226,16 @@ export class Game {
 
   /** Never throws. A refused or malformed message queues an error for the seat and changes nothing. */
   applyMessage(seat: number, msg: ClientMsg): void {
-    if (!this.seats[seat]) return;
+    if (!this.g.seats[seat]) return;
     const raw: unknown = msg;
     if (!v.isObject(raw) || typeof raw.t !== 'string') return this.error(seat, 'Malformed message.');
-    const before = structuredClone(this.table);
-    this.showedHidden = false;
+    const before = structuredClone(this.g.table);
+    this.g.showedHidden = false;
     try {
       const acted = this.dispatch(seat, raw);
-      if (acted) this.undoSlot = FINAL.has(raw.t) || this.showedHidden ? null : { seat, table: before };
+      if (acted) this.g.undoSlot = FINAL.has(raw.t) || this.g.showedHidden ? null : { seat, table: before };
     } catch (e) {
-      this.table = before;
+      this.g.table = before;
       this.error(seat, e instanceof Refused ? e.message : 'That action could not be applied.');
     }
   }
@@ -306,7 +251,7 @@ export class Game {
       }
       case 'die': {
         if (!v.intIn(m.sides, LIMITS.minDieSides, LIMITS.maxDieSides)) throw new Refused('A die needs 2 to 1000 sides.');
-        const roll = 1 + this.randomInt(m.sides);
+        const roll = 1 + randomInt(this.g, m.sides);
         this.log(
           m.sides === 2
             ? `${this.name(seat)} flips a coin: ${roll === 1 ? 'heads' : 'tails'}`
@@ -330,8 +275,8 @@ export class Game {
         return false;
     }
 
-    if (!this.table.started) throw new Refused('The game has not started yet.');
-    const p = this.player(seat);
+    if (!this.g.table.started) throw new Refused('The game has not started yet.');
+    const p = player(this.g, seat);
     switch (m.t) {
       case 'draw': {
         if (!v.intIn(m.n, 1, LIMITS.maxDraw)) throw new Refused('Draw 1 to 20 cards.');
@@ -364,7 +309,7 @@ export class Game {
         const n = m.n === 'all' ? size : m.n;
         if (!v.intIn(n, 1, size)) throw new Refused(`Look at 1 to ${size} cards (or 'all').`);
         p.looking = p.zones.library.slice(0, n).map((c) => c.iid);
-        this.showedHidden = true;
+        this.g.showedHidden = true;
         this.log(
           m.n === 'all'
             ? `${this.name(seat)} searches their library`
@@ -387,7 +332,7 @@ export class Game {
           card.faceDown = false;
         }
         p.zones[m.to].push(...milled);
-        this.showedHidden = true;
+        this.g.showedHidden = true;
         this.log(`${this.name(seat)} mills ${nameList(milled)} to ${m.to}`);
         return true;
       }
@@ -403,7 +348,7 @@ export class Game {
           return found.card;
         });
         for (const c of cards) if (!p.revealed.includes(c.iid)) p.revealed.push(c.iid);
-        this.showedHidden = true;
+        this.g.showedHidden = true;
         this.log(`${this.name(seat)} reveals ${nameList(cards)}`);
         return true;
       }
@@ -476,13 +421,13 @@ export class Game {
       case 'phase': {
         const target = v.phase(m.phase);
         if (!target) throw new Refused('Unknown phase.');
-        if (this.turn().activeSeat !== seat) throw new Refused('Only the active player changes the phase.');
+        if (currentTurn(this.g).activeSeat !== seat) throw new Refused('Only the active player changes the phase.');
         this.enterPhase(target);
         this.log(`${this.name(seat)} moves to ${target}`);
         return true;
       }
       case 'attack': {
-        const result = declareAttack(seat, m.seat, this.turn().activeSeat, this.seats.length);
+        const result = declareAttack(seat, m.seat, currentTurn(this.g).activeSeat, this.g.seats.length);
         if ('refused' in result) throw new Refused(result.refused);
         this.log(`${this.name(seat)} declares an attack on ${this.name(result.to)}`);
         this.broadcastCue({ t: 'cue', cue: 'attack', from: seat, to: result.to });
@@ -499,7 +444,7 @@ export class Game {
   // ---- lobby -------------------------------------------------------------------------------
 
   private setDeck(seat: number, m: Record<string, unknown>): void {
-    if (this.table.started) throw new Refused('Decks can only be changed in the lobby.');
+    if (this.g.table.started) throw new Refused('Decks can only be changed in the lobby.');
     const cards = v.cardRefs(m.cards, LIMITS.maxDeckSize);
     const commanders = v.cardRefs(m.commanders, LIMITS.maxCommanders);
     if (!cards || !commanders) throw new Refused('Malformed deck.');
@@ -507,31 +452,31 @@ export class Game {
     if (libraryOf({ cards, commanders }).length + commanders.length > LIMITS.maxDeckSize) {
       throw new Refused('A deck holds at most 400 cards.');
     }
-    this.player(seat).deck = { cards, commanders };
+    player(this.g, seat).deck = { cards, commanders };
     const cmdr = commanders.length ? `; commander: ${commanders.map((c) => c.name).join(', ')}` : '';
     this.log(`${this.name(seat)} chose a deck (${cards.length} cards${cmdr})`);
   }
 
   private changeSettings(seat: number, m: Record<string, unknown>): void {
-    if (this.table.started) throw new Refused('Settings can only be changed before the game starts.');
-    const result = changeSettings(this.chosen, m, this.seats.length);
+    if (this.g.table.started) throw new Refused('Settings can only be changed before the game starts.');
+    const result = changeSettings(this.g.chosen, m, this.g.seats.length);
     if (!result) throw new Refused('Malformed settings.');
-    this.chosen = result.chosen;
-    for (const p of this.table.players) p.life = this.chosen.startingLife;
+    this.g.chosen = result.chosen;
+    for (const p of this.g.table.players) p.life = this.g.chosen.startingLife;
     if (result.notes.length > 0) this.log(`${this.name(seat)} changed the settings: ${result.notes.join(', ')}`);
   }
 
   /** Every seated player must have sent a deck. */
   private start(): void {
-    if (this.table.started) throw new Refused('The game has already started.');
-    const waiting = this.seats.filter((_, i) => !this.table.players[i]?.deck).map((s) => s.name);
+    if (this.g.table.started) throw new Refused('The game has already started.');
+    const waiting = this.g.seats.filter((_, i) => !this.g.table.players[i]?.deck).map((s) => s.name);
     if (waiting.length) throw new Refused(`Waiting for decks from: ${waiting.join(', ')}`);
-    this.table.players.forEach((p, seat) => {
+    this.g.table.players.forEach((p, seat) => {
       const deck = p.deck!;
       p.zones = emptyZones();
       p.zones.library = libraryOf(deck).map((ref) => this.newCard(ref, seat));
       p.zones.command = deck.commanders.map((ref) => this.newCard(ref, seat, { commander: true }));
-      p.life = this.settings.startingLife;
+      p.life = settings(this.g).startingLife;
       p.counters = {};
       p.mulligans = 0;
       p.owedBottom = 0;
@@ -540,10 +485,10 @@ export class Game {
       this.shuffleLibrary(p);
       this.drawQuiet(p, HAND_SIZE);
     });
-    const first = this.randomInt(this.table.players.length);
-    this.table.started = true;
-    this.table.turn = { activeSeat: first, phase: 'Untap', number: 1 };
-    this.table.drewThisTurn = false;
+    const first = randomInt(this.g, this.g.table.players.length);
+    this.g.table.started = true;
+    this.g.table.turn = { activeSeat: first, phase: 'Untap', number: 1 };
+    this.g.table.drewThisTurn = false;
     this.log(`The game starts. ${this.name(first)} goes first.`);
   }
 
@@ -554,14 +499,14 @@ export class Game {
    * untaps (autoUntap), draws (autoDraw), and lands in Main1.
    */
   private passTurn(seat: number): void {
-    const turn = this.turn();
-    if (turn.activeSeat !== seat && this.seats[turn.activeSeat]?.connected !== false) {
+    const turn = currentTurn(this.g);
+    if (turn.activeSeat !== seat && this.g.seats[turn.activeSeat]?.connected !== false) {
       throw new Refused('Only the active player can pass the turn.');
     }
-    const next = (turn.activeSeat + 1) % this.table.players.length;
-    this.table.turn = { activeSeat: next, phase: 'Untap', number: turn.number + 1 };
-    this.table.drewThisTurn = false;
-    if (this.settings.autoUntap) for (const c of this.player(next).zones.battlefield) c.tapped = false;
+    const next = (turn.activeSeat + 1) % this.g.table.players.length;
+    this.g.table.turn = { activeSeat: next, phase: 'Untap', number: turn.number + 1 };
+    this.g.table.drewThisTurn = false;
+    if (settings(this.g).autoUntap) for (const c of player(this.g, next).zones.battlefield) c.tapped = false;
     const passes = seat === turn.activeSeat ? 'passes the turn.' : `passes the turn for ${this.name(turn.activeSeat)}, who is disconnected.`;
     this.log(`${this.name(seat)} ${passes} Turn ${turn.number + 1}: ${this.name(next)}`);
     this.enterPhase('Main1');
@@ -569,11 +514,11 @@ export class Game {
 
   /** Crossing into the Draw step (or later) for the first time this turn performs the turn draw. */
   private enterPhase(target: Phase): void {
-    const turn = this.turn();
-    if (PHASES.indexOf(target) >= DRAW_INDEX && !this.table.drewThisTurn) {
-      this.table.drewThisTurn = true;
-      const skip = turn.number === 1 && this.settings.skipFirstDraw;
-      if (this.settings.autoDraw && !skip) this.draw(turn.activeSeat, 1);
+    const turn = currentTurn(this.g);
+    if (PHASES.indexOf(target) >= DRAW_INDEX && !this.g.table.drewThisTurn) {
+      this.g.table.drewThisTurn = true;
+      const skip = turn.number === 1 && settings(this.g).skipFirstDraw;
+      if (settings(this.g).autoDraw && !skip) this.draw(turn.activeSeat, 1);
     }
     turn.phase = target;
   }
@@ -587,7 +532,7 @@ export class Game {
     if (pos === null) throw new Refused('Bad position.');
     if (m.index !== undefined && !v.intIn(m.index, -1000, 1000)) throw new Refused('Bad index.');
     if (m.faceDown !== undefined && typeof m.faceDown !== 'boolean') throw new Refused('Bad face-down flag.');
-    const p = this.player(seat);
+    const p = player(this.g, seat);
     const { card, zone: from } = this.ownCard(seat, m.iid);
     const before = this.label(card, from);
 
@@ -631,7 +576,7 @@ export class Game {
   }
 
   private draw(seat: number, n: number): void {
-    const p = this.player(seat);
+    const p = player(this.g, seat);
     const drawn = this.drawQuiet(p, n);
     if (drawn < n) this.log(`${this.name(seat)} tries to draw from an empty library`);
     if (drawn > 0) this.log(`${this.name(seat)} draws ${drawn === 1 ? 'a card' : `${drawn} cards`}`);
@@ -646,7 +591,7 @@ export class Game {
       p.zones.hand.push(card);
       drawn += 1;
     }
-    if (drawn > 0) this.showedHidden = true;
+    if (drawn > 0) this.g.showedHidden = true;
     return drawn;
   }
 
@@ -656,15 +601,9 @@ export class Game {
     p.looking = [];
     p.revealed = p.revealed.filter((id) => p.zones.hand.some((c) => c.iid === id));
     for (let i = lib.length - 1; i > 0; i--) {
-      const j = this.randomInt(i + 1);
+      const j = randomInt(this.g, i + 1);
       [lib[i], lib[j]] = [lib[j]!, lib[i]!];
     }
-  }
-
-  private randomInt(n: number): number {
-    const r = this.rng();
-    const x = Number.isFinite(r) ? Math.floor(r * n) : 0;
-    return Math.min(n - 1, Math.max(0, x));
   }
 
   private newCard(ref: CardRef, owner: number, flags: { token?: boolean; commander?: boolean } = {}): CardState {
@@ -685,11 +624,11 @@ export class Game {
    * was drawn. iids are never reused (the record is outside undo snapshots).
    */
   private nextIid(): string {
-    const part = (): string => this.randomInt(IID_PART).toString(36).padStart(5, '0');
+    const part = (): string => randomInt(this.g, IID_PART).toString(36).padStart(5, '0');
     let id = `c${part()}${part()}`;
     // Only a random source that repeats itself gets here.
-    if (this.issued.has(id)) id = `${id}-${this.issued.size}`;
-    this.issued.add(id);
+    if (this.g.issued.has(id)) id = `${id}-${this.g.issued.size}`;
+    this.g.issued.add(id);
     return id;
   }
 
@@ -741,7 +680,7 @@ export class Game {
    */
   private ownCard(seat: number, rawIid: unknown): { card: CardState; zone: Zone } {
     const id = v.iid(rawIid);
-    const p = this.player(seat);
+    const p = player(this.g, seat);
     if (id !== null) {
       for (const zone of ZONES) {
         const card = p.zones[zone].find((c) => c.iid === id);
@@ -762,7 +701,7 @@ export class Game {
   }
 
   private zoneOf(card: CardState): Zone | undefined {
-    const p = this.table.players[card.owner];
+    const p = this.g.table.players[card.owner];
     return p ? ZONES.find((z) => p.zones[z].includes(card)) : undefined;
   }
 
@@ -770,13 +709,13 @@ export class Game {
 
   /** One step: the seat's own last action, only while no other seat has acted since. */
   private undo(seat: number): void {
-    if (!this.undoSlot || this.undoSlot.seat !== seat) {
+    if (!this.g.undoSlot || this.g.undoSlot.seat !== seat) {
       throw new Refused("Nothing to undo: draws, looks, mills, reveals, shuffles, mulligans and the start are final, and so is anything before another player's action.");
     }
-    this.table = this.undoSlot.table;
-    this.undoSlot = null;
+    this.g.table = this.g.undoSlot.table;
+    this.g.undoSlot = null;
     // In the lobby the snapshot may be older than the settings; life always shows the current ones.
-    if (!this.table.started) for (const p of this.table.players) p.life = this.settings.startingLife;
+    if (!this.g.table.started) for (const p of this.g.table.players) p.life = settings(this.g).startingLife;
     this.log(`${this.name(seat)} undoes their last action`);
   }
 
@@ -784,8 +723,8 @@ export class Game {
 
   /** What one seat may see. An unknown seat gets the public view with no hand. */
   viewFor(seat: number): PlayerView {
-    const players: PlayerSummary[] = this.seats.map((info, i) => {
-      const p = this.table.players[i]!;
+    const players: PlayerSummary[] = this.g.seats.map((info, i) => {
+      const p = this.g.table.players[i]!;
       const zones = {} as Record<PublicZone, CardView[]>;
       for (const z of PUBLIC_ZONES) zones[z] = p.zones[z].map((c) => this.cardView(c, seat));
       return {
@@ -803,16 +742,16 @@ export class Game {
         owedBottom: p.owedBottom,
       };
     });
-    const own = this.table.players[seat];
+    const own = this.g.table.players[seat];
     return {
       seat,
-      started: this.table.started,
-      turn: this.table.turn ? { ...this.table.turn } : null,
+      started: this.g.table.started,
+      turn: this.g.table.turn ? { ...this.g.table.turn } : null,
       players,
       hand: own ? own.zones.hand.map((c) => this.cardView(c, seat)) : [],
       looking: own ? own.zones.library.filter((c) => own.looking.includes(c.iid)).map((c) => this.cardView(c, seat)) : [],
       // In the order they were revealed, wherever each card is now: the order must not show a draw.
-      revealed: this.table.players.flatMap((p, owner) => {
+      revealed: this.g.table.players.flatMap((p, owner) => {
         const hidden = [...p.zones.hand, ...p.zones.library];
         return p.revealed.flatMap((id) => {
           const c = hidden.find((x) => x.iid === id);
@@ -820,7 +759,7 @@ export class Game {
         });
       }),
       log: this.recentLog(),
-      settings: { ...this.settings },
+      settings: { ...settings(this.g) },
     };
   }
 
@@ -845,49 +784,38 @@ export class Game {
 
   // ---- helpers -----------------------------------------------------------------------------
 
-  private player(seat: number): PlayerState {
-    const p = this.table.players[seat];
-    if (!p) throw new Refused('No such seat.');
-    return p;
-  }
-
-  private turn(): TurnInfo {
-    if (!this.table.turn) throw new Refused('The game has not started yet.');
-    return this.table.turn;
-  }
-
   private name(seat: number): string {
-    return this.seats[seat]?.name ?? `Seat ${seat + 1}`;
+    return this.g.seats[seat]?.name ?? `Seat ${seat + 1}`;
   }
 
   /** The newest lines, oldest first: at most LOG_VIEW of them and LOG_VIEW_CHARS characters. */
   private recentLog(): string[] {
-    let from = this.logLines.length;
+    let from = this.g.logLines.length;
     let size = 0;
-    while (from > 0 && this.logLines.length - from < LOG_VIEW) {
-      size += this.logLines[from - 1]!.length;
+    while (from > 0 && this.g.logLines.length - from < LOG_VIEW) {
+      size += this.g.logLines[from - 1]!.length;
       if (size > LOG_VIEW_CHARS) break;
       from -= 1;
     }
-    return this.logLines.slice(from);
+    return this.g.logLines.slice(from);
   }
 
   private log(line: string): void {
     const text = line.length > LOG_LINE_MAX ? `${line.slice(0, LOG_LINE_MAX - 1)}…` : line;
-    this.logLines.push(text);
-    if (this.logLines.length > LOG_KEEP) this.logLines.splice(0, this.logLines.length - LOG_KEEP);
-    this.seats.forEach((s, i) => {
-      if (s.connected) this.outbox.get(i)?.push({ t: 'log', text });
+    this.g.logLines.push(text);
+    if (this.g.logLines.length > LOG_KEEP) this.g.logLines.splice(0, this.g.logLines.length - LOG_KEEP);
+    this.g.seats.forEach((s, i) => {
+      if (s.connected) this.g.outbox.get(i)?.push({ t: 'log', text });
     });
   }
 
   private broadcastCue(message: ServerMsg): void {
-    this.seats.forEach((s, i) => {
-      if (s.connected) this.outbox.get(i)?.push(message);
+    this.g.seats.forEach((s, i) => {
+      if (s.connected) this.g.outbox.get(i)?.push(message);
     });
   }
 
   private error(seat: number, text: string): void {
-    if (this.seats[seat]?.connected) this.outbox.get(seat)?.push({ t: 'error', text });
+    if (this.g.seats[seat]?.connected) this.g.outbox.get(seat)?.push({ t: 'error', text });
   }
 }

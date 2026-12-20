@@ -39,7 +39,7 @@ interface Internals {
 
 /** Test-only reading of the game's private state. */
 function internals(game: Game): Internals {
-  return game as unknown as Internals;
+  return (game as unknown as { g: Internals }).g;
 }
 
 const SEATS = 3;
