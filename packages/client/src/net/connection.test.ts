@@ -299,6 +299,110 @@ describe('a refused join', () => {
   });
 });
 
+describe('a seat the server no longer knows', () => {
+  it('is reported when the server answers a kept key with a different one', () => {
+    seats.setSeatKey('ABCD', 'old-key');
+    const conn = open();
+    last().open();
+    expect(last().sent).toEqual([{ t: 'join', room: 'ABCD', name: 'Ann', seatKey: 'old-key' }]);
+    last().seat('new-key');
+    expect(conn.replacedSeat).toBe(true);
+    expect(seats.seatKey('ABCD')).toBe('new-key');
+  });
+
+  it('is not reported for a first join or when the key was honoured', () => {
+    const first = open();
+    last().open();
+    last().seat('key-1');
+    expect(first.replacedSeat).toBe(false);
+    last().drop(1006);
+    vi.advanceTimersByTime(500);
+    last().open();
+    last().seat('key-1');
+    expect(first.replacedSeat).toBe(false);
+  });
+});
+
+describe('waking up after sleep', () => {
+  let wake: () => void;
+  const openWatching = (): Connection =>
+    connect('ws://table/ws', 'ABCD', 'Ann', {
+      seats,
+      createSocket: (url) => {
+        const socket = new FakeSocket(url);
+        sockets.push(socket);
+        return socket;
+      },
+      watchWake: (cb) => {
+        wake = cb;
+        return () => {};
+      },
+    });
+
+  it('replaces a seated socket that may be dead, joining again with the same key', () => {
+    const conn = openWatching();
+    last().open();
+    last().seat('key-1');
+    const old = last();
+    wake();
+    expect(old.closedByClient).toBe(true);
+    expect(sockets).toHaveLength(2);
+    expect(conn.status).toEqual({ state: 'connecting' });
+    last().open();
+    expect(last().sent).toEqual([{ t: 'join', room: 'ABCD', name: 'Ann', seatKey: 'key-1' }]);
+    old.drop(1006); // the old socket finally reports its close: nobody listens
+    expect(sockets).toHaveLength(2);
+    last().seat('key-1');
+    expect(conn.status).toEqual({ state: 'joined' });
+  });
+
+  it('skips the wait when the connection was already lost', () => {
+    const conn = openWatching();
+    last().open();
+    last().seat();
+    last().drop(1006);
+    expect(conn.status).toMatchObject({ state: 'waiting' });
+    wake();
+    expect(sockets).toHaveLength(2);
+    expect(conn.status).toEqual({ state: 'connecting' });
+  });
+
+  it('leaves a refusal, a takeover and a closed connection alone', () => {
+    const refused = openWatching();
+    last().open();
+    last().receive({ t: 'error', text: 'The room is full.' });
+    last().drop(1000);
+    expect(refused.status.state).toBe('refused');
+    wake();
+    expect(sockets).toHaveLength(1);
+    refused.close();
+    wake();
+    expect(sockets).toHaveLength(1);
+  });
+
+  it('notices a long gap between its own timer ticks (the computer slept)', () => {
+    const conn = open();
+    last().open();
+    last().seat();
+    vi.advanceTimersByTime(60_000); // ticks arrive on time: no wake
+    expect(sockets).toHaveLength(1);
+    vi.setSystemTime(Date.now() + 10 * 60_000);
+    vi.advanceTimersByTime(5000);
+    expect(sockets).toHaveLength(2);
+    expect(conn.status).toEqual({ state: 'connecting' });
+  });
+
+  it('stops watching when the connection is closed', () => {
+    const conn = open();
+    last().open();
+    last().seat();
+    conn.close();
+    vi.setSystemTime(Date.now() + 10 * 60_000);
+    vi.advanceTimersByTime(60_000);
+    expect(sockets).toHaveLength(1);
+  });
+});
+
 describe('closing', () => {
   it('closes the socket and never reconnects', () => {
     const conn = open();

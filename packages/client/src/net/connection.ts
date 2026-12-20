@@ -4,6 +4,12 @@
 // closes sockets that do not join). A lost connection is retried with growing waits. Two things are
 // never retried on their own: a seat taken over by another tab (4001), which would make the two tabs
 // fight, and a join the server refused.
+//
+// The server pings every socket (a protocol-level ping the page cannot see) and drops one that does
+// not answer, but a laptop that slept learns nothing until the network layer gives up, which can
+// take minutes. So the connection also reconnects on its own when the computer wakes up: when its own
+// timer finds a long gap between ticks, when the tab comes back after a long time hidden, and when
+// the browser says it is online again. No message is added to the protocol: a reconnect is a join.
 import type { ClientMsg, ServerMsg } from '@proxytable/shared';
 import { createSeatStore, type SeatStore } from './seatStore.js';
 
@@ -14,6 +20,11 @@ const CLOSE_TAKEN_OVER = 4001;
 const REFUSED_GRACE_MS = 1000;
 /** A connection seated for this long was a good one, so the next loss starts with short waits again. */
 const STABLE_MS = 10_000;
+/** The watch timer ticks this often; a tick this much late means the computer was asleep. */
+const TICK_MS = 5000;
+const SLEEP_GAP_MS = 45_000;
+/** A tab hidden at least this long may have lost its socket without noticing. */
+const HIDDEN_WAKE_MS = 30_000;
 
 /** The part of the browser's `WebSocket` used here. */
 export interface SocketLike {
@@ -40,6 +51,8 @@ export interface Connection {
   readonly room: string;
   readonly name: string;
   readonly status: ConnectionStatus;
+  /** True when the last join sent a kept seat key and the server answered with a different one: the old seat is gone. */
+  readonly replacedSeat: boolean;
   /** True when it went out. While not seated nothing is sent, queued or replayed later. */
   send(m: ClientMsg): boolean;
   /** Every message from the server. Returns an unsubscribe function. */
@@ -56,6 +69,8 @@ export interface ConnectionDeps {
   createSocket?: (url: string) => SocketLike;
   /** Where seat keys are kept. Default: this tab's sessionStorage. */
   seats?: Pick<SeatStore, 'seatKey' | 'setSeatKey'>;
+  /** Calls `wake` when the computer or the network may just have come back. Returns a stop function. Default: the browser's visibility and online events. */
+  watchWake?: (wake: () => void) => () => void;
 }
 
 /** The game server is whoever served the page (the dev server forwards `/ws` to it). */
@@ -67,6 +82,32 @@ export function serverUrl(location: { protocol: string; host: string }): string 
 export function retryDelayMs(attempt: number, code: number): number {
   const [first, cap] = code === CLOSE_ABUSE ? [5000, 60_000] : [500, 15_000];
   return Math.min(cap, first * 2 ** Math.min(attempt, 10));
+}
+
+/** The browser's signs of a wake-up: the tab shown again after a long while, and the network returning. */
+function browserWake(wake: () => void): () => void {
+  const page = globalThis as unknown as {
+    document?: { visibilityState?: string; addEventListener?: Function; removeEventListener?: Function };
+    window?: { addEventListener?: Function; removeEventListener?: Function };
+  };
+  let hiddenAt: number | null = null;
+  const onVisibility = (): void => {
+    if (page.document?.visibilityState === 'hidden') {
+      hiddenAt = Date.now();
+      return;
+    }
+    const wasHidden = hiddenAt !== null && Date.now() - hiddenAt >= HIDDEN_WAKE_MS;
+    hiddenAt = null;
+    if (wasHidden) wake();
+  };
+  const onOnline = (): void => wake();
+  const { document: doc, window: win } = page;
+  if (typeof doc?.addEventListener === 'function') doc.addEventListener('visibilitychange', onVisibility);
+  if (typeof win?.addEventListener === 'function') win.addEventListener('online', onOnline);
+  return () => {
+    if (typeof doc?.removeEventListener === 'function') doc.removeEventListener('visibilitychange', onVisibility);
+    if (typeof win?.removeEventListener === 'function') win.removeEventListener('online', onOnline);
+  };
 }
 
 function parseMessage(data: unknown): ServerMsg | null {
@@ -92,6 +133,8 @@ export function connect(url: string, room: string, name: string, deps: Connectio
   let seatedAt = 0;
   let attempt = 0;
   let refusal: string | null = null;
+  let keySent: string | undefined;
+  let replacedSeat = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let refusedTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -124,6 +167,7 @@ export function connect(url: string, room: string, name: string, deps: Connectio
     ws.onopen = () => {
       if (ws !== socket) return;
       const seatKey = seats.seatKey(room);
+      keySent = seatKey;
       ws.send(JSON.stringify({ t: 'join', room, name, ...(seatKey === undefined ? {} : { seatKey }) } satisfies ClientMsg));
     };
     ws.onmessage = (event) => {
@@ -142,6 +186,7 @@ export function connect(url: string, room: string, name: string, deps: Connectio
     if (message.t === 'seat') {
       clearTimeout(refusedTimer);
       refusal = null;
+      replacedSeat = keySent !== undefined && keySent !== message.seatKey;
       seats.setSeatKey(room, message.seatKey);
       seated = true;
       seatedAt = Date.now();
@@ -167,6 +212,29 @@ export function connect(url: string, room: string, name: string, deps: Connectio
     setStatus({ state: 'waiting', delayMs, code });
   }
 
+  /** The computer or network may just have come back: a socket that looks fine may be dead. Connect afresh now. */
+  function wake(): void {
+    if (status.state !== 'joined' && status.state !== 'connecting' && status.state !== 'waiting') return;
+    const old = socket;
+    socket = null; // its late events are ignored from here on
+    try {
+      old?.close(1000);
+    } catch {
+      // Already gone.
+    }
+    attempt = 0;
+    open();
+  }
+
+  let lastTick = Date.now();
+  const ticker = setInterval(() => {
+    const now = Date.now();
+    const gap = now - lastTick;
+    lastTick = now;
+    if (gap >= SLEEP_GAP_MS) wake();
+  }, TICK_MS);
+  const stopWatching = (deps.watchWake ?? browserWake)(wake);
+
   open();
 
   return {
@@ -174,6 +242,9 @@ export function connect(url: string, room: string, name: string, deps: Connectio
     name,
     get status() {
       return status;
+    },
+    get replacedSeat() {
+      return replacedSeat;
     },
     send(m) {
       if (!socket || !seated) return false;
@@ -194,6 +265,8 @@ export function connect(url: string, room: string, name: string, deps: Connectio
       open();
     },
     close() {
+      clearInterval(ticker);
+      stopWatching();
       clearTimers();
       const current = socket;
       socket = null;
