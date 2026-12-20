@@ -513,7 +513,7 @@ describe('seats and reconnects', () => {
 
     // The old socket closing must not mark the seat disconnected for anyone.
     await syncThrough(fresh, other, 'still here');
-    expect(other.view.players[0]).toMatchObject({ name: 'Ann', connected: true });
+    expect(other.view.players[0]).toMatchObject({ name: 'Ann again', connected: true });
     expect(other.msgs.filter((m) => m.t === 'state').every((m) => m.t === 'state' && m.view.players[0]!.connected)).toBe(true);
     expect(fresh.view.seat).toBe(0);
     // Only the new socket drives the seat now.

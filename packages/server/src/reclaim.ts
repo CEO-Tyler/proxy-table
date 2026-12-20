@@ -1,4 +1,4 @@
-// Which seat a join without a working key may take in a started game. A closed tab or a crashed
+// Which seat a join without a working key may take back, and which names are in use. A closed tab or a crashed
 // browser loses the key, and the name is what the player still has. Only a disconnected seat can be
 // taken, so nobody is ever pushed out of a seat that is in use. Pure, because game.ts also runs in
 // the browser demo.
@@ -7,6 +7,13 @@ import * as v from './validate.js';
 
 /** A name as compared: trimmed and without regard to case; null when it is no name at all. */
 const fold = (name: unknown): string | null => v.cleanText(name, 1, LIMITS.maxName)?.toLowerCase() ?? null;
+
+/** The name, as its holder wrote it, of a seat already using this name; `except` leaves one seat out. */
+export function nameHolder(seats: readonly { name: string }[], name: unknown, except = -1): string | null {
+  const wanted = fold(name);
+  if (wanted === null) return null;
+  return seats.find((s, seat) => seat !== except && fold(s.name) === wanted)?.name ?? null;
+}
 
 export function seatToReclaim(seats: readonly { name: string; connected: boolean }[], name: unknown): number | { error: string } {
   const wanted = fold(name);

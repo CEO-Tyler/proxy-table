@@ -16,7 +16,7 @@ import type {
 } from '@proxytable/shared';
 import { LIMITS, PHASES, PUBLIC_ZONES, ZONES } from '@proxytable/shared';
 import { declareAttack } from './attack.js';
-import { seatToReclaim } from './reclaim.js';
+import { nameHolder, seatToReclaim } from './reclaim.js';
 import { closeGap } from './seatShift.js';
 import { changeSettings, initialSettings, settingsFor, type ChosenSettings } from './settings.js';
 import { restoreFace, transform } from './transform.js';
@@ -162,9 +162,12 @@ export class Game {
   // ---- seats -------------------------------------------------------------------------------
 
   /**
-   * Seat a player. A known seatKey restores that seat (reconnect, also after start). Otherwise, in
-   * the lobby the next free seat is taken, up to 4 players; in a started game only a disconnected
-   * seat can be taken back, by its name. Spectators are refused.
+   * Seat a player. A known seatKey restores that seat (reconnect, also after start), under the new
+   * name if one is given and no other seat has it. Otherwise, in the lobby the next free seat is
+   * taken, up to 4 players; in a started game only a disconnected seat can be taken back, by its
+   * name. No two seats share a name (case and outer spaces aside): in the lobby a join under a
+   * seated name gets that seat back if it is disconnected and is refused if not. Spectators are
+   * refused.
    */
   join(name: string, seatKey?: string): JoinResult {
     if (seatKey !== undefined) {
@@ -173,15 +176,28 @@ export class Game {
       if (info) {
         info.connected = true;
         this.outbox.set(seat, []);
-        this.log(`${info.name} reconnected`);
+        const renamed = v.cleanText(name, 1, LIMITS.maxName);
+        if (renamed !== null && renamed !== info.name && nameHolder(this.seats, renamed, seat) === null) {
+          this.log(`${info.name} reconnected as ${renamed}`);
+          info.name = renamed;
+        } else {
+          this.log(`${info.name} reconnected`);
+        }
         return { seat, seatKey: info.seatKey };
       }
     }
     if (this.table.started) return this.reclaim(name);
+    const holder = nameHolder(this.seats, name);
+    if (holder !== null) {
+      const taken = this.reclaim(name);
+      return 'error' in taken ? { error: `Someone called "${holder}" is already at this table. Join with a different name.` } : taken;
+    }
     if (this.seats.length >= LIMITS.maxPlayers) return { error: 'The room is full.' };
     const seat = this.seats.length;
+    let spare = 1;
+    while (nameHolder(this.seats, `Player ${spare}`) !== null) spare += 1;
     const info: SeatInfo = {
-      name: v.cleanText(name, 1, LIMITS.maxName) ?? `Player ${seat + 1}`,
+      name: v.cleanText(name, 1, LIMITS.maxName) ?? `Player ${spare}`,
       seatKey: this.newSeatKey(),
       connected: true,
     };
