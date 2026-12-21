@@ -22,22 +22,26 @@ function table() {
 }
 
 describe('opponent hands', () => {
-  it('shows one back per card for every opponent, with the name and count', () => {
+  it('shows the count and one back per card on every opponent seat plate', () => {
     const t = table();
     t.draw(t.start);
     const opps = opponentsOf(t.start).slice(0, 3);
     expect(t.strips()).toHaveLength(opps.length);
     t.strips().forEach((strip, i) => {
       expect(strip.elements().filter((el) => el.className === 'card-back')).toHaveLength(opps[i]!.handCount);
-      expect(strip.textContent).toContain(opps[i]!.name);
+      expect(byClass(strip, 'opp-hand-count').textContent).toBe(String(opps[i]!.handCount));
+      // On the seat plate, which is the area's first child and carries the name.
+      const plate = strip.parentNode!.parentNode!;
+      expect(plate.className).toContain('seat-plate');
+      expect(plate.textContent).toContain(opps[i]!.name);
     });
   });
 
-  it('leaks nothing about the cards: the strip is made of the name, the count and plain backs', () => {
+  it('leaks nothing about the cards: the strip is made of the count and plain backs', () => {
     const t = table();
     t.draw(t.holding(9));
     const strip = t.strips()[0]!;
-    expect(strip.textContent).toBe(`${opponentsOf(t.start)[0]!.name}9${'PT'.repeat(9)}`);
+    expect(strip.textContent).toBe(`9${'PT'.repeat(9)}`);
     for (const el of [strip, ...strip.elements()]) {
       expect(el.dataset).toEqual({});
       expect([...el.attributes]).toEqual([]);

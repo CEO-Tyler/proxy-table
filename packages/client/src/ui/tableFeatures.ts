@@ -7,16 +7,20 @@ import type { Ui } from './uiTypes.js';
 export interface TableParts {
   /** `div.pt-root`: grid of the play area and the side panel. */
   root: HTMLElement;
-  /** `main.table`: opponents row, turn bar, own area. */
+  /** `main.table`: the opponents' grid above the viewer's own area. */
   main: HTMLElement;
-  /** `aside.side`: card details, mana sources, log and chat. */
+  /** `aside.side`: the right rail (room title, the Log, Card and Mana tabs, the turn bar at the bottom). */
   side: HTMLElement;
   opponents: HTMLElement;
   turnBar: HTMLElement;
   /** `section.me`: the viewer's battlefield and bottom strip. */
   own: HTMLElement;
-  /** An opponent's `section.opp`, once that seat has been drawn. */
+  /** An opponent's `section.opp`, once that seat has been drawn. Its first child is the seat plate. */
   opponentArea(seat: number): HTMLElement | undefined;
+  /** `div.rail-body` inside the rail: where the tab panels are, for an add-on with a panel of its own. */
+  rail: HTMLElement;
+  /** `div.turn-dock` at the bottom of the rail: holds the turn bar. */
+  dock: HTMLElement;
 }
 
 export interface TableFeature {

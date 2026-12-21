@@ -1,14 +1,23 @@
-// Resizable panels: drag handles on the borders, sizes as CSS variables on the table, stored in
-// prefs. The handles lie over the borders, outside the elements the table redraws.
+// The table's measurements: the rail's width and the opponents' height (drag handles on those two
+// borders, stored in prefs), the bottom strip's height (from the card size setting), and for every
+// battlefield the card width at which its lanes fit. All of it goes to the page as CSS variables.
+// The handles lie over the borders, outside the elements the table redraws.
 import './layout.css';
 import { onPref } from '../../prefs.js';
 import { h } from '../dom.js';
 import { registerSettingsSection } from '../settingsDialog.js';
 import { registerTableFeature, type TableFeature, type TableParts } from '../tableFeatures.js';
-import { computeLayout, fitColumns, LAYOUT_PREF, loadPrefs, moveBoundary, savePrefs, type Layout, type LayoutPrefs, type SizeKey } from './sizes.js';
+import { cardSize, CARD_SIZE_PREF } from '../cardSize.js';
+import { RAIL_PREF } from '../rail.js';
+import { computeLayout, fitCardWidth, fitColumns, LAYOUT_PREF, loadPrefs, moveBoundary, savePrefs, type LaneNeed, type Layout, type LayoutPrefs, type SizeKey } from './sizes.js';
 
 /** The gap between opponent columns and the padding around them, as in styles.css. */
-const OPP_GAP = 6;
+const OPP_GAP = 8;
+/** The gap between cards in a lane and the padding around the lanes, as in styles.css. */
+const CARD_GAP = 6;
+const BF_PAD = 8;
+const MIN_OWN_CARD = 46;
+const MIN_OPP_CARD = 34;
 
 interface HandleSpec {
   name: string;
@@ -84,7 +93,7 @@ function createHandle(spec: HandleSpec, commit: () => void): { el: HTMLElement; 
 }
 
 function createLayout(parts: TableParts): TableFeature {
-  const { root, main, side, opponents, turnBar, own } = parts;
+  const { root, main, opponents, own } = parts;
   // The tests' stand-in DOM has no CSS to drive.
   if (typeof root.style.setProperty !== 'function') return {};
 
@@ -97,14 +106,16 @@ function createLayout(parts: TableParts): TableFeature {
   const commit = (): void => savePrefs(prefs);
 
   const areas = (): HTMLElement[] => Array.from(opponents.children).filter((el): el is HTMLElement => el.classList.contains('opp'));
+  const rows = (): number => Number(opponents.dataset.rows ?? '1') || 1;
 
   const applyColumns = (): void => {
     const list = areas();
-    const n = list.length;
+    // Two rows of opponents share the width evenly: only a single row has columns to drag.
+    const n = rows() === 1 ? list.length : 0;
     const space = Math.max(0, opponents.clientWidth - OPP_GAP * 2 - OPP_GAP * Math.max(0, n - 1));
-    const stored = prefs.cols?.[String(n)] ?? list.map(() => 1);
-    columns = n > 0 ? fitColumns(stored, space) : [];
-    list.forEach((el, i) => (el.style.flexGrow = prefs.cols?.[String(n)] ? String(columns[i]) : ''));
+    const stored = prefs.cols?.[String(n)];
+    columns = n > 0 ? fitColumns(stored ?? list.map(() => 1), space) : [];
+    opponents.style.gridTemplateColumns = stored && n > 1 ? columns.map((w) => `minmax(0, ${w}fr)`).join(' ') : '';
 
     while (columnHandles.length < n - 1) columnHandles.push(columnHandle(columnHandles.length));
     while (columnHandles.length > Math.max(0, n - 1)) columnHandles.pop()!.el.remove();
@@ -117,27 +128,36 @@ function createLayout(parts: TableParts): TableFeature {
     });
   };
 
+  /** Each battlefield draws its cards as large as its lanes allow, up to the card size setting. */
+  const fitCards = (): void => {
+    for (const bf of Array.from(root.querySelectorAll<HTMLElement>('.bf'))) {
+      const small = bf.classList.contains('small');
+      const lanes: LaneNeed[] = Array.from(bf.children)
+        .filter((el): el is HTMLElement => el.classList.contains('bf-row'))
+        .map((el) => ({ span: Number(el.dataset.span ?? '0') || 0, units: Number(el.dataset.units ?? '0') || 0 }));
+      const box = { width: bf.clientWidth - BF_PAD * 2, height: bf.clientHeight - BF_PAD * 2 };
+      const width = fitCardWidth(lanes, box, small ? layout.oppCard : layout.ownCard, small ? MIN_OPP_CARD : MIN_OWN_CARD, CARD_GAP);
+      const value = `${width}px`;
+      if (bf.style.getPropertyValue('--bf-card-w') !== value) bf.style.setProperty('--bf-card-w', value);
+    }
+  };
+
   const apply = (): void => {
     const room = () => ({
       width: root.clientWidth || window.innerWidth,
-      height: root.clientHeight || window.innerHeight,
-      turnBar: turnBar.offsetHeight || 40,
-      brand: (side.firstElementChild as HTMLElement | null)?.offsetHeight || 28,
+      height: main.clientHeight || root.clientHeight || window.innerHeight,
+      cardW: cardSize(window.innerHeight),
+      rows: rows(),
     });
-    // Width first: it decides how the turn bar wraps, and so how much height the rows get.
-    root.style.setProperty('--side-w', `${computeLayout(prefs, room()).side}px`);
     layout = computeLayout(prefs, room());
-    const vars: Record<string, number> = {
-      '--opp-h': layout.opp,
-      '--strip-h': layout.strip,
-      '--details-h': layout.details,
-      '--art-h': layout.art,
-      '--own-card-h': layout.ownCard,
-      '--opp-card-h': layout.oppCard,
-    };
-    for (const [name, px] of Object.entries(vars)) root.style.setProperty(name, `${px}px`);
+    const vars: Record<string, number> = { '--rail-w': layout.side, '--opp-h': layout.opp, '--strip-h': layout.strip };
+    for (const [name, px] of Object.entries(vars)) {
+      const value = `${px}px`;
+      if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
+    }
     for (const handle of handles) handle.sync();
     applyColumns();
+    fitCards();
   };
 
   const sizeHandle = (key: SizeKey, name: string, axis: 'x' | 'y', sign: 1 | -1): HTMLElement => {
@@ -184,6 +204,7 @@ function createLayout(parts: TableParts): TableFeature {
           const next = moveBoundary(columns, at, value - widthLeft());
           prefs = { ...prefs, cols: { ...prefs.cols, [String(next.length)]: next } };
           applyColumns();
+          fitCards();
         },
         reset: () => {
           delete prefs.cols?.[String(columns.length)];
@@ -202,25 +223,28 @@ function createLayout(parts: TableParts): TableFeature {
   root.classList.add('pt-layout');
   root.append(sizeHandle('side', 'Side panel width', 'x', -1));
   main.append(sizeHandle('opp', 'Opponents height', 'y', 1));
-  own.append(sizeHandle('strip', 'Hand strip height', 'y', -1));
-  const details = Array.from(side.children).find((el) => el.classList.contains('zoom'));
-  if (details) details.after(sizeHandle('details', 'Card details height', 'y', 1));
 
-  const unsubscribe = onPref(LAYOUT_PREF, () => {
-    prefs = loadPrefs();
-    apply();
-  });
-  // Fires for window resizes and for the turn bar wrapping onto another line.
+  const unsubscribe = [
+    onPref(LAYOUT_PREF, () => {
+      prefs = loadPrefs();
+      apply();
+    }),
+    onPref(CARD_SIZE_PREF, () => apply()),
+    // Folding the rail changes every width; the browser lays out again before the next frame.
+    onPref(RAIL_PREF, () => requestAnimationFrame(() => apply())),
+  ];
+  // Fires for window resizes and for the rail folding away.
   const observer = new ResizeObserver(() => apply());
   observer.observe(root);
-  observer.observe(turnBar);
+  observer.observe(main);
+  observer.observe(own);
   apply();
 
   return {
     update: () => apply(),
     destroy: () => {
       observer.disconnect();
-      unsubscribe();
+      for (const stop of unsubscribe) stop();
     },
   };
 }
@@ -233,7 +257,7 @@ registerSettingsSection({
   order: 30,
   render(body) {
     body.append(
-      h('p.muted', null, 'Drag the borders between panels to resize them, or focus a border and use the arrow keys. Double-click a border to reset it.'),
+      h('p.muted', null, 'Drag the border of the right panel, the border under the opponents, or the borders between opponents to resize them, or focus a border and use the arrow keys. Double-click a border to reset it.'),
       h('div', null, h('button.btn.small', { type: 'button', onclick: () => savePrefs({}) }, 'Reset layout')),
     );
   },

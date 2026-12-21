@@ -1,5 +1,6 @@
-// The viewer's hand: a row of cards glowing by castability, with mulligan and draw controls. The
-// bar is built once and updated in place, so a click is never lost to a redraw.
+// The viewer's hand: a fanned row of cards glowing by castability, with mulligan and draw controls.
+// Each card sits in a slot that narrows as the hand grows, so the row never gets wider or taller
+// than its strip. The bar is built once and updated in place, so a click is never lost to a redraw.
 import { h, setChildren, setText } from './dom.js';
 import type { Ui } from './uiTypes.js';
 import { viewerOf } from './viewModel.js';
@@ -9,6 +10,11 @@ export interface HandEls {
   bar: HTMLElement;
 }
 
+/** Where card `i` of `count` sits in the fan: -1 at the left end, 0 in the middle, 1 at the right end. */
+export function fanPosition(i: number, count: number): number {
+  return count <= 1 ? 0 : (i / (count - 1)) * 2 - 1;
+}
+
 export class Hand {
   private readonly title = h('span.hand-title');
   private readonly summary = h('span.hand-summary');
@@ -16,6 +22,8 @@ export class Hand {
   private readonly spacer = h('span.spacer');
   private readonly mulligan: HTMLButtonElement;
   private readonly reveal: HTMLButtonElement;
+  /** A slot per card, kept while the card is in hand. */
+  private readonly slots = new Map<string, HTMLElement>();
 
   constructor(
     private readonly ui: () => Ui,
@@ -44,10 +52,26 @@ export class Hand {
     const { view } = ui;
     const { cards, bar } = this.els;
     const me = viewerOf(view);
+    const count = view.hand.length;
+    const kept = new Set<string>();
     setChildren(
       cards,
-      view.hand.map((card) => ui.card('main', card, 'hand')),
+      view.hand.map((card, i) => {
+        kept.add(card.iid);
+        let slot = this.slots.get(card.iid);
+        if (!slot) {
+          slot = h('div.hand-slot');
+          this.slots.set(card.iid, slot);
+        }
+        // Where the card is in the fan, from -1 (left end) to 1 (right end).
+        slot.dataset.fan = fanPosition(i, count).toFixed(2);
+        if (typeof slot.style.setProperty === 'function') slot.style.setProperty('--fan', slot.dataset.fan);
+        setChildren(slot, [ui.card('main', card, 'hand')]);
+        return slot;
+      }),
     );
+    for (const iid of this.slots.keys()) if (!kept.has(iid)) this.slots.delete(iid);
+    cards.dataset.count = String(count);
     cards.classList.toggle('empty', view.hand.length === 0);
     const watching = ui.rules?.spectator === true;
     cards.dataset.empty = watching

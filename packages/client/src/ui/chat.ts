@@ -34,7 +34,7 @@ export class ChatPanel {
       this.render();
     });
     this.stepsToggle.hidden = true;
-    this.element = h('section.chat', null, h('div.panel-head', null, h('span.panel-title', null, 'Log and chat'), this.stepsToggle), this.list, this.notices, form);
+    this.element = h('section.chat', null, h('div.panel-head', null, h('span.panel-title', null, 'Table log'), this.stepsToggle), this.list, this.notices, form);
   }
 
   render(): void {
