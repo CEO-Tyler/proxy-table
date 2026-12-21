@@ -8,6 +8,7 @@ import { cardView, makeView, mountTable, playerSummary, useFakeDom } from '../te
 import { setPref } from '../prefs.js';
 import { counterLabel, pileMenu } from './cards.js';
 import { fanPosition } from './hand.js';
+import { pileShiftHint } from './playerArea.js';
 import { RAIL_PREF } from './rail.js';
 import type { Ui } from './uiTypes.js';
 
@@ -161,6 +162,10 @@ describe('battlefield lanes and piles on the table', () => {
     expect(piles.length).toBe(1);
     expect(piles[0]!.dataset.count).toBe('2');
     expect(one(piles[0]!, 'pile-badge').textContent).toBe('×2');
+    // The badge says what Shift-click does to the whole pile.
+    expect(one(piles[0]!, 'pile-badge').title).toMatch(/Shift-click the pile to tap or untap all of them/);
+    // In a rules game a Shift-click taps a pile of mana makers for mana.
+    expect(pileShiftHint(true)).toMatch(/Shift-click the pile to tap all of them for mana/);
     expect(cardsIn(piles[0]!).length).toBe(1);
     expect(cardsIn(lands).length).toBe(5);
   });
@@ -267,6 +272,8 @@ describe('seat plates', () => {
     expect(one(plate, 'plate-life-val').textContent).toBe('29');
     expect(one(plate, 'plate-lib-val').textContent).toBe(String(t.game.viewFor(DEMO_SEAT).players[1]!.libraryCount));
     expect(all(plate, 'zone-pile').map((b) => b.textContent)).toEqual(['Graveyard 2', 'Exile 0', 'Command 1']);
+    // At six seats the labels shorten to GY, EX and CMD: the full name stays in the tooltip.
+    expect(all(plate, 'zone-pile').map((b) => b.title)).toEqual(["Look at Birch's graveyard", "Look at Birch's exile", "Look at Birch's command"]);
     expect(all(plate, 'plate-counter').map((c) => c.textContent)).toContain('poison 3');
     all(plate, 'zone-pile')[2]!.click();
     expect(t.panel('pile-viewer').textContent).toContain("Birch's command zone");
