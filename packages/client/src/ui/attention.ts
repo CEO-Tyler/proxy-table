@@ -90,7 +90,8 @@ export function createAttention(parts: Pick<TableParts, 'own' | 'side'>, ui: Ui,
   return {
     update(view, previous) {
       const rules = ui.rules !== undefined;
-      const now = needsViewer(view, parts.own, rules);
+      // Someone watching a rules game sees a player's seat as their own: the game never needs them.
+      const now = ui.rules?.spectator !== true && needsViewer(view, parts.own, rules);
       // The first drawing of a table (a reload, a rejoin) is not news.
       const rose = now && !needed && previous !== null;
       needed = now;
@@ -98,7 +99,7 @@ export function createAttention(parts: Pick<TableParts, 'own' | 'side'>, ui: Ui,
       if (!rose) return;
       const theirTurn = view.turn !== null && view.turn.activeSeat !== view.seat;
       // Their own turn starting already rings (audio/events.ts); being needed on another's turn chimes.
-      if (rules && theirTurn && ui.rules?.spectator !== true) deps.play(['needsYou']);
+      if (rules && theirTurn) deps.play(['needsYou']);
       if (inBackground(deps.page)) flash.start(`Your move — ${room()}`);
     },
     destroy() {

@@ -25,6 +25,8 @@ export class LifePanel {
   private readonly counters = h('div.p-counters');
   private readonly parts: HTMLElement[];
   private readonly none = h('div.muted', null, 'You have no seat at this table.');
+  /** The −, + and + Counter buttons: hidden from someone watching a rules game, who cannot use them. */
+  private readonly controls: HTMLElement[];
   /** By label and counter kind: a row is kept while its counter is. */
   private readonly rows = new Map<string, Row>();
 
@@ -39,13 +41,10 @@ export class LifePanel {
       },
       '+ Counter',
     );
-    this.life = h(
-      'div.life',
-      { title: 'Life. Shift-click for 5.' },
-      h('button.life-btn', { type: 'button', onclick: step(-1), title: 'Lose 1 life (Shift: 5)', ariaLabel: 'Lose 1 life' }, '−'),
-      this.value,
-      h('button.life-btn', { type: 'button', onclick: step(1), title: 'Gain 1 life (Shift: 5)', ariaLabel: 'Gain 1 life' }, '+'),
-    );
+    const lose = h('button.life-btn', { type: 'button', onclick: step(-1), title: 'Lose 1 life (Shift: 5)', ariaLabel: 'Lose 1 life' }, '−');
+    const gain = h('button.life-btn', { type: 'button', onclick: step(1), title: 'Gain 1 life (Shift: 5)', ariaLabel: 'Gain 1 life' }, '+');
+    this.controls = [lose, gain, more];
+    this.life = h('div.life', { title: 'Life. Shift-click for 5.' }, lose, this.value, gain);
     this.parts = [
       h('div.me-name', null, this.avatar, this.name, h('span.plate-mat', { hidden: true, title: 'Your playmat' }), this.turn, this.seat),
       this.life,
@@ -65,7 +64,14 @@ export class LifePanel {
     setText(this.avatar, initialOf(me.name));
     this.avatar.dataset.seat = String(me.seat % 6);
     setText(this.name, me.name);
-    setText(this.seat, `Seat ${me.seat + 1}`);    this.turn.hidden = this.ui().view.turn?.activeSeat !== me.seat;
+    setText(this.seat, `Seat ${me.seat + 1}`);
+    // Someone watching a rules game sees a player's seat from below: it is that player's turn, not theirs.
+    const watching = this.ui().rules?.spectator === true;
+    setText(this.turn, watching ? 'active' : 'your turn');
+    this.turn.title = watching ? 'It is their turn' : 'It is your turn';
+    for (const control of this.controls) control.hidden = watching;
+    this.life.classList.toggle('watching', watching);
+    this.turn.hidden = this.ui().view.turn?.activeSeat !== me.seat;
     // The plate is narrow: while it is the viewer's turn the turn tag takes the seat number's place.
     this.seat.hidden = !this.turn.hidden;
     setText(this.value, String(me.life));

@@ -236,8 +236,10 @@ export class RulesBar {
     this.endTurn.disabled = rules.spectator || !playing;
     this.untilChange.disabled = rules.spectator || !playing;
     // While the game asks a question the answer comes first: the two "pass until" buttons step aside.
-    this.endTurn.hidden = passing !== null || view.myPrompt !== null;
-    this.untilChange.hidden = passing !== null || view.myPrompt !== null;
+    this.endTurn.hidden = passing !== null || view.myPrompt !== null || rules.spectator;
+    this.untilChange.hidden = passing !== null || view.myPrompt !== null || rules.spectator;
+    // Someone watching has nothing to press: the status line says whom the game waits for.
+    this.primary.hidden = rules.spectator;
     this.stopPassing.hidden = passing === null;
     setText(this.stopPassing, passing?.k === 'endOfTurn' ? 'Passing to end of turn: stop' : 'Passing until something happens: stop');
     this.endTurn.title = canPass ? 'Pass now and keep passing until this turn ends' : 'Keep passing until this turn ends';
