@@ -38,6 +38,8 @@ aside.side { display: flex; flex-direction: column; min-height: 0; min-width: 0;
 .pt-root.rail-collapsed aside.side { position: absolute; z-index: 18; right: 8px; bottom: 8px; width: var(--dock-w); border: 1px solid var(--pt-border); border-radius: var(--pt-radius); box-shadow: var(--pt-shadow); }
 .pt-root.rail-collapsed .rail-tabs, .pt-root.rail-collapsed .rail-body { display: none; }
 .pt-root.rail-collapsed .me-bottom { padding-right: calc(var(--dock-w) + 16px); }
+/* A rules game's dock (the question, the stack) is tall: the viewer's battlefield stays clear of it too. */
+.pt-root.rail-collapsed .rules-game .me > .bf { margin-right: calc(var(--dock-w) + 16px); }
 .pt-root.rail-collapsed .brand { padding-block: 4px; }
 
 /* ---- opponents: a grid above the viewer (viewModel.arrangeSeats says who goes where) ---- */
@@ -64,8 +66,6 @@ main.table:not(.rules-game) .opp.seat-area.active,
 main.table:not(.rules-game) .me.seat-area.active .seat-plate,
 .rules-game .me.seat-area.r-priority .seat-plate,
 .rules-game .me.seat-area.r-waiting .seat-plate { border-color: var(--pt-gold); box-shadow: 0 0 0 1px var(--pt-gold), 0 0 16px rgb(243 194 79 / 28%); }
-.rules-game .opp.seat-area.r-candidate { box-shadow: inset 0 0 0 3px #6fb6ff; cursor: crosshair; }
-.rules-game .opp.seat-area.r-selected { box-shadow: inset 0 0 0 3px var(--pt-accent); }
 
 /* ---- seat plates ---- */
 .seat-plate { font-variant-numeric: tabular-nums; }
@@ -136,7 +136,9 @@ main.table:not(.rules-game) .me.seat-area.active .seat-plate,
 
 /* The viewer: the full plate, at the left of the bottom strip. */
 .seat-plate.full { display: flex; flex-direction: column; align-items: stretch; gap: 5px; min-height: 0; padding: 8px 10px; overflow: hidden auto; background: var(--pt-surface); border: 1px solid var(--pt-border); border-radius: var(--pt-radius); transition: box-shadow var(--pt-move), border-color var(--pt-move); }
-.me-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 700; }
+/* The plate is narrow: when the tags (your turn, seat, waiting) do not fit beside the name they wrap under it. */
+.me-name { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 6px; min-width: 0; font-weight: 700; }
+.me-name > .plate-name { flex: 0 1 auto; max-width: 100%; }
 .plate-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--pt-fs-lg); }
 .seat-tag { font-weight: 500; font-size: var(--pt-fs-xs); color: var(--pt-text-dim); white-space: nowrap; }
 .me-name .seat-tag { margin-left: auto; }
@@ -147,6 +149,7 @@ main.table:not(.rules-game) .me.seat-area.active .seat-plate,
 .life.life-down, .life-small.life-down { background: #4a1c22; border-color: var(--pt-danger); animation: pt-life 0.45s ease-out; }
 .life.life-up, .life-small.life-up { background: #17402b; border-color: var(--pt-ok); animation: pt-life 0.45s ease-out; }
 @keyframes pt-life { 0% { transform: scale(1); } 35% { transform: scale(1.07); } 100% { transform: scale(1); } }
+.life.watching { justify-content: center; }
 .plate-stats { display: flex; align-items: center; gap: 10px; color: var(--pt-text-dim); font-weight: 600; font-size: var(--pt-fs-sm); }
 .plate-stats > .btn { margin-left: auto; color: var(--pt-text); }
 .p-counters { display: flex; flex-direction: column; gap: 3px; }
@@ -463,7 +466,7 @@ section.me { position: relative; display: flex; flex-direction: column; min-heig
 .viewer-count { color: var(--pt-text-dim); font-size: var(--pt-fs-sm); font-weight: 600; }
 .float-panel > .search.viewer-filter { margin: 8px 12px 0; max-width: 320px; }
 .hint { font-size: var(--pt-fs-sm); }
-.look-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; width: calc(var(--card-w) + 20px); min-width: 112px; }
+.look-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; width: calc(var(--card-w) + 20px); min-width: 156px; }
 .look-pos { color: var(--pt-text-dim); font-size: var(--pt-fs-xs); }
 .look-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; width: 100%; }
 .look-btns .mini { padding-inline: 2px; }

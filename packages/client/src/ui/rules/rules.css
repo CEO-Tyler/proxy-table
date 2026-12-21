@@ -32,9 +32,10 @@
 .turn-dock .rules-bar .r-status { flex: none; }
 .r-status { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; min-height: 18px; font-size: var(--pt-fs-sm); }
 .r-status:empty { display: none; }
-.r-waiting { color: var(--pt-text-dim); font-weight: 600; }
-.r-waiting.me { color: var(--pt-gold); font-weight: 700; }
-.r-waiting.me.nag { padding: 0 8px; border-radius: 10px; background: var(--pt-gold); color: #2a1f00; animation: r-nag 1.2s ease-in-out infinite; }
+/* (Only in the dock's status line: the same class on a seat's area means the game waits on that player.) */
+.r-status .r-waiting { color: var(--pt-text-dim); font-weight: 600; }
+.r-status .r-waiting.me { color: var(--pt-gold); font-weight: 700; }
+.r-status .r-waiting.me.nag { padding: 0 8px; border-radius: 10px; background: var(--pt-gold); color: #2a1f00; animation: r-nag 1.2s ease-in-out infinite; }
 @keyframes r-nag { 50% { opacity: 0.6; } }
 .r-what { font-weight: 400; }
 .r-pool { display: inline-flex; align-items: center; gap: 2px; font-weight: 700; }
@@ -82,6 +83,9 @@
 .r-chip { display: inline-flex; align-items: center; padding: 3px 9px; border: 1px solid var(--pt-border); border-radius: 12px; background: var(--pt-bg); cursor: pointer; text-align: left; transition: border-color var(--pt-fast), background var(--pt-fast); }
 .r-chip:hover { border-color: var(--pt-accent); }
 .r-chip.on { background: var(--pt-accent); border-color: var(--pt-accent); color: var(--pt-accent-ink); font-weight: 700; }
+/* Where attackers are aimed: red, as the seat marked ⚔ and the attack arrows. */
+.r-aim .r-chip.on { background: var(--pt-danger); border-color: var(--pt-danger); color: #fff; }
+.r-aim .r-chip.on::before { content: '⚔ '; }
 .r-list .r-chip { border-radius: var(--pt-radius-sm); }
 .r-modes .r-chip, .r-modes button { white-space: normal; text-align: left; }
 .r-req { padding: 5px 7px; border: 1px dashed var(--pt-border); border-radius: var(--pt-radius-sm); }
@@ -145,7 +149,9 @@
 .pt-root.rail-collapsed .r-stack { max-height: 220px; }
 
 /* ---- arrows: one drawing over the table that never takes a click ---- */
-.r-arrows { position: absolute; inset: 0; z-index: 40; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+/* Over the cards and the seat plates, under the floating panels (z-index 20), the folded rail's dock
+   (18), the refusal pill, menus and dialogs. */
+.r-arrows { position: absolute; inset: 0; z-index: 15; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .r-arrow { fill: none; stroke-width: 3.5; stroke-linecap: round; opacity: 0.92; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 80%)); animation: r-arrow-in 0.22s ease-out; }
 @keyframes r-arrow-in { from { opacity: 0; } }
 .r-arrow.attack { stroke: var(--pt-danger); }
@@ -158,9 +164,9 @@
 .r-arrowhead.block path { fill: var(--pt-accent-2); }
 .r-arrowhead.target path { fill: var(--pt-gold); }
 
-/* ---- the refusal pill, above the hand ---- */
+/* ---- the refusal pill: over the top of the hand (its title line), never over the battlefield ---- */
 .rules-game .hand { position: relative; }
-.r-refusal { position: absolute; z-index: 30; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; width: max-content; max-width: min(94%, 680px); padding: 6px 8px 6px 12px; border-radius: 18px; background: #3b1c22; border: 1px solid var(--pt-danger); box-shadow: var(--pt-shadow); animation: r-pill-in 0.16s ease-out; }
+.r-refusal { position: absolute; z-index: 30; left: 50%; top: 3px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; width: max-content; max-width: min(calc(100% - 12px), 680px); padding: 6px 8px 6px 12px; border-radius: 18px; background: #3b1c22; border: 1px solid var(--pt-danger); box-shadow: var(--pt-shadow); animation: r-pill-in 0.16s ease-out; }
 @keyframes r-pill-in { from { opacity: 0; translate: 0 6px; } }
 .r-refusal.stale { background: var(--pt-surface-2); border-color: var(--pt-warn); }
 .r-refusal-text { font-weight: 600; }
@@ -206,8 +212,9 @@
 
 /* ---- players ---- */
 .rules-game .me > .bf.empty > .others::after { content: 'Your battlefield: click a card in your hand to play it'; }
-.opp.r-candidate, .own.r-candidate { box-shadow: inset 0 0 0 3px var(--pt-accent-2); cursor: crosshair; }
-.opp.r-selected, .own.r-selected { box-shadow: inset 0 0 0 3px var(--pt-gold); }
+/* A seat that can be picked glows like a card that can be picked (cyan); a picked one is gold. */
+.rules-game .opp.seat-area.r-candidate { border-color: var(--pt-accent-2); box-shadow: inset 0 0 0 3px var(--pt-accent-2); cursor: crosshair; }
+.rules-game .opp.seat-area.r-selected { border-color: var(--pt-gold); box-shadow: inset 0 0 0 3px var(--pt-gold); }
 .rules-game .me.r-candidate .seat-plate { border-color: var(--pt-accent-2); box-shadow: 0 0 0 2px var(--pt-accent-2); cursor: crosshair; }
 .rules-game .me.r-selected .seat-plate { border-color: var(--pt-gold); box-shadow: 0 0 0 3px var(--pt-gold); }
 .rules-game .opp.seat-area.r-aimable { cursor: crosshair; }
@@ -241,6 +248,7 @@
 .fix-kind, .fix-field select, .fix-field input[type='text'], .fix-field input[type='number'] { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; max-width: 100%; }
 .fix-fields { display: flex; flex-direction: column; gap: 6px; }
 .fix-field { display: flex; flex-direction: column; gap: 2px; }
+.fix-field:has(> input[type='checkbox']) { flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: 6px; }
 .fix-label { font-size: 12px; color: var(--muted); }
 .fix-objs, .fix-seats { display: flex; flex-direction: column; max-height: 160px; overflow-y: auto; }
 .float-head .spacer { flex: 1; }
