@@ -118,8 +118,11 @@ export interface LaneNeed {
   units: number;
 }
 
+/** A pile's cards peek out under it: every row is this much taller than a card. */
+const ROW_EXTRA = 5;
+
 /**
- * The widest card, from `base` down to `min`, at which these lanes fit the battlefield: each lane
+ * The widest card, from `base` down to `min`, at which these groups fit the battlefield: each group
  * wraps onto as many rows as it needs and the rows must fit the height. When even the smallest
  * does not fit, the smallest is returned and the battlefield scrolls.
  */
@@ -132,11 +135,53 @@ export function fitCardWidth(lanes: readonly LaneNeed[], box: { width: number; h
     for (const lane of used) {
       // Units differ in width, so a row is rarely filled to the last pixel: allow for the waste.
       const rows = Math.max(1, Math.ceil((lane.span * width * 1.08 + lane.units * gap) / box.width));
-      height += rows * (width * CARD_RATIO + gap);
+      height += rows * (width * CARD_RATIO + ROW_EXTRA + gap);
     }
     if (height - gap <= box.height) return width;
   }
   return Math.round(floor);
+}
+
+/**
+ * How a battlefield's lanes are set out. 'lanes': one row (or more) for each of creatures, other
+ * permanents and lands. 'split': creatures keep their own rows, the other two share theirs.
+ * 'flow': everything wraps as one run, still in lane order.
+ */
+export type Arrangement = 'lanes' | 'split' | 'flow';
+
+/** A tighter arrangement is only worth giving up the lanes for when the cards get this much wider. */
+const WORTH_IT = 1.12;
+
+/**
+ * The arrangement and card width for a battlefield: separate lanes when the cards stay large that
+ * way, else the tightest arrangement that lets them be clearly larger.
+ */
+export function fitBattlefield(
+  lanes: { creatures: LaneNeed; others: LaneNeed; lands: LaneNeed },
+  box: { width: number; height: number },
+  base: number,
+  min: number,
+  gap = 6,
+): { width: number; arrangement: Arrangement } {
+  const join = (...parts: LaneNeed[]): LaneNeed => {
+    const used = parts.filter((p) => p.units > 0);
+    // Lanes that share a row keep a little space between them.
+    return { span: used.reduce((sum, p) => sum + p.span, 0) + Math.max(0, used.length - 1) * 0.3, units: used.reduce((sum, p) => sum + p.units, 0) };
+  };
+  const { creatures, others, lands } = lanes;
+  let best: { width: number; arrangement: Arrangement } = { width: fitCardWidth([creatures, others, lands], box, base, min, gap), arrangement: 'lanes' };
+  const tighter: [Arrangement, LaneNeed[]][] = [
+    ['split', [creatures, join(others, lands)]],
+    ['flow', [join(creatures, others, lands)]],
+  ];
+  for (const [arrangement, groups] of tighter) {
+    if (best.width >= base) break;
+    // The break between the creatures and the rest is an empty line of its own: one more gap.
+    const room = arrangement === 'split' ? { width: box.width, height: box.height - gap } : box;
+    const width = fitCardWidth(groups, room, base, min, gap);
+    if (width >= best.width * WORTH_IT) best = { width, arrangement };
+  }
+  return best;
 }
 
 /**

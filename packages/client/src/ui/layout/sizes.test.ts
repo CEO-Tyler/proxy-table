@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { onPref, setPref } from '../../prefs.js';
-import { computeLayout, fitCardWidth, fitColumns, HAND_SCALE, LAYOUT_PREF, loadPrefs, MIN, moveBoundary, parsePrefs, savePrefs, type Room } from './sizes.js';
+import { computeLayout, fitBattlefield, fitCardWidth, fitColumns, HAND_SCALE, LAYOUT_PREF, loadPrefs, MIN, moveBoundary, parsePrefs, savePrefs, type Room } from './sizes.js';
 
 const big: Room = { width: 2560, height: 1440, cardW: 132, rows: 1 };
 const small: Room = { width: 1024, height: 640, cardW: 76, rows: 1 };
@@ -81,9 +81,10 @@ describe('fitCardWidth', () => {
     const lanes = [{ span: 3, units: 3 }, { span: 2, units: 2 }, { span: 5, units: 5 }];
     const width = fitCardWidth(lanes, box, 90, 46);
     expect(width).toBeLessThan(90);
-    expect(3 * (width * 1.4 + 6) - 6).toBeLessThanOrEqual(300);
+    // Each row is a card, the 5px a pile peeks out under it, and the gap to the next row.
+    expect(3 * (width * 1.4 + 5 + 6) - 6).toBeLessThanOrEqual(300);
     // Two pixels wider would not have fitted.
-    expect(3 * ((width + 2) * 1.4 + 6) - 6).toBeGreaterThan(300);
+    expect(3 * ((width + 2) * 1.4 + 5 + 6) - 6).toBeGreaterThan(300);
   });
 
   it('counts the rows a crowded lane wraps onto', () => {
@@ -91,12 +92,42 @@ describe('fitCardWidth', () => {
     const sparse = fitCardWidth([{ span: 6, units: 6 }], box, 90, 30);
     expect(crowded).toBeLessThan(sparse);
     const rows = Math.ceil((30 * crowded * 1.08 + 30 * 6) / 600);
-    expect(rows * (crowded * 1.4 + 6) - 6).toBeLessThanOrEqual(300);
+    expect(rows * (crowded * 1.4 + 5 + 6) - 6).toBeLessThanOrEqual(300);
   });
 
   it('stops at the smallest size when nothing fits (the battlefield then scrolls)', () => {
     expect(fitCardWidth([{ span: 300, units: 300 }], box, 90, 46)).toBe(46);
     expect(fitCardWidth([{ span: 300, units: 300 }], box, 40, 46)).toBe(40);
+  });
+});
+
+describe('fitBattlefield', () => {
+  const none = { span: 0, units: 0 };
+
+  it('keeps a lane each while the cards stay at their chosen size', () => {
+    const lanes = { creatures: { span: 2, units: 2 }, others: none, lands: { span: 3, units: 3 } };
+    expect(fitBattlefield(lanes, { width: 900, height: 320 }, 88, 46)).toEqual({ width: 88, arrangement: 'lanes' });
+  });
+
+  it('lets the lands and the other permanents share a row when that makes the cards clearly larger', () => {
+    const lanes = { creatures: { span: 3, units: 3 }, others: { span: 1, units: 1 }, lands: { span: 5, units: 5 } };
+    const fit = fitBattlefield(lanes, { width: 1000, height: 305 }, 88, 46);
+    expect(fit.arrangement).toBe('split');
+    expect(fit.width).toBeGreaterThan(fitCardWidth([lanes.creatures, lanes.others, lanes.lands], { width: 1000, height: 305 }, 88, 46));
+  });
+
+  it('wraps everything as one run when only that leaves the cards a readable size', () => {
+    // A narrow, short opponent area with a few of everything: one row's worth of cards.
+    const lanes = { creatures: { span: 2, units: 2 }, others: { span: 2, units: 2 }, lands: { span: 2, units: 2 } };
+    const box = { width: 330, height: 84 };
+    const fit = fitBattlefield(lanes, box, 58, 30);
+    expect(fit.arrangement).toBe('flow');
+    expect(fit.width).toBeGreaterThan(fitCardWidth([lanes.creatures, lanes.others, lanes.lands], box, 58, 30) * 1.12);
+  });
+
+  it('does not give up the lanes for a small gain', () => {
+    const lanes = { creatures: { span: 40, units: 40 }, others: { span: 40, units: 40 }, lands: { span: 40, units: 40 } };
+    expect(fitBattlefield(lanes, { width: 600, height: 300 }, 90, 46)).toEqual({ width: 46, arrangement: 'lanes' });
   });
 });
 

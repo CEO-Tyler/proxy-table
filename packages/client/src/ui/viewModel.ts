@@ -92,7 +92,9 @@ export function arrangeBattlefield(
     for (;;) {
       const hostId = facts.host?.(at) ?? null;
       const host = hostId === null ? undefined : here.get(hostId);
-      if (!host || seen.has(host.iid)) return at;
+      if (!host) return at;
+      // A loop has no bottom: the card stands alone rather than vanish.
+      if (seen.has(host.iid)) return card;
       seen.add(host.iid);
       at = host;
     }

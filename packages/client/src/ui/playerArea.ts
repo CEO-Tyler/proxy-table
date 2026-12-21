@@ -310,16 +310,16 @@ export class OpponentArea {
   private lifeTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly ui: () => Ui) {
-    const button = (zone: PublicZone, label: string): ZoneButton => {
+    const button = (zone: PublicZone, label: string, short: string): ZoneButton => {
       const count = h('span.zone-count');
       return {
         zone,
         label,
         count,
-        button: h('button.opp-pile.zone-pile', { type: 'button', dataset: { zone }, onclick: () => this.ui().openPile(this.seat, zone) }, h('span.zone-label', null, label), ' ', count),
+        button: h('button.opp-pile.zone-pile', { type: 'button', dataset: { zone }, onclick: () => this.ui().openPile(this.seat, zone) }, h('span.zone-label', { dataset: { short } }, label), ' ', count),
       };
     };
-    this.pileButtons = [button('graveyard', 'Graveyard'), button('exile', 'Exile'), button('command', 'Command')];
+    this.pileButtons = [button('graveyard', 'Graveyard', 'Gy'), button('exile', 'Exile', 'Ex'), button('command', 'Command', 'Cmd')];
     this.field = new Battlefield(ui, false);
     this.life.append(h('span.plate-icon', null, '♥'), ' ', this.lifeValue);
     this.head.append(

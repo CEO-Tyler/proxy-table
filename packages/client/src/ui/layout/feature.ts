@@ -9,7 +9,7 @@ import { registerSettingsSection } from '../settingsDialog.js';
 import { registerTableFeature, type TableFeature, type TableParts } from '../tableFeatures.js';
 import { cardSize, CARD_SIZE_PREF } from '../cardSize.js';
 import { RAIL_PREF } from '../rail.js';
-import { computeLayout, fitCardWidth, fitColumns, LAYOUT_PREF, loadPrefs, moveBoundary, savePrefs, type LaneNeed, type Layout, type LayoutPrefs, type SizeKey } from './sizes.js';
+import { computeLayout, fitBattlefield, fitColumns, LAYOUT_PREF, loadPrefs, moveBoundary, savePrefs, type LaneNeed, type Layout, type LayoutPrefs, type SizeKey } from './sizes.js';
 
 /** The gap between opponent columns and the padding around them, as in styles.css. */
 const OPP_GAP = 8;
@@ -17,7 +17,7 @@ const OPP_GAP = 8;
 const CARD_GAP = 6;
 const BF_PAD = 8;
 const MIN_OWN_CARD = 46;
-const MIN_OPP_CARD = 34;
+const MIN_OPP_CARD = 30;
 
 interface HandleSpec {
   name: string;
@@ -132,11 +132,14 @@ function createLayout(parts: TableParts): TableFeature {
   const fitCards = (): void => {
     for (const bf of Array.from(root.querySelectorAll<HTMLElement>('.bf'))) {
       const small = bf.classList.contains('small');
-      const lanes: LaneNeed[] = Array.from(bf.children)
-        .filter((el): el is HTMLElement => el.classList.contains('bf-row'))
-        .map((el) => ({ span: Number(el.dataset.span ?? '0') || 0, units: Number(el.dataset.units ?? '0') || 0 }));
+      const need = (lane: string): LaneNeed => {
+        const el = Array.from(bf.children).find((child): child is HTMLElement => (child as HTMLElement).dataset?.lane === lane);
+        return { span: Number(el?.dataset.span ?? '0') || 0, units: Number(el?.dataset.units ?? '0') || 0 };
+      };
       const box = { width: bf.clientWidth - BF_PAD * 2, height: bf.clientHeight - BF_PAD * 2 };
-      const width = fitCardWidth(lanes, box, small ? layout.oppCard : layout.ownCard, small ? MIN_OPP_CARD : MIN_OWN_CARD, CARD_GAP);
+      const lanes = { creatures: need('creatures'), others: need('others'), lands: need('lands') };
+      const { width, arrangement } = fitBattlefield(lanes, box, small ? layout.oppCard : layout.ownCard, small ? MIN_OPP_CARD : MIN_OWN_CARD, CARD_GAP);
+      if (bf.dataset.arrangement !== arrangement) bf.dataset.arrangement = arrangement;
       const value = `${width}px`;
       if (bf.style.getPropertyValue('--bf-card-w') !== value) bf.style.setProperty('--bf-card-w', value);
     }
