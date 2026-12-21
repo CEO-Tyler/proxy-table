@@ -140,16 +140,23 @@ numbers of cards.
 
 - Decks come from the `decks` folder, so save your deck in Cockatrice first. Decks in sub-folders are not
   listed.
-- Pick your deck. If it has a commander zone, the commander is filled in. Otherwise choose one from the
-  list, or play without. You can have up to 4.
+- Pick your deck from the list (type in the search box to find it by its name or its commander's). Each
+  deck shows its commander (with its picture when you have one), card count and colours. If it has a commander zone, the commander
+  is filled in. Otherwise choose one from the list, or play without. You can have up to 4.
 - Side boards and token lists are not used. A deck can hold up to 400 cards. A commander that is also in the deck list is counted once.
-- Cards missing from your card database are named there, and show as placeholders.
+- Cards missing from your card database are counted on the deck ("1 missing"), named once you pick it,
+  and show as placeholders.
 
 ## Join a room and start
 
 1. Type your name. No two players in a room can have the same name, and the name is how you get your seat back. If you join before the start under the name of a player who is disconnected, you take that seat. If that player is connected, you are told to pick another name.
-2. One person presses **New code** and tells the others the 4 letters. Everyone else types them.
+2. One person presses **Make a new code** and tells the others the 4 letters. Everyone else types them.
+   In the waiting room the code is shown large; **Copy code** copies it to send to friends (if the
+   browser will not copy, it selects the code: press Ctrl+C).
 3. Pick your deck and press **Join**. (You can also join first and pick the deck in the waiting room.)
+   Each player in the waiting room has a plate that shows **Deck chosen** or **Choosing a deck…**,
+   whether they are connected, and their commander; the line beside **Start game** says whom it is
+   waiting for.
 4. In the waiting room anyone can change the **game settings**, and everyone sees them:
    - **Starting life:** 20, 30 or 40. It is 40 unless changed.
    - **Untap automatically** at the start of a turn, and **draw automatically** in the draw step. Both
@@ -266,14 +273,15 @@ setting too.
 
 ## Playing with rules
 
-When you make a new room you can tick **Play with rules (the game enforces turns, mana and combat)**.
-Only the first person to join a room code decides; everyone sees "This room plays with the rules engine"
-in the waiting room. Without the tick you get the normal table, where nothing is ever checked.
+When you make a new room, the join form offers two ways to play: **Free table** (you move the cards,
+nothing is enforced) and **Rules table** (the game enforces turns, mana and combat). Only the first
+person to join a room code decides; everyone sees "This room plays with the rules engine" in the waiting
+room. With **Free table** you get the normal table, where nothing is ever checked.
 
 **In the waiting room**
 
 - Pick your deck as usual. The page also sends the rules text of your deck's cards (never the pictures),
-  so the game can read them. If the deck is not taken, the reason stays in red under the start line.
+  so the game can read them. If the deck is not taken, the reason stays in red in **Your deck**.
 - **Deck check** gives advice for Commander (deck size, colours, more than one copy). The game starts
   anyway: it is only advice. Everyone sees how many things each deck has to look at.
 - **How the game reads your deck** sorts your cards into three groups:
@@ -283,7 +291,9 @@ in the waiting room. Without the tick you get the normal table, where nothing is
     cannot do, it stops and shows you that part.
   - **You do these by hand**: the game knows the card's name, cost, type and power, but not what its
     text does. When it would do something, you do it.
-  Open a card to see what the game read on each line. "By hand" is fine, nothing is lost.
+  Each group opens and closes and shows how many cards it holds; the bar above them shows the three
+  together. Under each card is what the game read on each line. "By hand" is fine, nothing is lost.
+  **Decks as the game reads them** counts every player's deck in the same three groups.
 - The host (the first seat) can load a **card-reading file** that tells the game how to read cards it
   gets wrong. It is optional; see **When the game reads a card wrongly** below.
 - Two settings appear: **Answer for a disconnected player after** (the game gives their usual answer
