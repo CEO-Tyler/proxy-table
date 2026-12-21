@@ -43,7 +43,7 @@ export interface Layout {
   ranges: Record<SizeKey, Range>;
 }
 
-export const MIN = { side: 240, main: 640, opp: 104, battlefield: 150, strip: 120, column: 180 } as const;
+export const MIN = { side: 240, main: 640, opp: 104, battlefield: 150, strip: 150, column: 180 } as const;
 const MAX_SIDE = 560;
 /** A card in the hand is this much larger than one on the battlefield. */
 export const HAND_SCALE = 1.12;
