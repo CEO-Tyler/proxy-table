@@ -58,7 +58,8 @@ describe('choosing rules on the join form', () => {
     const joined: JoinRequest[] = [];
     const form = asFake(createJoinForm({ index: deckIndex(), onJoin: (r) => joined.push(r), initial: { name: 'Ann', room: 'ABCD', deckFile: null } }));
     await settle();
-    expect(text(form)).toContain('Play with rules (the game enforces turns, mana and combat)');
+    expect(text(form)).toContain('Rules table');
+    expect(text(form)).toContain('The game enforces turns, mana and combat.');
     form.dispatch('submit');
     const box = form.find('rules box', (el) => el.className === 'rules-mode');
     box.checked = true;
@@ -121,18 +122,36 @@ describe('the waiting room of a rules room', () => {
     const { root } = room(1);
     expect(text(root)).toContain('This room plays with the rules engine');
     expect(text(root)).toContain('Ann');
-    expect(text(root)).toContain('100 different cards: 80 read fully, 15 partly, 5 by hand · 2 deck warnings');
+    // Another seat's deck, from the server's summary, in the report's own words.
+    expect(text(root)).toContain('100 different cards');
+    expect(text(root)).toContain('80 done for you · 15 partly by hand · 5 by hand · 2 deck warnings');
     expect(text(root)).toContain('no deck yet');
+  });
+
+  it("counts the viewer's own deck from its report, so the summary and the report agree", () => {
+    const { root } = room(0);
+    const ann = root.find('Ann line', (el) => el.className === 'ptl-seat-read' && el.textContent.startsWith('Ann'));
+    expect(text(ann)).toContain('1 done for you · 1 partly by hand · 1 by hand');
+    expect(text(root)).toContain('How the game reads your deck: 1 done for you, 1 partly by hand, 1 by hand');
+    // The bar under each line is split the same way.
+    const bar = ann.find('bar', (el) => el.className === 'ptl-meter');
+    expect(bar.elements().map((el) => el.dataset.group)).toEqual(['auto', 'part', 'hand']);
   });
 
   it('shows the owner their own deck card by card, in three parts with the explanations', () => {
     const list = asFake(reportList(REPORT));
     const parts = list.elements().filter((el) => el.className === 'r-report-part');
     expect(parts.map((p) => p.dataset.group)).toEqual(['auto', 'part', 'hand']);
-    expect(text(parts[0]!)).toContain('The game does these for you (1 card)');
-    expect(text(parts[1]!)).toContain('The game reads these, but you do part by hand (1 card)');
+    // Each part opens and closes; its heading carries the count. What needs the players starts open.
+    expect(parts.map((p) => p.tagName)).toEqual(['details', 'details', 'details']);
+    expect(parts.map((p) => p.open)).toEqual([false, true, true]);
+    const heading = (p: FakeElement) => p.find('summary', (el) => el.tagName === 'summary');
+    expect(parts.map((p) => [heading(p).find('t', (el) => el.className === 'r-part-title').textContent, heading(p).find('n', (el) => el.className === 'ptl-count').textContent])).toEqual([
+      ['The game does these for you', '1 card'],
+      ['The game reads these, but you do part by hand', '1 card'],
+      ['You do these by hand', '1 card'],
+    ]);
     expect(text(parts[1]!)).toContain('The game reads: When this enters: you resolve "scry 2" by hand.');
-    expect(text(parts[2]!)).toContain('You do these by hand (1 card)');
     expect(text(parts[2]!)).toContain('No card data: the game knows only its name.');
   });
 
@@ -143,7 +162,8 @@ describe('the waiting room of a rules room', () => {
     expect([crew, owl, token, card('Old Card', 'full')].map(reportGroup)).toEqual(['part', 'auto', 'auto', 'auto']);
     const list = asFake(reportList({ t: 'rulesReport', cards: [owl, crew, token], full: 2, partly: 0, none: 0 }));
     expect(text(list)).toContain('How the game reads your deck: 1 done for you, 1 partly by hand, 0 by hand');
-    expect(text(list)).toContain('The game does these for you (1 card, 1 token)');
+    const auto = list.find('auto part', (el) => el.dataset.group === 'auto' && el.tagName === 'details');
+    expect(auto.find('count', (el) => el.className === 'ptl-count').textContent).toBe('1 card, 1 token');
   });
 
   it('shows a line with several abilities once, with the readings together and the weakest confidence', () => {

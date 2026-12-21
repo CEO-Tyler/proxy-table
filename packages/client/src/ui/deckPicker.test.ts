@@ -1,20 +1,28 @@
-// The deck picker: what the player is told when a deck cannot be read.
+// The deck picker: the searchable list of decks, what each row tells about its deck, the chosen
+// deck, and what the player is told when a deck cannot be read.
+import type { DeckList } from '@proxytable/shared';
 import { describe, expect, it } from 'vitest';
-import { DeckLoadError } from '../data/cardIndex.js';
-import { asFake } from '../testing/fakeDom.js';
-import { byClass, deckIndex, SOLDIERS, settle, useFakeDom } from '../testing/tableKit.js';
+import { DeckLoadError, type CardIndex } from '../data/cardIndex.js';
+import { asFake, type FakeElement } from '../testing/fakeDom.js';
+import { byClass, deckIndex, indexCard, lookup, SOLDIERS, settle, useFakeDom } from '../testing/tableKit.js';
 import { DeckPicker } from './deckPicker.js';
+import type { DeckSelection } from './lobbyModel.js';
 
 useFakeDom();
 
+/** The row (button) of a deck file. */
+const row = (root: FakeElement, file: string): FakeElement => root.find(`deck row ${file}`, (el) => el.tagName === 'button' && el.dataset.file === file);
+const rows = (root: FakeElement): FakeElement[] => root.elements().filter((el) => el.tagName === 'li' && el.childNodes.some((c) => (c as FakeElement).dataset?.file !== undefined));
+const shownFiles = (root: FakeElement): string[] => rows(root).filter((li) => !li.hidden).map((li) => (li.childNodes[0] as FakeElement).dataset.file!);
+
 /** The picker's text after the player picks Soldiers.cod and `load` runs. */
 async function textAfterPicking(load: () => Promise<typeof SOLDIERS>): Promise<string> {
-  const element = asFake(new DeckPicker(deckIndex(load), () => {}).element);
-  const select = byClass(element, 'deck-select');
-  select.value = 'Soldiers.cod';
-  select.dispatch('change');
+  const picker = new DeckPicker(deckIndex(load), () => {});
+  const element = asFake(picker.element);
+  await picker.open();
+  row(element, 'Soldiers.cod').click();
   await settle();
-  return element.textContent;
+  return byClass(element, 'deck-info').textContent;
 }
 const fails = (error: unknown) => () => {
   throw error;
@@ -41,6 +49,110 @@ describe('a deck that cannot be read', () => {
   });
 
   it('reads a good deck', async () => {
-    expect(await textAfterPicking(async () => SOLDIERS)).toContain('3 cards.');
+    expect(await textAfterPicking(async () => SOLDIERS)).toContain('Playing Soldiers · 3 cards');
+  });
+});
+
+// ---- the list ----------------------------------------------------------------------------------
+
+const cards = lookup([
+  indexCard('Captain Ilsa Vane', 'Legendary Creature — Soldier', '{1}{W}{U}', '', { colorIdentity: ['W', 'U'] }),
+  indexCard('Old Rootmother', 'Legendary Creature — Treefolk', '{2}{G}', '', { colorIdentity: ['G'] }),
+  indexCard('Plains', 'Basic Land — Plains'),
+  indexCard('Forest', 'Basic Land — Forest'),
+]);
+const list = (name: string, lines: [string, number, ('main' | 'commander')?][]): DeckList => ({
+  name,
+  format: 'commander',
+  entries: lines.map(([card, count, zone = 'main']) => ({ name: card, set: '', num: '', count, zone })),
+});
+const DECKS: Record<string, DeckList> = {
+  'Rowan Soldiers.cod': list('Rowan Soldiers', [['Plains', 40], ['Captain Ilsa Vane', 1, 'commander'], ['Unheard Card', 2, 'main']]),
+  'Birch Roots.cod': list('Birch Roots', [['Forest', 30], ['Old Rootmother', 1, 'commander']]),
+  'Broken.cod': list('Broken', []),
+};
+function richIndex(): CardIndex {
+  return {
+    ...cards,
+    warnings: [],
+    listDecks: async () => Object.entries(DECKS).map(([file, d]) => ({ file, name: d.name })),
+    loadDeck: async (file: string) => DECKS[file]!,
+  } as unknown as CardIndex;
+}
+async function picker() {
+  const changes: [DeckSelection | null, boolean][] = [];
+  const p = new DeckPicker(richIndex(), (selection, byPlayer) => changes.push([selection, byPlayer]));
+  const root = asFake(p.element);
+  await p.open();
+  await settle();
+  return { p, root, changes };
+}
+
+describe('the deck list', () => {
+  it('shows each deck with its commander, card count, colours and missing cards, read on this computer only', async () => {
+    const { root } = await picker();
+    const soldiers = row(root, 'Rowan Soldiers.cod');
+    expect(soldiers.textContent).toContain('Rowan Soldiers');
+    expect(soldiers.textContent).toContain('Captain Ilsa Vane');
+    expect(soldiers.textContent).toContain('43 cards');
+    expect(soldiers.textContent).toContain('1 missing');
+    expect(soldiers.title).toBe('1 card is not in your card database: Unheard Card. It is still played, shown as plain text.');
+    const pips = (r: FakeElement) => r.elements().filter((el) => el.className === 'ptl-pip').map((el) => el.dataset.c);
+    expect(pips(soldiers)).toEqual(['W', 'U']);
+    expect(pips(row(root, 'Birch Roots.cod'))).toEqual(['G']);
+    expect(row(root, 'Broken.cod').textContent).toContain('Cannot be read');
+    expect(byClass(root, 'ptl-deck-count').textContent).toBe('3 decks');
+  });
+
+  it('finds decks by name or commander as the player types', async () => {
+    const { root } = await picker();
+    const search = byClass(root, 'deck-search');
+    for (const [typed, files] of [
+      ['birch', ['Birch Roots.cod']],
+      ['ilsa', ['Rowan Soldiers.cod']],
+      ['ROOT mother', ['Birch Roots.cod']],
+      ['', ['Rowan Soldiers.cod', 'Birch Roots.cod', 'Broken.cod']],
+    ] as const) {
+      search.value = typed;
+      search.dispatch('input');
+      expect(shownFiles(root)).toEqual(files);
+    }
+    search.value = 'nothing like it';
+    search.dispatch('input');
+    expect(shownFiles(root)).toEqual([]);
+    expect(byClass(root, 'ptl-hint ptl-deck-none').hidden).toBe(false);
+    expect(byClass(root, 'ptl-deck-count').textContent).toBe('0 of 3');
+  });
+
+  it('marks the chosen deck, makes it the one Tab reaches, and reports the choice as the player\'s', async () => {
+    const { root, changes } = await picker();
+    row(root, 'Birch Roots.cod').click();
+    await settle();
+    const chosen = row(root, 'Birch Roots.cod');
+    expect(chosen.className).toContain('chosen');
+    expect(chosen.attributes.get('aria-pressed')).toBe('true');
+    expect(row(root, 'Rowan Soldiers.cod').attributes.get('aria-pressed')).toBe('false');
+    expect((chosen as unknown as { tabIndex: number }).tabIndex).toBe(0);
+    expect((row(root, 'Rowan Soldiers.cod') as unknown as { tabIndex: number }).tabIndex).toBe(-1);
+    const [selection, byPlayer] = changes.at(-1)!;
+    expect([selection?.file, selection?.commanders.map((c) => c.name), byPlayer]).toEqual(['Birch Roots.cod', ['Old Rootmother'], true]);
+  });
+
+  it('says in plain words which cards of the chosen deck are missing', async () => {
+    const { root } = await picker();
+    row(root, 'Rowan Soldiers.cod').click();
+    await settle();
+    expect(byClass(root, 'deck-info').textContent).toContain('1 card is not in your card database: Unheard Card. It is still played, shown as plain text.');
+  });
+
+  it('keeps the deck in force when another cannot be read, and says why', async () => {
+    const { root, changes } = await picker();
+    row(root, 'Birch Roots.cod').click();
+    await settle();
+    row(root, 'Broken.cod').click();
+    await settle();
+    expect(byClass(root, 'deck-info').textContent).toContain('Still using "Birch Roots".');
+    expect(row(root, 'Birch Roots.cod').className).toContain('chosen');
+    expect(changes.at(-1)).toEqual([expect.objectContaining({ file: 'Birch Roots.cod' }), false]);
   });
 });

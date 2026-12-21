@@ -10,6 +10,7 @@ import { RulesController } from './rules/controller.js';
 import { noteSend } from '../net/serverBus.js';
 import { browserStrings, createSeatStore, type SavedSession } from '../net/seatStore.js';
 import { h } from './dom.js';
+import { brand } from './lobbyKit.js';
 import { createJoinForm, type JoinRequest } from './joinForm.js';
 import { deckChoice, selectDeck, type DeckSelection } from './lobbyModel.js';
 import { createNetBanner } from './netBanner.js';
@@ -190,7 +191,7 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
 
   /** After a refresh: straight back to the same seat. The deck only matters if the server lost it. */
   async function rejoin(session: SavedSession): Promise<void> {
-    root.replaceChildren(h('div.start-screen', null, h('p.muted', null, `Returning to room ${session.room}…`)));
+    root.replaceChildren(h('div.ptl.ptl-center', null, h('div.ptl-card.ptl-returning', null, brand('big'), h('p.ptl-lead', null, `Returning to room ${session.room}…`))));
     const selection = session.deckFile ? await selectDeck(index, session.deckFile, session.commanders).catch(() => null) : null;
     join(session.room, session.name, selection);
   }

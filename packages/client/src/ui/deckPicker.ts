@@ -1,34 +1,92 @@
 // Choose a deck from the `decks` folder and its commander(s). Used by the join form and the waiting
-// room.
-import { LIMITS, type CardRef } from '@proxytable/shared';
+// room. The decks are a searchable list; each is read in the background (on this computer only) to
+// show its commanders, picture, card count, colours and any cards missing from the card database.
+import { LIMITS, type CardRef, type Color } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
-import { h, setChildren } from './dom.js';
-import { commanderChoices, deckProblem, selectDeck, settleDeck, type DeckSelection } from './lobbyModel.js';
+import { imageUrl } from '../data/imageResolver.js';
+import { h, setChildren, setText } from './dom.js';
+import {
+  commanderChoices, deckColors, deckMatches, deckProblem, missingWords, selectDeck, settleDeck, summarizeDeck,
+  type DeckSelection, type DeckSummary,
+} from './lobbyModel.js';
+import './lobby.css';
 
 const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-/** How many missing card names are spelled out. */
-const MISSING_SHOWN = 6;
+
+/** What the list knows of one deck file. */
+type Preview =
+  | { state: 'reading' }
+  | { state: 'ok'; summary: DeckSummary; colors: Color[]; commanders: string[] }
+  | { state: 'bad'; problem: string };
+
+interface Row {
+  file: string;
+  name: string;
+  item: HTMLLIElement;
+  button: HTMLButtonElement;
+}
+
+/** Colour pips for a colour identity; colourless gets its own. */
+export function colorPips(colors: readonly Color[]): HTMLElement {
+  const names: Record<Color, string> = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green' };
+  const label = colors.length === 0 ? 'Colourless' : 'Colours: ' + colors.map((c) => names[c]).join(', ');
+  return h(
+    'span.ptl-pips',
+    { title: label, 'aria-label': label, role: 'img' },
+    ...(colors.length === 0 ? ['C'] : colors).map((c) => h('span.ptl-pip', { dataset: { c } })),
+  );
+}
 
 export class DeckPicker {
   readonly element: HTMLElement;
-  private readonly select = h('select.deck-select', null, h('option', { value: '' }, 'Choose a deck…'));
+  private readonly search = h('input.deck-search', {
+    type: 'search',
+    placeholder: 'Search decks or commanders',
+    autocomplete: 'off',
+    spellcheck: false,
+    'aria-label': 'Search your decks',
+  });
+  private readonly count = h('span.ptl-deck-count');
+  private readonly list = h('ul.ptl-deck-list', { 'aria-label': 'Your decks' });
+  private readonly empty = h('p.ptl-hint.ptl-deck-none', { hidden: true }, 'No deck matches that search.');
   private readonly info = h('div.deck-info');
   private readonly commanders = h('div.commanders');
+  private rows: Row[] = [];
+  private readonly previews = new Map<string, Preview>();
   /** The deck in force: the last one that could be used. */
   private current: DeckSelection | null = null;
+  /** The file being read for the player, if any. */
+  private reading: string | null = null;
   private loading = false;
   /** Listing the decks on the way to restoring one. */
   private opening = false;
   /** Bumped by every load, so a slow one cannot overwrite a newer choice. */
   private loads = 0;
+  private warming = false;
 
   constructor(
     private readonly index: CardIndex,
     /** `byPlayer` is true when the player put a different deck or commander in force. */
     private readonly onChange: (selection: DeckSelection | null, byPlayer: boolean) => void,
   ) {
-    this.element = h('div.deck-picker', null, h('label.field', null, h('span', null, 'Deck'), this.select), this.info, this.commanders);
-    this.select.addEventListener('change', () => void this.load(this.select.value, undefined, true));
+    this.element = h(
+      'div.deck-picker',
+      null,
+      h('div.ptl-deck-tools', null, this.search, this.count),
+      this.list,
+      this.empty,
+      this.info,
+      this.commanders,
+    );
+    this.search.addEventListener('input', () => this.filter());
+    this.search.addEventListener('keydown', (event: Event) => {
+      const key = (event as KeyboardEvent).key;
+      if (key === 'ArrowDown' || key === 'Enter') {
+        event.preventDefault();
+        this.visibleRows()[0]?.button.focus();
+      }
+    });
+    this.list.addEventListener('keydown', (event: Event) => this.arrows(event as KeyboardEvent));
   }
 
   /** What Join would use: nothing while a file is being read. */
@@ -49,36 +107,166 @@ export class DeckPicker {
   /** Lists the decks and restores an earlier choice if that file is still there. */
   async open(initial?: { file: string | null; commanders?: CardRef[] | undefined }): Promise<void> {
     this.opening = Boolean(initial?.file);
-    const files = await this.list();
+    const files = await this.listDecks();
     this.opening = false;
-    if (!initial?.file || !files.includes(initial.file)) return this.onChange(this.current, false);
-    this.select.value = initial.file;
-    await this.load(initial.file, initial.commanders, false);
+    if (!initial?.file || !files.includes(initial.file)) {
+      this.onChange(this.current, false);
+    } else {
+      await this.load(initial.file, initial.commanders, false);
+    }
+    void this.warm();
   }
 
   /** Shows a deck that is already in force (the one the server holds) without reading it again. */
   async show(selection: DeckSelection): Promise<void> {
     this.current = selection;
+    this.remember(selection.file, selection.summary);
     this.render(null);
     // The file may have gone or been renamed since it was read; it is still the deck in force.
-    if (!(await this.list()).includes(selection.file)) {
-      this.select.append(h('option', { value: selection.file }, selection.summary.name));
-    }
-    if (this.current) this.select.value = this.current.file;
+    const files = await this.listDecks();
+    if (!files.includes(selection.file)) this.addRow(selection.file, selection.summary.name);
+    this.mark();
+    void this.warm();
   }
 
-  private async list(): Promise<string[]> {
+  /** Picks a deck as the player would (for the list's buttons). */
+  choose(file: string): void {
+    void this.load(file, undefined, true);
+  }
+
+  private async listDecks(): Promise<string[]> {
     try {
       const decks = await this.index.listDecks();
-      this.select.append(...decks.map((d) => h('option', { value: d.file }, d.name)));
+      for (const d of decks) if (!this.rows.some((r) => r.file === d.file)) this.addRow(d.file, d.name);
       if (decks.length === 0 && !this.current) {
-        this.info.replaceChildren(h('p.warn-text', null, 'No decks in the decks folder. Save one in Cockatrice, then reload this page.'));
+        this.info.replaceChildren(h('p.ptl-alert.warn', null, 'No decks in the decks folder. Save one in Cockatrice, then reload this page.'));
       }
+      this.filter();
       return decks.map((d) => d.file);
     } catch (error) {
-      this.info.replaceChildren(h('p.form-error', null, `Could not list the decks: ${describe(error)}`));
+      this.info.replaceChildren(h('p.form-error.ptl-alert.danger', null, `Could not list the decks: ${describe(error)}`));
       return [];
     }
+  }
+
+  private addRow(file: string, name: string): void {
+    const button = h('button.ptl-deck', { type: 'button', dataset: { file }, tabIndex: -1, onclick: () => this.choose(file) });
+    const item = h('li', null, button);
+    this.rows.push({ file, name, item, button });
+    this.list.append(item);
+    this.drawRow(this.rows.at(-1)!);
+  }
+
+  /** Reads every listed deck once, one at a time, for the list's details. Never for the server. */
+  private async warm(): Promise<void> {
+    if (this.warming) return;
+    this.warming = true;
+    for (const row of this.rows) {
+      if (this.previews.has(row.file)) continue;
+      this.previews.set(row.file, { state: 'reading' });
+      try {
+        this.remember(row.file, summarizeDeck(row.file, await this.index.loadDeck(row.file), this.index));
+      } catch (error) {
+        this.previews.set(row.file, { state: 'bad', problem: deckProblem(error) });
+      }
+      this.drawRow(row);
+      this.filter();
+    }
+    this.warming = false;
+  }
+
+  private remember(file: string, summary: DeckSummary): void {
+    const commanders = summary.commanderZone.length > 0 ? summary.commanderZone : summary.distinct.filter((d) => d.banner).map((d) => d.ref);
+    this.previews.set(file, {
+      state: 'ok',
+      summary,
+      colors: deckColors(summary, commanders, this.index),
+      commanders: commanders.map((c) => c.name),
+    });
+    const row = this.rows.find((r) => r.file === file);
+    if (row) this.drawRow(row);
+    const first = commanders[0];
+    if (row && first) void this.art(row, first);
+  }
+
+  /** The commander's picture on the row, when this computer has one. */
+  private async art(row: Row, commander: CardRef): Promise<void> {
+    if (!this.index.images) return;
+    const url = await imageUrl(this.index, commander).catch(() => null);
+    const box = row.button.querySelector('.ptl-deck-art');
+    if (!url || !box) return;
+    box.replaceChildren(h('img', { src: url, alt: '', decoding: 'async' }));
+    box.classList.add('has-art');
+  }
+
+  private drawRow(row: Row): void {
+    const preview = this.previews.get(row.file);
+    const initials = row.name.replace(/[^\p{L}\p{N} ]/gu, '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
+    const art = row.button.querySelector('.ptl-deck-art') ?? h('span.ptl-deck-art', { 'aria-hidden': 'true' }, initials || '?');
+    const meta: (HTMLElement | null)[] = [];
+    let sub: HTMLElement;
+    if (preview?.state === 'ok') {
+      const { summary } = preview;
+      sub = h('span.ptl-deck-sub', null, preview.commanders.length > 0 ? preview.commanders.join(' & ') : 'No commander in the file');
+      meta.push(colorPips(preview.colors), h('span.ptl-deck-cards', null, `${summary.cards.length} cards`));
+      if (summary.missing.length > 0) {
+        meta.push(h('span.ptl-tag.warn', { title: missingWords(summary.missing) ?? '' }, `${summary.missing.length} missing`));
+      }
+    } else if (preview?.state === 'bad') {
+      sub = h('span.ptl-deck-sub', null, 'Cannot be read');
+      meta.push(h('span.ptl-tag.danger', { title: preview.problem }, 'Problem'));
+    } else {
+      sub = h('span.ptl-deck-sub.dim', null, preview?.state === 'reading' ? 'Reading…' : '');
+    }
+    setChildren(row.button, [
+      art,
+      h('span.ptl-deck-body', null, h('span.ptl-deck-name', null, row.name), sub, h('span.ptl-deck-meta', null, ...meta)),
+      h('span.ptl-deck-check', { 'aria-hidden': 'true' }),
+    ]);
+    const missing = preview?.state === 'ok' ? missingWords(preview.summary.missing) : preview?.state === 'bad' ? preview.problem : null;
+    row.button.title = missing ?? '';
+  }
+
+  private visibleRows(): Row[] {
+    return this.rows.filter((r) => !r.item.hidden);
+  }
+
+  private filter(): void {
+    const query = this.search.value.trim();
+    for (const row of this.rows) {
+      const preview = this.previews.get(row.file);
+      row.item.hidden = !deckMatches(query, row.name, preview?.state === 'ok' ? preview.commanders : []);
+    }
+    const shown = this.visibleRows().length;
+    setText(this.count, query === '' ? `${this.rows.length} deck${this.rows.length === 1 ? '' : 's'}` : `${shown} of ${this.rows.length}`);
+    this.empty.hidden = !(query !== '' && shown === 0);
+    this.search.hidden = this.rows.length === 0;
+    this.mark();
+  }
+
+  /** The chosen row stands out, and is the one Tab lands on (the others are reached with the arrows). */
+  private mark(): void {
+    const chosen = this.reading ?? this.current?.file ?? null;
+    const visible = this.visibleRows();
+    const tabStop = visible.find((r) => r.file === chosen) ?? visible[0];
+    for (const row of this.rows) {
+      const on = row.file === chosen;
+      row.button.classList.toggle('chosen', on);
+      row.button.classList.toggle('reading', on && this.reading !== null);
+      row.button.setAttribute('aria-pressed', String(on));
+      row.button.tabIndex = row === tabStop ? 0 : -1;
+    }
+  }
+
+  private arrows(event: KeyboardEvent): void {
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+    if (step === 0) return;
+    const visible = this.visibleRows();
+    const at = visible.findIndex((r) => r.button === event.target);
+    if (at < 0) return;
+    event.preventDefault();
+    if (at + step < 0) return this.search.focus();
+    visible[Math.min(visible.length - 1, at + step)]?.button.focus();
   }
 
   private async load(file: string, commanders: CardRef[] | undefined, byPlayer: boolean): Promise<void> {
@@ -86,8 +274,10 @@ export class DeckPicker {
     let attempt: DeckSelection | Error | null = null;
     if (file) {
       this.loading = true;
+      this.reading = file;
+      this.mark();
       this.commanders.replaceChildren();
-      this.info.replaceChildren(h('p.muted', null, 'Reading the deck…'));
+      this.info.replaceChildren(h('p.ptl-hint', null, 'Reading the deck…'));
       this.onChange(this.current, false);
       try {
         attempt = await selectDeck(this.index, file, commanders);
@@ -97,10 +287,14 @@ export class DeckPicker {
       if (load !== this.loads) return;
     }
     this.loading = false;
+    this.reading = null;
+    if (attempt instanceof Error) this.previews.set(file, { state: 'bad', problem: attempt.message });
+    else if (attempt) this.remember(attempt.file, attempt.summary);
+    const row = this.rows.find((r) => r.file === file);
+    if (row) this.drawRow(row);
     const settled = settleDeck(this.current, attempt);
     this.current = settled.selection;
-    // The list shows what is in force; with nothing in force it stays on the file that failed.
-    if (this.current) this.select.value = this.current.file;
+    this.mark();
     this.render(settled.problem);
     this.onChange(this.current, byPlayer && settled.changed);
   }
@@ -109,14 +303,12 @@ export class DeckPicker {
   private render(problem: string | null): void {
     const notes: HTMLElement[] = [];
     if (this.current) {
-      const { cards, missing } = this.current.summary;
-      const names = missing.slice(0, MISSING_SHOWN).join(', ') + (missing.length > MISSING_SHOWN ? ', …' : '');
-      notes.push(h('p.muted', null, `${cards.length} cards.`));
-      if (missing.length > 0) {
-        notes.push(h('p.warn-text', null, `Not in your card database, shown as placeholders (${missing.length}): ${names}`));
-      }
+      const { cards, missing, name } = this.current.summary;
+      notes.push(h('p.ptl-deck-chosen', null, h('span.ptl-dim', null, 'Playing '), h('strong', null, name), ` · ${cards.length} cards`));
+      const words = missingWords(missing);
+      if (words) notes.push(h('p.ptl-alert.warn', null, words));
     }
-    if (problem) notes.push(h('p.form-error', { role: 'alert' }, problem));
+    if (problem) notes.push(h('p.form-error.ptl-alert.danger', { role: 'alert' }, problem));
     setChildren(this.info, notes);
     if (this.current) this.showCommanders();
     else this.commanders.replaceChildren();
@@ -133,12 +325,12 @@ export class DeckPicker {
     const { summary, commanders } = this.current!;
     const chips = commanders.map((c, i) =>
       h(
-        'span.chip',
+        'span.ptl-chip',
         null,
         c.name,
         h(
-          'button.mini',
-          { type: 'button', title: `Remove ${c.name}`, onclick: () => this.setCommanders(commanders.filter((_, at) => at !== i)) },
+          'button.ptl-chip-x',
+          { type: 'button', title: `Remove ${c.name}`, 'aria-label': `Remove ${c.name}`, onclick: () => this.setCommanders(commanders.filter((_, at) => at !== i)) },
           '×',
         ),
       ),
@@ -147,7 +339,7 @@ export class DeckPicker {
     const offered = [...likely, ...rest];
     const add = h(
       'select.commander-select',
-      { disabled: commanders.length >= LIMITS.maxCommanders },
+      { disabled: commanders.length >= LIMITS.maxCommanders, 'aria-label': 'Add a commander' },
       h('option', { value: '' }, commanders.length === 0 ? 'No commander (pick one…)' : 'Add another…'),
       likely.length > 0 ? h('optgroup', { label: 'Likely commanders' }, ...likely.map((c, i) => h('option', { value: String(i) }, c.name))) : null,
       rest.length > 0 ? h('optgroup', { label: 'Other cards' }, ...rest.map((c, i) => h('option', { value: String(likely.length + i) }, c.name))) : null,
@@ -156,6 +348,6 @@ export class DeckPicker {
       const picked = add.value === '' ? undefined : offered[Number(add.value)];
       if (picked) this.setCommanders([...commanders, picked]);
     });
-    this.commanders.replaceChildren(h('span.field-label', null, 'Commander'), h('div.chips', null, ...chips, add));
+    this.commanders.replaceChildren(h('span.ptl-label', null, commanders.length > 1 ? 'Commanders' : 'Commander'), h('div.ptl-chips', null, ...chips, add));
   }
 }
