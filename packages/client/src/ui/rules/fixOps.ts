@@ -112,9 +112,11 @@ export const FIX_FORMS: { [K in FixKind]?: FixForm } = {
       { key: 'n', label: 'How many', kind: 'int', initial: 1 },
       { key: 'tapped', label: 'Tapped', kind: 'bool', initial: false },
     ],
+    // A token typed here is described by its values alone (def: null): the name typed need not be a
+    // card the room knows, and a def key for one it does not know is refused as malformed.
     build: (v) => ({
       op: 'token',
-      def: tokenDefFor(String(v.name), Number(v.controller), {
+      def: { ...tokenDefFor(String(v.name), Number(v.controller), {
         name: String(v.name || 'Token'),
         typeLine: String(v.typeLine || 'Token Creature'),
         mainType: '',
@@ -129,7 +131,7 @@ export const FIX_FORMS: { [K in FixKind]?: FixForm } = {
         related: [],
         printings: [],
         ...(String(v.ptText ?? '').trim() ? { pt: String(v.ptText).trim() } : {}),
-      }),
+      }), def: null },
       controller: Number(v.controller),
       n: Number(v.n),
       tapped: v.tapped === true,

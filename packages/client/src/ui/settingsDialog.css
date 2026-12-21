@@ -21,3 +21,6 @@
 .seg label:has(input:checked) { background: var(--pt-accent); color: var(--pt-accent-ink); }
 .seg label:has(input:focus-visible) { outline: 2px solid var(--pt-accent-2); outline-offset: -2px; }
 .settings-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+/* Every tick box in the window: the box, then its words, with the same air between them. */
+.settings-content label.check, .settings-content .r-stops label { display: flex; align-items: center; gap: 8px; }
+.seg label:hover:not(:has(input:checked)) { background: var(--pt-surface-2); }

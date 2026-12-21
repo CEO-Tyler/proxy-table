@@ -1,0 +1,57 @@
+// Where the pieces of the table meet in CSS: the rules game's arrows lie under every floating panel,
+// and classes one piece puts on a seat's area are not styled by another piece's rules for a
+// different element of the same class.
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+const rulesCss = readFileSync(new URL('./rules/rules.css', import.meta.url), 'utf8');
+const styles = readFileSync(new URL('./styles.css', import.meta.url), 'utf8');
+
+const uncommented = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, '');
+
+/** The z-index of the first rule whose selector list contains this selector exactly. */
+function zIndex(css: string, selector: string): number {
+  for (const m of uncommented(css).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selectors = m[1]!.split(',').map((s) => s.trim());
+    if (!selectors.includes(selector)) continue;
+    const z = /z-index:\s*(\d+)/.exec(m[2]!);
+    if (z) return Number(z[1]);
+  }
+  throw new Error('no z-index for ' + selector);
+}
+
+/** Every selector of every rule, comments left out. */
+const selectorsOf = (css: string): string[] =>
+  [...uncommented(css).matchAll(/([^{}]+)\{[^{}]*\}/g)].flatMap((m) => m[1]!.split(',').map((s) => s.trim()));
+
+describe('layers', () => {
+  it('draws the arrows under the floating panels, the folded rail, the refusal pill and the menus', () => {
+    const arrows = zIndex(rulesCss, '.r-arrows');
+    expect(arrows).toBeLessThan(zIndex(styles, '.overlays'));
+    expect(arrows).toBeLessThan(zIndex(styles, '.pt-root.rail-collapsed aside.side'));
+    expect(arrows).toBeLessThan(zIndex(rulesCss, '.r-refusal'));
+    expect(arrows).toBeLessThan(zIndex(styles, '.menu'));
+    expect(arrows).toBeLessThan(zIndex(rulesCss, '.fix-panel'));
+  });
+});
+
+describe('the refusal pill', () => {
+  it('sits over the top of the hand, not above it on the battlefield\'s lowest row', () => {
+    const rule = /\.r-refusal \{([^}]*)\}/.exec(uncommented(rulesCss))![1]!;
+    expect(rule).toMatch(/top:\s*\d+px/);
+    expect(rule).not.toMatch(/bottom:\s*calc\(100%/);
+  });
+});
+
+describe('one class, one look', () => {
+  it('styles the dock\'s "waiting" words only in the dock: the seat areas carry r-waiting too', () => {
+    const bare = selectorsOf(rulesCss).filter((s) => /^\.r-waiting\b/.test(s));
+    expect(bare).toEqual([]);
+  });
+
+  it('styles a seat that can be picked in one place, like a card that can be picked', () => {
+    const seat = (css: string) => selectorsOf(css).filter((s) => /seat-area\.r-(candidate|selected)$/.test(s));
+    expect(seat(styles)).toEqual([]);
+    expect(seat(rulesCss).length).toBe(2);
+  });
+});

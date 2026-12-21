@@ -194,8 +194,15 @@ describe('the rules table', () => {
   it('lets a spectator watch: no hand, no Pass, no fixes', () => {
     const t = open(seatView({ viewer: null, myActions: [], hand: [] }), { spectator: true });
     expect(t.root.textContent).toContain('You are watching');
-    expect(t.primary().textContent).toBe('Pass');
+    // Nothing to press: no big button, no "pass until" buttons, no life buttons on the seat watched from.
     expect(t.primary().disabled).toBe(true);
+    expect(t.primary().hidden).toBe(true);
+    expect(t.root.button('Pass to end of turn').hidden).toBe(true);
+    const lifeButtons = t.root.elements().filter((el) => el.classList.contains('life-btn'));
+    expect(lifeButtons.length).toBeGreaterThan(0);
+    expect(lifeButtons.every((b) => b.hidden)).toBe(true);
+    const turnTags = t.root.elements().filter((el) => el.classList.contains('active-tag') && el.parentNode && (el.parentNode as { classList?: { contains(c: string): boolean } }).classList?.contains('me-name'));
+    expect(turnTags.map((el) => el.textContent)).not.toContain('your turn');
     expect(t.root.button('Fix…').disabled).toBe(true);
     t.root.button('More ▾').click();
     expect(t.menuItem('Concede').disabled).toBe(true);

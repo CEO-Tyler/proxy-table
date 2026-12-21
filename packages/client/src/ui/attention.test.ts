@@ -20,7 +20,7 @@ function page(hidden: boolean) {
   return p;
 }
 
-function setup({ hidden = true, rules = false } = {}) {
+function setup({ hidden = true, rules = false, spectator = false } = {}) {
   const own = new FakeElement('section');
   const side = new FakeElement('aside');
   const title = new FakeElement('span');
@@ -29,7 +29,7 @@ function setup({ hidden = true, rules = false } = {}) {
   side.append(title);
   const played: string[][] = [];
   const doc = page(hidden);
-  const ui = { rules: rules ? { spectator: false } : undefined } as unknown as Ui;
+  const ui = { rules: rules ? { spectator } : undefined } as unknown as Ui;
   const feature = createAttention({ own: asElement(own), side: asElement(side) }, ui, { page: doc, play: (slots) => played.push(slots) });
   return { own, doc, played, feature };
 }
@@ -102,6 +102,15 @@ describe('the manual table needs you when it becomes your turn', () => {
 });
 
 describe('a rules game needs you when it waits on you', () => {
+  it('never calls someone who is only watching, though the seat they watch from is waited on', () => {
+    const { own, doc, played, feature } = setup({ rules: true, spectator: true });
+    feature.update!(turn(1, 1), null);
+    own.classList.add('r-waiting');
+    feature.update!(turn(1, 1), turn(1, 1));
+    expect(played).toEqual([]);
+    expect(doc.title).toBe('Proxy Table');
+  });
+
   it('chimes softly and flashes when it waits on you during another player\'s turn', () => {
     const { own, doc, played, feature } = setup({ rules: true });
     feature.update!(turn(1, 1), null);

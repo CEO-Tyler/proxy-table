@@ -235,15 +235,18 @@ If something goes wrong:
   the player's playmat.
 - Battlefields are sorted into rows: creatures in front, other permanents, lands at the back. Identical
   cards share one **pile** with a number (**×3**); click the number to spread them out, Shift-click the
-  pile to tap or untap all of them, or right-click for **Tap all**.
+  pile to tap or untap all of them, or right-click for **Tap all**. Hold the pointer over the number for a
+  reminder.
 - A **tapped** card lies on its side with room of its own and a small turning-arrow mark in its corner.
 - When a battlefield gets crowded, its cards become small **tiles**: the picture (or the card's colour)
   with its name on one line and its power and toughness. Point at a tile to read the whole card.
 - A card with no picture is drawn as a card: a frame in its colour, its name and cost, its type, its
   text and its power and toughness. A card that is not in your card database says so quietly
   ("Not in your card database").
-- The right side of the screen has three tabs: **Log** (with chat), **Card** and **Mana**. The turn bar
-  sits under them. The **▸** button folds the side panel away; the turn bar then floats in the corner.
+- The right side of the screen has three tabs: **Log** (with chat), **Card** and **Mana** (a rules game
+  has no **Mana** tab: the game works out your mana itself). The turn bar sits under them. The **▸** button
+  folds the side panel away; the turn bar (in a rules game, the dock and the stack) then floats in the
+  bottom right corner, and **◂ Log** brings the panel back.
 - The **log** shows a line repeated in a row once with a count ("Dan taps Island ×3"), and a divider at
   the start of each turn ("Turn 4 · Dan").
 - **Graveyard, exile and command zone viewers** show the cards in a grid, newest first, with how many
@@ -251,7 +254,8 @@ If something goes wrong:
 - **Menus work with the keyboard:** the arrow keys move, **Enter** picks, **Esc** closes. Your library,
   graveyard and exile piles can be reached with **Tab** and opened with **Enter**.
 - When it becomes your turn you hear a sound. If you are in another tab or window at that moment, the
-  tab's title flashes **Your move — Room …** until you come back.
+  tab's title flashes **Your move — Room …** until you come back. In a rules game the same happens
+  whenever the game waits for you, also on someone else's turn (with a softer chime).
 
 ## What can I cast?
 
@@ -330,7 +334,8 @@ room. With **Free table** you get the normal table, where nothing is ever checke
 
 - **The dock** is the box at the bottom right, under the log. It always tells you what the game is
   waiting for: "You have priority", "Your move", or "Waiting on Bob and Cat". When it waits on you, the
-  big button and your own name plate get a gold ring; after half a minute it says "Waiting on you".
+  big button and your own name plate get a gold ring and the plate says **⏳ waiting**; after half a minute
+  the dock says "Waiting on you".
 - **The row of dots** at the top of the dock is the turn, one dot per step, left to right; the two wider
   dots are your main phases. The lit dot is the step you are in (hold the pointer over a dot for its
   name). A dot with a gold ring is a **stop**: a step where the game pauses for you even when you have
@@ -355,8 +360,10 @@ room. With **Free table** you get the normal table, where nothing is ever checke
   The cards and players you can pick glow on the table and everything else dims: click them, or use the
   names in the dock. Numbered answers can also be picked with the number keys.
 - **Attacking.** Click the creatures that attack; **Attack with everything** (or **B**) picks them all.
-  With more than one opponent, click an opponent's name plate first: it says "attacking here", and the
-  creatures you click next attack that player. Then press the big button.
+  With more than one opponent, the first opponent is marked **⚔ attacking here** from the start, and the
+  dock's **Aimed at** row shows the same name in red. To attack someone else, click their name plate (or
+  their name in the dock) first: the creatures you click next attack that player. Then press the big
+  button.
 - **Blocking.** Click one of your creatures, then the attacker it blocks. Then press the big button.
 - **Arrows** show what is going on: red from each attacker to the player it attacks, light blue from each
   blocker to the creature it blocks, gold from a spell on the stack to its targets. Dashed arrows are
@@ -386,10 +393,11 @@ room. With **Free table** you get the normal table, where nothing is ever checke
   buttons in the box, such as Draw a card or Create a token…), then press **Done**. The rest of the card
   carries on.
 - When the game lets you see cards of your library (a search, or a look you asked for), they appear in a
-  panel at the bottom left. **Done** hides it; it comes back when the cards change.
+  panel along the bottom of the table. **Done** hides it; it comes back when the cards change.
 - The log folds the steps of each turn under a heading ("Turn 5 · Ann"). Tick **Every step** above the
   log to see every step, every land tapped and every card that left the game.
-- If the game refuses something, a red note above your hand says why. **Do it anyway** does it anyway
+- If the game refuses something (for example a second land dragged onto the battlefield in one turn), a
+  red note over the top of your hand says why. **Do it anyway** (when it is offered) does it anyway
   (everyone sees that in the log); **Fix by hand…** opens the fix window. The note goes away by itself
   after your next action that works, or with **Esc**.
 - **Fix…** (and right-click on any card or player) puts anything right: move a card anywhere, tap,
@@ -401,7 +409,9 @@ room. With **Free table** you get the normal table, where nothing is ever checke
 - **Concede** (under **More**) leaves the game: you lose and the others play on. Your cards leave the game with you.
 - If a player disconnects and the game waits for them, **Answer for …** gives their usual answer so the
   game can go on. Rejoin the same room with the same name to come back.
-- **Watch** on the join form lets someone follow a rules game without a seat; they see no hands.
+- **Watch** on the join form lets someone follow a rules game without a seat; they see no hands. The
+  dock then only says whom the game is waiting for: there is nothing to press, and a watcher is never
+  called with a sound or a flashing tab.
 
 **When the game reads a card wrongly**
 

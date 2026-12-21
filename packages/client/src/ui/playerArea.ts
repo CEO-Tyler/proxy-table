@@ -121,7 +121,7 @@ export class Battlefield {
     w.el.dataset.count = String(count);
     w.el.classList.toggle('tapped-pile', first.tapped);
     setText(w.control, `×${count}`);
-    w.control.title = `${count} of ${first.ref?.name ?? 'these'}: click the number to fan them out${this.mine && !ui.rules ? '. Shift-click the pile to tap or untap all of them.' : ''}`;
+    w.control.title = `${count} of ${first.ref?.name ?? 'these'}: click the number to fan them out${this.mine ? pileShiftHint(Boolean(ui.rules)) : ''}`;
     setChildren(w.el, [top, w.control]);
     return w.el;
   }
@@ -168,6 +168,11 @@ export class Battlefield {
     for (const card of cards) ui.send({ t: 'tap', iid: card.iid, tapped: !first.tapped });
     return true;
   }
+}
+
+/** What Shift-click on one of the viewer's own piles does, as the end of the count badge's tooltip. */
+export function pileShiftHint(rules: boolean): string {
+  return rules ? '. Shift-click the pile to tap all of them for mana (cards that make mana).' : '. Shift-click the pile to tap or untap all of them.';
 }
 
 /** One of the viewer's piles: a label, a count, and any cards shown on top of it. */
@@ -377,6 +382,7 @@ export class OpponentArea {
 
     this.seat = p.seat;
     for (const { zone, label, button, count } of this.pileButtons) {
+      // The full name stays in the tooltip when a crowded table shortens the label (GY, EX, CMD).
       button.title = `Look at ${p.name}'s ${label.toLowerCase()}`;
       setText(count, String(p.zones[zone].length));
       button.classList.toggle('none', p.zones[zone].length === 0);
