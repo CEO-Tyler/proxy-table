@@ -2,7 +2,8 @@
 // summoning sickness) as badges, the glow for what can be played or picked, a click that does the
 // card's action, and the right-click menu with its actions and fixes (for any card, anyone's).
 import type { CardView, Zone } from '@proxytable/shared';
-import type { ActionHint, ObjectView } from '@proxytable/rules';
+import type { Action, ActionHint, ObjectView } from '@proxytable/rules';
+import { pileOf } from '../cards.js';
 import { h } from '../dom.js';
 import { counterRow, openMenu, type MenuEntry } from '../menus.js';
 import type { Ui } from '../uiTypes.js';
@@ -53,9 +54,23 @@ export function ptShown(rules: RulesController, obj: ObjectView): boolean {
 export function rulesBadges(rules: RulesController, card: CardView, zone: Zone): HTMLElement[] {
   const obj = rules.object(card.iid);
   const r = obj?.rules;
-  if (!obj || !r) return [];
   const names = rules.names;
   const out: HTMLElement[] = [];
+  // What the player has picked for the question being answered, before it is sent.
+  const draft = rules.draft;
+  const asked = draft?.prompt.body;
+  if (draft && asked) {
+    const id = card.iid;
+    if (asked.k === 'pay' && zone === 'battlefield' && asked.plan?.taps.some((t) => t.source === id)) out.push(h('span.badge.r-auto', { title: 'Pay taps this for you' }, 'Auto'));
+    if (asked.k === 'pay' && card.tapped && rules.lastManaTap === id && rules.undoable) out.push(h('span.badge.r-refund', { title: 'You tapped this for mana: click it to take that back' }, 'tapped ↶'));
+    if (asked.k === 'bottom' && draft.objs.includes(id)) out.push(h('span.badge.r-pick', { title: 'Goes on the bottom of your library' }, 'bottom #' + (draft.objs.indexOf(id) + 1)));
+    if (asked.k === 'chooseObjects' && draft.objs.includes(id)) out.push(h('span.badge.r-pick', { title: 'Chosen' }, '✓ chosen'));
+    const attacks = asked.k === 'attackers' ? draft.attacks.get(id) : undefined;
+    if (attacks) out.push(h('span.badge.r-attack.planned', { title: 'Will attack when you confirm' }, '⚔ ' + targetName(names, attacks)));
+    const blocks = asked.k === 'blockers' ? (draft.blocks.get(id) ?? []) : [];
+    if (blocks.length > 0) out.push(h('span.badge.r-block.planned', { title: 'Will block when you confirm' }, '🛡 ' + blocks.map((a) => objName(names, a)).join(', ')));
+  }
+  if (!obj || !r) return out;
   if (zone === 'battlefield') {
     if (r.pt && isCreature(obj) && !obj.faceDown && ptShown(rules, obj)) {
       const changed = r.basePt !== null && (r.basePt[0] !== r.pt[0] || r.basePt[1] !== r.pt[1]);
@@ -78,7 +93,12 @@ export function rulesClasses(rules: RulesController, card: CardView): Record<str
   const draft = rules.draft;
   const cand = draft?.candidates();
   const sel = draft?.selected();
+  const asked = draft?.prompt.body;
+  const aim = asked?.k === 'attackers' ? draft!.attackTarget : null;
   return {
+    'r-auto': asked?.k === 'pay' && asked.plan?.taps.some((t) => t.source === card.iid) === true,
+    'r-aimable': asked?.k === 'attackers' && asked.options.some((o) => o.targets.some((t) => 'obj' in t && t.obj === card.iid)),
+    'r-aimed': aim !== null && 'obj' in aim && aim.obj === card.iid,
     'r-playable': rules.hintsFor(card.iid).length > 0,
     'r-candidate': cand?.objs.has(card.iid) === true,
     'r-selected': sel?.objs.has(card.iid) === true,
@@ -116,23 +136,55 @@ export function rulesTitle(rules: RulesController, card: CardView): string | nul
  * A click on a card in a rules game: picks it for the question being answered, or does its one
  * action, or offers its actions. True when the click did something.
  */
-export function rulesClick(ui: Ui, card: CardView, e: { clientX: number; clientY: number }, el: Element): boolean {
+export function rulesClick(ui: Ui, card: CardView, e: { clientX: number; clientY: number; shiftKey?: boolean }, el: Element): boolean {
   const rules = ui.rules;
   if (!rules) return false;
   if (rules.pickObject(card.iid)) {
     ui.rerender();
     return true;
   }
+  // The pay window: the land tapped last is taken back by clicking it again (the Undo button's undo).
+  if (rules.draft?.prompt.body.k === 'pay' && card.tapped && rules.lastManaTap === card.iid && rules.undoable) return rules.undo();
+  if (e.shiftKey) {
+    // Shift-click on a pile: every member makes its mana, as a click on each would.
+    const all = pileManaActions(rules, pileOf(el as HTMLElement)?.cards);
+    if (all) return rules.actEach(all, { el });
+  }
   const hints = rules.hintsFor(card.iid);
   if (hints.length === 1) return rules.act(hints[0]!.action, { el });
   if (hints.length > 1) {
-    openMenu(e.clientX, e.clientY, [
+    const at = menuPoint(el, e);
+    openMenu(at.x, at.y, [
       { header: objName(rules.names, card.iid) },
       ...hints.map((hint) => ({ label: hintLabel(hint), action: () => void rules.act(hint.action, { el }) })),
     ]);
     return true;
   }
   return false;
+}
+
+/**
+ * The mana actions of a whole pile, one per member, when every member has exactly one action and it
+ * is a mana ability; null otherwise (then a Shift-click is an ordinary click).
+ */
+export function pileManaActions(rules: RulesController, cards: readonly CardView[] | undefined): Action[] | null {
+  if (!cards || cards.length < 2) return null;
+  const out: Action[] = [];
+  for (const card of cards) {
+    const hints = rules.hintsFor(card.iid);
+    if (hints.length !== 1 || hints[0]!.action.t !== 'manaAbility') return null;
+    out.push(hints[0]!.action);
+  }
+  return out;
+}
+
+/** Where a card's menu of actions opens: at the card (under it, or beside it near the bottom of the window). */
+function menuPoint(el: Element, e: { clientX: number; clientY: number }): { x: number; y: number } {
+  const r = el.getBoundingClientRect() as Partial<DOMRect>;
+  if (!r.width || r.left === undefined || r.top === undefined) return { x: e.clientX, y: e.clientY };
+  const bottom = r.top + (r.height ?? 0);
+  const low = bottom + 150 > (window.innerHeight || 800);
+  return low ? { x: r.left + r.width + 4, y: r.top } : { x: r.left, y: bottom + 4 };
 }
 
 /** The right-click menu of any card in a rules game: its actions, then the fixes. */

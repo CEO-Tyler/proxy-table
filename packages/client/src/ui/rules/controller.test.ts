@@ -16,9 +16,9 @@ describe('the rules controller', () => {
     expect(f.sent).toEqual([{ t: 'rules', action: { t: 'pass' }, v: 12 }]);
   });
 
-  it('labels the big button Pass, OK or Cancel', () => {
+  it('labels the big button with what it will do: Pass, the default answer, or Cancel', () => {
     expect(fakeRules(seatView()).controller.primaryAction()?.label).toBe('Pass');
-    expect(fakeRules(seatView({ myPrompt: prompt({ k: 'yesNo', text: 'Draw?' }, { k: 'yesNo', yes: false }) })).controller.primaryAction()?.label).toBe('OK');
+    expect(fakeRules(seatView({ myPrompt: prompt({ k: 'yesNo', text: 'Draw?' }, { k: 'yesNo', yes: false }) })).controller.primaryAction()?.label).toBe('No');
     const unpayable = prompt({ k: 'pay', cost: { parts: [] }, plan: null }, { k: 'pay', plan: null });
     expect(fakeRules(seatView({ myPrompt: unpayable })).controller.primaryAction()).toEqual({ action: { t: 'cancel' }, label: 'Cancel' });
     expect(fakeRules(seatView({ myActions: [] })).controller.primaryAction()).toBeNull();

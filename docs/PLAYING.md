@@ -328,20 +328,60 @@ room. With **Free table** you get the normal table, where nothing is ever checke
 
 **At the table**
 
-- The bar in the middle shows the turn, each step, who may act ("You have priority") and whom the game
-  is waiting for.
-- The big button is **Pass** when you have nothing to answer, and **OK** when the game asks you
-  something: OK gives the suggested answer. **Space** (or **Enter**) presses it.
-- **Pass to end of turn** keeps passing for you until the turn ends; **Pass until something happens**
-  keeps passing until something changes. **Stops…** chooses the steps where the game stops for you.
+- **The dock** is the box at the bottom right, under the log. It always tells you what the game is
+  waiting for: "You have priority", "Your move", or "Waiting on Bob and Cat". When it waits on you, the
+  big button and your own name plate get a gold ring; after half a minute it says "Waiting on you".
+- **The row of dots** at the top of the dock is the turn, one dot per step, left to right; the two wider
+  dots are your main phases. The lit dot is the step you are in (hold the pointer over a dot for its
+  name). A dot with a gold ring is a **stop**: a step where the game pauses for you even when you have
+  nothing to do. Click a dot to add or remove a stop. On your own turn the rings are the stops for your
+  turns; on someone else's turn they are the stops for other players' turns. **Stops…** has the rest.
+- **The big button always says what it will do**: **Pass**, **Keep**, **Pay**, **Confirm targets**,
+  **Attack with 2**, **No blocks**, **Done** and so on. **Space** (or **Enter**) presses it.
+- Under it: **Pass to end of turn** keeps passing for you until the turn ends; **Pass until something
+  happens** keeps passing until something changes (press it again to stop). **Cancel** appears while you
+  are casting something and takes it back. **Undo** appears while you can take back your last action.
+- **Fix…**, **Stops…** and **More** (dice, coin, Concede) are in the last row. The **?** shows the keys.
 - Cards you can play glow green. Click one to play it: a land, a spell, an ability. A card with several
-  choices opens a small menu. Lands on your battlefield glow when they can make mana: click to tap them.
-- When you cast a spell the game asks you to pay and suggests which lands to tap: press **Pay**, or tap
-  lands yourself first and press **Pay from my pool as it is**. **Cancel** takes the spell back.
-- Questions (targets, attackers, blockers, choices) appear in a box over the top right of your
-  battlefield. Cards and players you can pick are outlined in blue; click them, or use the names in the box.
-- The stack is listed top first, with who controls each spell or ability and what it targets.
-- **Doing part of a card by hand.** When the game reaches text it cannot do, a box says
+  choices opens a small menu at the card. Lands on your battlefield glow when they can make mana: click
+  to tap them. Identical lands sit in one pile: a click taps one of them, **Shift-click taps the whole
+  pile**.
+- **Paying.** When you cast a spell, the dock shows the cost as mana symbols (the ones your floating mana
+  already covers are faded), and the lands the game would tap are marked **Auto** on the table.
+  Press **Pay** to let it tap them. Or click lands yourself: each click taps one and its mana floats; a
+  click on the land you tapped last takes that tap back. **Pay from my pool** pays with exactly the mana
+  that is floating. **Cancel** takes the spell back.
+- **Questions** (targets, attackers, blockers, choices) appear in the dock, just above the big button.
+  The cards and players you can pick glow on the table and everything else dims: click them, or use the
+  names in the dock. Numbered answers can also be picked with the number keys.
+- **Attacking.** Click the creatures that attack; **Attack with everything** (or **B**) picks them all.
+  With more than one opponent, click an opponent's name plate first: it says "attacking here", and the
+  creatures you click next attack that player. Then press the big button.
+- **Blocking.** Click one of your creatures, then the attacker it blocks. Then press the big button.
+- **Arrows** show what is going on: red from each attacker to the player it attacks, light blue from each
+  blocker to the creature it blocks, gold from a spell on the stack to its targets. Dashed arrows are
+  what you have picked but not confirmed yet.
+- **The stack** appears above the dock whenever something is waiting to happen, newest on top (the top
+  one happens first), with who controls each spell or ability and what it targets. Point at one to light
+  up its targets on the table; click it to read the card in the **Card** tab.
+
+**Keys** (they do nothing while you are typing in a box)
+
+| Key | What it does |
+| --- | --- |
+| **Space** or **Enter** | Presses the big button |
+| **Esc** | Backs out: closes what is open, lets go of a blocker, cancels the spell you are casting |
+| **E** | Pass to end of turn |
+| **N** | Pass until something happens; again to stop passing |
+| **B** | While choosing attackers: attack with everything |
+| **1** to **9** | Picks the answer with that number |
+| **Z** or **U** | Undo, while Undo is offered |
+| **F** | Shows the other face of the card under the pointer (only on your screen) |
+| **?** | Shows this list |
+
+**More about the table**
+
+- **Doing part of a card by hand.** When the game reaches text it cannot do, the dock says
   "the game cannot do this by itself" with the words in question. Do what they say with **Fix…** (or the
   buttons in the box, such as Draw a card or Create a token…), then press **Done**. The rest of the card
   carries on.
@@ -349,15 +389,16 @@ room. With **Free table** you get the normal table, where nothing is ever checke
   panel at the bottom left. **Done** hides it; it comes back when the cards change.
 - The log folds the steps of each turn under a heading ("Turn 5 · Ann"). Tick **Every step** above the
   log to see every step, every land tapped and every card that left the game.
-- If the game refuses something, it says why next to where you clicked. **Do it anyway** does it anyway
-  (everyone sees that in the log); **Fix by hand…** opens the fix window.
+- If the game refuses something, a red note above your hand says why. **Do it anyway** does it anyway
+  (everyone sees that in the log); **Fix by hand…** opens the fix window. The note goes away by itself
+  after your next action that works, or with **Esc**.
 - **Fix…** (and right-click on any card or player) puts anything right: move a card anywhere, tap,
   counters, damage, power and toughness, life, poison, commander damage, mana, tokens, control, combat,
   the stack, whose turn it is. Every fix is written in the log for everyone.
 - **Undo** appears while you can take back your last action: only until someone else acts, and never after
   a draw, a shuffle, a reveal or a mulligan. A fix that drew, shuffled or showed cards cannot be undone
   either.
-- **Concede** leaves the game: you lose and the others play on. Your cards leave the game with you.
+- **Concede** (under **More**) leaves the game: you lose and the others play on. Your cards leave the game with you.
 - If a player disconnects and the game waits for them, **Answer for …** gives their usual answer so the
   game can go on. Rejoin the same room with the same name to come back.
 - **Watch** on the join form lets someone follow a rules game without a seat; they see no hands.
