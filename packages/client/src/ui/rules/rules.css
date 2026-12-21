@@ -190,11 +190,7 @@
 @keyframes r-flash { 0% { filter: brightness(1.8); } 100% { filter: none; } }
 .card.r-attacking { outline: 2px solid var(--pt-danger); outline-offset: 1px; }
 .card.r-blocking { outline: 2px solid var(--pt-accent-2); outline-offset: 1px; }
-.card.r-attached { margin-left: -60px; z-index: 0; }
 .card.r-sick { filter: saturate(0.6); }
-.badge.r-pt { font-weight: 800; font-size: 12px; background: rgb(12 15 20 / 95%); }
-.badge.r-pt.changed { color: var(--accent); }
-.badge.r-damage { background: var(--bad); color: #fff; font-weight: 700; }
 .badge.r-attack { background: #7a2a24; }
 .badge.r-block { background: #24527a; }
 .badge.planned { border: 1px dashed #fff8; }
