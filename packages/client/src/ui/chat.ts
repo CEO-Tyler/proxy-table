@@ -6,6 +6,38 @@ import { compactLog } from './rules/logLines.js';
 import { isChatLine } from './viewModel.js';
 import { lastSendWent, noteSend } from '../net/serverBus.js';
 
+/** One row of the manual table's log: a line (shown once with a count when repeated) or a turn divider. */
+export type LogEntry = { kind: 'line'; text: string; count: number } | { kind: 'turn'; text: string };
+
+const TURN_PASSED = /^.+ passes the turn(?:\.| for .+, who is disconnected\.) Turn (\d+): (.+)$/;
+const GAME_STARTS = /^The game starts\. (.+) goes first\.$/;
+
+/**
+ * The manual table's log as shown: the same line said again and again in a row is shown once with
+ * a count ("Dan taps Island ×3"), and a divider names each new turn and whose it is.
+ */
+export function groupLog(lines: readonly string[]): LogEntry[] {
+  const out: LogEntry[] = [];
+  for (const text of lines) {
+    const last = out.at(-1);
+    if (last?.kind === 'line' && last.text === text) {
+      last.count += 1;
+      continue;
+    }
+    out.push({ kind: 'line', text, count: 1 });
+    const passed = TURN_PASSED.exec(text);
+    const started = GAME_STARTS.exec(text);
+    if (passed) out.push({ kind: 'turn', text: `Turn ${passed[1]} · ${passed[2]}` });
+    else if (started) out.push({ kind: 'turn', text: `Turn 1 · ${started[1]}` });
+  }
+  return out;
+}
+
+/** The text a log entry shows. */
+export function logText(entry: LogEntry): string {
+  return entry.kind === 'line' && entry.count > 1 ? `${entry.text} ×${entry.count}` : entry.text;
+}
+
 export class ChatPanel {
   readonly element: HTMLElement;
   private readonly list = h('div.log');
@@ -42,14 +74,25 @@ export class ChatPanel {
     const names = players.map((p) => p.name);
     const rules = settings.mode === 'rules';
     this.stepsToggle.hidden = !rules;
+    this.list.classList.toggle('manual', !rules);
     if (this.shownSteps === this.everyStep && log.length === this.shown.length && log.every((line, i) => line === this.shown[i])) return;
     const atBottom = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 24;
-    const entries = rules ? compactLog(log, this.everyStep) : log.map((text) => ({ text, kind: 'line' as const }));
-    this.list.replaceChildren(
-      ...entries.map((e) =>
-        e.kind === 'turn' ? h('div.log-line.log-turn', null, e.text) : h('div.log-line', { class: e.kind === 'detail' ? 'log-detail' : isChatLine(e.text, names) ? 'said' : '' }, e.text),
-      ),
-    );
+    if (rules) {
+      const entries = compactLog(log, this.everyStep);
+      this.list.replaceChildren(
+        ...entries.map((e) =>
+          e.kind === 'turn' ? h('div.log-line.log-turn', null, e.text) : h('div.log-line', { class: e.kind === 'detail' ? 'log-detail' : isChatLine(e.text, names) ? 'said' : '' }, e.text),
+        ),
+      );
+    } else {
+      this.list.replaceChildren(
+        ...groupLog(log).map((e) =>
+          e.kind === 'turn'
+            ? h('div.log-line.log-turn', { role: 'separator' }, e.text)
+            : h('div.log-line', { class: isChatLine(e.text, names) ? 'said' : '', title: e.count > 1 ? `${e.count} times in a row` : '' }, logText(e)),
+        ),
+      );
+    }
     this.shown = [...log];
     this.shownSteps = this.everyStep;
     if (atBottom || this.shown.length <= 1) this.list.scrollTop = this.list.scrollHeight;

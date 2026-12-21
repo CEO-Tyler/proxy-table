@@ -136,6 +136,8 @@ export class Rail {
     this.host?.classList.toggle('rail-collapsed', this.collapsed);
     this.toggle.textContent = this.collapsed ? '◂ Log' : '▸';
     this.toggle.title = this.collapsed ? 'Show the log, chat and card details' : 'Hide this panel to give the table the whole width';
+    this.toggle.setAttribute('aria-label', this.collapsed ? 'Show the side panel' : 'Hide the side panel');
+    this.toggle.setAttribute('aria-expanded', String(!this.collapsed));
     if (!this.collapsed && this.tab === 'log') {
       this.tabs.log.classList.remove('unread');
       this.toggle.classList.remove('unread');

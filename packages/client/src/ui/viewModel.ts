@@ -259,6 +259,21 @@ export function isNewLook(before: readonly string[], now: readonly string[]): bo
   return now.some((iid) => !seen.has(iid));
 }
 
+/**
+ * The cards whose name or type line holds every word typed (any case, any order). Hidden cards
+ * match only an empty filter.
+ */
+export function filterCards<T extends CardView>(cards: readonly T[], index: CardLookup, typed: string): T[] {
+  const words = typed.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [...cards];
+  return cards.filter((card) => {
+    if (card.ref === null) return false;
+    const data = lookup(index, card);
+    const text = `${data?.name ?? card.ref.name} ${data?.typeLine ?? ''}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+}
+
 /** The filter text to apply to the look panel. Only a search shows the box, so only a search filters. */
 export function lookQuery(searching: boolean, typed: string): string {
   return searching ? typed.trim().toLowerCase() : '';

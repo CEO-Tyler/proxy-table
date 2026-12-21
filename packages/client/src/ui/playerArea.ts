@@ -107,7 +107,7 @@ export class Battlefield {
     const count = unit.cards.length;
     if (unit.fanned) {
       const w = this.wrapper(`fan:${unit.key}`, 'div.bf-fan', live, () =>
-        h('button.pile-restack', { type: 'button', onclick: () => this.fan(unit.key, false) }, '⧉'),
+        h('button.pile-restack', { type: 'button', ariaLabel: 'Stack into one pile', onclick: () => this.fan(unit.key, false) }, '⧉'),
       );
       w.cards = unit.cards;
       w.control.title = `Stack these ${count} cards into one pile again`;
@@ -323,7 +323,7 @@ export class OpponentArea {
     this.field = new Battlefield(ui, false);
     this.life.append(h('span.plate-icon', null, '♥'), ' ', this.lifeValue);
     this.head.append(
-      h('span.plate-id', null, this.avatar, this.name, this.tags),
+      h('span.plate-id', null, this.avatar, this.name, h('span.plate-mat', { hidden: true, title: 'Their playmat' }), this.tags),
       this.life,
       this.hand,
       h('span.stat.plate-lib', { title: 'Cards in library' }, h('span.plate-icon', null, '▤'), ' ', this.libraryCount),

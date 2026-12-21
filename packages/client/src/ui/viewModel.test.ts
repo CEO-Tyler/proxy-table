@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { cardView as cv, indexCard as card, lookup, makeView, playerSummary } from '../testing/tableKit.js';
 import {
-  doubleClickTarget, flipRef, flipTarget, groupBattlefield, isChatLine, isNewLook, lookQuery, nextPhase, opponentsOf, tokenRefFor, transformChoice,
+  doubleClickTarget, filterCards, flipRef, flipTarget, groupBattlefield, isChatLine, isNewLook, lookQuery, nextPhase, opponentsOf, tokenRefFor, transformChoice,
 } from './viewModel.js';
 
 const link = (name: string) => [{ name, attach: 'transform' as const }];
@@ -133,5 +133,22 @@ describe('library look filter', () => {
 
   it('never applies a filter that is not on screen', () => {
     expect([lookQuery(true, ' Plains '), lookQuery(false, 'plains')]).toEqual(['plains', '']);
+  });
+});
+
+describe('filterCards (the viewers\' filter box)', () => {
+  const pile = [cv('Plains'), cv('Grizzly Recruit'), cv('Island'), cv('Day Wolf'), cv('Unknown Thing'), cv('Hidden', { ref: null })];
+
+  it('keeps every card for an empty filter, hidden ones too', () => {
+    expect(filterCards(pile, index, '  ')).toHaveLength(6);
+  });
+
+  it('matches every typed word against the name and the type line, in any case and order', () => {
+    expect(filterCards(pile, index, 'land').map((c) => c.ref?.name)).toEqual(['Plains', 'Island']);
+    expect(filterCards(pile, index, 'BEAR grizzly').map((c) => c.ref?.name)).toEqual(['Grizzly Recruit']);
+    expect(filterCards(pile, index, 'wolf creature').map((c) => c.ref?.name)).toEqual(['Day Wolf']);
+    // A card missing from the database is found by its name; a hidden card never by a filter.
+    expect(filterCards(pile, index, 'unknown').map((c) => c.ref?.name)).toEqual(['Unknown Thing']);
+    expect(filterCards(pile, index, 'hidden')).toEqual([]);
   });
 });

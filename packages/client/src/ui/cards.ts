@@ -221,6 +221,8 @@ export class CardElements {
     el.addEventListener('click', (e) => {
       const m = this.meta.get(el);
       const ui = this.ui();
+      // The Card tab shows the card last pointed at or clicked.
+      if (m) ui.showDetails(m.card, m.zone);
       if (m && ui.rules) {
         // A rules game: the card's action, or a pick for the question being answered.
         if (rulesClick(ui, m.card, e, el)) e.stopPropagation();
@@ -256,7 +258,9 @@ export class CardElements {
       if (ui.rules) openMenu(e.clientX, e.clientY, rulesCardMenu(ui, m.card, m.zone));
       else if (m.mine) {
         const pile = m.zone === 'battlefield' ? piles.get(el) : undefined;
-        openMenu(e.clientX, e.clientY, [...(pile ? pileMenu(ui, pile) : []), ...cardMenu(ui, m.card, m.zone)]);
+        // Every card menu starts with the card's name; a pile's own section follows it.
+        const own = cardMenu(ui, m.card, m.zone);
+        openMenu(e.clientX, e.clientY, pile ? [own[0]!, ...pileMenu(ui, pile), { header: 'This card' }, ...own.slice(1)] : own);
       }
     });
     this.longPress(el);
@@ -437,7 +441,7 @@ export function cardMenu(ui: Ui, card: CardView, zone: Zone): MenuEntry[] {
     if (card.ref !== null) {
       const name = data?.name ?? card.ref.name; // overrides are kept per card name
       entries.push({ label: 'Set what this taps for…', action: () => ui.editSource(name) });
-      if (ui.overrides.get(name)) entries.push({ label: 'Clear mana override', action: () => ui.clearSource(name) });
+      if (ui.overrides.get(name)) entries.push({ label: 'Clear what this taps for', action: () => ui.clearSource(name) });
     }
   }
   if (zone === 'hand' || zone === 'library') {

@@ -79,7 +79,15 @@ main.table:not(.rules-game) .me.seat-area.active .seat-plate,
 .plate-icon { opacity: 0.7; font-size: 0.9em; }
 .stat { white-space: nowrap; }
 .offline-tag, .active-tag { border-radius: 4px; padding: 0 6px; font-size: var(--pt-fs-xs); font-weight: 700; line-height: 16px; white-space: nowrap; }
-.offline-tag { background: var(--pt-danger); color: #fff; }
+.offline-tag { background: var(--pt-danger-strong); color: #fff; }
+.offline-tag::before { content: '⚠ '; }
+.active-tag::before { content: '● '; font-size: 0.8em; }
+.me-name .active-tag::before { content: none; }
+/* A rules game waiting on a player says so in words, not only with the gold outline. */
+.rules-game .seat-area.r-waiting .plate-id::after, .rules-game .seat-area.r-waiting .me-name::after { content: '⏳ waiting'; flex: none; border-radius: 4px; padding: 0 6px; font-size: var(--pt-fs-xs); font-weight: 700; line-height: 16px; background: var(--pt-gold); color: #2a1f00; }
+/* The player's playmat, as a small swatch beside their name (painted by playmat/feature.ts). */
+.plate-mat { flex: none; width: 22px; height: 14px; border-radius: 3px; background-color: var(--pt-felt); box-shadow: 0 0 0 1px var(--pt-border); }
+.plate-mat[hidden] { display: none; }
 .active-tag { background: var(--pt-gold); color: #2a1f00; }
 
 /* Opponents: one compact line (two when the area is narrow). */
@@ -427,7 +435,10 @@ section.me { position: relative; display: flex; flex-direction: column; min-heig
 .log-line { padding: 2px 0 2px 9px; border-left: 2px solid var(--pt-border); color: var(--pt-text-dim); overflow-wrap: anywhere; }
 .log-line:last-child { color: var(--pt-text); border-left-color: var(--pt-text-dim); }
 .log-line.said { color: var(--pt-text); border-left-color: var(--pt-accent-2); background: rgb(70 203 224 / 7%); }
-.log-line.error { color: #fff; background: var(--pt-danger); border-left: 0; border-radius: var(--pt-radius-sm); padding: 3px 8px; margin-top: 4px; }
+/* The manual table's log: repeats shown once with a count, a divider at each new turn. */
+.log.manual .log-line.log-turn { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; padding: 0; border: 0; background: none; color: var(--pt-gold); font-size: var(--pt-fs-xs); font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; }
+.log.manual .log-line.log-turn::before, .log.manual .log-line.log-turn::after { content: ''; flex: 1; height: 1px; background: var(--pt-border); }
+.log-line.error { color: #fff; background: var(--pt-danger-strong); border-left: 0; border-radius: var(--pt-radius-sm); padding: 3px 8px; margin-top: 4px; }
 .chat-form { flex: none; display: flex; gap: 6px; margin-top: 8px; }
 .chat-input { flex: 1; }
 
@@ -445,6 +456,11 @@ section.me { position: relative; display: flex; flex-direction: column; min-heig
 .float-actions { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-top: 1px solid var(--pt-border); }
 .float-panel > .search { margin: 8px 10px 0; flex: none; }
 .card-grid { --card-w: var(--pt-card-w); display: flex; flex-wrap: wrap; align-content: flex-start; gap: 12px; min-height: 0; overflow: auto; padding: 12px; }
+/* A viewer (graveyard, exile, command zone): a tidy grid, newest first, with a filter and a count. */
+.card-grid.viewer-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--card-w), 1fr)); justify-items: center; gap: 12px 10px; }
+.viewer-title { display: inline-flex; align-items: baseline; gap: 10px; }
+.viewer-count { color: var(--pt-text-dim); font-size: var(--pt-fs-sm); font-weight: 600; }
+.float-panel > .search.viewer-filter { margin: 8px 12px 0; max-width: 320px; }
 .hint { font-size: var(--pt-fs-sm); }
 .look-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; width: calc(var(--card-w) + 20px); min-width: 112px; }
 .look-pos { color: var(--pt-text-dim); font-size: var(--pt-fs-xs); }
