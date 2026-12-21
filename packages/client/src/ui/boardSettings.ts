@@ -1,0 +1,64 @@
+// Settings with no feature of their own: how much the table moves (Board) and full screen (Display
+// and Sound). Importing this keeps <body>'s motion class in step with the setting.
+import { h } from './dom.js';
+import { MOTION_HINT, MOTION_LABEL, MOTION_LEVELS, motionLevel, setMotionLevel, watchMotion } from './motion.js';
+import { registerSettingsSection } from './settingsDialog.js';
+
+watchMotion();
+
+registerSettingsSection({
+  id: 'motion',
+  title: 'Animations',
+  group: 'board',
+  order: 25,
+  render(body) {
+    const hint = h('p.muted');
+    const show = (): void => {
+      hint.textContent = MOTION_HINT[motionLevel()];
+    };
+    const choices = MOTION_LEVELS.map((level) => {
+      const input = h('input', { type: 'radio', name: 'pt-motion', value: level, checked: motionLevel() === level });
+      input.addEventListener('change', () => {
+        if (!input.checked) return;
+        setMotionLevel(level);
+        show();
+      });
+      return h('label', null, input, MOTION_LABEL[level]);
+    });
+    const group = h('div.seg', null, ...choices);
+    group.setAttribute('role', 'radiogroup');
+    group.setAttribute('aria-label', 'Animations');
+    show();
+    body.append(group, hint);
+  },
+});
+
+/** Whether this browser lets the page go full screen (it does over plain http too). */
+export function canFullscreen(): boolean {
+  return typeof document !== 'undefined' && document.fullscreenEnabled === true && typeof document.documentElement?.requestFullscreen === 'function';
+}
+
+registerSettingsSection({
+  id: 'fullscreen',
+  title: 'Full screen',
+  group: 'display',
+  order: 10,
+  render(body) {
+    if (!canFullscreen()) {
+      body.append(h('p.muted', null, 'This browser does not let the table fill the screen. Its own full-screen key (F11) still works.'));
+      return;
+    }
+    const button = h('button.btn.small', { type: 'button' });
+    const show = (): void => {
+      button.textContent = document.fullscreenElement ? 'Leave full screen' : 'Fill the screen';
+    };
+    button.addEventListener('click', () => {
+      const done = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+      void done.catch(() => {}).then(show);
+    });
+    document.addEventListener('fullscreenchange', show);
+    show();
+    body.append(h('div.settings-row', null, button), h('p.muted', null, 'Hides the browser\'s bars and tabs. Press Esc to come back.'));
+    return () => document.removeEventListener('fullscreenchange', show);
+  },
+});

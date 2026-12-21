@@ -58,6 +58,7 @@ export function watchCardSize(target?: StyleTarget | null): () => void {
 registerSettingsSection({
   id: 'card-size',
   title: 'Card size',
+  group: 'board',
   order: 10,
   render(body) {
     const range = h('input.card-size-range', { type: 'range', min: String(MIN_CARD_SIZE), max: String(MAX_CARD_SIZE), step: '2', value: String(cardSize()), ariaLabel: 'Card size' });

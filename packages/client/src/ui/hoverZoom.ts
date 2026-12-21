@@ -191,6 +191,7 @@ registerTableFeature(({ root }, ui) => {
 registerSettingsSection({
   id: 'hover-zoom',
   title: 'Enlarged card',
+  group: 'board',
   order: 20,
   render(body) {
     const pref = hoverZoomPref();

@@ -126,9 +126,11 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
 }
 .pt-tip { position: fixed; z-index: 120; max-width: 320px; padding: 5px 9px; font-size: var(--pt-fs-sm); pointer-events: none; }
 
-/* ---- motion: off for people who ask the system for less, and with the class a setting toggles ---- */
+/* ---- motion: the Animations setting (ui/motion.ts) puts a class on <body>. Off for people who ask
+   the system for less, unless they chose Full in Settings. Minimal keeps only tapping, untapping
+   and highlights moving. ---- */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+  body:not(.pt-motion-full) *, body:not(.pt-motion-full) *::before, body:not(.pt-motion-full) *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
 }
 body.pt-motion-off *, body.pt-motion-off *::before, body.pt-motion-off *::after {
   transition-duration: 0.01ms !important;
@@ -136,3 +138,7 @@ body.pt-motion-off *, body.pt-motion-off *::before, body.pt-motion-off *::after 
   animation-iteration-count: 1 !important;
   scroll-behavior: auto !important;
 }
+body.pt-motion-minimal *, body.pt-motion-minimal *::before, body.pt-motion-minimal *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+body.pt-motion-minimal .card { transition: transform var(--pt-move) ease-out, box-shadow var(--pt-fast) !important; }
+body.pt-motion-minimal .hand-slot > .card { transition: box-shadow var(--pt-fast) !important; }
+body.pt-motion-minimal .seat-area, body.pt-motion-minimal .seat-plate { transition: box-shadow var(--pt-move), border-color var(--pt-move) !important; }

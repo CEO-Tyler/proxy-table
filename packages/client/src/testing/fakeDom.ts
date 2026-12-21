@@ -55,6 +55,7 @@ export class FakeElement extends FakeNode {
   open = false;
   spellcheck = true;
   draggable = false;
+  tabIndex = 0;
   scrollTop = 0;
   readonly scrollHeight = 0;
   readonly clientHeight = 0;

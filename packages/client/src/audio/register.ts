@@ -24,7 +24,7 @@ function unlockOnGesture(): void {
 
 unlockOnGesture();
 
-registerSettingsSection({ id: 'audio', title: 'Sound', order: 10, render: (body) => renderAudioSettings(body, audio()) });
+registerSettingsSection({ id: 'audio', title: 'Sound', group: 'display', order: 20, render: (body) => renderAudioSettings(body, audio()) });
 
 /** How long a note of where the viewer sent a token stays good: the server answers within moments. */
 const MOVE_NOTE_MS = 10_000;

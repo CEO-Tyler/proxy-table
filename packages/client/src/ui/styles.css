@@ -241,6 +241,9 @@ section.me { position: relative; display: flex; flex-direction: column; min-heig
 .card.dragging { opacity: 0.4; }
 .card.pt-enter { animation: pt-card-in 0.28s ease-out; }
 @keyframes pt-card-in { from { opacity: 0; scale: 0.82; } to { opacity: 1; scale: 1; } }
+/* The fading copy of a card that just left the battlefield or the hand (Animations: Full). */
+.card.pt-leave { position: fixed; z-index: 60; margin: 0; pointer-events: none; animation: pt-card-out 0.28s ease-in forwards; }
+@keyframes pt-card-out { to { opacity: 0; scale: 0.72; translate: 0 10px; } }
 /* The copy that trails the pointer while a card is dragged by hand (Shift held at the press). */
 .card.drag-ghost { position: fixed; z-index: 200; margin: 0; pointer-events: none; opacity: 0.85; transform: none; box-shadow: var(--pt-shadow); }
 /* A tapped card lies on its side in room of its own: its margins make its slot as wide as its long

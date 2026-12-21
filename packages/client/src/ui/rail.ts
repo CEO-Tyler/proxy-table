@@ -1,7 +1,7 @@
 // The right rail: the room's name and its buttons on top, then tabs (the log with chat under it, the
 // card being looked at, the mana sources), and the turn bar docked at the bottom. It folds away to
 // leave the table the whole width; the turn bar then floats in the bottom right corner.
-import { getPref, setPref } from '../prefs.js';
+import { getPref, onPref, setPref } from '../prefs.js';
 import { h } from './dom.js';
 
 export type RailTab = 'log' | 'card' | 'mana';
@@ -45,6 +45,8 @@ export class Rail {
   private collapsed: boolean;
   private seenLog = -1;
   private host: HTMLElement | null = null;
+  /** Folded or opened from the Settings window. */
+  private readonly unsubscribe: () => void;
 
   constructor(private readonly parts: RailParts) {
     const prefs = railPrefs();
@@ -60,6 +62,16 @@ export class Rail {
     this.dock = h('div.turn-dock', null, parts.dock);
     this.element = h('aside.side', null, parts.brand, h('div.rail-tabs', { role: 'tablist' }, ...RAIL_TABS.map((id) => this.tabs[id])), this.body, this.dock);
     this.draw();
+    this.unsubscribe = onPref(RAIL_PREF, () => {
+      const collapsed = railPrefs().collapsed;
+      if (collapsed === this.collapsed) return;
+      this.collapsed = collapsed;
+      this.draw();
+    });
+  }
+
+  destroy(): void {
+    this.unsubscribe();
   }
 
   /** The table's root gets a class while the rail is folded, so the play area can use the room. */
