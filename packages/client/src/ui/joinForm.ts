@@ -31,8 +31,8 @@ export interface JoinFormOptions {
 
 /** The two ways a new room can play, as the cards on the join form show them. */
 export const MODES = [
-  { mode: 'manual', title: 'Free table', line: 'You move the cards. Nothing is enforced, like playing at a kitchen table.' },
-  { mode: 'rules', title: 'Rules table', line: 'The game enforces turns, mana and combat. What it cannot do, you do by hand.' },
+  { mode: 'manual', title: 'Free table', line: 'You move the cards. Nothing is enforced.' },
+  { mode: 'rules', title: 'Rules table', line: 'The game enforces turns, mana and combat.' },
 ] as const;
 
 export function createJoinForm({ index, initial, error, leftRoom, onJoin }: JoinFormOptions): HTMLElement {
@@ -67,6 +67,7 @@ export function createJoinForm({ index, initial, error, leftRoom, onJoin }: Join
   });
   const rules = radios.find((r) => r.mode === 'rules')!.input;
   const hint = h('p.ptl-hint.ptl-join-hint');
+  const deckHint = h('p.ptl-hint.ptl-deck-hint');
   const leftGame = h('p.warn-text.left-game');
   const picker = new DeckPicker(index, () => refresh());
 
@@ -86,7 +87,10 @@ export function createJoinForm({ index, initial, error, leftRoom, onJoin }: Join
       !picker.busy && picker.selection === null
         ? 'No deck chosen: you can pick one in the waiting room. To return to a game already under way you need none: type its room code and the exact name you played as.'
         : '';
-    hint.textContent = [needs.length > 0 ? `To join: ${needs.join(', ')}.` : '', noDeck].filter(Boolean).join(' ');
+    hint.textContent = needs.length > 0 ? `To join: ${needs.join(', ')}.` : '';
+    hint.hidden = needs.length === 0;
+    deckHint.textContent = noDeck;
+    deckHint.hidden = noDeck === '';
   }
 
   name.addEventListener('input', refresh);
@@ -128,12 +132,11 @@ export function createJoinForm({ index, initial, error, leftRoom, onJoin }: Join
           h('div.ptl-mode-cards', null, ...radios.map((r) => r.card)),
           h('p.ptl-hint', null, 'Only matters for a new room: the first player to join a code decides, and everyone sees it in the waiting room.'),
         ),
-        h('div.ptl-actions.ptl-join-actions', null, join, watch),
+        h('div.ptl-actions.ptl-join-actions', null, join, watch, h('span.ptl-hint.ptl-watch-help', null, 'Watch a Rules table game without a seat.')),
         hint,
         error ? h('p.form-error.ptl-alert.danger', { role: 'alert' }, error) : null,
-        h('p.ptl-hint.ptl-watch-help', null, 'Watch: see a Rules table game without taking a seat.'),
       ),
-      h('section.ptl-card.ptl-join-deck', null, heading('Your deck', 'optional'), picker.element),
+      h('section.ptl-card.ptl-join-deck', null, heading('Your deck', 'optional'), deckHint, picker.element),
     ),
   );
   form.addEventListener('submit', (event) => {

@@ -201,7 +201,7 @@ export class DeckPicker {
 
   private drawRow(row: Row): void {
     const preview = this.previews.get(row.file);
-    const initials = row.name.replace(/[^\p{L}\p{N} ]/gu, '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
+    const initials = row.name.replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
     const art = row.button.querySelector('.ptl-deck-art') ?? h('span.ptl-deck-art', { 'aria-hidden': 'true' }, initials || '?');
     const meta: (HTMLElement | null)[] = [];
     let sub: HTMLElement;

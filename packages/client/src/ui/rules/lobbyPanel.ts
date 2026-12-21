@@ -211,7 +211,7 @@ export function createRulesLobby(onOverrides: (file: unknown | null) => void): R
       h('span.ptl-tag.rules', null, 'Rules table'),
       h('p.r-mode', null, 'This room plays with the rules engine: the game enforces turns, mana and combat. Anything it cannot do, you do by hand with the fix tool.'),
     ),
-    h('div.ptl-rules-grid', null, h('div.ptl-seat-reads', null, heading('Decks as the game reads them', null, 'h3'), summary, overridesLine, host), yours),
+    h('div.ptl-rules-grid', null, yours, h('div.ptl-seat-reads', null, heading('Decks as the game reads them', null, 'h3'), summary, overridesLine, host)),
   );
   let shownReport: unknown = null;
   let shownResult: unknown = null;
@@ -247,7 +247,7 @@ export function createRulesLobby(onOverrides: (file: unknown | null) => void): R
         setChildren(
           report,
           rules.report
-            ? [deckWarnings(rules.report), reportList(rules.report)].filter((el): el is HTMLElement => el !== null)
+            ? [reportList(rules.report), deckWarnings(rules.report)].filter((el): el is HTMLElement => el !== null)
             : [h('p.ptl-hint', null, view.players.find((p) => p.seat === view.seat)?.hasDeck ? 'Reading your deck…' : 'Choose a deck to see how the game reads it.')],
         );
       }

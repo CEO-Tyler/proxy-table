@@ -126,12 +126,18 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
     yourDeck.hidden = true;
     startBox.hidden = true;
   }
+  // Two columns: the room on the left, your deck (and in a rules room how the game reads it) on the
+  // right. A narrow window stacks them as players, deck, rules report, settings, activity.
   const seated = h(
     'div.ptl-seated',
     { hidden: true },
     watching,
-    h('div.ptl-room-grid', null, h('section.ptl-card.ptl-players', null, heading('Players', seatCount), seats, startBox), yourDeck, settings.element, activity),
-    rulesSlot,
+    h(
+      'div.ptl-room-grid',
+      null,
+      h('div.ptl-col.left', null, h('section.ptl-card.ptl-players', null, heading('Players', seatCount), seats, startBox), settings.element, activity),
+      h('div.ptl-col.right', null, yourDeck, rulesSlot),
+    ),
   );
   const element = h(
     'div.ptl.ptl-room',
@@ -176,6 +182,8 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
         ...Array.from({ length: open }, () => h('li.ptl-plate.open', null, h('span.ptl-avatar', { 'aria-hidden': 'true' }), h('span.ptl-plate-body', null, h('span.ptl-dim', null, 'Open seat')))),
       ]);
       setText(seatCount, `${rows.length} of ${LIMITS.maxPlayers} seats`);
+      // Without a connection what the plates say may be out of date.
+      seats.classList.toggle('stale', !connected);
       settings.update(view.settings, connected && !options.spectator);
       if (rulesRoom && rules) {
         if (!rulesLobby) {
