@@ -40,7 +40,8 @@ export function startRulesDemo(root: HTMLElement, images: (ref: CardRef) => Prom
   const room = new LocalRulesRoom({ rng: seededRng(Date.now() % 100000) });
   const cardData = (d: { cards: readonly CardRef[]; commanders: readonly CardRef[] }) => deckCardData(d, index).cards;
   const mine = fixtureDeck(0);
-  const you = createRoomClient(room.connect('You'), mine, undefined, { cardData });
+  // A name of its own, not "You": the log speaks of each player by name ("Ann shuffles their library").
+  const you = createRoomClient(room.connect('Ann'), mine, undefined, { cardData });
   const bot = createRoomClient(room.connect('Bob (computer)'), fixtureDeck(1), undefined, { cardData });
   const rules = new RulesController(you, { card: (name) => index.byName.get(name) });
   const botRules = new RulesController(bot, {});
