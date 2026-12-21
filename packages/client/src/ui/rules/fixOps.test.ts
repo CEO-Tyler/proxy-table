@@ -50,6 +50,21 @@ describe('the fix forms', () => {
     expect(token).toMatchObject({ op: 'token', controller: 1, n: 2, tapped: false, def: { values: { name: 'Spirit', types: ['creature'], subtypes: ['Spirit'], power: { n: 1, star: false }, toughness: { n: 1, star: false } } } });
   });
 
+  it('makes a token whose name is no card of the room (the form as it opens: a Soldier)', async () => {
+    const { w, a, me } = await board();
+    const form = FIX_FORMS.token!;
+    const values: Record<string, unknown> = {};
+    for (const f of form.fields) values[f.key] = f.initial ?? (f.kind === 'seat' ? a : f.kind === 'int' ? 0 : false);
+    const op = buildFixOp('token', values, a);
+    expect(op).toMatchObject({ op: 'token', def: { def: null, values: { name: 'Soldier', power: { n: 1 } } } });
+    const before = w.view(a).battlefield.length;
+    me.rules.refusal = null;
+    me.rules.fix(op);
+    await flush();
+    expect(me.rules.refusal).toBeNull();
+    expect(w.view(a).battlefield.length).toBe(before + 1);
+  });
+
   it('every kind is accepted by a real game, or refused for a game reason', async () => {
     const { w, a, me } = await board();
     const v = w.view(a);
