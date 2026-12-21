@@ -104,7 +104,7 @@
 /* The pay window: what is owed, what is floating, what Pay will tap. */
 .r-pay { display: flex; flex-direction: column; gap: 5px; }
 .r-pay-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
-.r-pay-label { flex: none; width: 54px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--pt-text-dim); }
+.r-pay-label { flex: none; width: 62px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--pt-text-dim); }
 .r-pay-pips { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; font-size: 15px; }
 .r-pay-pips .pip.covered { opacity: 0.4; box-shadow: none; outline: 2px solid var(--pt-ok); outline-offset: 1px; }
 .r-pay-other { font-size: var(--pt-fs-sm); }

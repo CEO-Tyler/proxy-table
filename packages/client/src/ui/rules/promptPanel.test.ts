@@ -265,7 +265,7 @@ describe('the question panel', () => {
     expect(pips.map((el) => [el.textContent, el.className.includes('covered')])).toEqual([['W', true], ['1', false], ['1', false]]);
     expect(p.root.find('pay window', (el) => el.className.includes('r-pay') && el.dataset.owed !== undefined).dataset.owed).toBe('2');
     expect(p.root.find('floating', (el) => el.className.includes('r-pay-pool')).textContent).toBe('FloatingW');
-    expect(p.root.textContent).toContain('tap the card marked Auto');
+    expect(p.root.textContent).toContain('taps the card marked Auto');
     expect(p.label()).toBe('Pay');
     p.primary();
     expect(p.answer()).toEqual({ k: 'pay', plan: PLAN });
@@ -289,7 +289,7 @@ describe('the question panel', () => {
     p.root.button('Plains').click();
     expect(p.root.find('problem', (el) => el.className === 'r-problem').textContent).toBe('Choose 2.');
     expect(p.label()).toBe('Use the suggestion');
-    startsWith(p.root, 'Suggested:').click();
+    p.root.find('the suggestion', (el) => el.className.includes('r-suggest')).click();
     expect(p.answer()).toEqual({ k: 'chooseObjects', objs: ['h1', 'h2'] });
     p.primary();
     expect(p.answer()).toEqual({ k: 'chooseObjects', objs: ['h1', 'h2'] });
@@ -327,6 +327,8 @@ describe('the question panel', () => {
     root.button('Attack with everything').click();
     redraw();
     expect(root.button('Attack with everything').dataset.key).toBe('B');
+    // "Clear" goes back to no attack: no second button offers the same.
+    expect(root.elements().some((el) => el.className.includes('r-suggest'))).toBe(false);
     expect(f.controller.primaryAction()?.label).toBe('Attack with 2');
     f.controller.primary(null);
     expect(f.sent.at(-1)).toEqual({

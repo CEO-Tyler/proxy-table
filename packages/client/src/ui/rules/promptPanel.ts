@@ -94,6 +94,15 @@ function stepper(c: Ctx, value: number, min: number | null, max: number | null, 
   );
 }
 
+/** The button that sends the game's own answer, named by what that answer is where it has a name. */
+const suggestion = (c: Ctx): string => {
+  const text = answerText(c.names, c.prompt.default);
+  return text === 'OK' ? 'Use the suggestion' : 'Suggested: ' + text;
+};
+
+const noneSuggested = (p: Prompt): boolean =>
+  (p.default.k === 'attackers' && p.default.attacks.length === 0) || (p.default.k === 'blockers' && p.default.blocks.length === 0);
+
 /** Under a question answered with picks: why the picks cannot be sent yet, and the game's own suggestion. */
 function foot(c: Ctx): HTMLElement {
   const row = h('div.r-prompt-foot');
@@ -103,7 +112,8 @@ function foot(c: Ctx): HTMLElement {
     const differs = own !== null && JSON.stringify(own) !== JSON.stringify(c.prompt.default);
     row.replaceChildren(
       ...(problem ? [h('span.r-problem', null, problem)] : []),
-      ...(differs || problem ? [btn('Suggested: ' + answerText(c.names, c.prompt.default), (el) => c.send(c.prompt.default, el), 'small ghost r-suggest', 'Send what the game suggests instead of your picks')] : []),
+      // In combat "Clear" already goes back to a suggestion of nothing.
+      ...((differs && !noneSuggested(c.prompt)) || problem ? [btn(suggestion(c), (el) => c.send(c.prompt.default, el), 'small ghost r-suggest', 'Send what the game suggests instead of your picks')] : []),
     );
   };
   fill();
@@ -148,8 +158,8 @@ function payWindow(c: Ctx, b: Extract<Prompt['body'], { k: 'pay' }>): (HTMLEleme
         : h(
             'div.r-pay-row.r-plan',
             { title: 'What Pay does: ' + planText(names, b.plan) + ' Or click lands to tap them yourself; click the one you tapped last to take it back.' },
-            h('span.r-pay-label', null, 'Pay will'),
-            h('span.r-plan-text', null, auto > 0 ? 'tap the ' + (auto === 1 ? 'card' : auto + ' cards') + ' marked Auto' : owed === 0 ? 'spend your floating mana' : planText(names, b.plan)),
+            h('span.r-pay-label', null, 'Pay'),
+            h('span.r-plan-text', null, auto > 0 ? 'taps the ' + (auto === 1 ? 'card' : auto + ' cards') + ' marked Auto' : owed === 0 ? 'spends your floating mana' : planText(names, b.plan)),
           ),
     ),
     h('div.r-prompt-actions', null, btn('Pay from my pool', (el) => c.send({ k: 'pay', plan: null }, el), 'small', 'Pay with the mana floating in your pool as it is')),
