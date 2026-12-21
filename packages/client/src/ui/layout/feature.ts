@@ -138,8 +138,9 @@ function createLayout(parts: TableParts): TableFeature {
       };
       const box = { width: bf.clientWidth - BF_PAD * 2, height: bf.clientHeight - BF_PAD * 2 };
       const lanes = { creatures: need('creatures'), others: need('others'), lands: need('lands') };
-      const { width, arrangement } = fitBattlefield(lanes, box, small ? layout.oppCard : layout.ownCard, small ? MIN_OPP_CARD : MIN_OWN_CARD, CARD_GAP);
+      const { width, arrangement, face } = fitBattlefield(lanes, box, small ? layout.oppCard : layout.ownCard, small ? MIN_OPP_CARD : MIN_OWN_CARD, CARD_GAP);
       if (bf.dataset.arrangement !== arrangement) bf.dataset.arrangement = arrangement;
+      if (bf.dataset.face !== face) bf.dataset.face = face;
       const value = `${width}px`;
       if (bf.style.getPropertyValue('--bf-card-w') !== value) bf.style.setProperty('--bf-card-w', value);
     }

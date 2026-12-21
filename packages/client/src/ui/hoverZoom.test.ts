@@ -93,8 +93,10 @@ describe('the enlarged card', () => {
     expect(el.elements().some((e) => e.tagName === 'img')).toBe(false);
     expect(face.find('name', (e) => e.className === 'tf-name').textContent).toBe('Lantern Moth');
     expect(face.find('cost', (e) => e.className === 'mana-cost').textContent).toBe('1U');
-    expect(face.find('type', (e) => e.className === 'tf-type').textContent).toBe('Creature — Insect');
-    expect(face.find('text', (e) => e.className === 'tf-text').textContent).toBe('Flying\nWhen Lantern Moth enters, draw a card.');
+    expect(face.find('type', (e) => e.classList.contains('tf-type')).textContent).toBe('Creature — Insect');
+    expect(face.find('text', (e) => e.classList.contains('tf-text')).textContent).toBe('Flying\nWhen Lantern Moth enters, draw a card.');
+    // A blue card gets a blue frame; two short lines of text are drawn at the largest size.
+    expect(face.dataset).toMatchObject({ frame: 'U', size: 'l' });
     expect(face.find('stats', (e) => e.className === 'tf-pt').textContent).toBe('1/3');
     expect(el.find('card box', (e) => e.className === 'card hover-card').style).toMatchObject({ width: '300px', height: '420px' });
   });

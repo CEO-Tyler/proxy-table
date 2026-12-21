@@ -84,9 +84,13 @@ export class TurnBar {
     setText(this.number, `Turn ${turn.number}`);
     setText(this.who, mine ? 'Your turn' : `${playerName(view, turn.activeSeat)}'s turn`);
     this.who.classList.toggle('me', mine);
+    const at = PHASES.indexOf(turn.phase);
     PHASES.forEach((phase, i) => {
       const button = this.phases[i]!;
       button.classList.toggle('current', phase === turn.phase);
+      button.classList.toggle('done', i < at);
+      if (phase === turn.phase) button.setAttribute('aria-current', 'step');
+      else button.removeAttribute('aria-current');
       button.disabled = !mine;
       button.title = mine ? `Go to ${PHASE_LABEL[phase]}` : 'Only the active player changes the phase';
     });

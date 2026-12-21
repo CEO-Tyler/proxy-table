@@ -126,7 +126,8 @@ export function arrangeBattlefield(
 
 /** How wide a unit is drawn, in card widths: a tapped card lies on its side, attachments peek out. */
 export function unitSpan(unit: BattlefieldUnit): number {
-  const one = (card: CardView): number => (card.tapped ? 1.4 : 1);
+  // A tapped card's slot is its long edge plus a little air on each side (styles.css, .card.tapped).
+  const one = (card: CardView): number => (card.tapped ? 1.46 : 1);
   if (unit.fanned && unit.cards.length > 1) return unit.cards.reduce((sum, c) => sum + one(c), 0) + 0.4;
   return one(unit.cards[0]!) + unit.attachments.length * 0.24 + (unit.cards.length > 1 ? 0.08 : 0);
 }

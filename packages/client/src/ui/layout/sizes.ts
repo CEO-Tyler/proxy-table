@@ -50,8 +50,15 @@ export const HAND_SCALE = 1.12;
 /** An opponent's cards against the viewer's own. */
 export const OPPONENT_SCALE = 0.66;
 export const CARD_RATIO = 1.4;
-/** The hand's bar and the padding around its cards. */
-const STRIP_CHROME = 46;
+/**
+ * A battlefield whose cards would be drawn narrower than this draws them compactly instead: a
+ * shorter tile with the art (or the colour) and a one-line name, so more fit and they stay legible.
+ */
+export const COMPACT_CARD_W = 48;
+/** A compact tile's height against its width. */
+export const COMPACT_RATIO = 0.72;
+/** The hand's bar, the padding around its cards and the room the fan's outer cards dip into. */
+const STRIP_CHROME = 52;
 
 export const clamp = (value: number, min: number, max: number): number => Math.min(Math.max(value, min), Math.max(min, max));
 
@@ -126,7 +133,7 @@ const ROW_EXTRA = 5;
  * wraps onto as many rows as it needs and the rows must fit the height. When even the smallest
  * does not fit, the smallest is returned and the battlefield scrolls.
  */
-export function fitCardWidth(lanes: readonly LaneNeed[], box: { width: number; height: number }, base: number, min: number, gap = 6): number {
+export function fitCardWidth(lanes: readonly LaneNeed[], box: { width: number; height: number }, base: number, min: number, gap = 6, ratio = CARD_RATIO): number {
   const used = lanes.filter((lane) => lane.units > 0);
   const floor = Math.min(min, base);
   if (used.length === 0 || box.width <= 0 || box.height <= 0) return Math.round(base);
@@ -135,7 +142,7 @@ export function fitCardWidth(lanes: readonly LaneNeed[], box: { width: number; h
     for (const lane of used) {
       // Units differ in width, so a row is rarely filled to the last pixel: allow for the waste.
       const rows = Math.max(1, Math.ceil((lane.span * width * 1.08 + lane.units * gap) / box.width));
-      height += rows * (width * CARD_RATIO + ROW_EXTRA + gap);
+      height += rows * (width * ratio + ROW_EXTRA + gap);
     }
     if (height - gap <= box.height) return width;
   }
@@ -152,16 +159,23 @@ export type Arrangement = 'lanes' | 'split' | 'flow';
 /** A tighter arrangement is only worth giving up the lanes for when the cards get this much wider. */
 const WORTH_IT = 1.12;
 
-/**
- * The arrangement and card width for a battlefield: separate lanes when the cards stay large that
- * way, else the tightest arrangement that lets them be clearly larger.
- */
-export function fitBattlefield(
+/** How a battlefield's cards are drawn: whole cards, or compact tiles (see COMPACT_CARD_W). */
+export type CardFace = 'full' | 'compact';
+
+export interface BattlefieldFit {
+  width: number;
+  arrangement: Arrangement;
+  face: CardFace;
+}
+
+/** The best arrangement for cards of this shape: separate lanes unless a tighter one is clearly larger. */
+function arrange(
   lanes: { creatures: LaneNeed; others: LaneNeed; lands: LaneNeed },
   box: { width: number; height: number },
   base: number,
   min: number,
-  gap = 6,
+  gap: number,
+  ratio: number,
 ): { width: number; arrangement: Arrangement } {
   const join = (...parts: LaneNeed[]): LaneNeed => {
     const used = parts.filter((p) => p.units > 0);
@@ -169,7 +183,7 @@ export function fitBattlefield(
     return { span: used.reduce((sum, p) => sum + p.span, 0) + Math.max(0, used.length - 1) * 0.3, units: used.reduce((sum, p) => sum + p.units, 0) };
   };
   const { creatures, others, lands } = lanes;
-  let best: { width: number; arrangement: Arrangement } = { width: fitCardWidth([creatures, others, lands], box, base, min, gap), arrangement: 'lanes' };
+  let best: { width: number; arrangement: Arrangement } = { width: fitCardWidth([creatures, others, lands], box, base, min, gap, ratio), arrangement: 'lanes' };
   const tighter: [Arrangement, LaneNeed[]][] = [
     ['split', [creatures, join(others, lands)]],
     ['flow', [join(creatures, others, lands)]],
@@ -178,10 +192,28 @@ export function fitBattlefield(
     if (best.width >= base) break;
     // The break between the creatures and the rest is an empty line of its own: one more gap.
     const room = arrangement === 'split' ? { width: box.width, height: box.height - gap } : box;
-    const width = fitCardWidth(groups, room, base, min, gap);
+    const width = fitCardWidth(groups, room, base, min, gap, ratio);
     if (width >= best.width * WORTH_IT) best = { width, arrangement };
   }
   return best;
+}
+
+/**
+ * The arrangement, card width and face for a battlefield: separate lanes when the cards stay large
+ * that way, else the tightest arrangement that lets them be clearly larger. A crowded battlefield
+ * whose cards would still be narrower than COMPACT_CARD_W switches to compact tiles.
+ */
+export function fitBattlefield(
+  lanes: { creatures: LaneNeed; others: LaneNeed; lands: LaneNeed },
+  box: { width: number; height: number },
+  base: number,
+  min: number,
+  gap = 6,
+): BattlefieldFit {
+  const full = arrange(lanes, box, base, min, gap, CARD_RATIO);
+  if (full.width >= base || full.width >= COMPACT_CARD_W) return { ...full, face: 'full' };
+  const compact = arrange(lanes, box, base, min, gap, COMPACT_RATIO);
+  return compact.width > full.width ? { ...compact, face: 'compact' } : { ...full, face: 'full' };
 }
 
 /**
