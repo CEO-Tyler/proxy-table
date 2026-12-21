@@ -247,6 +247,39 @@ export function fakeRules(view: SeatView | null, options: { spectator?: boolean;
   return { ...f, controller, advance: (ms: number) => void (now += ms) };
 }
 
+/**
+ * The real table drawn on the fake DOM from a hand-made view, over a fake link: what it sends is in
+ * `sent`, `receive` plays the server, `draw` draws again (the app does on every message).
+ */
+export function mountRulesView(view: SeatView, options: { spectator?: boolean; room?: PlayerView } = {}) {
+  const room = options.room ?? roomOf('Ann', 'Bob');
+  const f = fakeRules(view, { ...options, room });
+  const root = new FakeElement('div');
+  const draw = (): void => {
+    renderTable(adaptView(room, f.controller.view!), { index: demoIndex(), overrides: new Overrides(null), root: asElement(root), images: async () => null, send: () => {}, rules: f.controller });
+  };
+  draw();
+  const body = (): FakeElement => document.body as unknown as FakeElement;
+  return {
+    ...f,
+    root,
+    draw,
+    /** A message from the server, then the redraw that follows it. */
+    arrive(m: RulesIn): void {
+      f.receive(m);
+      draw();
+    },
+    card: (id: string): FakeElement => root.find('card ' + id, (el) => el.dataset.iid === id && el.classList.contains('card')),
+    /** The dock: the rules bar at the bottom of the rail. */
+    dock: (): FakeElement => root.find('the dock', (el) => el.classList.contains('rules-bar')),
+    primary: (): FakeElement => root.find('the big button', (el) => el.classList.contains('r-primary')),
+    /** An opponent's area. */
+    seat: (seat: number): FakeElement => root.find('seat ' + seat, (el) => el.classList.contains('opp') && el.dataset.seat === String(seat)),
+    menuItem: (label: string): FakeElement => body().find('menu item ' + label, (el) => el.classList.contains('menu-item') && el.textContent === label),
+    close: (): void => disposeTable(asElement(root)),
+  };
+}
+
 /** The parts of Ui the rules panels use. */
 export function rulesUi(rules: RulesController, extra: Partial<Ui> = {}): Ui {
   return {
