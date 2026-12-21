@@ -216,6 +216,19 @@ export class OwnArea {
     dropZone(this.graveyard, 'graveyard', ui);
     dropZone(this.exile, 'exile', ui);
     dropZone(this.command, 'command', ui);
+    // The piles are reached by keyboard too: Enter or Space does what a click does.
+    for (const [pile, label] of [[this.library, 'Library: draw, shuffle, scry, search, mill'], [this.graveyard, 'Graveyard: look through it'], [this.exile, 'Exile: look through it']] as const) {
+      pile.tabIndex = 0;
+      pile.setAttribute('role', 'button');
+      pile.setAttribute('aria-label', label);
+      pile.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        const box = typeof pile.getBoundingClientRect === 'function' ? pile.getBoundingClientRect() : { left: 0, top: 0 };
+        if (pile === this.library) openMenu(box.left + 8, box.top + 8, libraryMenu(this.ui()));
+        else pile.click();
+      });
+    }
     this.library.addEventListener('click', (e) => openMenu(e.clientX, e.clientY, libraryMenu(this.ui())));
     this.library.addEventListener('contextmenu', (e) => {
       e.preventDefault();

@@ -232,6 +232,7 @@ section.me { position: relative; display: flex; flex-direction: column; min-heig
 .piles { display: grid; grid-template-columns: repeat(2, minmax(64px, auto)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 6px; min-height: 0; }
 .pile { --card-w: clamp(24px, calc(((var(--strip-h, 200px) - 22px) / 2 - 30px) / 1.4), 60px); display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; gap: 3px 4px; min-height: 0; padding: 3px 5px; overflow: hidden; background: var(--pt-surface); border: 1px solid var(--pt-border); border-radius: var(--pt-radius); cursor: pointer; transition: border-color var(--pt-fast), background var(--pt-fast); }
 .pile:hover { border-color: var(--pt-accent); background: var(--pt-surface-2); }
+.pile:focus-visible { outline-offset: -1px; border-color: var(--pt-accent-2); }
 .pile-head { flex: 1 0 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
 .pile-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--pt-text-dim); }
 .pile-label.link { text-decoration: underline dotted; cursor: pointer; }
