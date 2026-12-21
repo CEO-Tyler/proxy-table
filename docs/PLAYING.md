@@ -224,7 +224,34 @@ If something goes wrong:
 - **Undo** takes back your last action, only while nobody else has done anything since. It can't undo the
   start, a shuffle, a mulligan, a draw, looking at or searching your library, a mill, a reveal, or a pass
   or phase change that drew you a card. Those would take back something another player has already seen, or roll the dice again.
-- Point at any card to see it large, with its text.
+- Point at any card to see it large, with its text. The **Card** tab on the right shows the card you
+  last pointed at or clicked, with its full text.
+
+**Finding your way around the table**
+
+- Each player has a **seat plate**: name, life, cards in hand and library, their graveyard, exile and
+  command zone, and counters. A gold outline and the words **active** or **your turn** show whose turn it
+  is; **⚠ disconnected** marks a player who lost their connection. A small swatch beside the name shows
+  the player's playmat.
+- Battlefields are sorted into rows: creatures in front, other permanents, lands at the back. Identical
+  cards share one **pile** with a number (**×3**); click the number to spread them out, Shift-click the
+  pile to tap or untap all of them, or right-click for **Tap all**.
+- A **tapped** card lies on its side with room of its own and a small turning-arrow mark in its corner.
+- When a battlefield gets crowded, its cards become small **tiles**: the picture (or the card's colour)
+  with its name on one line and its power and toughness. Point at a tile to read the whole card.
+- A card with no picture is drawn as a card: a frame in its colour, its name and cost, its type, its
+  text and its power and toughness. A card that is not in your card database says so quietly
+  ("Not in your card database").
+- The right side of the screen has three tabs: **Log** (with chat), **Card** and **Mana**. The turn bar
+  sits under them. The **▸** button folds the side panel away; the turn bar then floats in the corner.
+- The **log** shows a line repeated in a row once with a count ("Dan taps Island ×3"), and a divider at
+  the start of each turn ("Turn 4 · Dan").
+- **Graveyard, exile and command zone viewers** show the cards in a grid, newest first, with how many
+  there are. From six cards on, a box lets you filter them by name or type (for example "creature").
+- **Menus work with the keyboard:** the arrow keys move, **Enter** picks, **Esc** closes. Your library,
+  graveyard and exile piles can be reached with **Tab** and opened with **Enter**.
+- When it becomes your turn you hear a sound. If you are in another tab or window at that moment, the
+  tab's title flashes **Your move — Room …** until you come back.
 
 ## What can I cast?
 
@@ -344,9 +371,26 @@ room. With **Free table** you get the normal table, where nothing is ever checke
 
 ## Table extras
 
-The gear button (**Settings**) holds sound volumes and your own sound files, card magnification,
-**Reset layout**, and your playmat. Drag the borders between panels to resize them. Opponents' hands
-show as card backs, and on your turn **Attack** tells an opponent you are attacking them.
+The gear button (**Settings**) has three tabs:
+
+- **Gameplay:** in a rules game, the steps where the game stops for you. The free table has nothing to
+  set here, because it never stops or corrects a play.
+- **Board:**
+  - **Card size:** a slider that makes the cards on the table, in your hand and in the enlarged copy
+    bigger or smaller together. **Fit the window** lets the size follow the size of your window again.
+    A crowded battlefield still makes its cards smaller to fit.
+  - **Enlarged card:** turn the large copy of the card under the pointer on or off.
+  - **Animations:** **Full** (cards slide, turn, arrive and fade away as they leave), **Minimal** (only
+    tapping, untapping and highlights move) or **Off**. If your computer is set to reduce motion, it
+    starts at Off. Your browser remembers your choice.
+  - **Layout:** fold the side panel away, and **Reset layout**.
+  - **Playmat:** pick a built-in mat or use your own picture.
+- **Display and Sound:** **Fill the screen** (press Esc to come back), the volumes, and your own sound
+  files. The sounds include **Your turn starts** and, in a rules game, a softer chime for **The table
+  needs you on another turn** (when the game waits on you during someone else's turn).
+
+Drag the borders between panels to resize them. Opponents' hands show as card backs, and on your turn
+**Attack** tells an opponent you are attacking them.
 Command Tower and similar cards count your commander's colours. A token you send to exile plays the exile
 sound. Your playmat picture is held by the host only while someone in the room is connected: your browser
 sends it again each time you join. Each room may hold about 1.4 MB of playmat pictures.
@@ -367,9 +411,9 @@ sends it again each time you join. Each room may hold about 1.4 MB of playmat pi
 
 **The table**
 
-- A picture that fails to load shows as plain text and is asked for again after about 10 seconds (then
-  after longer waits). A card that is missing from your card database gets no picture lookup at all.
-- Token pictures are a best guess; some tokens show as plain text.
+- A picture that fails to load shows as a drawn card face and is asked for again after about 10 seconds
+  (then after longer waits). A card that is missing from your card database gets no picture lookup at all.
+- Token pictures are a best guess; some tokens show as a drawn card face.
 - When an opponent's token leaves the battlefield you hear the "destroyed" sound, even if it was
   exiled: the game log does not say where it went.
 
