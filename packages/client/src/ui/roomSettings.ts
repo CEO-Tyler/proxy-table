@@ -2,6 +2,7 @@
 // values; a change sends only the field the player touched.
 import type { GameSettings } from '@proxytable/shared';
 import { h, setChildren } from './dom.js';
+import { heading } from './lobbyKit.js';
 
 /** The starting life totals offered; a room holding another value shows that one too. */
 const STARTING_LIFE = [20, 30, 40];
@@ -54,7 +55,7 @@ export function createRoomSettings(onChange: (change: Partial<GameSettings>) => 
     return found;
   };
   const boxes = FLAGS.map(([key, label]) => {
-    const input = h('input', { type: 'checkbox' });
+    const input = h('input.ptl-switch', { type: 'checkbox' });
     input.addEventListener('change', () => onChange({ [key]: input.checked }));
     return { key, input, row: h('label.check', null, input, label) };
   });
@@ -64,14 +65,20 @@ export function createRoomSettings(onChange: (change: Partial<GameSettings>) => 
     h('label.life-row.absent-row', { title: 'Once a disconnected player has been away this long, the game gives their usual answer whenever it waits on them.' }, h('span', null, 'Answer for a disconnected player after'), absent.el),
     h('label.life-row.timer-row', { title: 'A connected player who takes longer than this over one decision gets the usual answer.' }, h('span', null, 'Turn timer per decision'), turnTimer.el),
   ];
-  const element = h(
-    'div.room-settings',
+  const timers = h(
+    'div.ptl-set-group.ptl-set-timers',
     null,
-    h('h3', null, 'Game settings'),
-    h('label.life-row', null, h('span', null, 'Starting life'), life),
-    ...boxes.map((box) => box.row),
+    h('h4', null, 'When someone is away or slow'),
     ...rulesRows,
-    h('p.muted', null, 'Anyone here can change these until the game starts.'),
+    h('p.ptl-hint', null, 'Then the game gives that player\'s usual answer for them, so nobody is left waiting.'),
+  );
+  const element = h(
+    'section.room-settings.ptl-card.ptl-settings',
+    null,
+    heading('Game settings', 'anyone here can change these until the start'),
+    h('div.ptl-set-group', null, h('h4', null, 'Life'), h('label.life-row', null, h('span', null, 'Starting life'), life)),
+    h('div.ptl-set-group', null, h('h4', null, 'Each turn'), ...boxes.map((box) => box.row)),
+    timers,
   );
 
   return {
@@ -90,6 +97,7 @@ export function createRoomSettings(onChange: (change: Partial<GameSettings>) => 
         row.hidden = rules && key !== 'skipFirstDraw';
       }
       for (const row of rulesRows) row.hidden = !rules;
+      timers.hidden = !rules;
       if (rules) {
         absent.show(settings.absentSeconds ?? 60, enabled);
         turnTimer.show(settings.turnTimerSeconds ?? 0, enabled);

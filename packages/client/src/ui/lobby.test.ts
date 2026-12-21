@@ -34,6 +34,16 @@ const socket = (): FakeWebSocket => FakeWebSocket.all.at(-1)!;
 const visible = (el: FakeElement): string => (el.hidden ? '' : el.childNodes.map((n) => (n instanceof FakeElement ? visible(n) : (n as FakeText).data)).join(''));
 const text = (): string => visible(root);
 const byClass = (cls: string) => root.find(cls, (el) => el.className === cls);
+/** The seat plates shown, as "name [tags]". */
+const plates = (): string[] =>
+  root
+    .elements()
+    .filter((el) => el.tagName === 'li' && el.className.includes('ptl-plate') && !el.className.includes('open'))
+    .map((li) => {
+      const name = li.find('name', (el) => el.className === 'seat-name').textContent;
+      const tags = li.elements().filter((el) => el.className.startsWith('ptl-tag')).map((el) => el.textContent);
+      return [name, ...tags].join(' ');
+    });
 
 useFakeDom({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
 beforeEach(() => {
@@ -86,7 +96,7 @@ describe('the lobby screens', () => {
     socket().receive({ t: 'seat', seatKey: 'key-1', seat: 0 });
     socket().receive({ t: 'state', view: lobbyView() });
     expect(text()).not.toContain('Joining room');
-    expect(text()).toContain('1. Ann (you)');
+    expect(plates()).toEqual(['Ann You Host']);
   });
 
   it('a refused join never shows "Joining room…" next to the refusal, and ends on the join form', async () => {
@@ -106,7 +116,7 @@ describe('the lobby screens', () => {
     await seated();
     await reconnect('key-2');
     expect(text()).toContain('The host restarted, so the old game is gone.');
-    expect(text()).toContain('1. Ann (you)');
+    expect(plates()).toEqual(['Ann You Host']);
   });
 
   it('says nothing of a restart when the seat simply came back', async () => {
