@@ -5,15 +5,18 @@ import type { CardView, ClientMsg, PlayerView, PublicZone, Zone } from '@proxyta
 import type { CardIndex } from '../data/cardIndex.js';
 import { imageUrl } from '../data/imageResolver.js';
 import { ImageCache, type ImageProvider } from './cardFace.js';
+import { watchCardSize } from './cardSize.js';
 import { CardElements } from './cards.js';
 import { analyzeCasts, type CastInfo } from './castable.js';
 import { ChatPanel } from './chat.js';
 import { h, setChildren } from './dom.js';
 import { Hand } from './hand.js';
+import { hoverZoomPref } from './hoverZoom.js';
 import { closeMenu } from './menus.js';
 import { Overlays } from './overlays.js';
 import type { Overrides } from './overrides.js';
 import { OpponentArea, OwnArea } from './playerArea.js';
+import { Rail } from './rail.js';
 import type { RulesController } from './rules/controller.js';
 import { RulesBar } from './rules/rulesBar.js';
 import './features.js';
@@ -22,7 +25,7 @@ import { SourcesPanel } from './sourcesPanel.js';
 import { createFeatures, type TableFeature } from './tableFeatures.js';
 import { TurnBar } from './turnBar.js';
 import type { Slot, Ui } from './uiTypes.js';
-import { opponentsOf } from './viewModel.js';
+import { arrangeSeats, MAX_OPPONENTS, opponentsOf } from './viewModel.js';
 import { ZoomPanel } from './zoom.js';
 
 export { castableMap, analyzeCasts } from './castable.js';
@@ -65,7 +68,10 @@ class Table {
   private readonly oppRow = h('div.opponents');
   private readonly turnBar: { element: HTMLElement; render(): void };
   private readonly titleEl = h('span.room-title');
+  private readonly rail: Rail;
+  private readonly main: HTMLElement;
   private readonly unsubscribe: () => void;
+  private readonly stopCardSize: () => void;
   readonly ui: Ui;
   private readonly features: TableFeature[];
   private previous: PlayerView | null = null;
@@ -104,7 +110,11 @@ class Table {
         else self.ctx.send(msg);
       },
       card: (slot: Slot, card: CardView, zone: Zone, opts?: { small?: boolean }) => self.cards.get(slot, card, zone, opts),
-      showDetails: (card, zone) => self.zoom.show(card, zone),
+      showDetails: (card, zone) => {
+        self.zoom.show(card, zone);
+        // Without the enlarged copy beside the pointer, the Card tab is where a card is read.
+        if (!hoverZoomPref().on) self.rail.select('card', false);
+      },
       openPile: (seat: number, zone: PublicZone) => self.overlays.openPile(seat, zone),
       openTokenPicker: () => self.overlays.openTokens(),
       editSource: (name: string) => self.sources.edit(name),
@@ -120,15 +130,12 @@ class Table {
     this.own = new OwnArea(get);
     this.hand = new Hand(get, { cards: this.own.handCards, bar: this.own.handBar });
     this.turnBar = ctx.rules ? new RulesBar(get) : new TurnBar(get);
-    // Mana in a rules game is the engine's: the manual table's source editor does not apply.
-    this.sources.element.hidden = ctx.rules !== undefined;
     this.unsubscribe = ctx.overrides.onChange(() => this.ui.rerender());
+    this.stopCardSize = watchCardSize();
 
     const datalist = h('datalist', { id: 'counter-kinds' }, ...COUNTER_KINDS.map((k) => h('option', { value: k })));
-    const side = h(
-      'aside.side',
-      null,
-      h(
+    this.rail = new Rail({
+      brand: h(
         'div.brand',
         null,
         h('span.brand-mark', null, 'PT'),
@@ -137,13 +144,17 @@ class Table {
         settingsButton(),
         ctx.onLeave ? h('button.btn.ghost.small', { type: 'button', title: 'Leave the table', onclick: () => this.ctx.onLeave?.() }, 'Leave') : null,
       ),
-      this.zoom.element,
-      this.sources.element,
-      this.chat.element,
-    );
-    const main = h('main.table', null, this.oppRow, this.turnBar.element, this.own.element);
+      panels: { log: this.chat.element, card: this.zoom.element, mana: this.sources.element },
+      dock: this.turnBar.element,
+    });
+    // Mana in a rules game is the engine's: the manual table's source editor does not apply.
+    this.rail.setAvailable('mana', ctx.rules === undefined);
+    const side = this.rail.element;
+    const main = h('main.table', null, this.oppRow, this.own.element);
+    this.main = main;
     main.classList.toggle('rules-game', ctx.rules !== undefined);
     const ptRoot = h('div.pt-root', null, main, side, this.overlays.element, datalist);
+    this.rail.attach(ptRoot);
     root.replaceChildren(ptRoot);
     this.features = createFeatures(
       {
@@ -154,6 +165,8 @@ class Table {
         turnBar: this.turnBar.element,
         own: this.own.element,
         opponentArea: (seat) => this.opponents.get(seat)?.element,
+        rail: this.rail.body,
+        dock: this.rail.dock,
       },
       this.ui,
     );
@@ -174,6 +187,7 @@ class Table {
     this.overlays.render();
     this.sources.render();
     this.chat.render();
+    this.rail.noteLog(view.log.length);
     this.cards.endRender();
     this.zoom.refresh((iid) => this.find(iid));
     for (const feature of this.features) feature.update?.(view, this.previous);
@@ -186,6 +200,7 @@ class Table {
 
   destroy(): void {
     this.unsubscribe();
+    this.stopCardSize();
     this.overlays.destroy();
     this.sources.destroy();
     for (const feature of this.features) feature.destroy?.();
@@ -194,20 +209,30 @@ class Table {
   }
 
   private renderOpponents(): void {
-    const opps = opponentsOf(this.view).slice(0, 3);
+    const opps = opponentsOf(this.view).slice(0, MAX_OPPONENTS);
+    const seats = arrangeSeats(opps.length);
     const areas: HTMLElement[] = [];
-    for (const p of opps) {
+    for (const [i, p] of opps.entries()) {
       let area = this.opponents.get(p.seat);
       if (!area) {
         area = new OpponentArea(() => this.ui);
         this.opponents.set(p.seat, area);
       }
       area.render(p);
+      // The area's place in the grid above the viewer (viewModel.arrangeSeats).
+      const spot = seats.spots[i]!;
+      area.element.dataset.row = String(spot.row);
+      area.element.dataset.column = String(spot.column);
+      area.element.style.gridRow = String(spot.row);
+      area.element.style.gridColumn = `${spot.column} / span ${spot.span}`;
       areas.push(area.element);
     }
     for (const seat of this.opponents.keys()) if (!opps.some((p) => p.seat === seat)) this.opponents.delete(seat);
     if (areas.length === 0) areas.push(h('div.opp-empty', null, this.view.started ? 'No opponents at this table.' : 'Waiting for other players to join…'));
     this.oppRow.dataset.count = String(opps.length);
+    this.oppRow.dataset.rows = String(seats.rows);
+    this.oppRow.dataset.columns = String(seats.columns);
+    this.main.dataset.seats = String(opps.length + 1);
     setChildren(this.oppRow, areas);
   }
 

@@ -35,13 +35,65 @@ const ZONE_LABEL: Readonly<Record<Zone, string>> = {
 
 /** How long the pointer must rest on a card before the side panel shows it. */
 const HOVER_MS = 120;
+/** How long a new card carries the class its arrival is animated with. */
+const ENTER_MS = 320;
+
+/** A counter badge short enough for a small card: "+2/+2" for two +1/+1 counters, "3 charge" otherwise. */
+export function counterLabel(kind: string, n: number): string {
+  const pt = /^([+-])1\/([+-])1$/.exec(kind);
+  return pt && n > 0 ? `${pt[1]}${n}/${pt[2]}${n}` : `${n} ${kind}`;
+}
+
+/** What each card element shows, for add-ons that work from the element under the pointer. */
+const meta = new WeakMap<HTMLElement, CardMeta>();
+
+/** The card an element drawn by the table stands for, and the zone it is shown in. */
+export function cardInfo(el: HTMLElement): { card: CardView; zone: Zone; mine: boolean } | undefined {
+  return meta.get(el);
+}
+
+/** A battlefield pile, as its top card knows it. */
+export interface PileInfo {
+  /** Every member, the drawn one first. */
+  cards: readonly CardView[];
+  fanOut(): void;
+}
+
+const piles = new WeakMap<HTMLElement, PileInfo>();
+
+/** Marks a card element as the face of a pile of identical cards (null: it stands alone). */
+export function setPile(el: HTMLElement, pile: PileInfo | null): void {
+  if (pile && pile.cards.length > 1) piles.set(el, pile);
+  else piles.delete(el);
+}
+
+/** Menu entries for the pile a card is the face of: all of it at once, or fanned out. */
+export function pileMenu(ui: Ui, pile: PileInfo): MenuEntry[] {
+  const first = pile.cards[0];
+  if (!first) return [];
+  const n = pile.cards.length;
+  return [
+    { header: `Pile of ${n}` },
+    {
+      label: first.tapped ? `Untap all ${n}` : `Tap all ${n}`,
+      hint: 'The same as clicking each card',
+      action: () => {
+        for (const card of pile.cards) ui.send({ t: 'tap', iid: card.iid, tapped: !first.tapped });
+      },
+    },
+    { label: 'Fan out the pile', action: () => pile.fanOut() },
+    { separator: true },
+  ];
+}
 
 export class CardElements {
   // Without the delay, moving the pointer to the panel (to press Flip) would switch cards on the way.
   private hover: ReturnType<typeof setTimeout> | undefined;
   private entries = new Map<string, Entry>();
   private used = new Set<string>();
-  private readonly meta = new WeakMap<HTMLElement, CardMeta>();
+  private readonly meta = meta;
+  /** False until the first render is done: the cards a table opens with do not animate in. */
+  private drawn = false;
 
   constructor(private readonly ui: () => Ui) {}
 
@@ -52,6 +104,7 @@ export class CardElements {
   /** Drops elements for cards that were not shown this render. */
   endRender(): void {
     for (const key of this.entries.keys()) if (!this.used.has(key)) this.entries.delete(key);
+    this.drawn = true;
   }
 
   get(slot: Slot, card: CardView, zone: Zone, opts: { small?: boolean } = {}): HTMLElement {
@@ -72,6 +125,10 @@ export class CardElements {
       } else {
         const badges = h('div.badges');
         const el = h('div.card', null, art, badges);
+        if (this.drawn && (zone === 'battlefield' || zone === 'hand')) {
+          el.classList.add('pt-enter');
+          setTimeout(() => el.classList.remove('pt-enter'), ENTER_MS);
+        }
         this.wire(el);
         entry = { el, artKey, art, badges };
         this.entries.set(key, entry);
@@ -103,7 +160,7 @@ export class CardElements {
     }
     for (const [kind, n] of Object.entries(card.counters)) {
       if (n === 0) continue;
-      badges.push(kind === 'tax' ? h('span.badge.tax', { title: 'Commander tax' }, `tax ${n}`) : h('span.badge.counter', { title: `${kind} counters` }, `${kind} ×${n}`));
+      badges.push(kind === 'tax' ? h('span.badge.tax', { title: 'Commander tax' }, `tax ${n}`) : h('span.badge.counter', { title: `${kind} counters: ${n}` }, counterLabel(kind, n)));
     }
     if (card.token) badges.push(h('span.badge.tok', null, 'token'));
     if (card.faceDown && mine) badges.push(h('span.badge.fd', null, card.ref?.name ?? 'face-down'));
@@ -161,7 +218,10 @@ export class CardElements {
       ui.showDetails(m.card, m.zone);
       // In a rules game every card has a menu: its actions and the fixes, whoever owns it.
       if (ui.rules) openMenu(e.clientX, e.clientY, rulesCardMenu(ui, m.card, m.zone));
-      else if (m.mine) openMenu(e.clientX, e.clientY, cardMenu(ui, m.card, m.zone));
+      else if (m.mine) {
+        const pile = m.zone === 'battlefield' ? piles.get(el) : undefined;
+        openMenu(e.clientX, e.clientY, [...(pile ? pileMenu(ui, pile) : []), ...cardMenu(ui, m.card, m.zone)]);
+      }
     });
     this.longPress(el);
     el.addEventListener('dragstart', (e) => {

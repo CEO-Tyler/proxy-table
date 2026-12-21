@@ -1,44 +1,10 @@
-/* Resizable table. The variables are set on .pt-root by feature.ts, which adds .pt-layout. */
-.pt-layout main.table { position: relative; grid-template-rows: var(--opp-h) auto minmax(0, 1fr); }
-.pt-layout .opponents { overflow: hidden; }
-.pt-layout section.me { position: relative; }
-
-/* ---- bottom strip: the hand's cards fill its height ---- */
-.pt-layout .me-bottom { flex: none; height: var(--strip-h); grid-template-rows: minmax(0, 1fr); }
-.pt-layout .me-panel { max-height: none; }
-/* Two rows of piles share the strip height, each keeping a line for its label. */
-.pt-layout .piles { grid-template-rows: repeat(2, minmax(0, 1fr)); align-content: stretch; min-height: 0; overflow: auto; }
-.pt-layout .pile { min-height: 0; overflow: hidden; }
-.pt-layout .piles .card.small, .pt-layout .piles .card-back.pile-back { --card-h: clamp(28px, calc((var(--strip-h) - 18px) / 2 - 42px), 67px); --card-w: calc(var(--card-h) * 48 / 67); width: var(--card-w); height: var(--card-h); }
-.pt-layout .hand { min-height: 0; overflow: hidden; }
-.pt-layout .hand-cards { container-type: size; flex: 1 1 0; min-height: 0; overflow: auto hidden; }
-/* 14px is left for the sideways scrollbar. */
-.pt-layout .hand-cards .card { --card-h: min(calc(100cqh - 14px), 280px); --card-w: calc(var(--card-h) * 5 / 7); }
-
-/* ---- battlefields ---- */
-.pt-layout .me > .bf { --card-h: var(--own-card-h); --card-w: calc(var(--own-card-h) * 96 / 134); }
-.pt-layout .opp-body .card.small { --card-h: var(--opp-card-h); --card-w: calc(var(--opp-card-h) * 56 / 78); }
-.pt-layout .opp-body .opp-revealed .card.small { --card-h: 61px; --card-w: 44px; }
-/* The pile column is narrow and also holds three buttons. */
-.pt-layout .opp-piles .card.small { --card-h: min(var(--opp-card-h), 78px); --card-w: calc(var(--card-h) * 56 / 78); }
-
-/* ---- pile viewer: below the opponents, so their pile buttons stay in reach ---- */
-/* It starts under the turn bar and leaves the lower part of your battlefield free to drop cards on. */
-.pt-layout .pile-viewer { top: calc(var(--opp-h) + 46px); max-height: calc((100% - var(--opp-h) - var(--strip-h) - 56px) * 0.85); }
-
-/* ---- side panel ---- */
-.pt-layout aside.side { min-width: 0; overflow: hidden; }
-.pt-layout .zoom { --zoom-h: var(--art-h); height: var(--details-h); }
-.pt-layout .zoom-empty { overflow: hidden; }
-.pt-layout .sources { flex: 0 1 auto; min-height: 40px; }
-
-/* ---- handles (below the floating panels, which are at 20) ---- */
-.resize-handle { z-index: 15; touch-action: none; user-select: none; border-radius: 3px; }
-.resize-handle:hover, .resize-handle.active, .resize-handle:focus-visible { background: var(--accent); opacity: 0.7; outline: none; }
+/* The table's drag handles. The sizes themselves are CSS variables set on .pt-root by feature.ts
+   (--rail-w, --opp-h, --strip-h) and on each battlefield (--bf-card-w); styles.css reads them. */
+.resize-handle { z-index: 15; touch-action: none; user-select: none; border-radius: 3px; transition: background var(--pt-fast); }
+.resize-handle:hover, .resize-handle.active, .resize-handle:focus-visible { background: var(--pt-accent-2); opacity: 0.7; outline: none; }
 .resize-x { cursor: ew-resize; }
 .resize-y { cursor: ns-resize; }
 .resize-side { position: absolute; top: 0; bottom: 0; width: 7px; right: calc(var(--side-w) - 4px); }
-.resize-opp { position: absolute; left: 0; right: 0; height: 7px; top: calc(var(--opp-h) - 4px); }
-.resize-strip { position: absolute; left: 0; right: 0; height: 7px; bottom: calc(var(--strip-h) - 4px); }
-.resize-column { position: absolute; top: 6px; height: calc(var(--opp-h) - 12px); width: 8px; margin-left: -4px; }
-.resize-details { flex: none; height: 8px; margin-block: -8px; }
+.rail-collapsed > .resize-side { display: none; }
+.resize-opp { position: absolute; left: 0; right: 0; height: 7px; top: calc(var(--opp-h) + 1px); }
+.resize-column { position: absolute; top: 8px; height: calc(var(--opp-h) - 8px); width: 8px; margin-left: -4px; }
