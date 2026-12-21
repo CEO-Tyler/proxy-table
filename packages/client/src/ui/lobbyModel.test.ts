@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DeckLoadError } from '../data/cardIndex.js';
 import { indexCard, lookup, makeView, playerSummary } from '../testing/tableKit.js';
 import {
-  commanderChoices, deckChoice, deckProblem, heldDeckNotice, isRoomCode, randomRoomCode, roomCodeInput, seatRows, selectDeck, settleDeck, shareHint,
+  commanderChoices, deckChoice, deckColors, deckMatches, deckProblem, folderTrouble, heldDeckNotice, leftGameHint, loadProgress, missingWords, isRoomCode, randomRoomCode, roomCodeInput, seatRows, selectDeck, settleDeck, shareHint,
   startState, statusMessage, summarizeDeck, type DeckSelection,
 } from './lobbyModel.js';
 
@@ -92,9 +92,14 @@ describe('the waiting room', () => {
 
   it('lists who is seated, who is you, who is here and who has a deck', () => {
     expect(seatRows(room([['Ann', true], ['Bob', false, false]], 1))).toEqual([
-      { seat: 0, name: 'Ann', you: false, note: 'Deck ready', ready: true, offline: false },
-      { seat: 1, name: 'Bob', you: true, note: 'Choosing a deck · disconnected', ready: false, offline: true },
+      { seat: 0, name: 'Ann', you: false, note: 'Deck ready', ready: true, offline: false, host: true, commanders: [] },
+      { seat: 1, name: 'Bob', you: true, note: 'Choosing a deck · disconnected', ready: false, offline: true, host: false, commanders: [] },
     ]);
+  });
+
+  it('names the commanders a seat has chosen (public information)', () => {
+    const view = makeView({ started: false, players: [playerSummary(0, {}, { name: 'Ann', commanders: [ref('Jace'), ref('Captain')] })] });
+    expect(seatRows(view)[0]!.commanders).toEqual(['Jace', 'Captain']);
   });
 
   it.each([
@@ -199,5 +204,58 @@ describe('deckProblem', () => {
     for (const error of [new DOMException('x', 'NotReadableError'), new DOMException('y', 'NotFoundError'), new TypeError('boom'), 'odd']) {
       expect(deckProblem(error)).toBe(plain);
     }
+  });
+});
+
+describe('the deck list helpers', () => {
+  const colored = lookup([
+    indexCard('Captain', 'Legendary Creature — Soldier', '{W}{U}', '', { colorIdentity: ['W', 'U'] }),
+    indexCard('Bear', 'Creature — Bear', '{1}{G}', '', { colorIdentity: ['G'] }),
+    indexCard('Wisp', 'Creature — Spirit', '{B}', 'Pay {R}: nothing happens.'),
+  ]);
+  const summary = summarizeDeck('d.cod', deck([['Captain', 1, 'commander'], ['Bear', 1, 'main'], ['Wisp', 1, 'main'], ['Mystery', 1, 'main']]), colored);
+
+  it("takes a deck's colours from its commanders, else from every card, in WUBRG order", () => {
+    expect(deckColors(summary, [ref('Captain')], colored)).toEqual(['W', 'U']);
+    expect(deckColors(summary, [], colored)).toEqual(['W', 'U', 'B', 'R', 'G']);
+    expect(deckColors(summary, [ref('Mystery')], colored)).toEqual([]);
+  });
+
+  it('says which cards are missing in plain words, naming a few', () => {
+    expect(missingWords([])).toBeNull();
+    expect(missingWords(['Odd'])).toBe('1 card is not in your card database: Odd. It is still played, shown as plain text.');
+    expect(missingWords(['A', 'B', 'C'], 2)).toBe('3 cards are not in your card database: A, B, …. They are still played, shown as plain text.');
+  });
+
+  it('matches a search on every word, in the deck name or a commander, ignoring case', () => {
+    expect(deckMatches('', 'Anything')).toBe(true);
+    expect(deckMatches('rowan sol', 'Rowan Soldiers')).toBe(true);
+    expect(deckMatches('ilsa', 'Rowan Soldiers', ['Captain Ilsa Vane'])).toBe(true);
+    expect(deckMatches('rowan roots', 'Rowan Soldiers', ['Captain Ilsa Vane'])).toBe(false);
+  });
+
+  it('points a player who left a game at a new code', () => {
+    expect(leftGameHint('ABCD', 'abcd')).toContain('press Make a new code');
+    expect(leftGameHint('WXYZ', 'ABCD')).toBe('');
+  });
+});
+
+describe('the folder screen helpers', () => {
+  it('turns the loader\'s lines into steps, with a percentage while a file is parsed', () => {
+    expect(loadProgress('Looking through the Cockatrice folder...')).toEqual({ step: 0, percent: null });
+    expect(loadProgress('Parsing cards.xml...')).toEqual({ step: 1, percent: null });
+    expect(loadProgress('Parsing customsets/Invented.xml 40%')).toEqual({ step: 1, percent: 40 });
+    expect(loadProgress('Using saved cards.xml (12 cards)')).toEqual({ step: 1, percent: null });
+    expect(loadProgress('Building the card index...')).toEqual({ step: 2, percent: null });
+    expect(loadProgress('Indexed 12 cards (3 custom).')).toEqual({ step: 3, percent: 100 });
+    expect(loadProgress('Warning: something')).toBeNull();
+  });
+
+  it('gives each kind of failure a heading and what to do next', () => {
+    expect(folderTrouble('"Downloads" does not look like a Cockatrice data folder. Pick the folder…').title).toBe('That is not the Cockatrice folder');
+    expect(folderTrouble('No cards found in the Cockatrice folder "x".').next).toMatch(/download its card database/);
+    expect(folderTrouble('This browser cannot open folders. Use Chrome or Edge.').next).toMatch(/Choose folder another way/);
+    expect(folderTrouble('The browser handed over no files. Is the folder empty?').title).toBe('The folder came through empty');
+    expect(folderTrouble('Something odd').title).toBe('Your cards could not be loaded');
   });
 });
