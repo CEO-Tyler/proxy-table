@@ -3,7 +3,7 @@
 // not remember errors and a re-render must never reload or flicker an image.
 import type { Card, CardRef } from '@proxytable/shared';
 import { h, manaCostEl } from './dom.js';
-import { refKey } from './viewModel.js';
+import { initialOf, isLandCard, refKey } from './viewModel.js';
 
 export type ImageProvider = (ref: CardRef) => Promise<string | null>;
 
@@ -98,17 +98,54 @@ export class ImageCache {
   }
 }
 
-/** A face drawn from card data: name, cost, type, rules text, P/T. */
+/**
+ * The colour of a text face's frame: the card's one colour, gold for several, grey for none, and
+ * brown for a colourless land. Colours come from the card data, else from the symbols in its cost.
+ */
+export type Frame = 'W' | 'U' | 'B' | 'R' | 'G' | 'M' | 'C' | 'L';
+
+export function frameOf(data: Pick<Card, 'colors' | 'colorIdentity' | 'manaCost' | 'mainType' | 'typeLine' | 'text'> | undefined): Frame {
+  if (!data) return 'C';
+  const land = isLandCard(data);
+  const pick = (letters: readonly string[]): string[] => letters.map((c) => c.toUpperCase()).filter((c) => 'WUBRG'.includes(c));
+  // A land has no colour of its own: it wears the colours it makes.
+  const known = pick(land ? data.colorIdentity : data.colors);
+  const read = land ? [...data.text.matchAll(/\{([WUBRG])\}/gi)].map((m) => m[1]!) : (data.manaCost.match(/[WUBRG]/gi) ?? []);
+  const colours = new Set(known.length > 0 ? known : pick(read));
+  if (colours.size > 1) return 'M';
+  const [one] = colours;
+  if (one) return one as Frame;
+  return land ? 'L' : 'C';
+}
+
+/** How much room the rules text needs: 'l' for a line or two, down to 'xs' for a wall of text. */
+export type TextSize = 'l' | 'm' | 's' | 'xs';
+
+export function textSize(text: string): TextSize {
+  // A line break costs about as much room as a short line of text.
+  const weight = text.length + (text.match(/\n/g)?.length ?? 0) * 18;
+  return weight <= 70 ? 'l' : weight <= 150 ? 'm' : weight <= 270 ? 's' : 'xs';
+}
+
+/**
+ * A face drawn from card data, used wherever a card has no picture: a frame in the card's colour,
+ * a name bar with the cost, an art window, the type line, the rules text sized to fit and a P/T box.
+ * On a small card only the name bar (and P/T) shows: see `.text-face` in styles.css.
+ */
 export function textFace(data: Card | undefined, ref: CardRef): HTMLElement {
   const stats = data?.pt ?? (data?.loyalty ? `◆${data.loyalty}` : '');
-  return h(
+  const text = data?.text ?? '';
+  const face = h(
     'div.text-face',
-    null,
-    h('div.tf-head', null, h('span.tf-name', null, data?.name ?? ref.name), data?.manaCost ? manaCostEl(data.manaCost) : null),
-    h('div.tf-type', null, data?.typeLine ?? (data ? '' : 'Unknown card')),
-    h('div.tf-text', null, data?.text ?? ''),
+    { dataset: { frame: frameOf(data), size: textSize(text) } },
+    h('div.tf-bar.tf-head', null, h('span.tf-name', null, data?.name ?? ref.name), data?.manaCost ? manaCostEl(data.manaCost) : null),
+    h('div.tf-art', null, h('span.tf-glyph', { ariaHidden: 'true' }, initialOf(data?.name ?? ref.name))),
+    h('div.tf-bar.tf-type', null, data?.typeLine ?? (data ? '' : 'Unknown card')),
+    h('div.tf-text', { class: text ? '' : 'empty' }, text),
     stats ? h('div.tf-pt', null, stats) : null,
   );
+  if (!data) face.dataset.missing = 'true';
+  return face;
 }
 
 export function cardBack(): HTMLElement {
@@ -146,6 +183,8 @@ export function cardArt(ref: CardRef, data: Card | undefined, images: ImageCache
       });
     }
   }
-  if (!data) art.append(h('div.missing-tag', { title: 'This card is not in your card database. Update your Cockatrice sets.' }, 'missing in your database'));
+  // On a compact battlefield a picture is cropped to its art: this strip names it.
+  art.append(h('span.art-name', { ariaHidden: 'true' }, data?.name ?? ref.name));
+  if (!data) art.append(h('div.missing-tag', { title: 'This card is not in your card database. Update your Cockatrice sets.' }, h('span.missing-icon', null, 'i'), h('span.missing-text', null, 'Not in your card database')));
   return art;
 }

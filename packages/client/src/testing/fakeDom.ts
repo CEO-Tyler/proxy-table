@@ -55,6 +55,7 @@ export class FakeElement extends FakeNode {
   open = false;
   spellcheck = true;
   draggable = false;
+  tabIndex = 0;
   scrollTop = 0;
   readonly scrollHeight = 0;
   readonly clientHeight = 0;
@@ -161,6 +162,14 @@ export class FakeElement extends FakeNode {
 
   setAttribute(name: string, value: string): void {
     this.attributes.set(name, value);
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null;
+  }
+
+  removeAttribute(name: string): void {
+    this.attributes.delete(name);
   }
 
   addEventListener(type: string, listener: Listener): void {

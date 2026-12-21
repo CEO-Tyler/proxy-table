@@ -4,8 +4,7 @@
 @keyframes pt-zoom-in { from { opacity: 0; scale: 0.94; } }
 .hover-card { display: block; border-radius: 4.5%/3.2%; box-shadow: 0 0 0 1px #000c; }
 /* The card written out, at a size to read. */
-.hover-preview .text-face { gap: 2.2cqw; padding: 6cqw; font-size: clamp(11px, 4.7cqw, 18px); line-height: 1.28; }
-.hover-preview .tf-head { font-size: 1.12em; }
+.hover-preview .text-face { font-size: clamp(10px, 5.4cqw, 19px); line-height: 1.24; }
 .hover-notes { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: 6px; }
 .hover-note { padding: 1px 8px; border-radius: 10px; background: rgb(8 11 16 / 94%); border: 1px solid var(--pt-border); font-size: var(--pt-fs-sm); font-weight: 700; }
 .hover-zoom-row { display: flex; align-items: center; gap: 8px; }

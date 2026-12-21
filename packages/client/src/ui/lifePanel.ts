@@ -42,12 +42,12 @@ export class LifePanel {
     this.life = h(
       'div.life',
       { title: 'Life. Shift-click for 5.' },
-      h('button.life-btn', { type: 'button', onclick: step(-1), title: 'Lose 1 life (Shift: 5)' }, '−'),
+      h('button.life-btn', { type: 'button', onclick: step(-1), title: 'Lose 1 life (Shift: 5)', ariaLabel: 'Lose 1 life' }, '−'),
       this.value,
-      h('button.life-btn', { type: 'button', onclick: step(1), title: 'Gain 1 life (Shift: 5)' }, '+'),
+      h('button.life-btn', { type: 'button', onclick: step(1), title: 'Gain 1 life (Shift: 5)', ariaLabel: 'Gain 1 life' }, '+'),
     );
     this.parts = [
-      h('div.me-name', null, this.avatar, this.name, this.turn, this.seat),
+      h('div.me-name', null, this.avatar, this.name, h('span.plate-mat', { hidden: true, title: 'Your playmat' }), this.turn, this.seat),
       this.life,
       h(
         'div.plate-stats',

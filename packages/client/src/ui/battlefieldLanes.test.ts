@@ -119,7 +119,8 @@ describe('piles', () => {
   it('measures a unit in card widths: a tapped card lies on its side, a fan shows every card', () => {
     const unit = (cards: ReturnType<typeof cardView>[], extra: Partial<BattlefieldUnit> = {}): BattlefieldUnit => ({ key: 'k', cards, attachments: [], fanned: false, ...extra });
     expect(unitSpan(unit([cardView('Plains')]))).toBe(1);
-    expect(unitSpan(unit([cardView('Plains', { tapped: true })]))).toBe(1.4);
+    // A tapped card takes its long edge (1.4) and a little air on each side.
+    expect(unitSpan(unit([cardView('Plains', { tapped: true })]))).toBe(1.46);
     expect(unitSpan(unit([cardView('Plains'), cardView('Plains')]))).toBeCloseTo(1.08);
     expect(unitSpan(unit([cardView('Plains'), cardView('Plains')], { fanned: true }))).toBeCloseTo(2.4);
     expect(unitSpan(unit([cardView('Dawn Recruit')], { attachments: [cardView('Gloom Tithe')] }))).toBeCloseTo(1.24);

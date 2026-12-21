@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { onPref, setPref } from '../../prefs.js';
-import { computeLayout, fitBattlefield, fitCardWidth, fitColumns, HAND_SCALE, LAYOUT_PREF, loadPrefs, MIN, moveBoundary, parsePrefs, savePrefs, type Room } from './sizes.js';
+import { COMPACT_CARD_W, COMPACT_RATIO, computeLayout, fitBattlefield, fitCardWidth, fitColumns, HAND_SCALE, LAYOUT_PREF, loadPrefs, MIN, moveBoundary, parsePrefs, savePrefs, type Room } from './sizes.js';
 
 const big: Room = { width: 2560, height: 1440, cardW: 132, rows: 1 };
 const small: Room = { width: 1024, height: 640, cardW: 76, rows: 1 };
@@ -16,7 +16,7 @@ describe('computeLayout', () => {
     expect(l.side).toBe(340);
     expect(l.opp).toBe(Math.round(1080 * 0.33));
     // A hand card (1.12 of a battlefield card, 5:7) plus the hand's bar and padding.
-    expect(l.strip).toBe(Math.round(124 * HAND_SCALE * 1.4) + 46);
+    expect(l.strip).toBe(Math.round(124 * HAND_SCALE * 1.4) + 52);
     expect(computeLayout({}, { width: 1366, height: 768, cardW: 88, rows: 1 }).side).toBe(300);
   });
 
@@ -106,7 +106,7 @@ describe('fitBattlefield', () => {
 
   it('keeps a lane each while the cards stay at their chosen size', () => {
     const lanes = { creatures: { span: 2, units: 2 }, others: none, lands: { span: 3, units: 3 } };
-    expect(fitBattlefield(lanes, { width: 900, height: 320 }, 88, 46)).toEqual({ width: 88, arrangement: 'lanes' });
+    expect(fitBattlefield(lanes, { width: 900, height: 320 }, 88, 46)).toEqual({ width: 88, arrangement: 'lanes', face: 'full' });
   });
 
   it('lets the lands and the other permanents share a row when that makes the cards clearly larger', () => {
@@ -119,15 +119,40 @@ describe('fitBattlefield', () => {
   it('wraps everything as one run when only that leaves the cards a readable size', () => {
     // A narrow, short opponent area with a few of everything: one row's worth of cards.
     const lanes = { creatures: { span: 2, units: 2 }, others: { span: 2, units: 2 }, lands: { span: 2, units: 2 } };
-    const box = { width: 330, height: 84 };
+    const box = { width: 420, height: 100 };
     const fit = fitBattlefield(lanes, box, 58, 30);
     expect(fit.arrangement).toBe('flow');
+    expect(fit.face).toBe('full');
     expect(fit.width).toBeGreaterThan(fitCardWidth([lanes.creatures, lanes.others, lanes.lands], box, 58, 30) * 1.12);
   });
 
   it('does not give up the lanes for a small gain', () => {
     const lanes = { creatures: { span: 40, units: 40 }, others: { span: 40, units: 40 }, lands: { span: 40, units: 40 } };
-    expect(fitBattlefield(lanes, { width: 600, height: 300 }, 90, 46)).toEqual({ width: 46, arrangement: 'lanes' });
+    expect(fitBattlefield(lanes, { width: 600, height: 300 }, 90, 50)).toEqual({ width: 50, arrangement: 'lanes', face: 'full' });
+  });
+
+  it('draws a crowded battlefield as compact tiles once whole cards would be narrower than the threshold', () => {
+    // Thirty different permanents in a short opponent area: whole cards would be 30 pixels wide.
+    const lanes = { creatures: { span: 12, units: 12 }, others: { span: 8, units: 8 }, lands: { span: 10, units: 10 } };
+    const box = { width: 420, height: 150 };
+    const whole = fitCardWidth([{ span: 30.6, units: 30 }], box, 58, 30);
+    expect(whole).toBeLessThan(COMPACT_CARD_W);
+    const fit = fitBattlefield(lanes, box, 58, 30);
+    expect(fit.face).toBe('compact');
+    // The shorter tiles fit more to a row, so they come out wider than the whole cards would.
+    expect(fit.width).toBeGreaterThan(whole);
+    expect(fitCardWidth([{ span: 30.6, units: 30 }], box, 58, 30, 6, COMPACT_RATIO)).toBeGreaterThanOrEqual(fit.width);
+  });
+
+  it('keeps whole cards when they shrink only a little, or not below the threshold', () => {
+    const lanes = { creatures: { span: 4, units: 4 }, others: { span: 2, units: 2 }, lands: { span: 4, units: 4 } };
+    // Cards a little smaller than asked for, but still at least COMPACT_CARD_W wide.
+    const roomy = fitBattlefield(lanes, { width: 700, height: 260 }, 88, 30);
+    expect(roomy.width).toBeLessThan(88);
+    expect(roomy.width).toBeGreaterThanOrEqual(COMPACT_CARD_W);
+    expect(roomy.face).toBe('full');
+    // A small card size that fits as asked is never drawn compactly, however small it is.
+    expect(fitBattlefield(lanes, { width: 2000, height: 600 }, 40, 30)).toMatchObject({ width: 40, face: 'full' });
   });
 });
 

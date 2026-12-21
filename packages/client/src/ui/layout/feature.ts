@@ -3,12 +3,12 @@
 // battlefield the card width at which its lanes fit. All of it goes to the page as CSS variables.
 // The handles lie over the borders, outside the elements the table redraws.
 import './layout.css';
-import { onPref } from '../../prefs.js';
+import { onPref, setPref } from '../../prefs.js';
 import { h } from '../dom.js';
 import { registerSettingsSection } from '../settingsDialog.js';
 import { registerTableFeature, type TableFeature, type TableParts } from '../tableFeatures.js';
 import { cardSize, CARD_SIZE_PREF } from '../cardSize.js';
-import { RAIL_PREF } from '../rail.js';
+import { RAIL_PREF, railPrefs } from '../rail.js';
 import { computeLayout, fitBattlefield, fitColumns, LAYOUT_PREF, loadPrefs, moveBoundary, savePrefs, type LaneNeed, type Layout, type LayoutPrefs, type SizeKey } from './sizes.js';
 
 /** The gap between opponent columns and the padding around them, as in styles.css. */
@@ -138,8 +138,9 @@ function createLayout(parts: TableParts): TableFeature {
       };
       const box = { width: bf.clientWidth - BF_PAD * 2, height: bf.clientHeight - BF_PAD * 2 };
       const lanes = { creatures: need('creatures'), others: need('others'), lands: need('lands') };
-      const { width, arrangement } = fitBattlefield(lanes, box, small ? layout.oppCard : layout.ownCard, small ? MIN_OPP_CARD : MIN_OWN_CARD, CARD_GAP);
+      const { width, arrangement, face } = fitBattlefield(lanes, box, small ? layout.oppCard : layout.ownCard, small ? MIN_OPP_CARD : MIN_OWN_CARD, CARD_GAP);
       if (bf.dataset.arrangement !== arrangement) bf.dataset.arrangement = arrangement;
+      if (bf.dataset.face !== face) bf.dataset.face = face;
       const value = `${width}px`;
       if (bf.style.getPropertyValue('--bf-card-w') !== value) bf.style.setProperty('--bf-card-w', value);
     }
@@ -257,9 +258,13 @@ registerTableFeature(createLayout);
 registerSettingsSection({
   id: 'layout',
   title: 'Layout',
+  group: 'board',
   order: 30,
   render(body) {
+    const folded = h('input', { type: 'checkbox', checked: railPrefs().collapsed });
+    folded.addEventListener('change', () => setPref(RAIL_PREF, { ...railPrefs(), collapsed: folded.checked }));
     body.append(
+      h('label.check', null, folded, 'Fold the side panel away (the turn bar floats in the bottom right corner)'),
       h('p.muted', null, 'Drag the border of the right panel, the border under the opponents, or the borders between opponents to resize them, or focus a border and use the arrow keys. Double-click a border to reset it.'),
       h('div', null, h('button.btn.small', { type: 'button', onclick: () => savePrefs({}) }, 'Reset layout')),
     );

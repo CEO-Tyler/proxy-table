@@ -11,6 +11,7 @@ export function playmatSection(store: PlaymatStore, decode?: Decoder): SettingsS
   return {
     id: 'playmat',
     title: 'Playmat',
+    group: 'board',
     order: 40,
     render(body) {
       const presets = PLAYMAT_PRESETS.map((id) => ({

@@ -2,6 +2,7 @@
 // images never reload), with click-to-tap, drag and drop, and the right-click menu.
 import type { CardView, Zone } from '@proxytable/shared';
 import { cardArt, cardBack } from './cardFace.js';
+import { motionLevel } from './motion.js';
 import { h, setChildren } from './dom.js';
 import { counterRow, openMenu, type MenuEntry } from './menus.js';
 import { rulesBadges, rulesCardMenu, rulesClasses, rulesClick, rulesTitle } from './rules/cardRules.js';
@@ -37,6 +38,18 @@ const ZONE_LABEL: Readonly<Record<Zone, string>> = {
 const HOVER_MS = 120;
 /** How long a new card carries the class its arrival is animated with. */
 const ENTER_MS = 320;
+/** How long the fading copy of a card that left the battlefield or the hand stays. */
+const LEAVE_MS = 300;
+
+/** Where a card was drawn before a render, for its leaving copy. */
+interface Place {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  /** Drawn on its side (a tapped whole card). */
+  turned: boolean;
+}
 
 /** A counter badge short enough for a small card: "+2/+2" for two +1/+1 counters, "3 charge" otherwise. */
 export function counterLabel(kind: string, n: number): string {
@@ -94,17 +107,40 @@ export class CardElements {
   private readonly meta = meta;
   /** False until the first render is done: the cards a table opens with do not animate in. */
   private drawn = false;
+  /** Where the battlefield and hand cards were before this render (Animations: Full only). */
+  private places = new Map<string, Place>();
 
   constructor(private readonly ui: () => Ui) {}
 
   beginRender(): void {
     this.used = new Set();
+    this.places = this.drawn && motionLevel() === 'full' ? this.measure() : new Map();
   }
 
-  /** Drops elements for cards that were not shown this render. */
+  /** Drops elements for cards that were not shown this render; those that left play fade out where they were. */
   endRender(): void {
-    for (const key of this.entries.keys()) if (!this.used.has(key)) this.entries.delete(key);
+    for (const [key, entry] of this.entries) {
+      if (this.used.has(key)) continue;
+      const place = this.places.get(key);
+      if (place) leaveCopy(entry.el, place);
+      this.entries.delete(key);
+    }
+    this.places = new Map();
     this.drawn = true;
+  }
+
+  /** The places of the cards on the battlefields and in the hand. */
+  private measure(): Map<string, Place> {
+    const out = new Map<string, Place>();
+    for (const [key, { el }] of this.entries) {
+      const m = this.meta.get(el);
+      if (!m || (m.zone !== 'battlefield' && m.zone !== 'hand') || !el.isConnected || typeof el.getBoundingClientRect !== 'function') continue;
+      const r = el.getBoundingClientRect();
+      if (!(r.width > 0 && r.height > 0)) continue;
+      const turned = el.classList.contains('tapped') && el.closest?.('.bf')?.getAttribute('data-face') !== 'compact';
+      out.set(key, { left: r.left, top: r.top, width: r.width, height: r.height, turned });
+    }
+    return out;
   }
 
   get(slot: Slot, card: CardView, zone: Zone, opts: { small?: boolean } = {}): HTMLElement {
@@ -185,6 +221,8 @@ export class CardElements {
     el.addEventListener('click', (e) => {
       const m = this.meta.get(el);
       const ui = this.ui();
+      // The Card tab shows the card last pointed at or clicked.
+      if (m) ui.showDetails(m.card, m.zone);
       if (m && ui.rules) {
         // A rules game: the card's action, or a pick for the question being answered.
         if (rulesClick(ui, m.card, e, el)) e.stopPropagation();
@@ -220,7 +258,9 @@ export class CardElements {
       if (ui.rules) openMenu(e.clientX, e.clientY, rulesCardMenu(ui, m.card, m.zone));
       else if (m.mine) {
         const pile = m.zone === 'battlefield' ? piles.get(el) : undefined;
-        openMenu(e.clientX, e.clientY, [...(pile ? pileMenu(ui, pile) : []), ...cardMenu(ui, m.card, m.zone)]);
+        // Every card menu starts with the card's name; a pile's own section follows it.
+        const own = cardMenu(ui, m.card, m.zone);
+        openMenu(e.clientX, e.clientY, pile ? [own[0]!, ...pileMenu(ui, pile), { header: 'This card' }, ...own.slice(1)] : own);
       }
     });
     this.longPress(el);
@@ -306,6 +346,29 @@ export class CardElements {
   }
 }
 
+/** A copy of a card that left, fading out where the card was. It takes no clicks. */
+function leaveCopy(el: HTMLElement, place: Place): void {
+  if (typeof el.cloneNode !== 'function' || typeof document === 'undefined') return;
+  const copy = el.cloneNode(true) as HTMLElement;
+  // The card's own size, lying on its side again if it was.
+  const width = place.turned ? place.height : place.width;
+  const height = place.turned ? place.width : place.height;
+  copy.classList.remove('tapped', 'pt-enter', 'dragging', 'v-castable', 'v-check');
+  copy.classList.add('pt-leave');
+  copy.removeAttribute('title');
+  copy.setAttribute('aria-hidden', 'true');
+  Object.assign(copy.style, {
+    left: `${place.left + place.width / 2 - width / 2}px`,
+    top: `${place.top + place.height / 2 - height / 2}px`,
+    width: `${width}px`,
+    height: `${height}px`,
+    transform: place.turned ? 'rotate(90deg)' : 'none',
+  });
+  copy.style.setProperty('--card-w', `${width}px`);
+  document.body.append(copy);
+  setTimeout(() => copy.remove(), LEAVE_MS);
+}
+
 const DRAG_THRESHOLD = 5;
 const LONG_PRESS_MS = 550;
 
@@ -378,7 +441,7 @@ export function cardMenu(ui: Ui, card: CardView, zone: Zone): MenuEntry[] {
     if (card.ref !== null) {
       const name = data?.name ?? card.ref.name; // overrides are kept per card name
       entries.push({ label: 'Set what this taps for…', action: () => ui.editSource(name) });
-      if (ui.overrides.get(name)) entries.push({ label: 'Clear mana override', action: () => ui.clearSource(name) });
+      if (ui.overrides.get(name)) entries.push({ label: 'Clear what this taps for', action: () => ui.clearSource(name) });
     }
   }
   if (zone === 'hand' || zone === 'library') {

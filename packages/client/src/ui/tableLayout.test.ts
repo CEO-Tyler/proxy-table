@@ -150,7 +150,7 @@ describe('battlefield lanes and piles on the table', () => {
     const lands = lane(own(t), 'lands');
     // A pile of two, a tapped Island, an Island, a Mountain and a tapped Spire.
     expect(lands.dataset.units).toBe('5');
-    expect(Number(lands.dataset.span)).toBeCloseTo(1.08 + 1.4 + 1 + 1 + 1.4);
+    expect(Number(lands.dataset.span)).toBeCloseTo(1.08 + 1.46 + 1 + 1 + 1.46);
     expect(own(t).dataset.cards).toBe('10');
   });
 

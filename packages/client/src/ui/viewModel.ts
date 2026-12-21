@@ -126,7 +126,8 @@ export function arrangeBattlefield(
 
 /** How wide a unit is drawn, in card widths: a tapped card lies on its side, attachments peek out. */
 export function unitSpan(unit: BattlefieldUnit): number {
-  const one = (card: CardView): number => (card.tapped ? 1.4 : 1);
+  // A tapped card's slot is its long edge plus a little air on each side (styles.css, .card.tapped).
+  const one = (card: CardView): number => (card.tapped ? 1.46 : 1);
   if (unit.fanned && unit.cards.length > 1) return unit.cards.reduce((sum, c) => sum + one(c), 0) + 0.4;
   return one(unit.cards[0]!) + unit.attachments.length * 0.24 + (unit.cards.length > 1 ? 0.08 : 0);
 }
@@ -256,6 +257,21 @@ export function doubleClickTarget(slot: Slot, zone: Zone, mine: boolean): Zone |
 export function isNewLook(before: readonly string[], now: readonly string[]): boolean {
   const seen = new Set(before);
   return now.some((iid) => !seen.has(iid));
+}
+
+/**
+ * The cards whose name or type line holds every word typed (any case, any order). Hidden cards
+ * match only an empty filter.
+ */
+export function filterCards<T extends CardView>(cards: readonly T[], index: CardLookup, typed: string): T[] {
+  const words = typed.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [...cards];
+  return cards.filter((card) => {
+    if (card.ref === null) return false;
+    const data = lookup(index, card);
+    const text = `${data?.name ?? card.ref.name} ${data?.typeLine ?? ''}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
 }
 
 /** The filter text to apply to the look panel. Only a search shows the box, so only a search filters. */
