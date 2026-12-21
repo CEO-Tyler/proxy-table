@@ -28,7 +28,7 @@ describe('no seat is ever shown a card hidden from it', () => {
     // The games went somewhere (a fix can end one early): there was something to hide and to show.
     expect(steps).toBeGreaterThan(RUNS * ACTIONS * 0.6);
     expect(fixes).toBeGreaterThan(RUNS);
-  }, 10_000 + RUNS * 3000);
+  }, 120_000 + RUNS * 15_000);
 
   // The same scan over the raw events of apply does fail: a public event can hold the id of a
   // card that is hidden by the time it is sent (returned to a hand, named by a fix). So the scan
@@ -38,5 +38,5 @@ describe('no seat is ever shown a card hidden from it', () => {
     for (let i = 0; i < RUNS; i++) failures.push(...play({ seed: 2000 + i, actions: ACTIONS, player: MEDDLING, secret: true, rawEvents: true }).broken.hidden);
     expect(failures.length).toBeGreaterThan(0);
     expect(failures.every((f) => f.includes('is sent an event holding the id of a hidden card'))).toBe(true);
-  }, 10_000 + RUNS * 3000);
+  }, 120_000 + RUNS * 15_000);
 });

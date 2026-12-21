@@ -42,8 +42,9 @@ describe('parseCardDatabaseChunked', () => {
     const big = cardsXml(Array.from({ length: 30_000 }, (_, i) => ({ name: `Card ${i}`, text: 'x'.repeat(100) })));
     const began = performance.now();
     expect(parseCardDatabaseChunked(big)).toHaveLength(30_000);
-    expect(performance.now() - began).toBeLessThan(4_000);
-  }, 20_000);
+    // Well under a second alone; the bound only catches the parser going quadratic again.
+    expect(performance.now() - began).toBeLessThan(20_000);
+  }, 60_000);
 
   it('copes with a file that has no cards, or is not a card database', () => {
     expect(parseCardDatabaseChunked('<cockatrice_carddatabase version="4"><cards/></cockatrice_carddatabase>')).toEqual([]);

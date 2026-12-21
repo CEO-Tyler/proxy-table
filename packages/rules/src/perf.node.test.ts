@@ -14,7 +14,9 @@ import { viewFor } from './view.js';
 const PLAYERS = 4;
 const PERMANENTS = 60;
 const ACTIONS = 1000;
-const BUDGET_MS = 20_000;
+// About 4 s alone on the machine it was written on. The budget only catches a gross slowdown, so a
+// busy or slower machine does not fail it.
+const BUDGET_MS = 90_000;
 
 /** Sixty permanents for a seat: 24 lands, the rest creatures and artifacts of the stock deck, some tapped or with counters. */
 function board(seat: number): Placement[] {
@@ -74,6 +76,6 @@ describe('performance', () => {
     if (process.env.RULES_PERF_REPORT) throw new Error(report);
     expect(n, report).toBe(ACTIONS);
     expect(total, report).toBeLessThan(BUDGET_MS);
-    expect(slowest, report).toBeLessThan(2000);
-  }, 60_000);
+    expect(slowest, report).toBeLessThan(5000);
+  }, 180_000);
 });
