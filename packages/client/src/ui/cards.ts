@@ -67,6 +67,11 @@ export function setPile(el: HTMLElement, pile: PileInfo | null): void {
   else piles.delete(el);
 }
 
+/** The pile a card element is the face of, if it is one (a rules game acts on all of it with Shift, and points arrows at it). */
+export function pileOf(el: HTMLElement): PileInfo | undefined {
+  return piles.get(el);
+}
+
 /** Menu entries for the pile a card is the face of: all of it at once, or fanned out. */
 export function pileMenu(ui: Ui, pile: PileInfo): MenuEntry[] {
   const first = pile.cards[0];

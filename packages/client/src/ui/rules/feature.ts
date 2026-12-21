@@ -1,138 +1,310 @@
-// The rules game's parts of the table, as a table feature (nothing at a manual table): the dock with
-// the stack and the question being asked, refusals with "Do it anyway", who has priority and whom
-// the game waits for on each player's area, clicks and right-clicks on players, the Space key.
+// The rules game's parts of the table, as a table feature (nothing at a manual table): the stack in
+// the rail above the dock, arrows for combat and targets, the refusal pill above the hand with "Do it
+// anyway", who has priority and whom the game waits for on each seat, aiming attackers by clicking
+// a seat, clicks and right-clicks on players, and the keyboard.
 import './rules.css';
 import type { StackItemView } from '@proxytable/rules';
-import { h, setChildren } from '../dom.js';
+import { cardInfo, pileOf } from '../cards.js';
+import { cardSize } from '../cardSize.js';
+import { h } from '../dom.js';
+import { buildPreview, placePreview, previewSize } from '../hoverZoom.js';
 import { isMenuOpen, openMenu } from '../menus.js';
 import { isSettingsOpen } from '../settingsDialog.js';
 import { registerTableFeature, type TableParts } from '../tableFeatures.js';
 import type { Ui } from '../uiTypes.js';
+import { flipRef, flipTarget, lookup } from '../viewModel.js';
 import { audio } from '../../audio/engine.js';
 import type { SlotId } from '../../audio/slots.js';
+import { ArrowLayer, arrowsFor, type ArrowEnd, type Box } from './arrows.js';
 import { playerMenu } from './cardRules.js';
-import type { RulesController } from './controller.js';
+import { NAG_MS, type RulesController } from './controller.js';
 import { closeFixPanel, isFixPanelOpen, openFixPanel } from './fixPanel.js';
-import { renderPrompt } from './promptPanel.js';
+import { closeShortcutSheet, isShortcutSheetOpen, openShortcutSheet, shortcutFor } from './keys.js';
+import { StackPanel } from './stackPanel.js';
 import { setStopsTarget } from './stops.js';
-import { manaText, objName, seatName, targetName } from './words.js';
+import { manaText } from './words.js';
 
 const NOTICE_MS = 6000;
+/** Cards settle into place (tapping, entering) for about this long: the arrows are measured again after it. */
+const SETTLE_MS = 240;
 
-function stackItem(ui: Ui, rules: RulesController, item: StackItemView, top: boolean): HTMLElement {
-  const names = rules.names;
-  const what = item.kind === 'spell' ? 'Spell' : item.kind === 'triggered' ? 'Trigger' : item.kind === 'manual' ? 'By hand' : 'Ability';
-  const targets = item.targets.flat();
-  const el = h(
-    'li.r-stack-item',
-    { dataset: { kind: item.kind, id: item.id }, class: top ? 'top' : '' },
-    h(
-      'div.r-stack-line',
-      null,
-      h('span.r-stack-kind', null, what),
-      h('span.r-stack-name', null, objName(names, item.id)),
-      h('span.r-stack-who', null, seatName(names, item.controller)),
-    ),
-    item.text ? h('div.r-stack-text', null, item.text) : null,
-    targets.length > 0 ? h('div.r-stack-targets', null, '→ ' + targets.map((t) => targetName(names, t)).join(', ')) : null,
-    h(
-      'div.r-stack-tags',
-      null,
-      item.x !== null ? h('span.r-tag', null, 'X=' + item.x) : null,
-      item.inProgress ? h('span.r-tag.warn', null, 'being cast') : null,
-      item.confidence !== 'understood' ? h('span.r-tag', { title: 'The game cannot do all of this by itself: its controller does it with fixes' }, 'by hand') : null,
-    ),
-  );
-  el.addEventListener('mouseenter', () => {
-    if (item.source && item.kind === 'spell') ui.showDetails({ iid: item.id, ref: { name: item.source.name, set: '', num: '' }, owner: item.controller, tapped: false, faceDown: false, counters: {}, token: false, commander: false }, 'hand');
-  });
-  el.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
-    if (rules.spectator) return;
-    openMenu(e.clientX, e.clientY, [
-      { header: objName(names, item.id) },
-      { label: 'Take it off the stack', action: () => void rules.fix({ op: 'removeStackItem', obj: item.id, to: 'graveyard' }) },
-      { label: 'More fixes…', action: () => void openFixPanel(rules, { kind: 'removeStackItem', values: { obj: item.id } }) },
-    ]);
-  });
-  return el;
+/** Every element below el, in document order (the tests' stand-in DOM has no querySelectorAll). */
+function walk(el: Element, visit: (el: HTMLElement) => void): void {
+  for (const node of Array.from(el.childNodes)) {
+    const child = node as HTMLElement;
+    if (!child.classList) continue;
+    visit(child);
+    walk(child, visit);
+  }
 }
 
-/** Where to show a refusal: above the element the player used, else above the bar. */
-function place(el: HTMLElement, anchor: Element | { x: number; y: number } | null, fallback: HTMLElement): void {
-  const rect = anchor && 'getBoundingClientRect' in anchor ? anchor.getBoundingClientRect() : null;
-  const point = rect && (rect.width > 0 || rect.height > 0) ? { x: rect.left + rect.width / 2, y: rect.top } : anchor && 'x' in anchor ? anchor : null;
-  const base = point ?? (() => {
-    const r = fallback.getBoundingClientRect();
-    return { x: (r.left ?? 0) + (r.width ?? 0) / 2, y: (r.top ?? 0) + 8 };
-  })();
-  const width = 340;
-  el.style.left = Math.max(8, Math.min(base.x - width / 2, (window.innerWidth || 1280) - width - 8)) + 'px';
-  el.style.top = Math.max(8, base.y - 12) + 'px';
+function findEl(root: Element, matches: (el: HTMLElement) => boolean): HTMLElement | null {
+  let found: HTMLElement | null = null;
+  walk(root, (el) => {
+    if (!found && matches(el)) found = el;
+  });
+  return found;
+}
+
+/** Whether a control can be pressed now: it and everything it sits in is shown, and it is not greyed out. */
+function pressable(el: HTMLElement, within: Element): boolean {
+  if ((el as HTMLButtonElement).disabled) return false;
+  for (let at: HTMLElement | null = el; at && at !== within; at = at.parentNode as HTMLElement | null) if (at.hidden) return false;
+  return true;
 }
 
 export function createRulesFeature(parts: TableParts, ui: Ui) {
-  const rules = ui.rules;
+  const rules: RulesController | undefined = ui.rules;
   if (!rules) return {};
   setStopsTarget(rules);
-  const stackList = h('ol.r-stack-list');
-  const stack = h('section.r-stack', null, h('div.panel-head', null, h('span.panel-title', null, 'The stack'), h('span.muted', null, 'top first')), stackList);
-  const promptBox = h('div.r-prompt-box');
-  const notice = h('div.r-notice', { role: 'status' });
-  const dock = h('section.r-dock', null, stack, promptBox, notice);
-  parts.own.insertBefore(dock, parts.own.childNodes[0] ?? null);
-  const toast = h('div.r-refusal', { role: 'alert' });
-  toast.hidden = true;
-  document.body.append(toast);
 
-  let stackKey = '';
-  let promptKey = '';
+  // ---- the stack, in the rail above the dock ----
+  let hoverId: string | null = null;
+  const stack = new StackPanel(ui, rules, {
+    hover: (id) => {
+      if (id === hoverId) return;
+      hoverId = id;
+      highlight();
+      drawArrows();
+    },
+    show: (item) => showStackCard(item),
+  });
+  parts.side.insertBefore(stack.element, parts.dock);
+
+  // ---- the refusal pill, above the hand ----
+  const pill = h('div.r-refusal', { role: 'alert' });
+  pill.hidden = true;
+  (findEl(parts.own, (el) => el.classList.contains('hand')) ?? parts.own).append(pill);
+
+  // ---- arrows ----
+  const layer = new ArrowLayer();
+  if (layer.element) parts.root.append(layer.element);
+
   let shownRefusal: unknown = null;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  let nagTimer: ReturnType<typeof setTimeout> | undefined;
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
   const wired = new WeakSet<object>();
+  let lit: HTMLElement[] = [];
 
-  // Where the player last pressed: a refusal of a drag, a menu or a key shows there.
-  let lastPoint: { x: number; y: number } | null = null;
-  const onPointer = (e: PointerEvent): void => {
-    lastPoint = { x: e.clientX, y: e.clientY };
-  };
-  document.addEventListener('pointerdown', onPointer, true);
   const offChange = rules.onChange(() => ui.rerender());
   rules.onSound = (slots) => audio().play(slots as SlotId[]);
 
-  const onKey = (e: KeyboardEvent): void => {
-    if (e.key !== ' ' && e.key !== 'Enter') return;
-    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.defaultPrevented) return;
-    const target = e.target as { tagName?: string } | null;
-    const tag = (target?.tagName ?? '').toLowerCase();
-    if (['input', 'textarea', 'select', 'button', 'a'].includes(tag)) return;
-    if (isMenuOpen() || isFixPanelOpen() || isSettingsOpen()) return;
-    if (!rules.primaryAction()) return;
-    e.preventDefault();
-    rules.primary(null);
+  // ---- where things are on the table ----
+  /** The element that stands for each object on the table: its own card, or the face of the pile it is in. */
+  const cardEls = (): Map<string, HTMLElement> => {
+    const map = new Map<string, HTMLElement>();
+    const piled = new Map<string, HTMLElement>();
+    walk(parts.main, (el) => {
+      const id = el.dataset?.iid;
+      if (!id || !el.classList.contains('card')) return;
+      const onField = cardInfo(el)?.zone === 'battlefield';
+      if (onField || !map.has(id)) map.set(id, el);
+      for (const member of pileOf(el)?.cards ?? []) if (!piled.has(member.iid)) piled.set(member.iid, el);
+    });
+    for (const [id, el] of piled) if (!map.has(id)) map.set(id, el);
+    return map;
   };
-  document.addEventListener('keydown', onKey);
+  const seatArea = (seat: number): HTMLElement | null => (seat === ui.view.seat ? parts.own : (parts.opponentArea(seat) ?? null));
+  const seatPlate = (seat: number): HTMLElement | null => {
+    const area = seatArea(seat);
+    if (!area) return null;
+    return seat === ui.view.seat ? findEl(area, (el) => el.classList.contains('me-panel')) : ((area.childNodes[0] as HTMLElement | undefined) ?? null);
+  };
 
+  // ---- the stack item under the pointer: its source and targets light up ----
+  const highlight = (): void => {
+    for (const el of lit) el.classList.remove('r-hl');
+    lit = [];
+    const view = rules.view;
+    const item = hoverId === null ? undefined : view?.stack.find((s) => s.id === hoverId);
+    if (!view || !item) return;
+    const els = cardEls();
+    const mark = (el: HTMLElement | null | undefined): void => {
+      if (!el) return;
+      el.classList.add('r-hl');
+      lit.push(el);
+    };
+    for (const t of item.targets.flat()) mark('player' in t ? seatArea(t.player) : els.get(t.obj));
+    // An ability's source: the permanent of that name its controller has (CR 113.7a: as it was).
+    if (item.kind !== 'spell' && item.source) {
+      for (const o of view.battlefield) if (o.controller === item.controller && o.def?.key === item.source.key) mark(els.get(o.id));
+    }
+  };
+
+  const drawArrows = (): void => {
+    const view = rules.view;
+    if (!layer.element || !view) return;
+    const els = cardEls();
+    const origin = parts.root.getBoundingClientRect();
+    const box = (end: ArrowEnd): Box | null => {
+      const el = 'obj' in end ? (els.get(end.obj) ?? stack.item(end.obj)) : 'player' in end ? seatPlate(end.player) : stack.item(end.stack);
+      if (!el || !el.isConnected) return null;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
+    };
+    layer.draw(arrowsFor(view, rules.draft, hoverId), box, origin);
+  };
+  /** Draws now, and again once the cards have settled (a tapped card turns over a moment). */
+  const drawSoon = (): void => {
+    drawArrows();
+    if (!layer.element) return;
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(drawArrows);
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(drawArrows, SETTLE_MS);
+  };
+  const onLayout = (): void => drawSoon();
+  window.addEventListener?.('resize', onLayout);
+  parts.root.addEventListener('scroll', onLayout, true);
+  const observer = layer.element && typeof ResizeObserver === 'function' ? new ResizeObserver(onLayout) : null;
+  observer?.observe(parts.main);
+  observer?.observe(parts.side);
+  observer?.observe(stack.element);
+
+  const showStackCard = (item: StackItemView): void => {
+    if (!item.source) return;
+    ui.showDetails({ iid: item.id, ref: { name: item.source.name, set: '', num: '' }, owner: item.controller, tapped: false, faceDown: false, counters: {}, token: false, commander: false }, 'hand');
+    findEl(parts.side, (el) => el.classList.contains('rail-tab') && el.dataset.tab === 'card')?.click();
+  };
+
+  // ---- F: the other face of the card under the pointer, on this screen only ----
+  let hovered: HTMLElement | null = null;
+  let flipped: { el: HTMLElement; of: HTMLElement } | null = null;
+  const unflip = (): void => {
+    flipped?.el.remove();
+    flipped = null;
+  };
+  const onOver = (e: Event): void => {
+    const target = e.target as Element | null;
+    const card = typeof target?.closest === 'function' ? target.closest<HTMLElement>('.card') : null;
+    if (card === hovered) return;
+    hovered = card;
+    unflip();
+  };
+  parts.root.addEventListener('pointerover', onOver);
+  parts.root.addEventListener('pointerdown', unflip, true);
+  const flip = (): boolean => {
+    // The Card tab's own Flip button (never its Transform button: that one changes the table).
+    const info = findEl(parts.side, (el) => el.classList.contains('zoom-info'));
+    const button = info ? findEl(info, (el) => el.tagName.toLowerCase() === 'button' && !el.classList.contains('transform')) : null;
+    const pressed = button !== null && pressable(button, parts.side);
+    if (pressed) button.click();
+    if (flipped) {
+      unflip();
+      return true;
+    }
+    const of = hovered;
+    const shown = of && of.isConnected ? cardInfo(of) : undefined;
+    if (!of || !shown?.card.ref || (shown.card.faceDown && !shown.mine)) return pressed;
+    const base = lookup(ui.index, shown.card);
+    const other = base ? flipTarget(base, ui.index.byName) : null;
+    if (!other) return pressed;
+    const viewport = { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight };
+    const size = previewSize(cardSize(viewport.height), viewport);
+    const el = buildPreview(ui, { ...shown.card, ref: flipRef(shown.card.ref, ui.index.byName.get(other), other), tapped: false, faceDown: false, counters: {}, token: false }, size);
+    el.classList.add('r-flip-preview');
+    el.classList.add('still');
+    const rect = of.getBoundingClientRect();
+    const at = placePreview({ left: rect.left, top: rect.top, width: rect.width, height: rect.height }, size, viewport, shown.zone === 'hand' ? 'above' : 'side');
+    Object.assign(el.style, { left: at.left + 'px', top: at.top + 'px' });
+    document.body.append(el);
+    flipped = { el, of };
+    return true;
+  };
+
+  // ---- the keyboard: a key presses a control that is on the screen ----
+  /** Presses the first control in the dock that carries this key (or this number) and can be pressed. */
+  const press = (attr: 'key' | 'n', value: string): boolean => {
+    const control = findEl(parts.turnBar, (el) => el.dataset?.[attr] === value && pressable(el, parts.turnBar));
+    if (!control) return false;
+    control.click();
+    return true;
+  };
+  const overlayOpen = (): boolean =>
+    findEl(parts.root, (el) => !el.hidden && (el.classList.contains('pile-viewer') || el.classList.contains('token-picker') || el.classList.contains('look-panel'))) !== null;
+  const onKey = (e: KeyboardEvent): void => {
+    const s = shortcutFor(e);
+    if (!s) return;
+    // A menu, the fix window and Settings take their own keys (Escape closes them).
+    if (isMenuOpen() || isFixPanelOpen() || isSettingsOpen()) return;
+    if (isShortcutSheetOpen()) {
+      if (s.do === 'back' || s.do === 'help') {
+        closeShortcutSheet();
+        e.preventDefault();
+      }
+      return;
+    }
+    let done = false;
+    switch (s.do) {
+      case 'help':
+        openShortcutSheet();
+        done = true;
+        break;
+      case 'back': {
+        // One key press backs out of one thing; a pile or library window closes itself.
+        if (overlayOpen()) return;
+        const draft = rules.draft;
+        if (flipped) unflip();
+        else if (rules.refusal) rules.dismissRefusal();
+        else if (draft?.activeBlocker) {
+          draft.activeBlocker = null;
+          draft.version += 1;
+          ui.rerender();
+        } else if (!press('key', 'Esc')) return;
+        done = true;
+        break;
+      }
+      case 'primary':
+        done = press('key', 'Space');
+        break;
+      case 'endTurn':
+        done = press('key', 'E');
+        break;
+      case 'untilChange':
+        done = press('key', 'N');
+        break;
+      case 'attackAll':
+        done = press('key', 'B');
+        break;
+      case 'undo':
+        done = press('key', 'Z');
+        break;
+      case 'option':
+        done = press('n', String(s.n));
+        break;
+      case 'flip':
+        done = flip();
+        break;
+    }
+    if (done) e.preventDefault();
+  };
+  // Before the other windows' own key handlers, so Escape can tell what was open when it was pressed.
+  document.addEventListener('keydown', onKey, true);
+
+  // ---- refusals ----
   const renderRefusal = (): void => {
     const r = rules.refusal;
     if (r === shownRefusal) return;
     shownRefusal = r;
     if (!r) {
-      toast.hidden = true;
+      pill.hidden = true;
       return;
     }
     const fixOp = r.fix && r.fix.t === 'fix' ? r.fix.op : null;
-    toast.replaceChildren(
-      h('div.r-refusal-text', null, r.stale ? 'The table changed before that arrived. This is how it is now.' : r.reason),
+    pill.classList.toggle('stale', r.stale);
+    pill.replaceChildren(
+      h('span.r-refusal-mark', { ariaHidden: 'true' }, r.stale ? '↻' : '✋'),
+      h('span.r-refusal-text', null, r.stale ? 'The table changed before that arrived. This is how it is now.' : r.reason),
       h(
-        'div.r-prompt-actions',
+        'span.r-refusal-actions',
         null,
-        r.fix ? h('button.btn.accent', { type: 'button', onclick: () => void rules.doItAnyway() }, 'Do it anyway') : null,
+        r.fix ? h('button.mini.accent', { type: 'button', title: 'Do it all the same: everyone sees it in the log', onclick: () => void rules.doItAnyway() }, 'Do it anyway') : null,
         !r.stale && !rules.spectator
           ? h(
-              'button.btn',
+              'button.mini',
               {
                 type: 'button',
+                title: 'Open the fix window',
                 onclick: () => {
                   rules.dismissRefusal();
                   openFixPanel(rules, fixOp ? { kind: fixOp.op, values: { ...fixOp } } : undefined);
@@ -141,29 +313,36 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
               'Fix by hand…',
             )
           : null,
-        h('button.btn.small', { type: 'button', onclick: () => rules.dismissRefusal() }, r.stale ? 'OK' : 'Close'),
+        h('button.mini.r-refusal-close', { type: 'button', title: 'Close (Esc)', ariaLabel: 'Close', onclick: () => rules.dismissRefusal() }, r.stale ? 'OK' : '✕'),
       ),
     );
-    toast.hidden = false;
-    const a = r.anchor;
-    place(toast, a && 'el' in a ? a.el : (a ?? lastPoint), parts.turnBar);
+    pill.hidden = false;
   };
 
+  // ---- seats: priority, waiting, candidates, aiming ----
   const decoratePlayers = (): void => {
     const view = rules.view;
     if (!view) return;
     const draft = rules.draft;
     const cand = draft?.candidates().players ?? new Set<number>();
     const sel = draft?.selected().players ?? new Set<number>();
+    // Declaring attackers with more than one thing to attack: a click on a seat aims the next attackers at it.
+    const defenders = draft?.prompt.body.k === 'attackers' ? draft.defenders() : [];
+    const aiming = defenders.length > 1;
+    const aim = draft?.attackTarget ?? null;
     for (const p of ui.view.players) {
-      const el = p.seat === ui.view.seat ? parts.own : parts.opponentArea(p.seat);
+      const el = seatArea(p.seat);
       if (!el) continue;
       const rp = view.players[p.seat];
+      const aimable = aiming && defenders.some((t) => 'player' in t && t.player === p.seat);
+      const aimed = aimable && aim !== null && 'player' in aim && aim.player === p.seat;
       el.classList.toggle('r-priority', view.turn.priority === p.seat);
       el.classList.toggle('r-waiting', view.waiting.some((w) => w.seat === p.seat));
       el.classList.toggle('r-flash', rules.seatFlashing(p.seat));
       el.classList.toggle('r-candidate', cand.has(p.seat));
       el.classList.toggle('r-selected', sel.has(p.seat));
+      el.classList.toggle('r-aimable', aimable);
+      el.classList.toggle('r-aimed', aimed);
       el.classList.toggle('r-out', rp !== undefined && rp.status !== 'playing');
       if (!wired.has(el)) {
         wired.add(el);
@@ -179,61 +358,69 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
           openMenu(e.clientX, e.clientY, playerMenu(ui, seat));
         });
       }
-      // Pool, poison and how the player stands, beside their name.
-      const bits: string[] = [];
-      if (rp && rp.pool.length > 0) bits.push('mana ' + manaText(rp.pool.map((u) => u.type)));
-      if (rp && rp.status !== 'playing') bits.push(rp.status === 'left' ? 'left the game' : 'lost');
-      if (view.turn.priority === p.seat) bits.push('priority');
-      const head = p.seat === ui.view.seat ? el.querySelector('.me-panel') : el.querySelector('.opp-head');
+      // Pool, how the player stands and where attackers are aimed, on the seat plate.
+      const bits: HTMLElement[] = [];
+      if (aimable) bits.push(h('span.r-aim-tag', { class: aimed ? 'on' : '', title: aimed ? 'The creatures you click next attack this player' : 'Click this seat to aim your next attackers here' }, aimed ? '⚔ attacking here' : '⚔ click to aim'));
+      const words: string[] = [];
+      if (rp && rp.pool.length > 0) words.push('mana ' + manaText(rp.pool.map((u) => u.type)));
+      if (rp && rp.status !== 'playing') words.push(rp.status === 'left' ? 'left the game' : 'lost');
+      if (view.turn.priority === p.seat) words.push('priority');
+      if (words.length > 0) bits.push(h('span.r-pstat', { class: rp && rp.status !== 'playing' ? 'out' : '' }, words.join(' · ')));
+      const head = seatPlate(p.seat);
       if (head) {
-        for (let old = head.querySelector('.r-pstat'); old; old = head.querySelector('.r-pstat')) old.remove();
-        if (bits.length > 0) head.append(h('span.r-pstat', { class: rp && rp.status !== 'playing' ? 'out' : '' }, bits.join(' · ')));
+        for (const old of Array.from(head.childNodes) as HTMLElement[]) if (old.classList?.contains('r-pstat') || old.classList?.contains('r-aim-tag')) old.remove();
+        head.append(...bits);
       }
     }
+    const picks = draft?.candidates();
+    parts.main.classList.toggle('r-picking', (picks?.objs.size ?? 0) > 0 || (picks?.players.size ?? 0) > 0);
+    parts.main.dataset.asking = draft?.prompt.body.k ?? '';
   };
 
   return {
     update(): void {
       const view = rules.view;
       if (!view) return;
-      const names = rules.names;
-      const sk = JSON.stringify(view.stack) + '|' + names.players.join(',');
-      if (sk !== stackKey) {
-        stackKey = sk;
-        setChildren(stackList, view.stack.map((item, i) => stackItem(ui, rules, item, i === 0)));
-      }
-      stack.hidden = view.stack.length === 0;
-      const draft = rules.draft;
-      const pk = view.myPrompt ? view.myPrompt.id + ':' + (draft?.version ?? 0) + ':' + view.v : '';
-      if (pk !== promptKey) {
-        promptKey = pk;
-        const panel = renderPrompt(ui, () => (promptKey = ''));
-        setChildren(promptBox, panel ? [panel] : []);
-      }
-      promptBox.hidden = !view.myPrompt;
+      stack.render();
+      if (hoverId !== null && !view.stack.some((s) => s.id === hoverId)) hoverId = null;
       if (rules.notice) {
-        notice.textContent = rules.notice;
-        notice.hidden = false;
         clearTimeout(noticeTimer);
         const text = rules.notice;
         noticeTimer = setTimeout(() => {
-          if (rules.notice === text) rules.notice = null;
-          notice.hidden = true;
+          if (rules.notice !== text) return;
+          rules.notice = null;
+          ui.rerender();
         }, NOTICE_MS);
-      } else notice.hidden = true;
-      dock.hidden = stack.hidden && promptBox.hidden && notice.hidden;
+      }
+      // After half a minute of the game waiting on this player the dock says so: draw again then.
+      clearTimeout(nagTimer);
+      const waited = rules.waitingOnMeFor();
+      if (waited !== null && waited < NAG_MS) {
+        nagTimer = setTimeout(() => ui.rerender(), NAG_MS - waited + 20);
+        (nagTimer as { unref?: () => void }).unref?.();
+      }
       renderRefusal();
       decoratePlayers();
+      highlight();
+      if (flipped && !flipped.of.isConnected) unflip();
+      drawSoon();
     },
     destroy(): void {
       offChange();
       rules.onSound = null;
       setStopsTarget(null);
       clearTimeout(noticeTimer);
-      document.removeEventListener('keydown', onKey);
-      document.removeEventListener('pointerdown', onPointer, true);
-      toast.remove();
+      clearTimeout(nagTimer);
+      clearTimeout(settleTimer);
+      observer?.disconnect();
+      window.removeEventListener?.('resize', onLayout);
+      document.removeEventListener('keydown', onKey, true);
+      unflip();
+      pill.remove();
+      stack.element.remove();
+      layer.destroy();
       closeFixPanel();
+      closeShortcutSheet();
     },
   };
 }

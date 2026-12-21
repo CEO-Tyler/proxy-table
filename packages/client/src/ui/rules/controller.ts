@@ -3,13 +3,13 @@
 // being answered. No DOM: the rules features draw from it (docs/RULES-ENGINE.md section 6, Stage 3,
 // "What the client does with a view").
 import type { Card, ClientMsg, PlayerView } from '@proxytable/shared';
-import type { Action, ActionHint, Answer, FixOp, GameEvent, ObjectView, SeatView, StopPrefs, Target } from '@proxytable/rules';
+import type { Action, ActionHint, Answer, FixOp, GameEvent, ObjectView, Prompt, SeatView, StopPrefs, Target } from '@proxytable/rules';
 import type { ClientOut, RulesIn } from '../../net/rulesTypes.js';
 import type { RulesRoomState } from '../../net/roomClient.js';
 import { commanderSeatsOf, objectsById } from './adapter.js';
 import { PromptDraft } from './draft.js';
 import { translateManual, type TranslateContext } from './translate.js';
-import type { Names } from './words.js';
+import { answerText, type Names } from './words.js';
 
 /** The part of the room client the controller uses. */
 export interface RulesLink {
@@ -29,6 +29,65 @@ export interface Refusal {
   fix: Action | null;
   stale: boolean;
   anchor: Anchor;
+}
+
+/** How long the game waits on the viewer before the dock says so in as many words. */
+export const NAG_MS = 30_000;
+
+const COLOR_WORD: Readonly<Record<string, string>> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green' };
+
+/**
+ * The words on the big button for an answer it would send. own: the answer is the player's own
+ * picks; otherwise it is the prompt's default (also when the picks cannot be sent as they are).
+ */
+export function primaryLabel(names: Names, prompt: Prompt, answer: Answer, own: boolean): string {
+  const a = answer as Answer & { k: string };
+  switch (a.k) {
+    case 'mulligan':
+    case 'yesNo':
+    case 'resolveByHand':
+    case 'pay':
+    case 'legend':
+    case 'choosePlayer':
+      return answerText(names, a);
+    case 'commanderToCommand':
+      return a.move ? 'To the command zone' : 'Leave it there';
+    case 'confirmReading':
+      return a.apply ? 'Apply this reading' : 'Resolve by hand';
+    case 'chooseColor':
+      return COLOR_WORD[a.color] ?? a.color;
+    case 'attackers':
+      return a.attacks.length === 0 ? 'No attacks' : 'Attack with ' + a.attacks.length;
+    case 'blockers':
+      return a.blocks.length === 0 ? 'No blocks' : 'Block with ' + a.blocks.length;
+    default:
+      break;
+  }
+  const picked = ['targets', 'orderTriggers', 'assignDamage', 'x', 'chooseNumber', 'chooseType', 'chooseObjects', 'bottom', 'modes', 'divide'];
+  if (prompt.body.k !== a.k || !picked.includes(a.k)) return 'OK';
+  if (!own) return 'Use the suggestion';
+  switch (a.k) {
+    case 'targets':
+      return 'Confirm targets';
+    case 'orderTriggers':
+      return 'Confirm order';
+    case 'assignDamage':
+      return 'Assign damage';
+    case 'x':
+      return 'X = ' + a.x;
+    case 'chooseNumber':
+      return 'Choose ' + a.n;
+    case 'chooseType':
+      return 'Choose ' + a.type;
+    case 'chooseObjects':
+      return a.objs.length === 0 ? 'Choose none' : 'Confirm';
+    case 'bottom':
+    case 'modes':
+    case 'divide':
+      return 'Confirm';
+    default:
+      return 'OK';
+  }
 }
 
 /** How long a changed card glows after an event. */
@@ -106,7 +165,11 @@ export class RulesController {
   private readonly off: () => void;
   private pending: { v: number; action: Action; anchor: Anchor } | null = null;
   private finalSeen = false;
-  private follow: { afterV: number; next: (view: SeatView) => Action | null } | null = null;
+  private follow: { afterV: number; next: (view: SeatView) => Action | null; rest?: Action[] } | null = null;
+  /** Since when the game has been waiting on the viewer without them acting; null when it is not. */
+  private waitSince: number | null = null;
+  /** The permanent the viewer last tapped for mana, while that can still be taken back with undo. */
+  lastManaTap: string | null = null;
   private draftOf: PromptDraft | null = null;
   private namesFor: { v: number; names: Names } | null = null;
   private seats = new Map<string, number>();
@@ -228,6 +291,8 @@ export class RulesController {
     this.notice = null;
     const sent = this.link.send({ t: 'rules', action, v: view.v });
     if (sent) {
+      this.lastManaTap = action.t === 'manaAbility' ? action.obj : null;
+      this.waitSince = null;
       this.pending = { v: view.v, action, anchor };
       this.finalSeen = action.t === 'concede' || (action.t === 'fix' && ['draw', 'mill', 'shuffle', 'reveal', 'look'].includes(action.op.op));
     }
@@ -255,10 +320,45 @@ export class RulesController {
       const draft = this.draft;
       const own = draft?.answer() ?? null;
       const answer = own && draft?.problem() === null ? own : prompt.default;
-      return { action: { t: 'answer', prompt: prompt.id, answer }, label: 'OK' };
+      return { action: { t: 'answer', prompt: prompt.id, answer }, label: primaryLabel(this.names, prompt, answer, answer !== prompt.default) };
     }
     const pass = view.myActions.find((h) => h.action.t === 'pass');
     return pass ? { action: pass.action, label: 'Pass' } : null;
+  }
+
+  /**
+   * Sends several actions one after another, each on the view that follows the one before (an
+   * action names the version it was chosen on). It stops at the first that the game no longer offers
+   * or refuses. For a pile of lands tapped at once: the same actions as a click on each.
+   */
+  actEach(actions: readonly Action[], anchor: Anchor = null): boolean {
+    const [first, ...rest] = actions;
+    const view = this.view;
+    if (!first || !view) return false;
+    const sent = this.act(first, anchor);
+    const next = rest[0];
+    if (sent && next) {
+      const wanted = JSON.stringify(next);
+      this.follow = { afterV: view.v, next: (v) => (v.myActions.some((h) => JSON.stringify(h.action) === wanted) ? next : null), rest: rest.slice(1) };
+    }
+    return sent;
+  }
+
+  /** How long the game has been waiting on the viewer, in ms; null when it is not waiting on them. */
+  waitingOnMeFor(): number | null {
+    const view = this.view;
+    const me = this.seat;
+    if (!view || me === null || view.result || !view.waiting.some((w) => w.seat === me)) {
+      this.waitSince = null;
+      return null;
+    }
+    this.waitSince ??= this.now();
+    return this.now() - this.waitSince;
+  }
+
+  /** Something only the screen shows changed (a typed number): the features draw again. */
+  touch(): void {
+    this.changed();
   }
 
   primary(anchor: Anchor = null): boolean {
@@ -294,6 +394,7 @@ export class RulesController {
   undo(): boolean {
     if (this.spectator) return this.say('Spectators can only watch.');
     this.refusal = null;
+    this.lastManaTap = null;
     return this.link.send({ t: 'undo' });
   }
 
@@ -412,13 +513,15 @@ export class RulesController {
     if (this.pending && view.v === this.pending.v + 1) this.undoable = !this.finalSeen;
     else if (!this.pending || view.v > this.pending.v + 1) this.undoable = false;
     if (this.pending && view.v > this.pending.v) this.pending = null;
+    else if (!this.pending) this.lastManaTap = null;
     this.finalSeen = false;
     if (this.refusal && !this.refusal.stale) this.refusal = null;
     const follow = this.follow;
     if (follow && view.v > follow.afterV) {
       this.follow = null;
       const next = follow.next(view);
-      if (next) queueMicrotask(() => this.act(next));
+      const rest = follow.rest ?? [];
+      if (next) queueMicrotask(() => void (rest.length > 0 ? this.actEach([next, ...rest]) : this.act(next)));
     }
   }
 

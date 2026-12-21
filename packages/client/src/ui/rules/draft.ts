@@ -164,7 +164,13 @@ export class PromptDraft {
         return b.from.includes(id) ? this.toggleObj(id, b.max) : false;
       case 'attackers': {
         const option = b.options.find((o) => o.id === id);
-        if (!option) return false;
+        if (!option) {
+          // A planeswalker (or battle) that can be attacked: later clicks on creatures attack it.
+          const aim = b.options.flatMap((o) => o.targets).find((x) => 'obj' in x && x.obj === id);
+          if (!aim) return false;
+          this.attackTarget = aim;
+          return this.bump();
+        }
         if (this.attacks.has(id)) this.attacks.delete(id);
         else {
           const t = (this.attackTarget && option.targets.find((x) => sameTarget(x, this.attackTarget!))) ?? option.targets[0];
@@ -241,6 +247,32 @@ export class PromptDraft {
   setAttack(id: string, target: Target | null): void {
     if (target) this.attacks.set(id, target);
     else this.attacks.delete(id);
+    this.bump();
+  }
+
+  /** attackers: what can be aimed at (players and planeswalkers), each once. */
+  defenders(): Target[] {
+    const b = this.prompt.body;
+    const out: Target[] = [];
+    if (b.k !== 'attackers') return out;
+    for (const t of b.options.flatMap((o) => o.targets)) if (!out.some((d) => sameTarget(d, t))) out.push(t);
+    return out;
+  }
+
+  /** attackers: every creature that can attack does: what is aimed at when it may, else its first choice. */
+  attackAll(): boolean {
+    const b = this.prompt.body;
+    if (b.k !== 'attackers' || b.options.length === 0) return false;
+    for (const o of b.options) {
+      const t = (this.attackTarget && o.targets.find((x) => sameTarget(x, this.attackTarget!))) ?? o.targets[0];
+      if (t) this.attacks.set(o.id, t);
+    }
+    return this.bump();
+  }
+
+  /** attackers: nothing attacks. */
+  clearAttacks(): void {
+    this.attacks.clear();
     this.bump();
   }
 
