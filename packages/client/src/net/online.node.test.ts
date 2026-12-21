@@ -199,7 +199,8 @@ describe('two players against the real server', () => {
 
     bob.room.leave();
     await until(() => ann.view.players.length === 1, 'the seat to be freed');
-    expect(createSeatStore(storage).seatKey('ABCD')).toBeUndefined();
+    // The client forgets its seat key when the server confirms; Ann may hear of the free seat first.
+    await until(() => createSeatStore(storage).seatKey('ABCD') === undefined, 'Bob to forget the freed seat');
 
     const again = player(url, 'Bob', deckFor('Bob'), storage);
     await until(() => bothHaveDecks(ann), 'Bob back with a deck');

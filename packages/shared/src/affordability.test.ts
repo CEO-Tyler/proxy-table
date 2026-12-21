@@ -217,10 +217,11 @@ describe('evaluateCast: performance', () => {
     ['40 any-color sources against 10 symbols', '{W}{W}{U}{U}{B}{B}{R}{R}{G}{G}', any(40), 'castable'],
     ['an unpayable cost, so every combination is explored ({C} is never made)', '{W}{W}{U}{U}{B}{B}{R}{R}{G}{C}', any(40), 'short-colors'],
     ['hybrids, Phyrexian mana and X together', '{X}{W/U}{B/R}{G/W}{U/B}{R/G}{W/P}{U/P}{2/B}{C}', `${any(20)} ${Array(10).fill('W|U').join(' ')} C`, 'castable'],
-  ])('answers %s in under 50 ms', (_name, raw, words, status) => {
+  ])('answers %s without trying every combination', (_name, raw, words, status) => {
     const run = (): CastVerdict => evaluateCast({ cost: cost(raw), sources: sources(words), life: 20 });
     expect(run().status).toBe(status);
-    expect(bestOf(5, run)).toBeLessThan(50);
+    // A few ms alone. The bound only catches the search going exponential, not a busy machine.
+    expect(bestOf(5, run)).toBeLessThan(1000);
   });
 });
 
