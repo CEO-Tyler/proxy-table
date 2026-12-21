@@ -95,6 +95,33 @@ docs/RULES-ENGINE.md; what card text still cannot say is listed in
 - `packages/client`: Vite, plain DOM, no framework. `data/` reads the folder, `net/` is the
   connection, `ui/` the screens. New table features register through `ui/features.ts`,
   `ui/tableFeatures.ts` and `ui/settingsDialog.ts`. `testing/` has the fake DOM and file system.
+  The UI, file by file:
+  - Look: `ui/theme.css` (colours, type scale, spacing as CSS variables), `ui/styles.css` (the
+    table), `ui/lobby.css` (the screens before the table), each feature's own `.css` beside it.
+    `ui/layers.node.test.ts` reads the stylesheets and keeps the stacking order (arrows under panels,
+    menus and dialogs) and the classes the rules layer shares with the table from drifting apart.
+  - Before the table: `folderScreen.ts`, `joinForm.ts` (name, code, Free or Rules table, Watch),
+    `deckPicker.ts`, `waitingRoom.ts` with `lobby.ts` / `lobbyModel.ts` / `lobbyKit.ts` and
+    `roomSettings.ts`.
+  - The table: `table.ts` builds it; `playerArea.ts` (seat plates, battlefields, piles),
+    `cards.ts` and `cardFace.ts` (a card with no picture drawn as text), `hand.ts`,
+    `lifePanel.ts` (your plate), `turnBar.ts` (the free table's turn bar), `rail.ts` (the right
+    panel and its fold), `overlays.ts` (pile viewer, look and search panel, token picker),
+    `menus.ts`, `hoverZoom.ts` (the enlarged card), `layout/` (sizes of the regions, compact tiles
+    on crowded boards).
+  - Settings and polish: `settingsDialog.ts` (tabs Gameplay, Board, Display and Sound),
+    `boardSettings.ts`, `cardSize.ts`, `motion.ts` (Full, Minimal, Off), `attention.ts` (the
+    flashing tab title and the chime when the table needs you; it reads the `r-waiting` class the
+    rules layer puts on your seat), `../audio/`, `../playmat/`.
+  - Rules games (`ui/rules/`): `feature.ts` hooks the rules layer onto the table (seat classes,
+    refusal note, keys); `controller.ts` holds the rules state and sends actions; `rulesBar.ts` is
+    the dock (step dots, status, big button, pass buttons, Fix… / Stops… / More); `promptPanel.ts` and
+    `draft.ts` the questions and the answer being built; `pay.ts` the pay window; `stackPanel.ts`
+    the stack above the dock; `arrows.ts` the attack, block and target arrows; `keys.ts` the
+    keyboard; `stops.ts` the stops; `fixPanel.ts` and `fixOps.ts` the fix window; `cardRules.ts`
+    clicks on cards; `translate.ts` turns free-table moves into rules actions; `lobbyPanel.ts` the
+    waiting room's rules section. `../demo/rulesDemo.ts` is `?demo=rules` against
+    `demo/localRulesRoom.ts`.
 - `design.md`: the approved design. `docs/DECISIONS.md`: judgment calls made while building.
   `docs/superpowers/plans/`: the original plan. `START-HERE.html`: the illustrated player guide.
 
