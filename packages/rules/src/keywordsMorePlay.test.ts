@@ -240,6 +240,10 @@ describe('connive (CR 701.50)', () => {
     expect(t.sc.state.ruleEffects).toMatchObject([{ rule: 'cantBeBlocked', objs: [t.sc.id('Test Bear')] }]);
   });
 
+  it('"As long as ..., it has": "it" is the card only when the condition spoke of the card', () => {
+    expect(written('Test Mantle', 'Enchantment — Aura', '{1}{G}', 'Enchant permanent\nAs long as enchanted permanent is a creature, it gets +2/+2.').extra.map((a) => a.conf)).toStrictEqual(['understood', 'none']);
+  });
+
   it('who draws is not guessed: "target creature connives" stays by hand', () => {
     expect(written('Test Whisper', 'Sorcery', '{U}', 'Target creature connives.').extra.map((a) => a.conf)).toStrictEqual(['none']);
   });
@@ -280,6 +284,14 @@ describe('detain (CR 701.35)', () => {
     t.d.pass(0);
     expect(t.sc.state.turn.priority).toBe(1);
     t.d.act(1, { t: 'activate', obj: id, ability: 0 });
+  });
+
+  it('"detain up to two target creatures": each of the two is detained', () => {
+    const net = read('Test Net', 'Sorcery', '{2}{W}', 'Detain up to two target creatures your opponents control.');
+    const t = playTable({ hands: [[net], []], battlefield: [[], [tapper, vanilla('Test Ogre', '3/5')]] });
+    t.cast(0, 'Test Net', aimAt(['Test Tapper', 'Test Ogre']));
+    const both2 = [t.sc.id('Test Tapper'), t.sc.id('Test Ogre')].sort();
+    expect(t.sc.state.ruleEffects.map((e) => [e.rule, [...e.objs].sort()])).toStrictEqual([['cantAttack', both2], ['cantBlock', both2], ['cantActivate', both2]]);
   });
 
   it('"detain up to one target creature": with none chosen nothing is detained', () => {
@@ -350,6 +362,36 @@ describe('kicker (CR 702.33)', () => {
     t.d.act(0, { t: 'cancel' });
     expect(t.sc.find('Test Backlash').zone).toBe('hand');
     expect(t.sc.state.players[0]!.pool).toHaveLength(3);
+  });
+
+  it('"instead" with another target: the kicked spell asks for the kicked target only, the plain spell for its own', () => {
+    const purge = read('Test Purge', 'Instant', '{1}{W}', 'Kicker {2}\nExile target artifact or enchantment. If this spell was kicked, exile target nonland permanent instead.');
+    const field = () => playTable({ hands: [[purge], []], battlefield: [[], [written('Test Relic', 'Artifact', '{1}', ''), vanilla('Test Ogre', '3/5')]] });
+    const plain = field();
+    plain.cast(0, 'Test Purge', both(kick(false), aimAt(['Test Relic'])));
+    const asked = plain.asked.find((x) => x.body.k === 'targets');
+    expect(asked?.body.k === 'targets' && asked.body.reqs.map((r) => r.text)).toStrictEqual(['target artifact or enchantment']);
+    expect([plain.sc.find('Test Relic').zone, plain.sc.find('Test Ogre').zone]).toStrictEqual(['exile', 'battlefield']);
+    const kicked = field();
+    kicked.cast(0, 'Test Purge', both(kick(true), aimAt(['Test Ogre'])));
+    const asked2 = kicked.asked.find((x) => x.body.k === 'targets');
+    expect(asked2?.body.k === 'targets' && asked2.body.reqs.map((r) => r.text)).toStrictEqual(['target nonland permanent']);
+    expect([kicked.sc.find('Test Relic').zone, kicked.sc.find('Test Ogre').zone]).toStrictEqual(['battlefield', 'exile']);
+  });
+
+  it('"If this spell was kicked, it deals ...": the spell deals it, to the player or permanent the words name', () => {
+    const rack = read('Test Rack', 'Sorcery', '{1}{B}', 'Kicker {2}\nTarget player discards two cards. If this spell was kicked, it deals 3 damage to that player.');
+    const t = playTable({ hands: [[rack], [vanilla('Card A', '1/1'), vanilla('Card B', '1/1')]] });
+    const life = t.life(1);
+    const events = t.cast(0, 'Test Rack', both(kick(true), aimAt([1])));
+    expect(t.hand(1)).toHaveLength(0);
+    expect(t.life(1)).toBe(life - 3);
+    expect(kinds(events, 'damage')).toHaveLength(1);
+    const crush = read('Test Crush', 'Instant', '{1}{R}', "Kicker {2}\nDestroy target artifact or enchantment. If this spell was kicked, it deals damage equal to that permanent's mana value to target creature.");
+    const c = playTable({ hands: [[crush], []], battlefield: [[], [written('Test Relic', 'Artifact', '{4}', ''), vanilla('Test Ogre', '3/5')]] });
+    c.cast(0, 'Test Crush', both(kick(true), aimAt(['Test Relic'], ['Test Ogre'])));
+    expect(c.sc.find('Test Relic').zone).toBe('graveyard');
+    expect(c.sc.find('Test Ogre').damage).toBe(4);
   });
 
   it('a kicked permanent knows it was kicked; "instead" on a spell reads the kick too', () => {

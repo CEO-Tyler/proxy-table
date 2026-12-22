@@ -118,6 +118,9 @@ const affectedChanges: P<StaticRead> = alt<P<StaticRead>[]>(
     const rest = affectedChanges(t, cond.i, c);
     if (rest) return !rest.v.cond ? { v: { mods: rest.v.mods, cond: cond.v[0] }, i: rest.i } : null;
     // "As long as ~ is renowned, it has double strike": after the condition "it" is the card itself.
+    // Only when the condition spoke of the card itself: after "enchanted permanent is a creature" it is that permanent.
+    const k = cond.v[0];
+    if (k.c !== 'is' || k.what.t !== 'self') return null;
     const it = word('it')(t, cond.i, c);
     const ch = it ? changes({ t: 'self' })(t, it.i, c) : null;
     return ch ? { v: { mods: ch.v, cond: cond.v[0] }, i: ch.i } : null;

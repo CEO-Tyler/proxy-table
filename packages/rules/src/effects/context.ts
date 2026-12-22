@@ -151,6 +151,8 @@ export function playersOfRef(run: Run, ref: Ref): Seat[] {
     case 'target': return legalTargets(run, ref.i).flatMap((t) => ('player' in t ? [t.player] : []));
     case 'bound': {
       const b = run.st.bindings[ref.name];
+      // "... deals 3 damage to that player" with no event that named one: the player an earlier instruction targeted, as for "that player loses 2 life".
+      if (!b && ref.name === 'player') return players(run, 'thatPlayer');
       return b && 'player' in b && isPlaying(run.state, b.player) ? [b.player] : [];
     }
     case 'player': return players(run, ref.p);

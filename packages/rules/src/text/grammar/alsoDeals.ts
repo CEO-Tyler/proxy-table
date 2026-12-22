@@ -1,5 +1,6 @@
 // "also" in front of "deals": a wording, not an instruction. effect.ts lists it among its clauses.
-import type { StepIR } from '../../ir.js';
+import type { ConditionIR, EffectIR, StepIR } from '../../ir.js';
+import type { Token } from '../lexer.js';
 import type { P } from './kit.js';
 import { clause } from './effect.js';
 
@@ -21,3 +22,18 @@ export const alsoDeals: P<Steps> = (t, i, c) => {
   return null;
 };
 
+
+/**
+ * "If this spell was kicked, it [also] deals ...": "it" is the spell the condition spoke of, not
+ * what an earlier instruction did something to, so the damage has the spell as its source.
+ */
+export function spellDeals(cond: ConditionIR, t: readonly Token[], i: number, then: EffectIR): EffectIR {
+  const it = t[i];
+  const next = t[i + 1];
+  const verb = next?.k === 'word' && next.w === 'also' ? t[i + 2] : next;
+  const first = then.steps[0];
+  if (cond.c !== 'kicked' || it?.k !== 'word' || it.w !== 'it' || verb?.k !== 'word' || verb.w !== 'deals') return then;
+  if (first?.op !== 'damage' || first.from?.t !== 'it') return then;
+  const { from: _from, ...rest } = first;
+  return { steps: [rest, ...then.steps.slice(1)] };
+}

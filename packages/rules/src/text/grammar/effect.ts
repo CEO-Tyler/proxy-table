@@ -28,7 +28,7 @@ import { combatClause, combatSentences, noPrevention, unpreventable } from './co
 import { lifeOfTargets, movesThisWay } from './thisWay.js';
 import { foldInstead } from './instead.js';
 import { keywordActions } from './keywordsMore.js';
-import { alsoDeals } from './alsoDeals.js';
+import { alsoDeals, spellDeals } from './alsoDeals.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -665,7 +665,7 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
       if (instead) {
         const prev = out.steps.slice(prevFrom);
         const then = shortFor(toks.slice(cnd.i, e - 1), prev, c) ?? chain(text, toks, cnd.i, e - 1, c);
-        const folded = foldInstead(prev, cnd.v[1], then);
+        const folded = foldInstead(prev, cnd.v[1], spellDeals(cnd.v[1], t, cnd.i, { steps: then }).steps);
         if (folded) out.steps = [...out.steps.slice(0, prevFrom), ...folded];
         else out.steps.push({ op: 'if', cond: cnd.v[1], then: { steps: [{ op: 'manual', text: sliceText(text, toks, cnd.i, e) }] } });
         return;
@@ -680,7 +680,7 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
         out.steps.push({ op: 'if', cond: cnd.v[1], then: { steps: [{ op: 'delayed', when: r.v, body: { steps: later } }] } });
         return;
       }
-      out.steps.push({ op: 'if', cond: cnd.v[1], then: body(cnd.i) });
+      out.steps.push({ op: 'if', cond: cnd.v[1], then: spellDeals(cnd.v[1], t, cnd.i, body(cnd.i)) });
       return;
     }
     // "... unless its controller pays {2}" (CR 118.12).
