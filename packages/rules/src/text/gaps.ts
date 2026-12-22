@@ -63,6 +63,15 @@
 // and M damage to each other creature", "each other opponent", "for each player being attacked",
 // "the difference", "plus N" and "minus N", "the sacrificed creature's power", "one of them" of
 // the cards milled together, and a static "+X/+X" by an amount read from copiable values.
+// Also closed, with looks, searches and choices without targets (grammar/library.ts): a look at
+// or reveal of the top cards of a library or of a hand, yours or another player's, with "put them
+// back in any order"; "reveal cards from the top of your library until you reveal a ... card";
+// "If it's a land card, put it onto the battlefield, otherwise put it into your hand" in one
+// sentence; a delayed draw inside "If you don't"; a search of "your hand, graveyard, and/or
+// library", for "any number of cards named ~", with "reveal and put it", with the two cards found
+// put in two places, and with the card put on top after the shuffle; "tap up to two creatures",
+// "untap up to X lands", "exile up to two cards from a graveyard", "return a creature card from
+// your graveyard to your hand" and "choose a creature an opponent controls. Destroy it."
 // Also closed, with payments, each-player actions, mana spent, shields and named tokens: a
 // payment each of several players decides on ("For each opponent who doesn't"), a choice with
 // nothing to pay ("each opponent may have you draw a card"), one cost shared between all players,
@@ -129,8 +138,8 @@ export const IR_GAPS: readonly IrGap[] = [
   {
     id: 'library-look',
     spell: true,
-    what: 'Revealing cards until one of a kind turns up, and looking at an opponent\'s library or hand. dig and impulse cover a fixed number from the top of your own library.',
-    example: 'Reveal cards from the top of your library until you reveal a creature card. Put that card into your hand and the rest on the bottom of your library in a random order.',
+    what: 'A look that is one side of an "or" written without "choose one" (neither half is read: nothing asks which), cards of two kinds or a number of the player\'s choosing taken from among cards looked at and then divided again, a look at the cards of each of several players, and a kind of card the filters do not know ("shares a card type with the exiled card"). Read: dig and impulse (a fixed number from the top of your own library), a look at or reveal of the top cards of a library or of a hand, yours or another player\'s, with "put them back in any order" (StepIR look), and revealing cards until one of a kind turns up (revealUntil).',
+    example: "Look at the top five cards of your library and put them back in any order; or look at the top five cards of target opponent's library and put them back in any order.",
     survey: 2,
     compiledAs: 'unread, or partial when other clauses are read',
   },
@@ -180,8 +189,8 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'chosen-object-ref',
-    what: 'An object a player chooses as the effect resolves without targeting ("choose a creature an opponent controls", "a creature of your choice"): Ref has no chosen-by-a-player object. Sacrifices chosen by a player are read (playerSacrifices), and so is a player choosing among their own permanents ("target opponent chooses a creature they control": the chooses step) and "choose an opponent" / "choose a player" (choosePlayer), and a card of a kind you put from your own hand onto the battlefield (chooses with the hand as its zone).',
-    example: 'When ~ enters, choose a creature an opponent controls. Destroy it.',
+    what: 'An object chosen without targeting that a later ability speaks of ("when the chosen creature dies"): nothing remembers the choice once the ability has resolved, so a choice an ability ends on is not read. Read: sacrifices chosen by a player (playerSacrifices), a player choosing among their own permanents, "choose an opponent" / "choose a player" (choosePlayer), a card of a kind you put from your own hand onto the battlefield, and an object of any player chosen as the effect resolves and used at once ("choose a creature an opponent controls. Destroy it.", "tap up to two creatures", "exile up to two cards from a graveyard": chooses with any / upTo).',
+    example: 'When ~ enters, choose a creature an opponent controls.',
     survey: 6,
     compiledAs: 'partial: manual step',
   },

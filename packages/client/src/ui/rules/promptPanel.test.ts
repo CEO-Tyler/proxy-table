@@ -303,6 +303,18 @@ describe('the question panel', () => {
     expect(p.answer()).toEqual({ k: 'chooseObjects', objs: ['h1', 'h2'] });
   });
 
+  it('cards only shown (nothing to choose) are named, with no count and nothing to click but the big button', () => {
+    const p = panel(prompt({ k: 'chooseObjects', from: ['h1', 'h2'], min: 0, max: 0, text: 'You are looking at these cards. Go on when you have seen them.' }, { k: 'chooseObjects', objs: [] }));
+    expect(p.root.textContent).toContain('You are looking at these cards.');
+    expect(p.root.textContent).not.toContain('(0)');
+    expect(p.root.textContent).not.toContain('Click the glowing cards');
+    expect(chips(p.root, 'Plains')).toHaveLength(1);
+    expect(chips(p.root, 'Island')).toHaveLength(1);
+    expect(p.root.elements().filter((el) => el.tagName === 'BUTTON' && el.className.includes('r-chip'))).toStrictEqual([]);
+    p.primary();
+    expect(p.answer()).toEqual({ k: 'chooseObjects', objs: [] });
+  });
+
   it('numbers the options of a choice for the number keys, and marks the one the big button sends', () => {
     const p = panel(prompt({ k: 'yesNo', text: 'You may draw a card.' }, { k: 'yesNo', yes: false }));
     expect([p.root.button('Yes').dataset.n, p.root.button('No').dataset.n]).toEqual(['1', '2']);

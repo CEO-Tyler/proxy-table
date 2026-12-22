@@ -338,3 +338,15 @@ it('"Tap target creature you control. If you do, ...": only when it really becam
   t.cast(0, 'Test Nap Two', both(payPlan, aimAt(['Mine One'])));
   expect(t.life(0)).toBe(43);
 });
+
+it('one player\'s "up to one creature they control" is that player\'s own choice, and may be none', () => {
+  const text = 'Target player puts two +1/+1 counters on up to one creature they control.';
+  const t = playTable({ hands: [[read('Test Blessing', 'Sorcery', '{1}', text), read('Test Blessing Two', 'Sorcery', '{1}', text)], []], battlefield: [[plain('Mine One', '1/1')], [plain('Theirs One', '1/1'), plain('Theirs Two', '2/2')]] });
+  t.cast(0, 'Test Blessing', both(payPlan, aimAt([1]), pick('Theirs Two')));
+  const asked = t.asked.filter((p) => p.body.k === 'chooseObjects');
+  expect(asked.map((p) => [p.seat, p.body.k === 'chooseObjects' ? p.body.min : -1])).toStrictEqual([[1, 0]]);
+  expect(t.sc.find('Theirs Two').counters['+1/+1']).toBe(2);
+  t.cast(0, 'Test Blessing Two', both(payPlan, aimAt([1]), (prompt) => (prompt.body.k === 'chooseObjects' ? { k: 'chooseObjects', objs: [] } : undefined)));
+  expect(t.sc.find('Theirs Two').counters['+1/+1']).toBe(2);
+  expect(t.sc.find('Theirs One').counters['+1/+1'] ?? 0).toBe(0);
+});
