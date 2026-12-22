@@ -483,6 +483,7 @@ The pipeline, applied to every face of every card (custom sets, `cards.xml` and 
    - The original span is kept for display.
 2. **`split.ts`**
    - Split on lines first. Then split keyword lists ("Flying, haste", "Menace, Haste"), modal bullets under "Choose one —", and ability-word prefixes ("Name — When…": the label is dropped, 207.2c). Quoted granted abilities become nested parses.
+   - On an instant or sorcery (`splitAbilities(lines, { spell: true })`) the lines under a "Choose one —" header are its modes with or without bullets, and a line that begins "Then" or speaks of "that creature" without saying which goes on from the line above. On a permanent every line stays an ability of its own, except that `compile.ts` joins such a line to the triggered or activated ability above it when the line reads as nothing alone.
 3. **`lexer.ts`**: tokens for mana symbols (reusing `parseManaCost`), numbers and number words, `~`, words and punctuation.
 4. **`grammar/*.ts`**: small typed parser combinators (`seq`, `alt`, `opt`, `many`, `word`, `slot`), with sub-grammars split by topic:
    - `cost.ts`: "{2}{R}, {T}, Sacrifice a creature:";
@@ -1009,6 +1010,43 @@ Rules knowingly simplified in this batch:
 - "That player" in a spell is the targeted player, the owner after "return ... to its owner's
   hand", or the controller for "a creature an opponent controls" triggers; any other use is left
   to the players.
+
+**The shape of a card's text and more condition wordings, as built.**
+
+- Modes without bullets (CR 700.2): on an instant or sorcery the lines under "Choose one —" are
+  one `modal` step. Before, each line was a spell ability of its own and all of them were
+  carried out. An override cannot leave the header line out.
+- "If <condition>, you may choose both" under the modes is `modal.maxIf`, looked at when the
+  modes are chosen (`casting.modalMax`, CR 601.2b).
+- Labels (CR 207.2c): numbered ("3. NAME — ..."), with quotation marks or abbreviations, and
+  with no dash in front of a cost or of the card's own name. A label is only dropped when what
+  follows starts as an ability does.
+- One sentence, two abilities (CR 113.3): "enters tapped and doesn't untap ...", two statics
+  joined by "and", and "<static>, and whenever ..." are split; each half must read whole.
+- Conditions about other players (`ConditionIR.forPlayer`): "an opponent has 10 or less life",
+  "you control more lands than each opponent", "defending player controls more creatures than
+  you" (the player the source attacks, CR 506.2, from the trigger's binding), "a graveyard has
+  seven or more cards". Read from copiable values in `statics.ts`, from the board in
+  `triggers.ts`.
+- Conditions about what the source is attached to (CR 301.5, 303.4): "enchanted creature is a
+  Warrior", "equipped creature attacked this turn", "~ is equipped to a creature"; "If enchanted
+  creature is a Warrior, it has ..." as a static ability; "can't attack unless ..." as a
+  restriction with the condition turned round.
+- Conditions about the instruction before (CR 608.2c), settled by `compile.ts settleResults`
+  and left to the players wherever the instruction before is not one the engine can judge:
+  "If you can't" (`couldNot`: the instruction left the game as it was, `Memo.did`), "If they
+  don't" after "counter ... unless its controller pays" (`unpaid`, `Memo.paid`), "If that
+  target is a creature" (the one target of the instruction before), "If it's the third spell
+  you've cast this turn" in a "whenever you cast" ability (binding `castNth`, counted when the
+  spell is cast).
+
+Rules knowingly simplified in this batch:
+
+- "If you can't" compares the game before and after the instruction: an instruction that was
+  carried out and left the game exactly as it was counts as "couldn't". After "you may", a
+  payment, or anything the players did by hand it is asked.
+- "A, then B if C" puts the condition on B alone; "A if C" on all of A.
+- "An opponent" and "each opponent" in a condition count players still in the game.
 
 **Fixes from the first real-deck browser games, as built.**
 

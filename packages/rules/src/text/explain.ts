@@ -367,7 +367,8 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     case 'attach': return one('attach ' + refText(s.what) + ' to ' + refText(s.to));
     case 'manual': return one(s.text);
     case 'may': return one((IMPERATIVE.test(chainText(s.body.steps)) ? 'you may ' : 'you may have ') + chainText(s.body.steps) + (s.ifYouDo ? '. If you do, ' + chainText(s.ifYouDo.steps) : '') + (s.whenYouDo ? '. When you do, ' + chainText(s.whenYouDo.steps) : '') + (s.ifYouDont ? ". If you don't, " + chainText(s.ifYouDont.steps) : ''));
-    case 'modal': return one(modalHead(s) + '\n' + s.modes.map((m, i) => '• ' + (s.costs ? (s.costs[i] ? costText(s.costs[i] as CostIR) : '{0}') + ' — ' : '') + cap(effectText(m)) + '.').join('\n'));
+    case 'modal': return one(modalHead(s) + '\n' + s.modes.map((m, i) => '• ' + (s.costs ? (s.costs[i] ? costText(s.costs[i] as CostIR) : '{0}') + ' — ' : '') + cap(effectText(m)) + '.').join('\n')
+      + (s.maxIf ? '\nIf ' + conditionText(s.maxIf.cond) + ', you may choose ' + (s.maxIf.max === 2 ? 'both' : 'up to ' + s.maxIf.max) : ''));
     case 'delayed': return one(chainText(s.body.steps));
     case 'proliferate': return one('proliferate');
     case 'flip': return one('flip a coin' + (s.win ? '. If you win the flip, ' + chainText(s.win.steps) : '') + (s.lose ? '. If you lose the flip, ' + chainText(s.lose.steps) : ''));
@@ -529,7 +530,22 @@ export function conditionText(c: ConditionIR): string {
       }
       return 'a condition';
     }
-    case 'attacked': return '~ attacked this turn';
+    case 'attacked': return (c.what.t === 'self' ? '~' : refText(c.what)) + ' attacked this turn';
+    case 'couldNot': return "you can't";
+    case 'unpaid': return "they don't";
+    case 'forPlayer': {
+      const who = { anOpponent: 'an opponent', eachOpponent: 'each opponent', aPlayer: 'a player', eachPlayer: 'each player', defendingPlayer: 'defending player' }[c.who];
+      const k = c.cond;
+      if (k.c === 'compare' && typeof k.a === 'object' && typeof k.b === 'number' && (k.cmp === '<=' || k.cmp === '>=')) {
+        if ('lifeOf' in k.a && k.a.lifeOf === 'thatPlayer') return who + ' has ' + k.b + (k.cmp === '<=' ? ' or less life' : ' or more life');
+        if ('cards' in k.a && k.a.of === 'thatPlayer' && k.a.cards !== 'library') return who + ' has ' + k.b + (k.cmp === '<=' ? ' or fewer' : ' or more') + ' cards in their ' + k.a.cards;
+      }
+      if (k.c === 'compare' && (k.cmp === '<' || k.cmp === '>') && typeof k.a === 'object' && 'count' in k.a && typeof k.b === 'object' && 'count' in k.b && k.a.count.controller === 'you' && k.b.count.controller === 'thatPlayer') {
+        const { controller: _c, ...f } = k.a.count;
+        return 'you control ' + (k.cmp === '>' ? 'more ' : 'fewer ') + filterText(f, true) + ' than ' + who;
+      }
+      return 'for ' + who + ', ' + conditionText(k);
+    }
     case 'is': {
       const f = c.filter;
       const keys = Object.keys(f);
@@ -539,7 +555,7 @@ export function conditionText(c: ConditionIR): string {
         : only('toughness') && f.toughness ? 'toughness ' + f.toughness[1] + (CMP_WORDS[f.toughness[0]] ?? '')
         : only('manaValue') && f.manaValue ? 'mana value ' + f.manaValue[1] + (CMP_WORDS[f.manaValue[0]] ?? '') : null;
       const is = only('tapped') ? (f.tapped ? 'tapped' : 'untapped') : only('attacking') ? 'attacking' : only('blocking') ? 'blocking' : only('token') && f.token ? 'a token'
-        : only('supertypes') && f.supertypes?.length === 1 && f.supertypes[0] === 'legendary' ? 'legendary' : article(filterText(f));
+        : only('supertypes') && f.supertypes?.length === 1 && f.supertypes[0] === 'legendary' ? 'legendary' : f.nameIsSelf ? '~' : article(filterText(f));
       const w = c.what;
       if (w.t === 'it') return has !== null ? 'it has ' + has : "it's " + is;
       const subject = w.t === 'self' ? '~' : refText(w);
@@ -548,12 +564,14 @@ export function conditionText(c: ConditionIR): string {
     case 'not':
       if (c.cond.c === 'happened' && c.cond.what === 'attack' && c.cond.who === 'anyone') return 'no creatures attacked this turn';
       if (c.cond.c === 'happened' && (c.cond.what === 'spell' || c.cond.what === 'noncreatureSpell') && c.cond.who === 'you' && !c.cond.n) return "you haven't cast " + article(c.cond.what === 'spell' ? 'spell' : 'noncreature spell') + ' this turn';
-      if (c.cond.c === 'attacked') return "~ didn't attack this turn";
+      if (c.cond.c === 'attacked') return (c.cond.what.t === 'self' ? '~' : refText(c.cond.what)) + " didn't attack this turn";
       if (c.cond.c === 'controls' && !c.cond.n) return 'you control no ' + filterText(c.cond.filter, true);
       if (c.cond.c === 'yourTurn') return "it's not your turn";
+      if (c.cond.c === 'compare' && typeof c.cond.a === 'object' && 'countersOn' in c.cond.a && c.cond.cmp === '>=' && c.cond.b === 1) return (c.cond.a.countersOn.t === 'self' ? '~' : 'it') + " doesn't have " + article(c.cond.a.kind + ' counter') + ' on it';
       return 'not ' + conditionText(c.cond);
     case 'yourTurn': return "it's your turn";
     case 'compare':
+      if (typeof c.a === 'object' && 'bound' in c.a && c.a.bound === 'castNth' && c.cmp === '=' && typeof c.b === 'number') return "it's the " + (['first', 'second', 'third', 'fourth'][c.b - 1] ?? c.b + 'th') + " spell you've cast this turn";
       if (typeof c.a === 'object' && 'lifeOf' in c.a && typeof c.b === 'number') return 'you have ' + c.b + (c.cmp === '<=' ? ' or less life' : ' or more life');
       if (typeof c.a === 'object' && 'countersOn' in c.a && typeof c.b === 'number') return (c.a.countersOn.t === 'self' ? '~' : 'it') + ' has ' + c.b + (c.cmp === '<=' ? ' or fewer ' : ' or more ') + c.a.kind + ' counters on it';
       if (typeof c.a === 'object' && 'cards' in c.a && typeof c.b === 'number') {

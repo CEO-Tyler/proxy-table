@@ -272,6 +272,34 @@ function misspelledName(s: string, names: SelfNames): string {
   return toks.join('');
 }
 
+/** Words that never belong to a label written without a dash: the rules vocabulary, subtypes, and words that open a sentence. */
+const NOT_A_LABEL_WORD = new Set([...RULES_WORDS, ...KNOWN_SUBTYPES.map((x) => x.toLowerCase()),
+  'otherwise', 'instead', 'unless', 'while', 'after', 'before', 'during', 'once', 'only', 'next', 'both', 'every', 'no', 'non', 'pay', 'remove', 'reveal',
+  'activate', 'transform', 'attach', 'goad', 'scry', 'surveil', 'mill', 'search', 'shuffle', 'prevent', 'look', 'cast', 'play', 'copy', 'flip', 'roll',
+  'kicker', 'multikicker', 'suspend', 'escape', 'bestow', 'morph', 'buyback', 'echo', 'evoke', 'dash', 'madness', 'unearth', 'ninjutsu', 'overload', 'entwine', 'level']);
+
+/**
+ * A label the plain pattern refuses, before a dash: numbered ("3. WEAKENED — Creatures get
+ * -4/-4."), or with quotation marks or the full stop of an abbreviation in it ("No. 8 to No. 24 —
+ * {2}: ...", "Sam \"Lefty\" Marsh's Trick — When ..."). The second kind only when what follows the
+ * dash starts as an ability does (a trigger word or a cost), so that neither a sentence ending
+ * before a keyword's dash ("Flying. Ward — Pay 2 life") nor a quotation with its attribution is
+ * taken for one (CR 207.2c: such labels have no rules meaning).
+ */
+function oddLabel(s: string): RegExpExecArray | null {
+  const numbered = /^(\d{1,2}\.\s*[^.:"{}—•]{1,56}?)\s*—\s*(\S.*)$/.exec(s);
+  if (numbered) return numbered;
+  const m = /^([^:{}—•]{1,60}?)\s*—\s*(\S.*)$/.exec(s);
+  if (!m) return null;
+  const label = m[1] as string;
+  if (!/^(?:(?:When|Whenever|At the beginning of)\b|\{[^}]+\})/.test(m[2] as string)) return null;
+  if ((label.match(/"/g) ?? []).length % 2 !== 0) return null;
+  // Every full stop must close an abbreviation or an initial, never a sentence.
+  const stops = label.match(/\S*\./g) ?? [];
+  if (!stops.every((w) => /^"?(?:No|Mr|Mrs|Ms|Dr|St|Jr|Sr|vs|Vs|[A-Z])\.$/.test(w))) return null;
+  return m;
+}
+
 const KEYWORD_WITH_DASH = /^(?:ward|equip|choose|suspend|kicker|escape|cycling|flashback|crew|enchant|protection|level|channel|bestow)\b/i;
 
 /**
@@ -279,11 +307,18 @@ const KEYWORD_WITH_DASH = /^(?:ward|equip|choose|suspend|kicker|escape|cycling|f
  * (CR 207.2c). Not "Choose one —" and not a keyword with its cost after a dash ("Ward—Pay 3 life").
  */
 export function stripLabel(s: string): { text: string; label?: string } {
-  const m = /^([^.:"{}—•]{1,60}?)\s*—\s*(\S.*)$/.exec(s) ?? /^([^.:"{}—•]{1,60}?)\s+-\s+(\S.*)$/.exec(s);
+  const m = /^([^.:"{}—•]{1,60}?)\s*—\s*(\S.*)$/.exec(s) ?? /^([^.:"{}—•]{1,60}?)\s+-\s+(\S.*)$/.exec(s) ?? oddLabel(s);
   if (!m) {
     // A label with no dash, before a trigger word: "Big Moment Whenever ~ attacks, ...".
-    const t = /^((?:[A-Z0-9][\w'&-]*\s+){1,6})(?=(?:When|Whenever|At the beginning of)\b)(.*)$/.exec(s);
+    const t = /^((?:[A-Z0-9][\w'&/-]*\s+){1,6})(?=(?:When|Whenever|At the beginning of)\b)(.*)$/.exec(s);
     if (t && !/^(?:When|Whenever|At)\b/.test(s)) return { text: t[2] as string, label: (t[1] as string).trim() };
+    // The same before a cost that ends in a colon ("Second Wind {1}{G}: ..."), and before the
+    // card's own name and its verb ("Cold Snap ~ gets -2/-2 as long as ..."). Never a rules word,
+    // a subtype or a keyword: "Equip {2}" and "Enchanted ~ gets ..." stay as they are.
+    const u = /^((?:[A-Z0-9][\w'&/-]*\s+){1,6})(?=\{[^}]+\}[^.:"—]*:\s*\S|~ (?:gets?|has|have|can't|cannot|is|enters|deals|attacks|blocks|doesn't|must|loses|gains)\b)(.*)$/.exec(s);
+    if (u && (u[1] as string).trim().split(/\s+/).every((w) => !NOT_A_LABEL_WORD.has(w.toLowerCase()) && !KEYWORD_WITH_DASH.test(w))) {
+      return { text: u[2] as string, label: (u[1] as string).trim() };
+    }
     return { text: s };
   }
   const label = (m[1] as string).trim();

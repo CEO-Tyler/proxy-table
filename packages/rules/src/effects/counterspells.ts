@@ -59,6 +59,7 @@ export function counter(run: Run, step: Extract<StepIR, { op: 'counter' }>, answ
   const { state, lib, memo } = run;
   const ids = objectsOf(run, step.what).filter((id) => findObject(state, id)?.zone === 'stack' && id !== run.obj.id);
   const id = ids[0];
+  if (!answers) memo.paid = null;
   if (id === undefined) return 'next';
   const target = getObject(state, id);
   if (step.unless) {
@@ -71,7 +72,12 @@ export function counter(run: Run, step: Extract<StepIR, { op: 'counter' }>, answ
       }));
     }
     const a = answers?.[0];
-    if (a && a.k === 'yesNo' && a.yes && payNow(run, payer, step.unless, target.id)) return 'next';
+    if (a && a.k === 'yesNo' && a.yes && payNow(run, payer, step.unless, target.id)) {
+      memo.paid = true;
+      return 'next';
+    }
+    // "If they don't, ..." (ConditionIR unpaid) asks about this.
+    memo.paid = false;
   }
   // CR 701.6a; CR 101.2 for a spell that can't be countered.
   if (target.stack?.kind === 'spell' && cantBeCountered(state, lib, id)) return 'next';

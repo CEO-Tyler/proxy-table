@@ -13,7 +13,7 @@
 // that leave the battlefield with the same batch number on their zone events (one
 // zones.moveObjects call) left at the same time and see each other leave.
 import { ask, makePrompt, pushTask, takeAnswer, takeAnswers } from './agenda.js';
-import { announceTargets, effectSteps, modeTexts, suggestedModes, targetCandidates, targetReqs } from './casting.js';
+import { announceTargets, effectSteps, modalMax, modeTexts, suggestedModes, targetCandidates, targetReqs } from './casting.js';
 import * as characteristics from './characteristics.js';
 import { clone } from './clone.js';
 import type { AnswerChecker, TriggersModule } from './contracts.js';
@@ -37,7 +37,13 @@ import * as zones from './zones.js';
 
 /** Who and what an ability is evaluated for: its controller and its source (for "you", "another", "~"). */
 /** lki: the source as it last was, for a source that is gone (CR 603.10a, 608.2h). */
-interface Ctx { controller: Seat; source: ObjId | null; lki?: Derived | null }
+interface Ctx {
+  controller: Seat; source: ObjId | null; lki?: Derived | null;
+  /** Inside a 'forPlayer' condition: the player looked at, who "that player" is there. */
+  that?: Seat;
+  /** The defending player of the event or of the resolving ability, when the caller knows (CR 506.2). */
+  defender?: Seat;
+}
 
 function compare(a: number, cmp: Comparison, b: number): boolean {
   switch (cmp) {
@@ -62,8 +68,9 @@ export function matchesFilter(state: GameState, f: ObjectFilter, d: Derived, ctx
   if (f.colorless && d.colors.length > 0) return false;
   if (f.controller === 'you' && d.controller !== ctx.controller) return false;
   if (f.controller === 'opponent' && d.controller === ctx.controller) return false;
-  // Only a spell or ability on the stack knows who "defending player" and "that player" are.
-  if (f.controller === 'defendingPlayer' || f.controller === 'thatPlayer') return false;
+  // Only a spell or ability on the stack knows who "defending player" and "that player" are; a
+  // 'forPlayer' condition says who "that player" is while it looks at each player.
+  if (f.controller === 'defendingPlayer' || (f.controller === 'thatPlayer' && (ctx.that === undefined || d.controller !== ctx.that))) return false;
   if (f.tapped !== undefined && d.tapped !== f.tapped) return false;
   if (f.other && d.id === ctx.source) return false;
   if (f.nameIsSelf && d.id !== ctx.source) return false;
@@ -81,6 +88,17 @@ export function matchesFilter(state: GameState, f: ObjectFilter, d: Derived, ctx
   return true;
 }
 
+/**
+ * The bindings a trigger takes from its event. An ability that asks which of its caster's spells
+ * this turn the spell was ("if it's the third spell you've cast this turn") gets that number as
+ * 'castNth', fixed as it triggers (CR 603.4 looks at the event, not at what was cast since).
+ */
+function castBindings(fact: { ev: TriggerIR['ev']; nth?: number; bindings: Record<string, Binding> }, ir: AbilityOf<'triggered'>): Record<string, Binding> {
+  const out = clone(fact.bindings);
+  if (fact.ev === 'cast' && fact.nth !== undefined && JSON.stringify(ir.effect).includes('"bound":"castNth"')) out.castNth = { n: fact.nth };
+  return out;
+}
+
 /** "your", "opponent" or "each" (the default), for the player an event concerns. */
 function whoseOk(whose: TriggerIR['whose'], player: Seat, ctx: Ctx): boolean {
   if (whose === 'your') return player === ctx.controller;
@@ -92,12 +110,12 @@ function whoseOk(whose: TriggerIR['whose'], player: Seat, ctx: Ctx): boolean {
 function quantity(state: GameState, lib: CardLibrary, q: Quantity, ctx: Ctx): number | null {
   if (typeof q === 'number') return q;
   if ('count' in q) return battlefieldMatching(state, lib, q.count, ctx);
-  if ('lifeOf' in q) return q.lifeOf === 'you' ? playerOf(state, ctx.controller).life : null;
+  if ('lifeOf' in q) return q.lifeOf === 'you' ? playerOf(state, ctx.controller).life : q.lifeOf === 'thatPlayer' && ctx.that !== undefined ? playerOf(state, ctx.that).life : null;
   if ('times' in q) {
     const n = quantity(state, lib, q.of, ctx);
     return n === null ? null : n * q.times;
   }
-  if ('cards' in q) return q.of === 'you' ? state.zones[q.cards][ctx.controller]?.length ?? 0 : null;
+  if ('cards' in q) return q.of === 'you' ? state.zones[q.cards][ctx.controller]?.length ?? 0 : q.of === 'thatPlayer' && ctx.that !== undefined ? state.zones[q.cards][ctx.that]?.length ?? 0 : null;
   if ('happened' in q) return happened(state, q.happened, q.who, ctx.controller);
   if ('countersOn' in q) {
     if (q.countersOn.t !== 'self' || ctx.source === null) return null;
@@ -115,6 +133,14 @@ function quantity(state: GameState, lib: CardLibrary, q: Quantity, ctx: Ctx): nu
 
 function battlefieldMatching(state: GameState, lib: CardLibrary, f: ObjectFilter, ctx: Ctx): number {
   return characteristics.allChars(state, lib, 'battlefield').filter((d) => matchesFilter(state, f, d, ctx)).length;
+}
+
+/** What the source is attached to ("equipped creature", "enchanted creature"), if it is on the battlefield; null when nothing. */
+function attachedOf(state: GameState, ctx: Ctx): ObjId | null {
+  if (ctx.source === null) return null;
+  const src = findObject(state, ctx.source);
+  const to = src ? src.attachedTo : ctx.lki?.attachedTo ?? null;
+  return to && 'obj' in to && findObject(state, to.obj)?.zone === 'battlefield' ? to.obj : null;
 }
 
 /** An intervening "if" (CR 603.4): true, false, or null when the engine cannot tell. */
@@ -140,6 +166,13 @@ export function condition(state: GameState, lib: CardLibrary, c: ConditionIR, ct
       return vs.includes(true) ? true : vs.includes(null) ? null : false;
     }
     case 'is': {
+      // "if ~ is equipped to a creature", "as long as enchanted creature is a Warrior": what the source is attached to (CR 301.5, 303.4).
+      if ((c.what.t === 'enchanted' || c.what.t === 'equipped') && ctx.source !== null) {
+        const to = attachedOf(state, ctx);
+        if (to === null) return false;
+        const { zone: _zone, ...rest } = c.filter;
+        return matchesFilter(state, rest, characteristics.chars(state, lib, to), ctx);
+      }
       // Only the source itself can be judged without a resolving spell or ability (effects.ts does the rest).
       if (c.what.t !== 'self' || ctx.source === null) return null;
       const d = findObject(state, ctx.source) ? characteristics.chars(state, lib, ctx.source) : ctx.lki ?? null;
@@ -152,9 +185,29 @@ export function condition(state: GameState, lib: CardLibrary, c: ConditionIR, ct
       return c.n ? compare(n, c.n[0], c.n[1]) : n >= 1;
     }
     case 'attacked': {
+      if ((c.what.t === 'enchanted' || c.what.t === 'equipped') && ctx.source !== null) {
+        const to = attachedOf(state, ctx);
+        return to === null ? false : readTurnLog(state)?.attacked.includes(to) ?? false;
+      }
       if (c.what.t !== 'self' || ctx.source === null) return null;
       return readTurnLog(state)?.attacked.includes(ctx.source) ?? false;
     }
+    case 'forPlayer': {
+      let seats: Seat[];
+      if (c.who === 'defendingPlayer') {
+        // CR 506.2: the player the source attacks, unless the caller knows better (the event, the resolving ability).
+        const seat = ctx.defender ?? state.turn.combat?.attackers.find((a) => a.id === ctx.source)?.defender;
+        if (seat === undefined) return null;
+        seats = [seat];
+      } else {
+        seats = apnapOrder(state).filter((s) => isPlaying(state, s) && (c.who === 'aPlayer' || c.who === 'eachPlayer' || s !== ctx.controller));
+      }
+      const vs = seats.map((seat) => condition(state, lib, c.cond, { ...ctx, that: seat }));
+      if (c.who === 'anOpponent' || c.who === 'aPlayer') return vs.includes(true) ? true : vs.includes(null) ? null : false;
+      return vs.includes(false) ? false : vs.includes(null) ? null : true;
+    }
+    // Only the resolving effect knows what its last instruction did (effects/flow.ts).
+    case 'couldNot': case 'unpaid': return null;
     case 'manual': return null;
   }
 }
@@ -468,7 +521,8 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
           // CR 603.4: an intervening "if" is checked now; one the engine cannot read triggers and is confirmed later.
           let confidence: Confidence = ir.conf;
           if (ir.ifCond) {
-            const holds = condition(state, lib, ir.ifCond, ctx);
+            const def = fact.bindings.defender;
+            const holds = condition(state, lib, ir.ifCond, def && 'player' in def ? { ...ctx, defender: def.player } : ctx);
             if (holds === false) return;
             if (holds === null) confidence = minConfidence(confidence, 'partial');
           }
@@ -477,7 +531,7 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
           for (let i = 0; i < (limited || ir.when.oneOrMore ? 1 : fact.times); i++) {
             add({
               controller: ctx.controller, source: c.d.id, sourceLki: clone(c.d), ability: clone(ir), abilityIndex: index,
-              delayed: null, builtin: null, event: e.seq, bindings: clone(fact.bindings), confidence, text: ir.span.text,
+              delayed: null, builtin: null, event: e.seq, bindings: castBindings(fact, ir), confidence, text: ir.span.text,
             });
           }
         });
@@ -569,7 +623,7 @@ export function chooseTargets(state: GameState, lib: CardLibrary, t: TaskOf<'cus
       if (later()) return;
       ask(state, makePrompt(state, {
         seat: obj.controller, for: obj.id, title: 'choosing modes',
-        body: { k: 'modes', min, max: Math.min(modal.max, modal.modes.length), texts: modeTexts(state, lib, obj, modal) },
+        body: { k: 'modes', min, max: modalMax(state, lib, obj, modal), texts: modeTexts(state, lib, obj, modal) },
         default: { k: 'modes', modes: suggestedModes(state, lib, obj, steps, modal) },
       }), again('modes'));
       return;

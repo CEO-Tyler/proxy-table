@@ -619,9 +619,13 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     for (let u = s + 1; u < e; u++) {
       const r2 = seq(opt(punct(',')), effectIf)(t, u, c);
       if (!r2 || r2.i !== e) continue;
-      const then = chain(text, toks, s, u, c);
+      // "A, then B if <condition>": the condition is said of B alone; what comes before "then" is done in any case.
+      let b = s;
+      for (let k = u - 1; k > s; k--) { const tk = toks[k]; if (tk && tk.k === 'word' && tk.w === 'then') { b = k; break; } }
+      const first = b > s ? chain(text, toks, s, b, c) : [];
+      const then = chain(text, toks, b, u, c);
       if (then.some((x) => x.op === 'manual')) break;
-      out.steps.push({ op: 'if', cond: r2.v[1], then: { steps: then } });
+      out.steps.push(...first, { op: 'if', cond: r2.v[1], then: { steps: then } });
       return;
     }
     out.steps.push(...chain(text, toks, s, e, c));
