@@ -65,6 +65,11 @@ const itWords: P<Ref> = alt<P<Ref>[]>(
 
 /** "it's an Equipment", "that creature has flying", "it has two or more +1/+1 counters on it": only inside an effect. */
 const aboutIt: P<ConditionIR> = alt<P<ConditionIR>[]>(
+  // "it's a commander or legendary creature": a commander (CR 903.3), or else what the rest says.
+  map(seq(word("it's", 'its'), lit('a commander or'), opt(word('a', 'an')), filterPhrase), ([, , , f]) => (f.plural ? null : {
+    c: 'any' as const,
+    conds: [{ c: 'is' as const, what: IT, filter: { commander: true } }, { c: 'is' as const, what: IT, filter: sortFilter((({ zone: _z, ...rest }) => rest)(f.f)) }],
+  })),
   // "If you discard a nonland card this way", "if a nonland card was discarded this way": the card the instruction before moved.
   map(seq(alt(lit('you discard'), lit('you discarded')), isA, lit('this way')), ([, filter]) => ({ c: 'is' as const, what: IT, filter })),
   map(seq(isA, lit('was discarded this way')), ([filter]) => ({ c: 'is' as const, what: IT, filter })),

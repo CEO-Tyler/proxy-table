@@ -22,6 +22,13 @@ const MORE = [
   '{2}, {T}, Discard a card: Draw two cards.', '{1}, Pay 2 life: ~ gains indestructible until end of turn.',
   '{T}, Tap an untapped Elf you control: Untap target land.', 'Remove a +1/+1 counter from ~: Scry 1.',
   '{2}{U}: Return ~ to its owner\'s hand.',
+  // Trigger wordings (trigger.ts).
+  'Whenever a spell or ability an opponent controls targets a permanent you control, you gain 1 life.',
+  'Whenever ~ becomes the target of a spell or ability an opponent controls, draw a card.',
+  'Whenever ~ becomes blocked by a creature, tap that creature and put a stun counter on it.', 'Whenever ~ blocks a creature with flying, you gain 1 life.',
+  'Whenever ~ blocks alone, you gain 1 life.', 'Whenever ~ blocks a creature, that creature gets -1/-1 until end of turn.',
+  "Whenever ~ blocks a creature, tap that creature. If it's a commander or legendary creature, its controller discards a card.", 'Whenever another creature untaps, you gain 1 life.',
+  'Whenever you mill a creature card with power 4 or greater, draw a card.', 'Whenever an opponent mills a land card, you gain 1 life.',
 ];
 
 describe('explain: IR back to English, and back again', () => {
