@@ -148,6 +148,8 @@ export type StepIR =
    * filter, when given) into to, and the rest on the bottom, on top or into the graveyard (CR 701.20).
    */
   | { op: 'dig'; who: PlayerRef; n: Quantity; take: Quantity; filter?: ObjectFilter; to: 'hand' | 'battlefield'; rest: 'bottom' | 'top' | 'graveyard'; reveal?: true;
+      /** With rest 'bottom', "in a random order": nobody knows the order of the cards put there. */
+      random?: true;
       /** Only the cards taken are revealed ("Look at ... You may reveal a creature card from among them"); reveal shows them all. */
       revealTaken?: true }
   /**
@@ -190,7 +192,17 @@ export type StepIR =
   /** Any number of permanents and players with counters get one more of each kind they have. */
   | { op: 'proliferate' }                                                                 // CR 701.34
   | { op: 'goad'; what: Ref }                                                             // CR 701.15
-  | { op: 'search'; who: PlayerRef; filter: ObjectFilter; to: ZoneName; n: Quantity; reveal?: true; tapped?: true }   // CR 701.23
+  | { op: 'search'; who: PlayerRef; filter: ObjectFilter; to: ZoneName; n: Quantity; reveal?: true; tapped?: true;   // CR 701.23
+      /**
+       * "Search your hand, graveyard, and/or library": the zones searched, the library alone when
+       * absent. With more than one, the player says whether the library is among them, and it is
+       * shuffled only if it was (CR 701.23, 701.24).
+       */
+      zones?: ('library' | 'hand' | 'graveyard')[];
+      /** "any number of cards named ...": as many as fit, whatever n says. */
+      anyNumber?: true;
+      /** "put one of them into your hand and the other onto the battlefield": n of the cards found go to each of these places, the rest to to. */
+      split?: { to: 'hand' | 'battlefield'; n: number; tapped?: true }[] }
   | { op: 'shuffle'; who: PlayerRef }                                                     // CR 701.24
   | { op: 'move'; what: Ref; to: ZoneName; pos?: 'top' | 'bottom'; tapped?: true; transformed?: true; under?: 'you' | 'owner'; counters?: { kind: string; n: number };
       /** "onto the battlefield tapped and attacking": during its controller's combat it enters attacking (CR 508.4). */
@@ -224,7 +236,32 @@ export type StepIR =
    * With filter.zone 'hand' the choice is among the cards in that player's hand, asked in private
    * ("put a land card from your hand onto the battlefield").
    */
-  | { op: 'chooses'; who: PlayerRef; whoRef?: Ref; filter: ObjectFilter; n: Quantity }
+  | { op: 'chooses'; who: PlayerRef; whoRef?: Ref; filter: ObjectFilter; n: Quantity;
+      /** "up to two": fewer may be chosen, also none. */
+      upTo?: true;
+      /**
+       * Among objects whoever controls them ("tap up to two creatures", "choose a creature an opponent
+       * controls", "exile a card from a graveyard"): filter.controller then says whose, as it is
+       * written, relative to the controller of the ability. In graveyards with no controller said,
+       * the cards come from one graveyard, which the chooser names first (CR 608.2d, 404.2).
+       */
+      any?: true }
+  /**
+   * Look at, or reveal, cards of a hidden zone (CR 701.20, 401.2, 402.3): the top n cards of who's
+   * library, or who's hand (n is then not used). by 'you': the controller of the ability looks
+   * ("look at target opponent's hand"); absent: who looks at their own. reveal: everyone is shown
+   * them instead. reorder: the player who looks puts the cards back on top of the library in any
+   * order (CR 401.4). The cards are "it" or "them" for the instructions that follow. What the look
+   * showed stops being shown when the spell or ability has finished resolving (CR 701.20a).
+   */
+  | { op: 'look'; who: PlayerRef; whoRef?: Ref; zone: 'library' | 'hand'; n: Quantity; by?: 'you'; reveal?: true; reorder?: true }
+  /**
+   * "Reveal cards from the top of your library until you reveal a creature card. Put that card
+   * into your hand and the rest on the bottom of your library in a random order" (CR 701.20): the
+   * first card that fits until goes to to, every other card revealed to rest. With no such card the
+   * whole library is revealed and all of it goes to rest.
+   */
+  | { op: 'revealUntil'; who: PlayerRef; whoRef?: Ref; until: ObjectFilter; to: 'hand' | 'battlefield'; tapped?: true; rest: 'bottom' | 'bottomRandom' | 'graveyard' | 'shuffle' }
   /** whenYouDo: a reflexive triggered ability (CR 603.12), put on the stack when the player did it. */
   | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR; whenYouDo?: EffectIR; ifYouDont?: EffectIR }
   | { op: 'delayed'; when: TriggerIR; body: EffectIR;
@@ -320,7 +357,7 @@ export interface ObjectFilter {
   zone?: ZoneName;
   /** Only the source itself. */
   nameIsSelf?: true;
-  /** An exact card name. */
+  /** An exact card name. In a search, '~' is the name of the source itself ("cards named ~": the other cards of that name). */
   name?: string;
   /** "that are equipped", "that's enchanted": an Equipment, or an Aura, is attached to it (CR 301.5, 303.4). */
   attached?: 'equipped' | 'enchanted';

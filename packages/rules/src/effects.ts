@@ -45,6 +45,7 @@ import { counter, pay } from './effects/counterspells.js';
 import { pick, splitOneOf } from './effects/pick.js';
 import { gameEnd, playerRule } from './effects/gameEnd.js';
 import { combatRule, becomeBlocked } from './effects/combat.js';
+import { endLooks, look, revealUntil } from './effects/looks.js';
 
 // ---------------------------------------------------------------------------------------------
 // The driver
@@ -67,6 +68,7 @@ export function runEffects(state: GameState, lib: CardLibrary, t: TaskOf<'resolv
   }
   if (!obj || obj.zone !== 'stack' || obj.stack === null) {
     // It left the stack some other way (a fix, its controller leaving): nothing more resolves.
+    endLooks(state, memo);
     givePriority(state, state.turn.active);
     return;
   }
@@ -116,6 +118,7 @@ export function runEffects(state: GameState, lib: CardLibrary, t: TaskOf<'resolv
     memo.sub = 0;
     memo.scr = null;
     if (!findObject(state, obj.id)) {
+      endLooks(state, memo);
       givePriority(state, state.turn.active);
       return;
     }
@@ -128,6 +131,8 @@ export function runEffects(state: GameState, lib: CardLibrary, t: TaskOf<'resolv
     // The source may have gone meanwhile.
     run.self = st.kind === 'spell' ? obj.id : st.source !== null && findObject(state, st.source) ? st.source : null;
   }
+  // What the instructions showed of hidden cards stops being shown (CR 701.20a; effects/looks.ts).
+  endLooks(state, memo);
   // Instructions that left the game exactly as it was: said in the log, so that a silent miss is seen.
   if (typeof memo.mark === 'number' && memo.mark === fingerprint(state, obj.id)) emit(state, 'public', { k: 'noEffect', obj: obj.id });
   pushTask(state, { ...t, phase: 'finish', stage: 0, memo: { obj: obj.id } });
@@ -209,6 +214,8 @@ const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   playerRule,
   combatRule,
   becomeBlocked,
+  look,
+  revealUntil,
 };
 
 function exec(run: Run, step: QStep, answers: Answer[] | null): Out {

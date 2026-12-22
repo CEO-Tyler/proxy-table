@@ -102,7 +102,8 @@ an entry. The executors live in `effects/`, one file per group of ops:
 | `tokens.ts` | token |
 | `mana.ts` | addMana |
 | `damage.ts` | gainLife, loseLife, damage, fight, prevent |
-| `choices.ts` | modal, may, choosePlayer, chooses |
+| `choices.ts` | modal, may, choosePlayer, chooses (also an object of any player chosen without a target: `any`, `upTo`) |
+| `looks.ts` | look (the top cards of a library or a hand, looked at or revealed, with "put them back in any order"), revealUntil; and `showForNow` / `endLooks`, which end a private look at somebody else's cards when the resolution ends |
 | `flow.ts` | if, flip, delayed, `_reflexive` (the trigger a "when you do" leaves) |
 | `pick.ts` | `_pick` (the choice a "one of them" leaves, `Ref` `oneOf`) |
 | `counterspells.ts` | counter, pay |
@@ -1170,8 +1171,34 @@ Rules knowingly simplified in this batch:
   and block with everything (`testing/table.combatDecks`, `testing/player.BRAWLER`): its combat
   checks no longer depend on what the shared text cards happen to do in a few short games.
 
-Simplified on purpose: "choose another player" is "choose an opponent" (no teams, CR 102.2-3); an
-object a player chooses among somebody else's permanents is still by hand.
+Simplified on purpose: "choose another player" is "choose an opponent" (no teams, CR 102.2-3).
+
+- Looks, reveals, wider searches and choices without targets (CR 701.20, 701.23, 401.4, 402.3,
+  608.2d; `effects/looks.ts`, `text/grammar/library.ts`, `text/explainLibrary.ts`): "look at the
+  top N cards of your / target opponent's / that player's library" with "put them back in any
+  order", "reveal the top card of your library" followed by "If it's a ..., put it ..., otherwise
+  ...", "target opponent reveals their hand", "look at target opponent's hand", "reveal cards from
+  the top of your library until you reveal a ... card" (`revealUntil`), a search of "your hand,
+  graveyard, and/or library" (the player says whether the library is searched; it is shuffled only
+  then), "any number of cards named ~", "reveal and put it", two cards found put in two places,
+  and a card put on top after the shuffle; "tap up to two creatures", "exile up to two cards from a
+  graveyard", "choose a creature an opponent controls. Destroy it." (`chooses` with `any` and
+  `upTo`). **Who sees what:** a card revealed to everyone, and a card of your own library you
+  looked at, stay known while the card stays where it is (as with scry); when more of the effect
+  follows a reveal, the game waits for the player who revealed (a prompt with nothing to choose),
+  so every view and the log name the cards before anything moves them; somebody else's cards you
+  looked at in private are shown to you until the resolution ends, and the game waits for you to
+  have seen them. Cards put back in an order, or on the bottom in a random order, are new objects
+  nobody has seen, and no event says which went where. `hiddenLooks.test.ts` states for each
+  wording who may ever know each card and scans every view, event and log line of every action
+  against that statement, not against `revealedTo`; it was checked to fail with the look shown
+  to the owner as well, an own look shown to all, a look that never ends, a search that shows the
+  library to all, and a card put on top shown to all. Still by hand: one of two looks joined by
+  "; or" (neither half runs), a choice an ability ends on that a later ability speaks of ("when
+  the chosen creature dies"), "When you do" after an instruction that is not optional, and
+  "in a random order" after dig (read as any order: the IR has `dig.random` and the executor
+  obeys it, but the reader does not set it yet, because that changes the random games of the
+  golden files).
 
 - The Stage 6 keyword batch (§3.4); DFC transform (712; the homemade data has 30 transform cards); planeswalker loyalty (606); sagas (715); monarch (726) if wanted.
 - Template growth driven by corpus.md.

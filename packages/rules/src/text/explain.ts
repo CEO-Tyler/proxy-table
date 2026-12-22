@@ -8,6 +8,7 @@ import type {
 } from '../ir.js';
 import { KEYWORDS } from '../keywords.js';
 import { moreAdjectives, moreSuffixes } from './explainMore.js';
+import { chosenVerbText, lookText, revealUntilText, wideChoiceText, wideSearchText } from './explainLibrary.js';
 import type { Step } from '../state.js';
 import { DURATION_WORDS } from './grammar/duration.js';
 import { PLAYER_WORDS } from './grammar/player.js';
@@ -453,6 +454,8 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     case 'control': return one('gain control of ' + refText(s.what) + (s.dur === 'permanent' ? '' : durText(s.dur)));
     case 'fight': return one(refText(s.a) + ' fights ' + refText(s.b));
     case 'search': {
+      const wide = wideSearchText(s, { filterText, amountText, article });
+      if (wide !== null) return one(wide);
       const many = s.n !== 1;
       // More than one is always "up to": the searcher may find fewer (CR 701.23b).
       const what = (s.n === 1 ? article(filterText(s.filter)) : 'up to ' + amountText(s.n) + ' ' + filterText(s.filter).replace(/ card$/, '') + ' cards');
@@ -465,6 +468,7 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       if (s.to === 'hand') return one('return ' + movedText(s) + " to its owner's hand");
       if (s.to === 'battlefield') return one('return ' + movedText(s) + ' to the battlefield' + (s.transformed ? ' transformed' : '') + (s.under === 'owner' ? " under its owner's control" : s.under === 'you' ? ' under your control' : '') + (s.tapped && s.attacking ? ' tapped and attacking' : s.tapped ? ' tapped' : s.attacking ? ' attacking' : ''));
       if (s.to === 'library') return one('put ' + refText(s.what) + (s.pos === 'bottom' ? " on the bottom of its owner's library" : " on top of its owner's library"));
+      if (s.to === 'graveyard') return one('put ' + refText(s.what) + " into its owner's graveyard");
       return one('move ' + refText(s.what));
     case 'addMana': return one(addManaText(s));
     case 'attach': return one('attach ' + refText(s.what) + ' to ' + refText(s.to));
@@ -483,7 +487,13 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     case 'prevent': return one('prevent all ' + (s.combat ? 'combat ' : '') + 'damage that would be dealt this turn'
       + (s.what ? (s.side === 'to' ? ' to ' : s.side === 'by' ? ' by ' : ' to and dealt by ') + refText(s.what) : ''));
     case 'choosePlayer': return one(s.from === 'opponent' ? 'choose an opponent' : 'choose a player');
-    case 'chooses':
+    case 'look': return one(lookText(s, { filterText, amountText, article }));
+    case 'revealUntil': return one(revealUntilText(s, { filterText, amountText, article }));
+    case 'chooses': {
+      const acted = chosenVerbText(s, next, { filterText, amountText, article });
+      if (acted !== null) return { text: acted, used: 2 };
+      const wide = wideChoiceText(s, { filterText, amountText, article });
+      if (wide !== null) return one(wide);
       // "put a land card from your hand onto the battlefield": the step after says where it goes.
       if (s.filter.zone === 'hand') {
         const { zone: _z, ...f } = s.filter;
@@ -491,6 +501,7 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
         return one('choose ' + (s.n === 1 ? article(what + 'card') : amountText(s.n) + ' ' + what + 'cards') + ' from your hand');
       }
       return one(PLAYER_WORDS[s.who] + (s.who === 'you' ? ' choose ' : ' chooses ') + (s.n === 1 ? aFilter(s.filter) : amountText(s.n) + ' ' + filterText(s.filter, true)) + (s.who === 'you' ? ' you control' : ' they control'));
+    }
     case 'playerSacrifices': return one(who(s.who, 'sacrifice', 'sacrifices') + ' ' + (s.all ? 'all ' + filterText(s.filter, true) + ' they control' : s.n === 1 ? aFilter(s.filter) : amountText(s.n) + ' ' + filterText(s.filter, true)));
     case 'pay': {
       const head = s.who === 'you' ? 'you may pay ' + costText(s.cost) : PLAYER_WORDS[s.who] + ' may pay ' + costText(s.cost);
@@ -505,7 +516,7 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
         : s.take !== 1 ? 'reveal any number of ' + filterText(s.filter).replace(/ ?card$/, '') + ' cards from among them and put them' + where
         : s.reveal || s.revealTaken ? 'you may reveal ' + aFilter(s.filter) + ' card from among them and put it' + where
         : 'you may put ' + aFilter(s.filter) + ' card from among them' + where;
-      const rest = s.rest === 'bottom' ? 'the rest on the bottom of your library' : s.rest === 'graveyard' ? 'the rest into your graveyard' : 'the rest on top of your library';
+      const rest = s.rest === 'bottom' ? 'the rest on the bottom of your library' + (s.random ? ' in a random order' : '') : s.rest === 'graveyard' ? 'the rest into your graveyard' : 'the rest on top of your library';
       return one(top + ', ' + pick + ' and ' + rest);
     }
     case 'impulse': return one('exile the top ' + (s.n === 1 ? 'card' : cardsText(s.n)) + ' of your library, you may play ' + (s.n === 1 ? 'it' : 'them') + (s.dur === 'untilEOT' ? ' this turn' : s.dur === 'untilYourNextTurn' ? ' until your next turn' : ' until the end of your next turn'));

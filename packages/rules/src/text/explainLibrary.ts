@@ -1,0 +1,79 @@
+// Words for looks, reveals, the wider searches and choices without targets (ir.ts StepIR look,
+// revealUntil, search zones / anyNumber / split, chooses any / upTo), as grammar/library.ts reads
+// them back. explain.ts calls these from its step table.
+import type { ObjectFilter, PlayerRef, Quantity, StepIR } from '../ir.js';
+import { PLAYER_WORDS } from './grammar/player.js';
+
+/** What explain.ts lends: a filter, an amount and a count of cards in words. */
+export interface Words {
+  filterText: (f: ObjectFilter, many?: boolean) => string;
+  amountText: (q: Quantity) => string;
+  article: (w: string) => string;
+}
+
+const POSSESSIVE: Readonly<Partial<Record<PlayerRef, string>>> = {
+  targetOpponent: "target opponent's", targetPlayer: "target player's", thatPlayer: "that player's",
+  defendingPlayer: "defending player's", controllerOfIt: "its controller's", ownerOfIt: "its owner's",
+};
+
+export function lookText(s: Extract<StepIR, { op: 'look' }>, w: Words): string {
+  const back = s.reorder ? ' and put them back in any order' : '';
+  if (s.zone === 'hand') {
+    if (s.reveal) return s.who === 'you' ? 'reveal your hand' : PLAYER_WORDS[s.who] + ' reveals their hand';
+    return 'look at ' + (POSSESSIVE[s.who] ?? 'your') + ' hand';
+  }
+  const top = s.n === 1 ? 'the top card of ' : 'the top ' + w.amountText(s.n) + ' cards of ';
+  if (s.reveal) return (s.who === 'you' ? 'reveal ' + top + 'your library' : PLAYER_WORDS[s.who] + ' reveals ' + top + 'their library') + back;
+  return 'look at ' + top + (s.by === 'you' ? POSSESSIVE[s.who] ?? 'your' : 'your') + ' library' + back;
+}
+
+export function revealUntilText(s: Extract<StepIR, { op: 'revealUntil' }>, w: Words): string {
+  const what = w.filterText(s.until).replace(/ ?card$/, '');
+  const rest = s.rest === 'bottomRandom' ? 'the rest on the bottom of your library in a random order' : s.rest === 'bottom' ? 'the rest on the bottom of your library'
+    : s.rest === 'graveyard' ? 'the rest into your graveyard' : 'shuffle the rest into your library';
+  return 'reveal cards from the top of your library until you reveal ' + w.article((what === '' ? '' : what + ' ') + 'card') + '. Put that card '
+    + (s.to === 'hand' ? 'into your hand' : 'onto the battlefield' + (s.tapped ? ' tapped' : '')) + ' and ' + rest;
+}
+
+/** A search with zones, "any number of", two places or the top of the library; null for one explain.ts words itself. */
+export function wideSearchText(s: Extract<StepIR, { op: 'search' }>, w: Words): string | null {
+  if (!s.zones && !s.anyNumber && !s.split && s.to !== 'library') return null;
+  const many = s.anyNumber || s.n !== 1;
+  // The name goes after the noun: "cards named ~".
+  const { name, ...unnamed } = s.filter;
+  const kind = Object.keys(unnamed).length === 0 ? '' : w.filterText(unnamed, false).replace(/ ?card$/, '');
+  const noun = (kind === '' ? '' : kind + ' ') + (many ? 'cards' : 'card') + (name === undefined ? '' : ' named ' + name);
+  const what = s.anyNumber ? 'any number of ' + noun : s.n === 1 ? w.article(noun) : (s.split ? '' : 'up to ') + w.amountText(s.n) + ' ' + noun;
+  const zones = s.zones ?? ['library'];
+  const where = 'your ' + (zones.length === 1 ? zones[0] : zones.length === 2 ? zones.join(' and/or ') : zones.slice(0, -1).join(', ') + ', and/or ' + zones[zones.length - 1]);
+  const it = many ? 'them' : 'it';
+  const place = (to: string, tapped?: true): string => (to === 'battlefield' ? 'onto the battlefield' + (tapped ? ' tapped' : '') : 'into your hand');
+  const reveal = s.reveal ? ', reveal ' + it : '';
+  let end: string;
+  if (s.to === 'library') end = reveal + ', then shuffle and put ' + (many ? 'those cards' : 'that card') + ' on top';
+  else if (s.split && s.split[0]) end = reveal + ', put one of them ' + place(s.split[0].to, s.split[0].tapped) + ' and the other ' + place(s.to, s.tapped);
+  else end = reveal + ', put ' + it + ' ' + place(s.to, s.tapped);
+  return 'search ' + where + ' for ' + what + end;
+}
+
+/** A choice among objects of any player, or of fewer than the number said; null for one explain.ts words itself. */
+export function wideChoiceText(s: Extract<StepIR, { op: 'chooses' }>, w: Words): string | null {
+  if (!s.any && !s.upTo) return null;
+  if (s.who !== 'you') return null;
+  // Your own permanents are written without their "you control" in the IR.
+  const f: ObjectFilter = s.any || s.filter.zone === 'hand' ? (s.filter.zone === 'hand' ? { ...s.filter, controller: 'you' } : s.filter) : { ...s.filter, controller: 'you' };
+  const one = s.n === 1 && !s.upTo;
+  const text = w.filterText(f, !one);
+  return 'choose ' + (one ? (f.other ? text : w.article(text)) : (s.upTo ? 'up to ' : '') + w.amountText(s.n) + ' ' + text);
+}
+
+/** "tap up to two creatures", "exile up to two cards from a graveyard": the choice and what is done to the chosen, in one clause; null for anything else. */
+export function chosenVerbText(s: Extract<StepIR, { op: 'chooses' }>, next: StepIR | undefined, w: Words): string | null {
+  if (!next || s.filter.zone === 'hand') return null;
+  const choice = wideChoiceText(s, w);
+  if (choice === null) return null;
+  const verbs = ['tap', 'untap', 'destroy', 'exile'];
+  if (!verbs.includes(next.op) || JSON.stringify(next) !== JSON.stringify({ op: next.op, what: { t: 'it' } })) return null;
+  if (next.op !== 'exile' && (s.filter.zone ?? 'battlefield') !== 'battlefield') return null;
+  return next.op + choice.slice('choose'.length);
+}
