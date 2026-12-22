@@ -1,0 +1,98 @@
+// Instructions that decide what happens next: "if", a coin flip, reflexive and delayed triggers
+// (CR 603.7, 603.12, 705).
+import { makePrompt, pushTask } from '../agenda.js';
+import { clone } from '../clone.js';
+import { emit } from '../events.js';
+import type { AbilityOf, ConditionIR } from '../ir.js';
+import { dataSpan } from '../ir.js';
+import { matchBody } from '../layers.js';
+import type { Answer } from '../prompts.js';
+import { newId, nextInt } from '../rng.js';
+import { condition } from '../triggers.js';
+import * as zones from '../zones.js';
+import type { Out, Run, StepOf } from './context.js';
+import { askFor, derivedOf, describe, quantity, sourceDerived } from './context.js';
+
+export function ifStep(run: Run, step: StepOf<'if'>, answers: Answer[] | null): Out {
+  const { state } = run;
+  if (answers) {
+    const a = answers[0];
+    return a?.k === 'yesNo' && a.yes ? step.then.steps : step.otherwise?.steps ?? [];
+  }
+  const holds = holdsNow(run, step.cond);
+  if (holds === null) {
+    // The engine cannot tell: the controller says (docs section 2.6).
+    return askFor(run, makePrompt(state, {
+      seat: run.you, for: run.obj.id, title: 'checking a condition',
+      body: { k: 'yesNo', text: 'Is this true? ' + (step.cond.c === 'manual' ? step.cond.text : 'the condition of this effect') }, default: { k: 'yesNo', yes: false },
+    }));
+  }
+  return holds ? step.then.steps : step.otherwise?.steps ?? [];
+}
+
+export function flip(run: Run, step: StepOf<'flip'>): Out {
+  const { state } = run;
+  // CR 705.2: the seeded generator flips; the player who flips wins or loses.
+  const won = nextInt(state, 2) === 1;
+  emit(state, 'public', { k: 'coin', seat: run.you, won });
+  return (won ? step.win : step.lose)?.steps ?? [];
+}
+
+export function reflexive(run: Run, step: StepOf<'_reflexive'>): Out {
+  const { state, lib, memo } = run;
+  // CR 603.12: the reflexive triggered ability goes on the stack, with targets chosen then.
+  const ability: AbilityOf<'triggered'> = {
+    kind: 'triggered', conf: run.st.confidence, span: dataSpan(step.text), when: { ev: 'step' }, optional: false, effect: clone(step.effect),
+  };
+  const bindings = clone(run.st.bindings);
+  if (memo.them[0] !== undefined) bindings.it = { obj: memo.them[0] };
+  const made = zones.createStackAbility(state, lib, {
+    kind: 'triggered', controller: run.you, source: run.st.source ?? (run.st.kind === 'spell' ? run.obj.id : null), ability, abilityIndex: null,
+    text: step.text, confidence: run.st.confidence, bindings, sourceLki: sourceDerived(run),
+  });
+  emit(state, 'public', { k: 'trigger', obj: made, controller: run.you });
+  pushTask(state, { k: 'custom', module: 'triggers', name: 'targets', stage: 0, memo: { obj: made } });
+  return 'next';
+}
+
+export function delayed(run: Run, step: StepOf<'delayed'>): Out {
+  const { state, memo } = run;
+  // CR 603.7: it triggers once, at the next such moment.
+  const bindings = clone(run.st.bindings);
+  if (memo.them[0] !== undefined) bindings.it = { obj: memo.them[0] };
+  state.delayed.push({
+    id: newId(state, 'd', (id) => state.delayed.some((d) => d.id === id)), created: state.eventSeq, controller: run.you, source: run.self,
+    when: clone(step.when), effect: clone(step.body), bindings, once: true, duration: 'permanent', confidence: run.st.confidence,
+    text: describe(step.body),
+  });
+  return 'next';
+}
+
+function holdsNow(run: Run, cond: ConditionIR): boolean | null {
+  switch (cond.c) {
+    case 'is': {
+      // What the instruction speaks of, as it is now or last was (CR 608.2h); nothing there, nothing true.
+      const d = derivedOf(run, cond.what);
+      if (!d) return false;
+      const { zone: _z, ...f } = cond.filter;
+      return matchBody(run.state, f, d, run.you, run.self);
+    }
+    case 'not': {
+      const v = holdsNow(run, cond.cond);
+      return v === null ? null : !v;
+    }
+    case 'all': case 'any': {
+      const vs = cond.conds.map((x) => holdsNow(run, x));
+      if (cond.c === 'all') return vs.includes(false) ? false : vs.includes(null) ? null : true;
+      return vs.includes(true) ? true : vs.includes(null) ? null : false;
+    }
+    case 'compare': {
+      const a = quantity(run, cond.a);
+      const b = quantity(run, cond.b);
+      if (a === null || b === null) return null;
+      return { '<': a < b, '<=': a <= b, '=': a === b, '>=': a >= b, '>': a > b, '!=': a !== b }[cond.cmp];
+    }
+    default:
+      return condition(run.state, run.lib, cond, { controller: run.you, source: run.self, lki: run.st.sourceLki });
+  }
+}

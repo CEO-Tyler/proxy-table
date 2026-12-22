@@ -1,0 +1,135 @@
+// Changing a permanent where it is: tap, untap, pump, grant, gain control, goad, rule changes,
+// transform, attach (CR 613, 701.3, 701.15, 701.27).
+import { chars, controllerOf } from '../characteristics.js';
+import { clone } from '../clone.js';
+import { removeFromCombat } from '../combat.js';
+import { emit } from '../events.js';
+import type { CardLibrary } from '../library.js';
+import { getDef } from '../library.js';
+import { protectedFrom } from '../rules.js';
+import type { GameState, ObjId } from '../state.js';
+import { findObject, getObject, hasType, stamp, untapOrUnstun } from '../state.js';
+import * as zones from '../zones.js';
+import type { Out, Run, StepOf } from './context.js';
+import { MANUAL, addEffect, addRule, durationOf, objectsOf, quantity } from './context.js';
+
+export function tapOrUntap(run: Run, step: StepOf<'tap' | 'untap'>): Out {
+  const { state, memo } = run;
+  const ids = objectsOf(run, step.what);
+  for (const id of ids) {
+    const o = getObject(state, id);
+    const tapped = step.op === 'tap';
+    if (o.zone !== 'battlefield' || o.status.tapped === tapped) continue;
+    // CR 122.1d: a stun counter is removed instead of untapping.
+    if (!tapped && !untapOrUnstun(o)) { emit(state, 'public', { k: 'counters', on: { obj: id }, kind: 'stun', delta: -1 }); continue; }
+    o.status.tapped = tapped;
+    emit(state, 'public', { k: step.op, obj: id });
+  }
+  memo.them = ids;
+  return 'next';
+}
+
+export function pump(run: Run, step: StepOf<'pump'>): Out {
+  const { state, memo } = run;
+  const p = quantity(run, step.p);
+  const t = quantity(run, step.t);
+  if (p === null || t === null) return MANUAL('Change the power and toughness (the engine could not work out the amount).');
+  const ids = objectsOf(run, step.what).filter((id) => getObject(state, id).zone === 'battlefield');
+  // CR 613.4c, 611.2c.
+  addEffect(run, '7c', ids, { k: 'addPT', power: p, toughness: t }, step.dur);
+  memo.them = ids;
+  return 'next';
+}
+
+export function grant(run: Run, step: StepOf<'grant'>): Out {
+  const { state, memo } = run;
+  const ids = objectsOf(run, step.what).filter((id) => getObject(state, id).zone === 'battlefield');
+  addEffect(run, '6', ids, { k: 'addAbilities', abilities: clone(step.abilities) }, step.dur);
+  memo.them = ids;
+  return 'next';
+}
+
+export function control(run: Run, step: StepOf<'control'>): Out {
+  const { state, lib, memo } = run;
+  const ids = objectsOf(run, step.what).filter((id) => getObject(state, id).zone === 'battlefield');
+  for (const id of ids) {
+    const o = getObject(state, id);
+    const from = controllerOf(state, lib, o);
+    if (from === run.you) continue;
+    addEffect(run, '2', [id], { k: 'control', to: run.you }, step.dur);
+    // CR 302.6, 506.4: under new control it is summoning sick and leaves combat.
+    o.controlSinceTurn = state.turn.number;
+    removeFromCombat(state, id);
+    emit(state, 'public', { k: 'control', obj: id, from, to: run.you });
+  }
+  memo.them = ids;
+  return 'next';
+}
+
+export function goad(run: Run, step: StepOf<'goad'>): Out {
+  const { state, memo } = run;
+  // CR 701.15: goaded creatures attack each combat if able. That they attack a player other
+  // than the goading one is left to the table.
+  const ids = objectsOf(run, step.what);
+  addRule(state, 'mustAttack', ids, run.you, 'untilYourNextTurn');
+  memo.them = ids;
+  return 'next';
+}
+
+export function rule(run: Run, step: StepOf<'rule'>): Out {
+  const { state, memo } = run;
+  const ids = objectsOf(run, step.what).filter((id) => getObject(state, id).zone === 'battlefield');
+  addRule(state, step.rule, ids, run.you, step.dur === 'nextUntap' ? 'nextUntap' : durationOf(run, step.dur));
+  memo.them = ids;
+  return 'next';
+}
+
+export function transform(run: Run, step: StepOf<'transform'>): Out {
+  const { memo } = run;
+  const ids = objectsOf(run, step.what);
+  for (const id of ids) turnOver(run, id);
+  memo.them = ids;
+  return 'next';
+}
+
+export function attachStep(run: Run, step: StepOf<'attach'>): Out {
+  const { state, lib } = run;
+  const what = objectsOf(run, step.what)[0];
+  const to = objectsOf(run, step.to)[0];
+  if (what === undefined || to === undefined || what === to) return 'next';
+  attach(state, lib, what, to);
+  return 'next';
+}
+
+/** CR 701.27: turns a two-faced permanent over; anything else stays as it is. */
+export function turnOver(run: Run, id: ObjId): void {
+  const o = findObject(run.state, id);
+  if (!o || o.card === null) return;
+  const card = run.state.cards[o.card];
+  if (!card || getDef(run.lib, card.def).faces.length < 2) return;
+  o.face = o.face === 'front' ? 'back' : 'front';
+  emit(run.state, 'public', { k: 'transform', obj: id });
+  // CR 306.5b speaks only of entering: a permanent that turns into a planeswalker has no loyalty
+  // counters, and its controller is asked rather than have it die at once (CR 704.5i).
+  zones.loyaltyAfterTransform(run.state, run.lib, id);
+}
+
+/**
+ * Attaches an Aura, Equipment or Fortification to a permanent (CR 701.3). Nothing happens when
+ * the rules forbid it: protection (CR 702.16c-d), an Equipment on a noncreature (CR 301.5c).
+ * The attachment gets a new timestamp (CR 613.7e).
+ */
+export function attach(state: GameState, lib: CardLibrary, what: ObjId, to: ObjId): boolean {
+  const obj = findObject(state, what);
+  const host = findObject(state, to);
+  if (!obj || !host || obj.zone !== 'battlefield' || host.zone !== 'battlefield' || what === to) return false;
+  const d = chars(state, lib, what);
+  const h = chars(state, lib, to);
+  if (protectedFrom(state, h, d)) return false;
+  if (d.subtypes.includes('Equipment') && !hasType(h, 'creature')) return false;
+  if (obj.attachedTo && 'obj' in obj.attachedTo && obj.attachedTo.obj === to) return true;   // CR 701.3b
+  obj.attachedTo = { obj: to };
+  obj.timestamp = stamp(state);
+  emit(state, 'public', { k: 'attach', obj: what, to: { obj: to } });
+  return true;
+}

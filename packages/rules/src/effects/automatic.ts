@@ -1,0 +1,58 @@
+// Whether the engine carries out an effect or an ability entirely by itself (the confirm prompt,
+// the coverage report).
+import type { CostIR, EffectIR, StepIR } from '../ir.js';
+
+/** For the confirm prompt and tests: whether every instruction of an effect has an executor (none is manual). */
+export function fullyAutomatic(steps: readonly StepIR[]): boolean {
+  const ok = (e: EffectIR | undefined): boolean => e === undefined || fullyAutomatic(e.steps);
+  return steps.every((s) => {
+    switch (s.op) {
+      case 'manual': return false;
+      case 'may': return ok(s.body) && ok(s.ifYouDo) && ok(s.whenYouDo) && ok(s.ifYouDont);
+      case 'flip': return ok(s.win) && ok(s.lose);
+      case 'modal': return s.modes.every((m) => ok(m));
+      case 'delayed': return ok(s.body);
+      case 'pay': case 'if': return ok(s.then) && ok(s.otherwise);
+      default: return true;
+    }
+  });
+}
+
+/** Keywords the engine knows by name but does not carry out (the table does). */
+const KEYWORDS_BY_HAND: readonly string[] = ['crew', 'cascade'];
+
+/**
+ * Whether the engine carries out the whole ability with no "resolve by hand" in it: it was
+ * understood, every step has an executor, every cost can be paid by the engine, and a static or
+ * replacement ability is one the engine applies itself.
+ */
+export function isAutomatic(a: import('../ir.js').AbilityIR): boolean {
+  type AbilityIR = import('../ir.js').AbilityIR;
+  if (a.conf !== 'understood') return false;
+  const costOk = (c: CostIR | undefined): boolean => c === undefined || c.parts.every((p) => p.k !== 'unread');
+  const nested = (abs: readonly AbilityIR[]): boolean => abs.every(isAutomatic);
+  const stepsOk = (steps: readonly StepIR[]): boolean => fullyAutomatic(steps) && steps.every((s) => {
+    if (s.op === 'grant') return nested(s.abilities);
+    if (s.op === 'token') return nested(s.spec.abilities);
+    if (s.op === 'may') return stepsOk(s.body.steps) && stepsOk(s.ifYouDo?.steps ?? []) && stepsOk(s.whenYouDo?.steps ?? []) && stepsOk(s.ifYouDont?.steps ?? []);
+    if (s.op === 'flip') return stepsOk(s.win?.steps ?? []) && stepsOk(s.lose?.steps ?? []);
+    if (s.op === 'modal') return s.modes.every((m) => stepsOk(m.steps));
+    if (s.op === 'pay' || s.op === 'if') return (s.op === 'if' ? s.cond.c !== 'manual' : costOk(s.cost)) && stepsOk(s.then?.steps ?? []) && stepsOk(s.otherwise?.steps ?? []);
+    if (s.op === 'delayed') return stepsOk(s.body.steps);
+    if (s.op === 'addMana') return s.restriction?.k !== 'manual';
+    return true;
+  });
+  switch (a.kind) {
+    case 'keyword': return !KEYWORDS_BY_HAND.includes(a.kw) && costOk(a.cost);
+    case 'spell': return stepsOk(a.effect.steps);
+    case 'activated': return costOk(a.cost) && a.cond?.c !== 'manual' && stepsOk(a.effect.steps);
+    case 'triggered': return a.ifCond?.c !== 'manual' && stepsOk(a.effect.steps);
+    case 'static':
+      return a.cond?.c !== 'manual' && a.mods.every((m) => ('rule' in m
+        ? m.rule.k !== 'manual' && m.rule.k !== 'mustBlock' && m.rule.k !== 'castFrom'
+        : m.modify.k !== 'addAbilities' || nested(m.modify.abilities)));
+    case 'replacement': return ['entersTapped', 'entersWithCounters', 'moveInstead', 'prevent'].includes(a.rep.apply.k) && (a.rep.event === 'enter' || a.rep.event === 'zoneChange' || a.rep.event === 'damage');
+    case 'deckRule': return true;
+    default: return false;
+  }
+}
