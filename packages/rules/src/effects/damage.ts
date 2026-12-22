@@ -5,6 +5,7 @@ import { dealDamage, shieldPick, shieldQuestion } from '../damage.js';
 import type { Answer } from '../prompts.js';
 import type { Quantity } from '../ir.js';
 import { newId } from '../rng.js';
+import { dividedShares } from '../division.js';
 import { emit } from '../events.js';
 import { lifeLocked } from '../playerRules.js';
 import { hasType } from '../state.js';
@@ -57,12 +58,18 @@ export function damage(run: Run, step: StepOf<'damage'>, answers: Answer[] | nul
   if (n === null && src && typeof step.n === 'object' && 'stat' in step.n && step.n.of.t === 'it') {
     n = Math.max(0, (step.n.stat === 'manaValue' ? src.manaValue : step.n.stat === 'power' ? src.power : src.toughness) ?? 0);
   }
-  if (n === null || !src) return MANUAL('Deal the damage (the engine could not work out the amount or its source).');
-  const objs = objectsOf(run, step.to);
+  // "Divided as you choose among ...": the shares announced with the targets (CR 601.2d, division.ts).
+  const shares = step.divide ? dividedShares(state, lib, run.obj, step.to) : undefined;
+  if (shares === null) return MANUAL('Deal the damage, divided as the card says (the engine could not tell how it was divided).');
+  if ((n === null && shares === undefined) || !src) return MANUAL('Deal the damage (the engine could not work out the amount or its source).');
+  // "Target creature deals damage to itself": with nothing spoken of before, "it" is the creature dealing the damage.
+  const itself = step.from !== undefined && step.to.t === 'it' && memo.them.length === 0 && findObject(state, src.id)?.zone === 'battlefield';
+  const objs = shares ? shares.flatMap((s) => ('obj' in s.to ? [s.to.obj] : [])) : itself ? [src.id] : objectsOf(run, step.to);
   const fixed = step.unpreventable ? { unpreventable: true as const } : {};
-  const hits: Hit[] = [
-    ...objs.map((id) => ({ src, to: { obj: id }, n, ...fixed })),
-    ...playersOfRef(run, step.to).map((seat) => ({ src, to: { player: seat }, n, ...fixed })),
+  const all = n ?? 0;
+  const hits: Hit[] = shares ? shares.map((s) => ({ src, to: s.to, n: s.n, ...fixed })) : [
+    ...objs.map((id) => ({ src, to: { obj: id }, n: all, ...fixed })),
+    ...playersOfRef(run, step.to).map((seat) => ({ src, to: { player: seat }, n: all, ...fixed })),
   ];
   // CR 120.10: what would have been enough, as each permanent is before the damage: lethal damage
   // for a creature (1 from a source with deathtouch, CR 120.4a), the loyalty of a planeswalker; the

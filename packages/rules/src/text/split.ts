@@ -61,6 +61,9 @@ export function continues(text: string): boolean {
 
 export interface SplitResult { pieces: Piece[]; flavour: number[] }
 
+/** A line that rolls one die, and a row of the results table under it: "1-13 | ...", "20 | ...", "15+ | ...". */
+const ROLLS = /\broll (?:a|an|one) (?:d\d+|[\w-]+-sided die)\b/i;
+const TABLE_ROW = /^(\d+\s*(?:[-–—]\s*\d+|\+)?)\s*\|\s*(\S.*)$/;
 export const BULLET = /^\s*(?:•|\*|-(?=\s))\s*/;
 const QUOTE_LINE = /^"[^"]*"\s*(?:[—-]?\s*[A-Z~][\w .'~-]*)?$/;
 // A second trigger sentence, or "~ enters tapped ..." written after a mana ability on the same line.
@@ -83,6 +86,17 @@ export function splitAbilities(lines: readonly NormLine[], opts: SplitOptions = 
     }
     if (QUOTE_LINE.test(text) && l.reminders.length === 0) { flavour.push(l.line); continue; }
     const last = pieces[pieces.length - 1];
+    // A results table under "roll a d20:" (CR 706.3): each row belongs to the ability that rolls
+    // (CR 706.3b). The row's numbers are kept between bars for the reader (grammar/chance.ts rollTable).
+    const row = last && last.modes.length === 0 && ROLLS.test(last.text) ? TABLE_ROW.exec(text) : null;
+    if (row && last) {
+      last.text = last.text.replace(/\s*$/, '') + ' | ' + (row[1] as string).replace(/\s+/g, '') + ' | ' + (row[2] as string);
+      last.raw += '\n' + l.raw;
+      last.reminders.push(...l.reminders);
+      last.notes.push(...l.notes);
+      gathering = null;
+      continue;
+    }
     if (BULLET.test(text) && last) {
       last.modes.push(text.replace(BULLET, ''));
       last.raw += '\n' + l.raw;

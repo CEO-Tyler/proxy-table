@@ -1,6 +1,7 @@
 // The words for the trigger events of grammar/triggerEvents.ts, and for lists of events: the same
 // reading explain.ts gives of every other trigger, kept apart so that file changes by two lines.
 import type { ObjectFilter, TriggerIR } from '../ir.js';
+import { nthEventText } from './explainTurn.js';
 
 /** What explain.ts lends: its own words for filters. */
 export interface Words {
@@ -33,6 +34,9 @@ function eventText(w: TriggerIR, h: Words): string | null {
     return many ? 'one or more ' + words : h.article(words);
   };
   const counters = (many: boolean): string => (many ? 'one or more ' + (w.counter ? w.counter + ' ' : '') + 'counters' : h.article((w.counter ? w.counter + ' ' : '') + 'counter'));
+  // "you draw your first card each turn", "loses life for the first time each turn" (explainTurn.ts).
+  const nth = nthEventText(w);
+  if (nth !== null) return nth;
   switch (w.ev) {
     case 'sacrificed': return 'Whenever ' + who + ' sacrifice' + s + ' ' + (w.oneOrMore ? 'one or more ' + h.filterText(f ?? {}, true) : thing);
     case 'discards': return 'Whenever ' + who + ' discard' + s + ' ' + card(w.oneOrMore === true);
@@ -40,6 +44,7 @@ function eventText(w: TriggerIR, h: Words): string | null {
       if (w.whose) return 'Whenever ' + who + ' put' + s + ' ' + counters(w.oneOrMore === true) + ' on ' + thing;
       return 'Whenever ' + counters(w.oneOrMore === true) + (w.oneOrMore ? ' are' : ' is') + ' put on ' + thing;
     case 'counterRemoved':
+      if (w.last) return 'When the last ' + (w.counter ? w.counter + ' ' : '') + 'counter is removed from ' + thing;
       if (w.whose) return 'Whenever ' + who + ' remove' + s + ' ' + counters(w.oneOrMore === true) + ' from ' + thing;
       return 'Whenever ' + counters(w.oneOrMore === true) + (w.oneOrMore ? ' are' : ' is') + ' removed from ' + thing;
     case 'exiled':
@@ -79,6 +84,7 @@ export function triggerWords(w: TriggerIR, plain: (w: TriggerIR) => string, h: W
       if (e.noncombat) out = out.replace(/\b(deals?) damage\b/, '$1 noncombat damage');
       if (e.ev === 'enters' || e.ev === 'cast') out += fromText(e);
     }
+    if (e.nth !== undefined && e.ev === 'losesLife') return out;
     return out + (e.turn === 'your' ? ' during your turn' : e.turn === 'notYours' ? " during an opponent's turn" : '');
   };
   const { or, ...first } = w;

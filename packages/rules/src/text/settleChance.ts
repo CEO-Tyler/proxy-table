@@ -1,0 +1,98 @@
+// Checks on readings about dice, coins, random picks and chosen values, made on the ability as a
+// whole before it leaves compile.ts (grammar/chance.ts reads the clauses):
+//  - "choose one at random —" above a list of modes makes the modal instruction random (CR 700.2);
+//  - "Sacrifice a Blood, Food, or Treasure token:" is one cost, a sacrifice of one permanent of any
+//    of those kinds, where the comma-split left three parts (CR 118, 602.1);
+//  - "the result", "the chosen number" and "for each flip you won" are read only after the
+//    instruction of the same effect that makes them, and a divided amount only where the engine
+//    asks for the division; anything else is not guessed: the ability stays unread.
+import type { CostIR, CostPart, EffectIR, StepIR } from '../ir.js';
+import type { AbilityBody } from './templates/table.js';
+import { CHOSEN_VALUE, FLIPS_WON, ROLLED } from './grammar/chanceWords.js';
+import { titleCase, singular } from './grammar/vocab.js';
+
+const RANDOM_MODES = /^choose (one|two|three) at random\s*[—:.-]?\s*$/i;
+const HOW_MANY: Readonly<Record<string, number>> = { one: 1, two: 2, three: 3 };
+
+/** "choose one at random —" kept as words by the reader, then the modes: one random modal instruction. */
+function randomModal(steps: readonly StepIR[]): StepIR[] {
+  const at = steps.findIndex((s) => s.op === 'manual' && RANDOM_MODES.test(s.text.trim()));
+  const head = steps[at];
+  const modalAt = steps.findIndex((s) => s.op === 'modal');
+  const modal = steps[modalAt];
+  if (!head || head.op !== 'manual' || !modal || modal.op !== 'modal' || modalAt < at || modal.costs || modal.maxIf) return [...steps];
+  const n = HOW_MANY[(RANDOM_MODES.exec(head.text.trim())?.[1] ?? 'one').toLowerCase()] ?? 1;
+  if (n > modal.modes.length || steps.filter((s) => s.op === 'modal').length !== 1) return [...steps];
+  return steps.flatMap((s, i): StepIR[] => (i === at ? [] : i === modalAt ? [{ ...modal, min: n, max: n, random: true }] : [s]));
+}
+
+/** "Sacrifice a Blood" + "Food" + "or Treasure token" (the cost split at its commas): one sacrifice of a token of any of the kinds. */
+function listedSacrifice(cost: CostIR): CostIR {
+  const at = cost.parts.findIndex((part) => part.k === 'sacrifice');
+  const first = cost.parts[at];
+  if (!first || first.k !== 'sacrifice' || first.what.t !== 'choose' || first.n !== 1) return cost;
+  const f = first.what.filter;
+  if (Object.keys(f).length !== 1 || f.subtypes?.length !== 1) return cost;
+  const rest = cost.parts.slice(at + 1);
+  if (rest.length < 1 || rest.length !== cost.parts.length - at - 1 || !rest.every((part) => part.k === 'unread')) return cost;
+  const names: string[] = [f.subtypes[0] as string];
+  let tokens = false;
+  for (const [k, part] of rest.entries()) {
+    const text = (part as Extract<CostPart, { k: 'unread' }>).text.trim();
+    const last = k === rest.length - 1;
+    const m = last ? /^or ([A-Z][A-Za-z'-]*)( tokens?)?$/.exec(text) : /^([A-Z][A-Za-z'-]*)$/.exec(text);
+    if (!m) return cost;
+    names.push(titleCase(singular(m[1] as string).w));
+    if (last && m[2] !== undefined) tokens = true;
+  }
+  if (new Set(names).size !== names.length) return cost;
+  const merged: CostPart = { k: 'sacrifice', what: { t: 'choose', filter: { subtypes: names, ...(tokens ? { token: true } : {}) } }, n: 1 };
+  return { ...cost, parts: [...cost.parts.slice(0, at), merged] };
+}
+
+/** The effects inside one instruction, in the order they are carried out; abilities it hands out are not its own. */
+const INNER = ['body', 'ifYouDo', 'whenYouDo', 'ifYouDont', 'win', 'lose', 'then', 'otherwise'] as const;
+
+/**
+ * Whether every number an instruction speaks of was made by an instruction before it (in reading
+ * order, branches included), and every divided amount is one the engine asks to be divided: an
+ * instruction of the ability itself, on a target, with a number or X to divide.
+ */
+function wellFounded(effect: EffectIR): boolean {
+  const have = new Set<string>();
+  let ok = true;
+  const visit = (steps: readonly StepIR[], top: boolean): void => {
+    for (const s of steps) {
+      const rec = s as unknown as Record<string, unknown>;
+      const own = JSON.stringify(Object.fromEntries(Object.entries(rec).filter(([k]) => !(INNER as readonly string[]).includes(k) && k !== 'modes' && k !== 'abilities' && k !== 'spec')));
+      for (const name of [ROLLED, CHOSEN_VALUE, FLIPS_WON]) if (own.includes('"bound":"' + name + '"') && !have.has(name)) ok = false;
+      if ((s.op === 'damage' || s.op === 'counters') && s.divide) {
+        const ref = s.op === 'damage' ? s.to : s.on;
+        const known = typeof s.n === 'number' || (typeof s.n === 'object' && 'x' in s.n);
+        if (!top || ref.t !== 'target' || !known) ok = false;
+      }
+      if (s.op === 'roll') have.add(ROLLED);
+      if (s.op === 'chooseValue') have.add(CHOSEN_VALUE);
+      if (s.op === 'flip') have.add(FLIPS_WON);
+      for (const key of INNER) { const inner = rec[key] as EffectIR | undefined; if (inner) visit(inner.steps, false); }
+      // A mode is on the same footing as the instructions around the list (CR 700.2).
+      if (s.op === 'modal') for (const m of s.modes) visit(m.steps, top);
+    }
+  };
+  visit(effect.steps, true);
+  // One divided amount at most, and one target phrase when a condition speaks of a target (it is
+  // read before the targets have their numbers).
+  const words = JSON.stringify(effect);
+  if ((words.match(/"divide":true/g) ?? []).length > 1) return false;
+  if (/"cond":\{[^{}]*\{[^{}]*"of":\{"t":"target"/.test(words) && (words.match(/"t":"target"/g) ?? []).length !== 2) return false;
+  return ok;
+}
+
+/** Runs the checks; null when a reading has nothing to stand on (the caller leaves the ability unread). */
+export function settleChance(body: AbilityBody): AbilityBody | null {
+  if (body.kind !== 'spell' && body.kind !== 'activated' && body.kind !== 'triggered') return body;
+  const effect: EffectIR = { steps: randomModal(body.effect.steps) };
+  if (!wellFounded(effect)) return null;
+  const out = { ...body, effect } as AbilityBody;
+  return out.kind === 'activated' ? { ...out, cost: listedSacrifice(out.cost) } : out;
+}

@@ -73,10 +73,14 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `keywords.ts` | Data table of keyword abilities: evasion, combat damage, static rule hooks | 702 |
 | `sba.ts` | 704.5a-z (the supported subset) and 704.6c/d; loop until stable | 704, 104.3 |
 | `triggers.ts` | Matches events to triggers, intervening "if", APNAP ordering prompt, delayed triggers | 603 |
+| `turnFacts.ts` | What the turn's log keeps beyond the counts of `state.ts` (cards drawn, permanents sacrificed, damage to players and what dealt it, what entered, who blocked whom) and the counts of a turn about one permanent's ability (a triggered ability's limit, how often an ability resolved, modes chosen). `triggers.collect` notes each event here; a resolving effect that asks about the turn brings the log up to date first (`triggers.syncTurnLog`) | 603.2h, 608.2h, 700.2 |
 | `effects.ts`, `effects/` | The executor: one function per IR op (in `effects/`, see below), run from `stack.ts` as a resumable task that may ask mid-resolution; partial readings run what was read and ask by hand for the rest, in order; counterspells and payments inside effects; `isAutomatic(ability)` | 608.2, 610, 701, 118.12 |
 | `damage.ts` | Dealing damage, shared by combat and effects: protection and static prevention, infect, wither, toxic, deathtouch, lifelink, commander damage, planeswalkers. `shieldQuestion` is the decision an affected player owes before the damage is dealt | 120, 702.2, 702.15, 702.90 |
 | `shields.ts` | Prevention shields that are used up (`PreventionShield.left`): a plan that replays the affected players' picks, which of several simultaneous hits a shield is used on and which of two prevention effects on one hit applies first; unpreventable damage leaves a shield alone; a `prevented` event for "when damage is prevented this way" | 615.7, 615.12, 615.13, 616.1 |
 | `spent.ts` | The mana spent on a spell or ability (`StackData.paid`), kept on the permanent a spell becomes only when one of its abilities asks (`GameObject.castMana`), and what produced it | 106.3, 601.2h |
+| `keywordAbilities.ts` | The triggered abilities melee, rampage, renown and vanishing stand for, built as IR when the keyword is on an object (hooked into `builtin.ts`); `effects/designations.ts` carries out the `designate` step (renowned) | 702.121, 702.23, 702.112, 702.63 |
+| `keywordEnters.ts` | What a keyword does as its permanent enters: riot's choice of a +1/+1 counter or haste (asked from `zones.ts`), vanishing's time counters (`replace.ts`) | 702.136, 702.63 |
+| `kicker.ts` | Kicker: the question while casting, the cost added to the total and named in the pay prompt, "if it was kicked" for the spell and the permanent it becomes; `text/grammar/keywordsMore.ts` reads these keywords and the keyword actions connive and detain | 702.33, 601.2b, 701.50, 701.35 |
 | `builtin.ts` | The predefined tokens (Treasure, Food, Clue, Blood, Gold, Map) and the abilities keywords stand for (prowess, exalted, undying, persist, ward, equip, cycling) | 111.10, 702 |
 | `prompts.ts` | `Prompt`, `PromptBody`, `PromptGroup`, `Answer` types (one answer shape per prompt kind) and `isAnswerShape`, the structural check. Legality is `answers.ts` | 101.4, 601.2 |
 | `actions.ts` | `Action` and `FixOp` unions, types only (the version check and dispatch are in `engine.ts`) | 117.1 |
@@ -105,6 +109,7 @@ an entry. The executors live in `effects/`, one file per group of ops:
 | `mana.ts` | addMana |
 | `damage.ts` | gainLife, loseLife, damage, fight, prevent (all damage for the turn, or a shield that is used up) |
 | `choices.ts` | modal, may, choosePlayer, chooses (told of a group: each player in turn order, in the open, CR 101.4) |
+| `chance.ts` | roll, chooseValue (a die from the seeded generator; a number or a word chosen as the effect resolves) |
 | `flow.ts` | if, flip, delayed, `_reflexive` (the trigger a "when you do" leaves) |
 | `pick.ts` | `_pick` (the choice a "one of them" leaves, `Ref` `oneOf`) |
 | `counterspells.ts` | counter, pay (one payer decides it; `each`: every player decides in turn order, then pays, then each answer's outcome; `together`: one cost shared out, paid in full or not at all; `x`: the value of {X}), `_player` (who "that player" is for one player's outcome) |
@@ -949,6 +954,29 @@ a partly understood one asks only for the part that was not read.
   could mean different things for different events; otherwise the first event is the trigger and
   the rest stays in the text for the players. "Enters or attacks" and the other pairs of verbs
   of one subject are still two abilities, as before.
+- **The turn's log and limits of a turn** (`turnFacts.ts`, `text/grammar/turnFacts.ts`,
+  `text/grammar/triggerLimits.ts`). Conditions: "you've drawn three or more cards this turn",
+  "you sacrificed two or more artifacts this turn" (one card type, or permanents), "you dealt 5
+  or more damage to opponents this turn", "an opponent was dealt 3 or more damage this turn",
+  several of them joined by "or", "~ / equipped creature / an Athlete you control dealt (combat)
+  damage (to a player) this turn", "~ was blocking or blocked this turn", "it entered the
+  battlefield this turn" (`ObjectFilter.enteredThisTurn`), "this is the second time this ability
+  has resolved this turn", and "its mana value is less than the toughness of the equipped
+  creature" as an intervening "if" about what the event was about. A source that dealt damage
+  and has left the battlefield cannot be asked a filter: the condition is then asked. When
+  "... dealt combat damage to a player this turn" is followed by "that player", that player is
+  bound when it was one player; with several the whole ability is resolved by hand. Limits: a
+  triggered ability may trigger a number of times each turn, or a number for each opponent
+  (603.2h; `TriggerLimitIR`); a trigger may be the nth card drawn or loss of life of a turn
+  (`TriggerIR.nth`), "during each of their turns" (`turn: 'theirs'`); "Choose one that hasn't
+  been chosen this turn" on an activated ability shuts the modes chosen earlier (700.2), and the
+  ability when none is left. All of it lives in `TurnLog`, which is replaced each turn, so
+  nothing needs resetting. "If <condition>, A. Otherwise, B." after a trigger is one effect with
+  two branches chosen on resolution (608.2c), not an intervening "if". Not read: the same
+  sentences without "this turn" ("the second time this ability resolves", "that hasn't been
+  chosen"), a number of targets that is worked out ("up to X target creatures, where X is ...").
+  A resolving effect sees what it has itself done this turn ("draw a card, then ... if you've
+  drawn three or more cards this turn", 608.2h).
 - **"When ... this turn" inside an effect** is a delayed trigger that triggers every time until
   the turn ends (603.7b; `StepIR` delayed `dur`), not a second ability of the card.
 - **Other cards by name:** text may speak of another card of the same pool (the cards one player
@@ -1178,6 +1206,38 @@ Rules knowingly simplified in this batch:
 
 Simplified on purpose: "choose another player" is "choose an opponent" (no teams, CR 102.2-3); an
 object a player chooses among somebody else's permanents is still by hand.
+
+Chance, chosen values and divided amounts (`effects/chance.ts`, `division.ts`, `random.ts`,
+`keywordCounters.ts`; reader in `text/grammar/chance.ts`, `chanceWords.ts`, `text/settleChance.ts`):
+
+- Every random number is `rng.nextInt` on the state, and every roll, flip and random pick is a
+  public event with a log line (`roll`, `coin`, `random`), so the same seed plays the same game.
+- `roll` (CR 706) rolls one die and binds `rolled`; what the card does with the result is the
+  instructions after it. A results table (CR 706.3) has no op of its own: `split.ts` joins the
+  rows to the line that rolls and each row becomes an `if` that compares `rolled`; rows that
+  leave the die, meet another row, or are not read leave the whole table unread or by hand.
+- `flip.n` flips several times (CR 705) and binds `flipsWon` ("for each flip you won").
+- `chooseValue` (CR 608.2d) asks for a number in a range or one of a list (the `chooseNumber`
+  and `chooseType` prompts), emits `choice` and binds `chosenValue` (the number, or the place
+  of the word); "create a token of the chosen type" is one `if` per word. `grant.oneOf` ("gains
+  your choice of flying, vigilance, or lifelink") and `counters.kinds` ("your choice of a
+  flying, lifelink, or indestructible counter") ask the same way.
+- `discard.random` (CR 701.9b) lets the generator pick; the cards are seen only as they reach
+  the graveyard. `modal.random` ("choose one at random —") draws among the modes that could be
+  chosen (CR 700.2a) as the spell is cast or the ability put on the stack, with nothing asked.
+- A divided amount (`damage.divide`, `counters.divide`, CR 601.2d) is announced right after the
+  targets, each target at least 1, for spells, activated and triggered abilities alike
+  (`division.ts`; `StackData.division`, event `divided`). The number of targets is capped by the
+  amount. On resolution an illegal target gets nothing and its share goes to nobody (CR 608.2b).
+  The amount must be known then (a number or X); any other divided amount stays unread.
+- Keyword counters (CR 122.1b): a flying, first strike, double strike, deathtouch, exalted, haste,
+  hexproof, indestructible, lifelink, menace, reach, shadow, trample or vigilance counter gives
+  its keyword in layer 6 (CR 613.1f), with origin rule `counter:<kind>`.
+
+Simplified on purpose: a keyword counter's ability is added as layer 6 begins, so an effect
+that removes all abilities always removes it, also when the counter came later (by timestamp it
+would stay). A roll with a modifier ("roll a d20 and add ..."), several dice at once, rerolls,
+and "a card at random" from a zone other than a hand are by hand.
 
 - The Stage 6 keyword batch (§3.4); DFC transform (712; the homemade data has 30 transform cards); planeswalker loyalty (606); sagas (715); monarch (726) if wanted.
 - Template growth driven by corpus.md.

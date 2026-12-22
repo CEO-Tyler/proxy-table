@@ -1,0 +1,119 @@
+// Divided amounts (CR 601.2d): "deals 5 damage divided as you choose among any number of targets",
+// "distribute three +1/+1 counters among one, two, or three target creatures". How the amount is
+// split is announced as the spell is cast, the ability activated or the triggered ability put on
+// the stack, right after its targets (CR 601.2c-d, 603.3d), and every target gets at least 1. The
+// split is kept on the stack object (StackData.division, parallel to its targets written out in
+// one list) and is not changed afterwards: a target that is illegal on resolution gets nothing,
+// and its share goes to nobody (CR 608.2b).
+import { makePrompt } from './agenda.js';
+import { effectSteps, isLegalTarget, targetSlots } from './casting.js';
+import { emit } from './events.js';
+import { clone } from './clone.js';
+import type { Quantity, Ref, StepIR, TargetReq } from './ir.js';
+import type { CardLibrary } from './library.js';
+import type { Prompt } from './prompts.js';
+import type { GameObject, GameState, StackData, Target } from './state.js';
+
+type Divided = Extract<StepIR, { op: 'damage' | 'counters' }> & { divide: true };
+
+/** The instruction of the stack object that divides an amount among targets, with the number of its target requirement; one at most is read. */
+function dividedStep(steps: readonly StepIR[], modes: readonly number[]): { step: Divided; i: number } | null {
+  const chosen = steps.flatMap((s) => (s.op === 'modal' ? modes.flatMap((m) => s.modes[m]?.steps ?? []) : [s]));
+  for (const s of chosen) {
+    if ((s.op !== 'damage' && s.op !== 'counters') || s.divide !== true) continue;
+    const ref: Ref = s.op === 'damage' ? s.to : s.on;
+    if (ref.t === 'target') return { step: s as Divided, i: ref.i };
+  }
+  return null;
+}
+
+/**
+ * The amount to divide as it is known while the spell or ability is announced: a number, the
+ * announced X (CR 601.2b comes first), or a number bound on the stack object. null for anything
+ * that can only be told on resolution: the reader lets no such amount through.
+ */
+function totalOf(st: StackData, n: Quantity): number | null {
+  if (typeof n === 'number') return Math.max(0, Math.floor(n));
+  if ('x' in n) return st.x ?? 0;
+  if ('bound' in n) { const b = st.bindings[n.bound]; return b && 'n' in b ? Math.max(0, Math.floor(b.n)) : null; }
+  return null;
+}
+
+/**
+ * The target requirements to ask for (casting.targetReqs), with the requirement of a divided
+ * amount limited to as many targets as the amount allows: each must get at least 1 (CR 601.2d),
+ * so 3 damage cannot be divided among four targets, and nothing can be divided among any.
+ */
+export function announcedReqs(state: GameState, lib: CardLibrary, obj: GameObject): TargetReq[] {
+  const st = obj.stack;
+  const steps = effectSteps(state, lib, obj);
+  const slots = targetSlots(steps, st?.modes ?? []);
+  const d = st ? dividedStep(steps, st.modes) : null;
+  const total = d && st ? totalOf(st, d.step.n) : null;
+  return slots.map((slot) => (d && total !== null && slot.i === d.i ? { ...slot.req, min: Math.min(slot.req.min, total), max: Math.min(slot.req.max, total) } : slot.req));
+}
+
+/** Where the divided requirement's targets sit in the stack object's targets written out in one list. */
+function layout(state: GameState, lib: CardLibrary, obj: GameObject): { step: Divided; total: number | null; among: Target[]; before: number; flat: number; req: TargetReq } | null {
+  const st = obj.stack;
+  if (!st) return null;
+  const steps = effectSteps(state, lib, obj);
+  const d = dividedStep(steps, st.modes);
+  if (!d) return null;
+  const slots = targetSlots(steps, st.modes);
+  const at = slots.findIndex((slot) => slot.i === d.i);
+  const slot = slots[at];
+  if (!slot) return null;
+  const before = st.targets.slice(0, at).reduce((n, list) => n + list.length, 0);
+  return { step: d.step, total: totalOf(st, d.step.n), among: st.targets[at] ?? [], before, flat: st.targets.reduce((n, list) => n + list.length, 0), req: slot.req };
+}
+
+function setDivision(state: GameState, obj: GameObject, l: NonNullable<ReturnType<typeof layout>>, amounts: readonly number[]): void {
+  const st = obj.stack;
+  if (!st) return;
+  const division = Array.from({ length: l.flat }, () => 0);
+  l.among.forEach((_t, k) => { division[l.before + k] = amounts[k] ?? 0; });
+  st.division = division;
+  // Everyone sees the division as it is announced (CR 601.2d).
+  if (l.among.length > 0) emit(state, 'public', { k: 'divided', obj: obj.id, controller: obj.controller, among: clone(l.among), amounts: l.among.map((_t, k) => amounts[k] ?? 0) });
+}
+
+/**
+ * CR 601.2d, after the targets are chosen: the question that asks how the amount is divided, or
+ * null when there is nothing to ask (nothing is divided, the amount cannot be told yet, or there
+ * is only one way: one target, or as many targets as the amount). What needs no question is
+ * written on the stack object at once.
+ */
+export function divisionPrompt(state: GameState, lib: CardLibrary, obj: GameObject): Prompt | null {
+  const l = layout(state, lib, obj);
+  if (!l || l.total === null) return null;
+  const n = l.among.length;
+  if (n === 0) { setDivision(state, obj, l, []); return null; }
+  if (n === 1) { setDivision(state, obj, l, [l.total]); return null; }
+  if (l.total <= n) { setDivision(state, obj, l, l.among.map((_t, k) => (k < l.total! ? 1 : 0))); return null; }
+  return makePrompt(state, {
+    seat: obj.controller, for: obj.id, title: 'dividing an amount among targets',
+    body: { k: 'divide', total: l.total, among: clone(l.among), min: 1 },
+    default: { k: 'divide', amounts: l.among.map((_t, k) => (k === 0 ? l.total! - (n - 1) : 1)) },
+  });
+}
+
+/** Takes the answer to divisionPrompt (answers.ts has checked the sum and the least for each). */
+export function applyDivision(state: GameState, lib: CardLibrary, obj: GameObject, amounts: readonly number[]): void {
+  const l = layout(state, lib, obj);
+  if (l) setDivision(state, obj, l, amounts);
+}
+
+/**
+ * On resolution: what each target of the divided requirement gets. Only targets that are still
+ * legal are listed (CR 608.2b), each with the share announced for it. null when no division was
+ * announced for the targets as they are (the amount could not be told then): by hand.
+ */
+export function dividedShares(state: GameState, lib: CardLibrary, obj: GameObject, ref: Ref): { to: Target; n: number }[] | null {
+  const st = obj.stack;
+  const l = layout(state, lib, obj);
+  if (!st || !l || ref.t !== 'target') return null;
+  if (l.among.length === 0) return [];
+  if (st.division.length !== l.flat) return null;
+  return l.among.map((to, k) => ({ to, n: st.division[l.before + k] ?? 0 })).filter((share) => share.n > 0 && isLegalTarget(state, lib, obj, l.req, share.to));
+}

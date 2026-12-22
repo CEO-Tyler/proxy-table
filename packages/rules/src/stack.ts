@@ -7,7 +7,8 @@
 import { ask, makePrompt, pushTask, takeAnswer } from './agenda.js';
 import { abandonCast, isLegalTarget, effectSteps, isPermanentSpell, targetReqs } from './casting.js';
 import { fingerprint, fullyAutomatic, runEffects } from './effects.js';
-import { condition } from './triggers.js';
+import { condition, itOf } from './triggers.js';
+import { noteResolving } from './turnFacts.js';
 import { chars } from './characteristics.js';
 import type { StackModule } from './contracts.js';
 import { emit } from './events.js';
@@ -16,6 +17,7 @@ import { givePriority } from './priority.js';
 import type { GameObject, GameState, MoveCause, ObjId, TaskOf } from './state.js';
 import { findObject, getObject, makeMoveRequest, stackTop } from './state.js';
 import * as zones from './zones.js';
+import { markKicked, wasKicked } from './kicker.js';
 
 export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
   // CR 608.2c-m: the instructions are carried out by effects.ts, which keeps its own place.
@@ -58,7 +60,9 @@ export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
       }
       // CR 603.4: an intervening "if" is checked again; when it is false the ability does nothing.
       if (st.ability?.kind === 'triggered' && st.ability.ifCond
-        && condition(state, lib, st.ability.ifCond, { controller: obj.controller, source: st.source, lki: st.sourceLki, ...(st.bindings.defender && 'player' in st.bindings.defender ? { defender: st.bindings.defender.player } : {}) }) === false) return go('finish');
+        && condition(state, lib, st.ability.ifCond, { controller: obj.controller, source: st.source, lki: st.sourceLki, it: itOf(state, lib, st.bindings), ...(st.bindings.defender && 'player' in st.bindings.defender ? { defender: st.bindings.defender.player } : {}) }) === false) return go('finish');
+      // "if this is the second time this ability has resolved this turn": counted as it starts to resolve (turnFacts.ts).
+      noteResolving(state, st);
       const steps = effectSteps(state, lib, obj);
       // What nobody read is resolved by hand as a whole: a stack item made by hand, an ability
       // without data, text the compiler understood nothing of (docs section 2.6).
@@ -127,10 +131,13 @@ function leaveStackResolved(state: GameState, lib: CardLibrary, obj: GameObject)
     const d = chars(state, lib, id);
     const target = d.subtypes.includes('Aura') ? obj.stack?.targets[0]?.[0] ?? null : null;
     const face = obj.face;
+    const kicked = wasKicked(obj);
     const moved = zones.moveObject(state, lib, makeMoveRequest(id, 'battlefield', 'resolve', { controller: obj.controller, attachTo: target }));
     const now = moved.k === 'moved' && moved.obj !== null ? findObject(state, moved.obj) : undefined;
     // CR 712.10: it enters with the face up that was up on the stack.
     if (now && face === 'back') now.face = face;
+    // CR 702.33e: the permanent's own abilities may ask whether it was kicked.
+    if (now && kicked) markKicked(now);
     if (now && now.attachedTo) emit(state, 'public', { k: 'attach', obj: now.id, to: { ...now.attachedTo } });
   } else {
     // CR 608.2n: an instant or sorcery is put into its owner's graveyard; CR 702.34a: one cast

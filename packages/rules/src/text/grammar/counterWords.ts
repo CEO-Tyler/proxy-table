@@ -11,8 +11,6 @@ const NOT_A_NAME: ReadonlySet<string> = new Set([
   'its', 'their', 'your', 'target', 'many', 'much', 'and', 'or', 'x',
 ]);
 
-const KEYWORD_COUNTERS: ReadonlySet<string> = new Set(['double strike', 'first strike']);
-
 const isCounterWord = (tk: Token | undefined): boolean => tk !== undefined && tk.k === 'word' && (tk.w === 'counter' || tk.w === 'counters');
 
 /**
@@ -26,8 +24,8 @@ export const counterKind: P<string> = (t, i) => {
   if (a.k !== 'word' || a.n !== undefined || ['counter', 'counters', 'a', 'an'].includes(a.w)) return null;
   const b = t[i + 1];
   if (!NOT_A_NAME.has(a.w) && b && b.k === 'word' && b.n === undefined && !NOT_A_NAME.has(b.w) && isCounterWord(t[i + 2])) {
-    // A keyword counter gives its keyword (CR 122.1b), which a counter by that name alone would not: not read here.
-    return KEYWORD_COUNTERS.has(a.w + ' ' + b.w) ? null : { v: a.w + ' ' + b.w, i: i + 2 };
+    // "first strike", "double strike": a keyword counter, which gives its keyword (CR 122.1b, keywordCounters.ts).
+    return { v: a.w + ' ' + b.w, i: i + 2 };
   }
   return { v: a.w, i: i + 1 };
 };

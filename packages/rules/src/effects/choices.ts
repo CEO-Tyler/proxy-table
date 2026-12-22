@@ -1,7 +1,8 @@
 // Choices made as the effect resolves: modes, "you may", choosing a player, a player choosing
 // (CR 608.2d, 700.2).
 import { makePrompt } from '../agenda.js';
-import { modalMax, modeTexts } from '../casting.js';
+import { effectSteps, modalMax, modeTexts } from '../casting.js';
+import { randomModes } from '../random.js';
 import { allChars } from '../characteristics.js';
 import { emit } from '../events.js';
 import type { StepIR } from '../ir.js';
@@ -19,6 +20,9 @@ export function modal(run: Run, step: StepOf<'modal'>, answers: Answer[] | null)
   if (answers) {
     const a = answers[0];
     if (a?.k === 'modes') run.st.modes = modes = [...new Set(a.modes)].sort((x, y) => x - y);
+  } else if (modes.length === 0 && step.modes.length > 0 && step.random) {
+    // "Choose one at random" that nobody drew for yet (data given by hand): drawn now (random.ts).
+    run.st.modes = modes = randomModes(state, lib, run.obj, effectSteps(state, lib, run.obj), step);
   } else if (modes.length === 0 && step.modes.length > 0) {
     const min = Math.min(step.min, step.modes.length);
     const max = modalMax(state, lib, run.obj, step);

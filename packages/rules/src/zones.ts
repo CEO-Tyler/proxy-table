@@ -14,6 +14,7 @@ import type { MoveResult, StackAbilityInit, ZonesModule } from './contracts.js';
 import type { Visibility } from './events.js';
 import { emit } from './events.js';
 import { enteringChanges, enteringLoyalty, replaceEntering, replaceLeaving } from './replace.js';
+import { riotAfterEntering, runRiot } from './keywordEnters.js';
 import { newId, shuffle } from './rng.js';
 import { rememberCastMana } from './spent.js';
 import type { Derived, GameObject, GameState, Json, MoveRequest, ObjId, Seat, Task, TaskOf, ZoneName } from './state.js';
@@ -253,6 +254,8 @@ function moveOne(
   // "The amount of mana spent to cast it": the permanent remembers what its spell was paid with (spent.ts).
   if (spell && result.k === 'moved' && result.to === 'battlefield') rememberCastMana(state, lib, spell, result.obj);
   if (loyalty === 'ask' && result.k === 'moved' && result.obj !== null && result.to === 'battlefield') askLoyalty(state, result.obj, 1);
+  // CR 702.136a: riot's choice, for a permanent that entered by the rules (a fix places it as the players say).
+  if (result.k === 'moved' && result.obj !== null && result.to === 'battlefield' && obj.zone !== 'battlefield' && req.cause !== 'fix') riotAfterEntering(state, lib, result.obj);
   return result;
 }
 
@@ -352,6 +355,7 @@ export const createToken: ZonesModule['createToken'] = (state, lib, def, control
     state.objects[obj.id] = obj;
     state.zones.battlefield.push(obj.id);
     if (loyalty === 'ask') askLoyalty(state, obj.id, 1);
+    riotAfterEntering(state, lib, obj.id);
     // CR 508.4: put onto the battlefield attacking; it was never declared, so no 'attack' event.
     if (opts.attacking && state.turn.combat) {
       const defender = defenderFor(state, lib, opts.attacking);
@@ -457,7 +461,7 @@ function memoOf(t: Task): MoveMemo | null {
  * command zone if the owner said yes. Draws the move interrupted then go on.
  */
 export const runTask: ZonesModule['runTask'] = (state, lib, t) => {
-  if ((t as Task).k === 'custom') return runLoyalty(state, lib, t as Task);
+  if ((t as Task).k === 'custom') return (t as Task & { name?: string }).name === 'riot' ? runRiot(state, lib, t as Task) : runLoyalty(state, lib, t as Task);
   const memo = memoOf(t);
   let req = t.req;
   if (t.stage >= 1) {

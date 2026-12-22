@@ -174,6 +174,8 @@ export const PROMPT_OWNER: Readonly<Partial<Record<PromptKind, ModuleName>>> = {
   mulligan: 'mulligan',
   bottom: 'mulligan',
   targets: 'casting',
+  // Modes chosen while an ability is being activated: one that was chosen earlier this turn may be shut (turnFacts.ts).
+  modes: 'casting',
   pay: 'costs',
   attackers: 'combat',
   blockers: 'combat',

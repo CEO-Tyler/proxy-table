@@ -2,12 +2,14 @@
 // (CR 107.1, 107.3, 608.2h).
 import type { Quantity, Ref } from '../../ir.js';
 import type { P } from './kit.js';
-import { alt, lit, longest, map, number, opt, seq, tok, word } from './kit.js';
+import { alt, lazy, lit, longest, map, number, opt, seq, tok, word } from './kit.js';
 import { filterPhrase } from './filter.js';
 import { forEachCounter } from './counterWords.js';
 import { amountThisWay, forEachThisWay } from './thisWay.js';
 import { amountSpent, forEachSpent } from './spent.js';
 import { exiledStat } from './namedTokens.js';
+import { turnFactAmount } from './turnFacts.js';
+import { chanceAmount, forEachFlip } from './chanceWords.js';
 
 /** A plain amount: a number, a number word, or X. */
 export const amount: P<Quantity> = alt<P<Quantity>[]>(
@@ -49,6 +51,8 @@ const plainQuantity: P<Quantity> = longest<P<Quantity>[]>(
   amountThisWay,
   // "the amount of mana spent to cast it" (spent.ts); "the mana value of the exiled card" (namedTokens.ts).
   amountSpent, exiledStat,
+  lazy(() => turnFactAmount),
+  chanceAmount,
   // "the difference": between the two numbers the sentence compared (settleMore.ts says which).
   map(lit('the difference'), () => ({ bound: DIFFERENCE })),
   map(seq(lit('the number of counters on'), counterHolder), ([, on]) => ({ countersOn: on, kind: '*' })),
@@ -87,6 +91,7 @@ export const forEach: P<Quantity> = alt<P<Quantity>[]>(
   forEachThisWay,
   // "for each {R} spent to activate this ability" (spent.ts).
   forEachSpent,
+  forEachFlip,
   map(seq(lit('for each'), filterPhrase), ([, f]) => ({ count: f.f })),
 );
 

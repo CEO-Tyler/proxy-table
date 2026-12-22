@@ -92,11 +92,11 @@ describe('invented keywords (docs section 3.2: reminder text is the definition)'
   });
 
   it('reads a keyword the engine does not run yet as unread, saying which', () => {
-    const [a] = compileText('Cascade, riot');
+    const [a] = compileText('Cascade, storm');
     expect([a?.kind, a?.conf]).toStrictEqual(['keyword', 'understood']);
-    const all = compileText('Riot');
+    const all = compileText('Storm');
     expect(all[0]?.kind).toBe('unread');
-    expect(all[0]?.why).toContain('riot');
+    expect(all[0]?.why).toContain('storm');
   });
 });
 

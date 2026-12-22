@@ -18,6 +18,7 @@ import { findObject, hasSubtype, LAYERS, STEPS } from './state.js';
 import { staticEffects } from './statics.js';
 import type { FilterEnv } from './filterMore.js';
 import { hasMore, matchesMore } from './filterMore.js';
+import { keywordCounterAbilities } from './keywordCounters.js';
 
 // ---------------------------------------------------------------------------------------------
 // Building blocks shared with characteristics.ts
@@ -405,6 +406,13 @@ function runLayers(
             d.toughness = (d.toughness ?? 0) + n * Number(m[2]);
           }
         }
+      }
+    }
+    if (layer === '6') {
+      // CR 122.1b, 613.1f: keyword counters (keywordCounters.ts).
+      for (const d of bf) {
+        const given = keywordCounterAbilities(d);
+        if (given.length > 0) { d.abilities = [...d.abilities, ...given]; d.keywords = keywordsOf(d.abilities); }
       }
     }
     for (const { e, suspect, reads } of plan?.[index] ?? []) {

@@ -19,6 +19,7 @@ import { faceOf, findDef, manaValueOf, printedValues } from './library.js';
 import { countersOf } from './filterMore.js';
 import type { ContinuousEffect, CopiableValues, GameObject, GameState, ObjId, Seat } from './state.js';
 import { apnapOrder, happened, isPlaying, objectsIn, readTurnLog } from './state.js';
+import { turnFact } from './turnFacts.js';
 
 const cmp = (a: number, c: Comparison, b: number): boolean =>
   c === '<' ? a < b : c === '<=' ? a <= b : c === '=' ? a === b : c === '>=' ? a >= b : c === '>' ? a > b : a !== b;
@@ -70,6 +71,7 @@ function matchesPrinted(f: ObjectFilter, p: Printed, you: Seat, source: ObjId | 
     if (f.counters.n ? !cmp(n, f.counters.n[0], f.counters.n[1]) : n < 1) return false;
   }
   if (f.damaged && p.obj.damage <= 0) return false;
+  if (f.designation && !(p.obj.designations ?? []).includes(f.designation)) return false;
   if (f.colorCount && !cmp(v.colors.length, f.colorCount[0], f.colorCount[1])) return false;
   if (f.attached) {
     const subtype = f.attached === 'equipped' ? 'equipment' : 'aura';
@@ -161,8 +163,10 @@ function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printe
       if (blocking !== undefined && (combat?.blockers.some((b) => b.id === source) ?? false) !== blocking) return false;
       return matchesPrinted(f, me, you, source, undefined, all);
     }
+    // Of "~" and of what it is attached to; a filter cannot be asked here (copiable values only).
+    case 'turnFact': return turnFact(state, c.fact, { controller: you, idOf: (ref) => (ref.t === 'self' ? source : ref.t === 'enchanted' || ref.t === 'equipped' ? attached()?.obj.id ?? null : undefined) });
     case 'happened': {
-      const n = happened(state, c.what, c.who, you);
+      const n = happened(state, c.what, c.who, you, c.of);
       return c.n ? cmp(n, c.n[0], c.n[1]) : n >= 1;
     }
     case 'attacked': {
@@ -188,6 +192,7 @@ function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printe
     // Said of a resolving effect only (effects/flow.ts).
     case 'couldNot': case 'unpaid': return null;
     case 'result': case 'dealtThisWay': case 'spentFrom': return null;
+    case 'kicked': return (state.objects[source]?.designations ?? []).includes('kicked');
     case 'manual': return null;
   }
 }

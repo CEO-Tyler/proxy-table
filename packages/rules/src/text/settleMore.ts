@@ -146,7 +146,8 @@ function settleSteps(steps: readonly StepIR[], around: Around): StepIR[] {
       out = replaceDifference(out, q);
     }
     // A permanent that has left the battlefield is in combat with nothing (CR 506.4): what it "was blocking" is not known any more.
-    if (around.gone && own.includes('"inCombatWith"')) return byHand(step);
+    // Of the source itself the turn's log keeps what it fought in this combat (turnFacts.ts foughtTheGone); of anything else nothing does.
+    if (around.gone && own.includes('"inCombatWith"') && !own.includes('"inCombatWith":{"t":"self"}')) return byHand(step);
     // "with power greater than its toughness": its own, which no field says.
     if (ownStat(JSON.parse(own))) return byHand(step);
     if (offBattlefield(JSON.parse(own))) return byHand(step);

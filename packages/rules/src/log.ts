@@ -138,6 +138,12 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
       return e.winners.map(who).join(' and ') + (e.winners.length === 1 ? ' wins' : ' win') + ' the game.';
     case 'shuffle': return who(e.seat) + ' shuffles their library.';
     case 'chosen': return who(e.seat) + ' chooses ' + (e.player === e.seat ? 'themself' : who(e.player)) + '.';
+    case 'roll': return who(e.seat) + ' rolls a d' + e.sides + ': ' + e.result + '.';
+    case 'random':
+      if (e.what === 'discard') return who(e.seat) + ' discards ' + count(e.n ?? 1, 'card') + ' at random.';
+      return 'Chosen at random' + (e.obj === null ? '' : ' for ' + obj(e.obj)) + ': ' + (e.text ?? 'a mode') + '.';
+    case 'choice': return who(e.seat) + ' chooses ' + e.text + '.';
+    case 'divided': return capital(obj(e.obj)) + ' is divided: ' + e.among.map((t, i) => (e.amounts[i] ?? 0) + ' to ' + target(t)).join(', ') + '.';
     case 'coin': return who(e.seat) + ' flips a coin and ' + (e.won ? 'wins' : 'loses') + ' the flip.';
     case 'reveal': {
       const what = e.to === 'all' ? e.objs.map(obj).join(', ') : count(e.objs.length, 'card');

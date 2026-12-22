@@ -10,6 +10,9 @@ import type { Color, CostSymbol, ManaChoice } from '@proxytable/shared';
 import type { DefKey } from './library.js';
 import type { CardType, Layer, Modification, Step, Supertype, ZoneName } from './state.js';
 
+/** A triggered ability's limit of several times a turn, or of a number for each opponent (CR 603.2h). */
+export interface TriggerLimitIR { perTurn: number; perOpponent?: true }
+
 /** understood: resolves by itself. partial: the controller confirms the reading first. none: by hand. */
 export type Confidence = 'understood' | 'partial' | 'none';
 
@@ -42,10 +45,16 @@ export const STAGE4_KEYWORDS = [
   // Added with the executors: toxic takes n; cycling and flashback take a cost.
   'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'infect', 'wither', 'toxic', 'cycling', 'flashback', 'devoid', 'exalted',
 ] as const;
-export const KEYWORD_IDS: readonly KeywordId[] = [...STAGE1_KEYWORDS, ...STAGE4_KEYWORDS];
+/**
+ * Keywords the engine carries out through keywordAbilities.ts (the abilities they stand for),
+ * keywordEnters.ts (riot's choice, vanishing's counters) and kicker.ts. rampage, renown and
+ * vanishing take n (vanishing may have none, CR 702.63b); kicker takes a cost.
+ */
+export const MORE_KEYWORDS = ['riot', 'melee', 'rampage', 'renown', 'vanishing', 'kicker'] as const;
+export const KEYWORD_IDS: readonly KeywordId[] = [...STAGE1_KEYWORDS, ...STAGE4_KEYWORDS, ...MORE_KEYWORDS];
 export type Stage1Keyword = (typeof STAGE1_KEYWORDS)[number];
 export type Stage4Keyword = (typeof STAGE4_KEYWORDS)[number];
-export type KeywordId = Stage1Keyword | Stage4Keyword;
+export type KeywordId = Stage1Keyword | Stage4Keyword | (typeof MORE_KEYWORDS)[number];
 
 // ---------------------------------------------------------------------------------------------
 // Abilities
@@ -75,7 +84,13 @@ export type AbilityIR = { conf: Confidence; span: Span; why?: string } & (
    * "When / Whenever / At" (CR 113.3c, 603). ifCond is an intervening "if" (CR 603.4). limit:
    * "This ability triggers only once each turn" (CR 603.2h).
    */
-  | { kind: 'triggered'; when: TriggerIR; ifCond?: ConditionIR; optional: boolean; effect: EffectIR; limit?: 'oncePerTurn' }
+  | { kind: 'triggered'; when: TriggerIR; ifCond?: ConditionIR; optional: boolean; effect: EffectIR;
+      /**
+       * 'oncePerTurn', or a number of times each turn ("triggers only twice each turn"); perOpponent:
+       * that many times for each opponent the event is about ("For each opponent, this ability
+       * triggers only once each turn"), CR 603.2h. Counted in the turn's log (TurnLog.counts).
+       */
+      limit?: 'oncePerTurn' | TriggerLimitIR }
   /** A static ability (CR 113.3d, 604). zone: where it works; the battlefield when absent. */
   | { kind: 'static'; mods: StaticIR[]; cond?: ConditionIR; zone?: ZoneName }
   /** A static ability that makes a replacement effect: enters tapped, with counters, "instead" (CR 614). */
@@ -119,7 +134,13 @@ export interface EffectIR { steps: StepIR[] }
 export type StepIR =
   | { op: 'damage'; n: Quantity; to: Ref; from?: Ref;                                   // CR 120
       /** "This damage can't be prevented" (CR 615.12): prevention effects and protection do not stop it. */
-      unpreventable?: true }
+      unpreventable?: true;
+      /**
+       * "n damage divided as you choose among ...": n is the whole amount and to is one target
+       * requirement; how it is split is announced with the targets (CR 601.2d, StackData.division),
+       * each target getting at least 1.
+       */
+      divide?: true }
   | { op: 'destroy' | 'exile' | 'tap' | 'untap' | 'sacrifice' | 'returnToHand'; what: Ref;
       /** On tap only, "tap or untap target permanent": the controller chooses which as the effect resolves (CR 608.2d, 701.26). */
       orUntap?: true }   // CR 701
@@ -132,7 +153,9 @@ export type StepIR =
    */
   | { op: 'draw' | 'discard' | 'mill' | 'scry' | 'surveil'; who: PlayerRef; whoRef?: Ref; n: Quantity;
       /** On discard only, "discard a black card": only cards that fit may be discarded (CR 701.9). */
-      filter?: ObjectFilter }
+      filter?: ObjectFilter;
+      /** On discard only, "discards a card at random" (CR 701.9b): the game's generator picks, nobody chooses. */
+      random?: true }
   | { op: 'gainLife' | 'loseLife'; who: PlayerRef; whoRef?: Ref; n: Quantity }            // CR 119
   /** "Each opponent sacrifices a creature": the player chooses what (CR 701.21). */
   | { op: 'playerSacrifices'; who: PlayerRef; whoRef?: Ref; filter: ObjectFilter; n: Quantity;
@@ -167,7 +190,11 @@ export type StepIR =
    */
   | { op: 'impulse'; who: PlayerRef; n: Quantity; dur: 'untilEOT' | 'untilYourNextTurn' | 'untilEndOfYourNextTurn' }
   /** A rule change made by a resolving effect for a while (CR 611.2): "can't block this turn". */
-  | { op: 'rule'; what: Ref; rule: 'cantBlock' | 'cantAttack' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap'; dur: Duration | 'nextUntap' }
+  | { op: 'rule'; what: Ref; rule: 'cantBlock' | 'cantAttack' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap'
+      /** Its activated abilities can't be activated, mana abilities included (detain, CR 701.35a, 605.1a). */
+      | 'cantActivate'; dur: Duration | 'nextUntap' }
+  /** The permanent gets a designation that stays until it leaves the battlefield: "it becomes renowned" (CR 702.112b). */
+  | { op: 'designate'; what: Ref; as: Designation }
   /** CR 701.27. */
   | { op: 'transform'; what: Ref }
   /**
@@ -183,7 +210,11 @@ export type StepIR =
   | { op: 'if'; cond: ConditionIR; then: EffectIR; otherwise?: EffectIR }
   | { op: 'counters'; kind: string; n: Quantity; on: Ref; remove?: true;
       /** With remove: every counter of the kind, whatever n says; kind '*' is every kind ("remove all counters"). */
-      all?: true }                                                                        // CR 122
+      all?: true;
+      /** "your choice of a flying, lifelink, or indestructible counter": the controller chooses the kind among these as the instruction runs (CR 608.2d); kind is the first of them. */
+      kinds?: string[];
+      /** "distribute n counters among ...": as damage.divide (CR 601.2d); on is one target requirement. */
+      divide?: true }                                                                     // CR 122
   | { op: 'token'; spec: TokenSpec; n: Quantity; under?: PlayerRef; tapped?: true; attacking?: true;
       /** "attacking defending player": with attacking, the player the source attacks, never a planeswalker or battle it attacks (CR 508.4, 506.2). */
       attackingPlayer?: true;
@@ -192,7 +223,9 @@ export type StepIR =
       /** The targeted player of under ("target player creates ..."), like whoRef. */
       underRef?: Ref }                                                                    // CR 111
   | { op: 'pump'; what: Ref; p: Quantity; t: Quantity; dur: Duration }
-  | { op: 'grant'; what: Ref; abilities: AbilityIR[]; dur: Duration }
+  | { op: 'grant'; what: Ref; abilities: AbilityIR[]; dur: Duration;
+      /** "gains your choice of flying, vigilance, or lifelink": one of abilities, chosen by the controller as the instruction runs (CR 608.2d). */
+      oneOf?: true }
   | { op: 'control'; what: Ref; dur: Duration }
   | { op: 'fight'; a: Ref; b: Ref }                                                       // CR 701.14
   /**
@@ -206,8 +239,26 @@ export type StepIR =
       player?: PlayerRef;
       /** With player: "to you and/or permanents you control", one shield for the player and everything they control. */
       andPermanents?: true }
-  /** "Flip a coin. If you win the flip, ... If you lose the flip, ...": the controller flips (CR 705). */
-  | { op: 'flip'; win?: EffectIR; lose?: EffectIR }
+  /**
+   * "Flip a coin. If you win the flip, ... If you lose the flip, ...": the controller flips (CR 705).
+   * n: "flip a coin three times", that many flips. The flips won are the 'flipsWon' binding
+   * ("for each flip you won") for the rest of the effect.
+   */
+  | { op: 'flip'; win?: EffectIR; lose?: EffectIR; n?: Quantity }
+  /**
+   * "Roll a d20" (CR 706.1): the controller rolls one die with that many sides. The result is the
+   * 'rolled' binding ("the result") for the rest of the effect; a results table (CR 706.3) is read
+   * as "if" instructions about it that follow the roll.
+   */
+  | { op: 'roll'; sides: number }
+  /**
+   * A value the controller chooses as the effect resolves (CR 608.2d), the 'chosenValue' binding for
+   * the rest of the effect. number: one from min to max, or one of values ("choose 8 or 24"), and
+   * the binding is that number. word: one of options ("choose Blood, Food, or Treasure"), and the
+   * binding is its place in the list from 0; what the card does with the word is read as "if"
+   * instructions about it that follow.
+   */
+  | { op: 'chooseValue'; of: 'number' | 'word'; min?: number; max?: number; values?: number[]; options?: string[] }
   /** Any number of permanents and players with counters get one more of each kind they have. */
   | { op: 'proliferate' }                                                                 // CR 701.34
   | { op: 'goad'; what: Ref }                                                             // CR 701.15
@@ -232,7 +283,15 @@ export type StepIR =
       /** Each mode in the words of the card, for the prompt that asks which; absent for modes given as data. */
       texts?: string[];
       /** "If you control a Plains, you may choose both": while cond holds as the modes are chosen (CR 601.2b, 700.2), up to max of them instead. */
-      maxIf?: { cond: ConditionIR; max: number } }
+      maxIf?: { cond: ConditionIR; max: number };
+      /**
+       * "Choose one that hasn't been chosen this turn": of an activated ability of a permanent, a mode
+       * chosen earlier this turn cannot be chosen again (CR 700.2); with every mode chosen the ability
+       * cannot be activated. Remembered in the turn's log (TurnLog.counts).
+       */
+      unchosenThisTurn?: true;
+      /** "Choose one at random —": min of the modes are picked by the game's generator when the modes would be chosen (CR 700.2), among those that can be chosen. */
+      random?: true }
   /**
    * "Choose an opponent", "choose another player", "choose a player": the controller chooses as
    * the effect resolves (CR 608.2d); it is not a target (CR 115.1). The player chosen is "that
@@ -297,6 +356,9 @@ export type Ref =
 export type ResultOf = 'destroyed' | 'sacrificed' | 'discarded' | 'countered' | 'exiled' | 'milled' | 'returned' | 'tapped' | 'untapped' | 'died';
 /** Amounts an instruction of the resolving effect really caused (CR 119, 120.10, 122). */
 export type ResultAmount = 'lifeGained' | 'lifeLost' | 'countersRemoved' | 'damage' | 'excess';
+
+/** A marker on a permanent with no rules meaning of its own (CR 702.112b). */
+export type Designation = 'renowned';
 
 export type PlayerRef = 'you' | 'eachOpponent' | 'eachPlayer' | 'targetPlayer' | 'defendingPlayer' | 'controllerOfIt' | 'ownerOfIt'
   /** The player the trigger event or the previous instruction was about (the 'player' binding). */
@@ -367,6 +429,10 @@ export interface ObjectFilter {
   notRef?: Ref;
   /** "with a +1/+1 counter on it or haste": besides every other field, at least one of these must hold. */
   anyOf?: ObjectFilter[];
+  /** "renowned": a permanent with that designation (CR 702.112b). */
+  designation?: Designation;
+  /** "that entered this turn": a permanent that came onto the battlefield this turn (CR 400.7: as the object it is now), from the turn's log. */
+  enteredThisTurn?: true;
 }
 
 /** A number an instruction uses, fixed when the instruction runs (CR 608.2h) unless it sits in a static ability. */
@@ -406,7 +472,31 @@ export type Quantity =
 
 /** A condition: an intervening "if" (CR 603.4) or "as long as" (CR 611.3a). */
 /** What the turn's log counts (state.ts TurnLog). */
-export type Happening = 'spell' | 'noncreatureSpell' | 'lifeLost' | 'lifeGained' | 'creatureDied' | 'attack';
+export type Happening = 'spell' | 'noncreatureSpell' | 'lifeLost' | 'lifeGained' | 'creatureDied' | 'attack'
+  /**
+   * cardDrawn: cards the player drew (CR 121.1). sacrificed: permanents the player sacrificed (CR
+   * 701.21), of one card type when the condition names one. damageToOpponents: damage dealt to the
+   * player's opponents by sources the player controlled (CR 120.3). damageTaken: damage the player
+   * was dealt. lifeLossTimes: how many times the player lost life (CR 119.3).
+   */
+  | 'cardDrawn' | 'sacrificed' | 'damageToOpponents' | 'damageTaken' | 'lifeLossTimes';
+
+/**
+ * A fact about this turn that is about particular objects, from the turn's log (turnFacts.ts):
+ *  - dealtDamage: what by names (a reference, or any permanent that fits a filter) dealt damage
+ *    this turn; combat: combat damage only (CR 510.2); to: only damage to a player, or to an
+ *    opponent of the ability's controller. Sources that have left the battlefield are not known
+ *    by a filter: the condition is then asked.
+ *  - inCombat: the permanent blocked (as 'blocker'), became blocked (as 'blocked'), or either,
+ *    this turn (CR 509.1).
+ *  - resolved: this is the nth time this turn that this ability of its source resolves ("if this
+ *    is the second time this ability has resolved this turn", CR 608.2h). Only inside the effect
+ *    of an ability of a permanent.
+ */
+export type TurnFactIR =
+  | { k: 'dealtDamage'; by: Ref | { filter: ObjectFilter }; combat?: true; to?: 'player' | 'opponent' }
+  | { k: 'inCombat'; what: Ref; as?: 'blocker' | 'blocked' }
+  | { k: 'resolved'; nth: number };
 
 export type ConditionIR =
   | { c: 'controls'; filter: ObjectFilter; n?: [Comparison, number] }     // "if you control ..." (at least one when n is absent)
@@ -417,7 +507,11 @@ export type ConditionIR =
   /** What a reference names fits a description: "if it's an Equipment", "if that creature has flying", "as long as ~ is tapped". */
   | { c: 'is'; what: Ref; filter: ObjectFilter }
   /** Something happened earlier this turn: "if you cast a spell this turn", "if a creature died this turn". n defaults to one or more. */
-  | { c: 'happened'; what: Happening; who: 'you' | 'opponent' | 'anyone'; n?: [Comparison, number] }
+  | { c: 'happened'; what: Happening; who: 'you' | 'opponent' | 'anyone'; n?: [Comparison, number];
+      /** For sacrificed: only permanents of this card type ("if you sacrificed two or more artifacts this turn"). */
+      of?: CardType }
+  /** A fact of this turn about particular objects: "if ~ dealt combat damage to a player this turn" (turnFacts.ts). */
+  | { c: 'turnFact'; fact: TurnFactIR }
   /** "if ~ attacked this turn"; of what the source is attached to: "if equipped creature didn't attack this turn". */
   | { c: 'attacked'; what: Ref }
   /**
@@ -444,6 +538,12 @@ export type ConditionIR =
   | { c: 'dealtThisWay'; who: 'anOpponent' | 'aPlayer' | 'you'; n: [Comparison, number] }
   /** "If you spent mana from a Treasure to activate this ability": mana that such a permanent produced paid for it (CR 106.4, 601.2h). of as in Quantity spent. */
   | { c: 'spentFrom'; filter: ObjectFilter; of: 'this' | 'source' }
+  /**
+   * "If this spell was kicked", "if it was kicked" (CR 702.33d): said of the spell itself, or of the
+   * permanent it became. not: "if it wasn't kicked". In a spell's own instructions the answer is
+   * known as it is cast, so only the part that applies is there to choose targets for (CR 702.33g).
+   */
+  | { c: 'kicked' }
   | { c: 'manual'; text: string };
 
 /**
@@ -488,7 +588,11 @@ export interface TriggerIR {
   victim?: ObjectFilter;
   /** For a chapter: the chapter numbers that have this ability ("II, III"). */
   chapters?: number[];
-  /** For a cast: only that player's nth spell of the turn ("your second spell each turn"). */
+  /**
+   * Only the nth such event of the turn for that player (CR 603.2h): for a cast, their nth spell
+   * ("your second spell each turn"); for draws, their nth card ("you draw your first card each
+   * turn"); for losesLife, the nth time they lost life ("loses life for the first time each turn").
+   */
   nth?: number;
   /** For dies: only a creature dealt damage this turn by the source, or by what the source is attached to. */
   damagedBy?: 'self' | 'attached';
@@ -519,8 +623,11 @@ export interface TriggerIR {
   noncombat?: true;
   /** For countersPut and counterRemoved: only counters of this kind. */
   counter?: string;
+  /** For counterRemoved, with counter: only when none of that kind is left ("when the last time counter is removed", CR 702.63a). */
+  last?: true;
   /** Only an event in the controller's own turn, or in another player's; said per event of a list ("cast a spell during an opponent's turn or attack ..."). */
-  turn?: 'your' | 'notYours';
+  /** theirs: only in the turn of the player the event is about ("loses life for the first time during each of their turns"). */
+  turn?: 'your' | 'notYours' | 'theirs';
   /** For dies and leaves, in a delayed trigger an effect made: only these permanents, by the ids they had on the battlefield (CR 603.7c). */
   objs?: string[];
 }

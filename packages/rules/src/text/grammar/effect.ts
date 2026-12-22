@@ -32,6 +32,9 @@ import { afterGroupPay, forEachWhoDoes, forEachWhoDoesnt, groupOffer, ifAnyoneDo
 import { combatClause, combatSentences, noPrevention, unpreventable } from './combatRules.js';
 import { lifeOfTargets, movesThisWay } from './thisWay.js';
 import { foldInstead } from './instead.js';
+import { chanceClauses, chanceSentences, rollTable } from './chance.js';
+import { keywordActions } from './keywordsMore.js';
+import { alsoDeals, spellDeals } from './alsoDeals.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -45,7 +48,8 @@ const amountEach: P<Quantity> = map(seq(alt(amount, thatMany), opt(forEach)), ([
 const eachAfter = (n: Quantity, each: Quantity): Quantity | null => withForEach(n, each);
 
 const draw: P<Steps> = alt(
-  map(seq(opt(who), word('draw', 'draws'), count, cards, opt(forEach)), ([p, , n, , each]) => {
+  // ("draw an additional card" in an ability that answers a draw is a card like any other, CR 121.1.)
+  map(seq(opt(who), word('draw', 'draws'), count, opt(word('additional')), cards, opt(forEach)), ([p, , n, , , each]) => {
     const q = withForEach(n, each);
     return q === null ? null : one({ op: 'draw', who: subjectOr(p), n: q });
   }),
@@ -282,7 +286,7 @@ const nextUntap = alt(
 const oneShotRule: P<Steps> = alt(
   map(seq(objectRef, ruleWords, duration), ([what, rules, dur]) =>
     rules.map((rule, i): StepIR => ({ op: 'rule', what: i === 0 ? what : { t: 'it' }, rule, dur }))),
-  map(seq(objectRef, nextUntap), ([what]) => one({ op: 'rule', what, rule: 'doesntUntap', dur: 'nextUntap' })),
+  map(seq(alt(objectRef, map(word('they'), (): Ref => ({ t: 'it' }))), nextUntap), ([what]) => one({ op: 'rule', what, rule: 'doesntUntap', dur: 'nextUntap' })),
   map(seq(objectRef, lit('(attacks|attack) this (turn|combat) if able')), ([what]) => one({ op: 'rule', what, rule: 'mustAttack', dur: 'untilEOT' })),
 );
 
@@ -339,7 +343,7 @@ function cardFilter(f: NonNullable<Extract<StepIR, { op: 'dig' }>['filter']>): N
 }
 
 /** Instructions that run over a full stop; effectBody tries them at the start of each sentence. */
-const acrossSentences: P<Steps> = alt(impulse, dig, combatSentences);
+const acrossSentences: P<Steps> = alt(impulse, dig, combatSentences, chanceSentences);
 
 /** An invented keyword action the cards explain in reminder text: "loot", "recruit twice". */
 const actionWord: P<Steps> = (toks, i, c) => {
@@ -383,6 +387,8 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   preventNext,
   // "each player returns a creature they control to its owner's hand" (eachPlayer.ts).
   ...eachPlayerClauses,
+  ...chanceClauses,
+  ...keywordActions, alsoDeals,
   lazy(() => playerSteps),
   combatClause,
 );
@@ -596,6 +602,9 @@ function amend(steps: readonly StepIR[], f: (last: StepIR) => StepIR | null): St
  * an Add, and activation limits. Never fails: what is not read becomes manual steps.
  */
 export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, from = 0, to = toks.length): EffectRead {
+  // A roll with its results table (CR 706.3): each row is read as an effect of its own (chance.ts).
+  const table = rollTable(toks, c, from, to, (s, e) => effectBody(text, toks, c, s, e).steps);
+  if (table) return { steps: table };
   const out: EffectRead = { steps: [] };
   const all = toks.slice(0, to);
   let skipTo = from;
@@ -614,8 +623,7 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     const onceIf = onceAndIf(t, s, c);
     if (onceIf && onceIf.i === e && out.cond === undefined) { out.oncePerTurn = true; out.cond = onceIf.v; return; }
     if (whole(sorceryOnly)) { out.sorcery = true; return; }
-    if (whole(onceEachTurn)) { out.oncePerTurn = true; return; }
-    const onlyIf = activateOnlyIf(t, s, c);
+    if (whole(onceEachTurn)) { out.oncePerTurn = true; return; }    const onlyIf = activateOnlyIf(t, s, c);
     if (onlyIf && onlyIf.i === e && out.cond === undefined) { out.cond = onlyIf.v; return; }
     // "This damage can't be prevented" (CR 615.12): said of the damage just before.
     const fixed = whole(noPrevention) ? unpreventable(out.steps) : null;
@@ -689,7 +697,7 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
       if (instead) {
         const prev = out.steps.slice(prevFrom);
         const then = shortFor(toks.slice(cnd.i, e - 1), prev, c) ?? chain(text, toks, cnd.i, e - 1, c);
-        const folded = foldInstead(prev, cnd.v[1], then);
+        const folded = foldInstead(prev, cnd.v[1], spellDeals(cnd.v[1], t, cnd.i, { steps: then }).steps);
         if (folded) out.steps = [...out.steps.slice(0, prevFrom), ...folded];
         else out.steps.push({ op: 'if', cond: cnd.v[1], then: { steps: [{ op: 'manual', text: sliceText(text, toks, cnd.i, e) }] } });
         return;
@@ -704,7 +712,7 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
         out.steps.push({ op: 'if', cond: cnd.v[1], then: { steps: [{ op: 'delayed', when: r.v, body: { steps: later } }] } });
         return;
       }
-      out.steps.push({ op: 'if', cond: cnd.v[1], then: body(cnd.i) });
+      out.steps.push({ op: 'if', cond: cnd.v[1], then: spellDeals(cnd.v[1], t, cnd.i, body(cnd.i)) });
       return;
     }
     // "... unless its controller pays {2}" (CR 118.12).
