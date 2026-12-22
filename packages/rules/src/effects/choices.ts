@@ -8,10 +8,10 @@ import { emit } from '../events.js';
 import type { StepIR } from '../ir.js';
 import { matchBody, matchesObjectFilter } from '../layers.js';
 import type { Answer } from '../prompts.js';
-import type { Seat } from '../state.js';
-import { apnapOrder, opponentsOf } from '../state.js';
+import type { ObjId, Seat } from '../state.js';
+import { apnapOrder, getObject, opponentsOf } from '../state.js';
 import type { Out, QStep, Run, StepOf } from './context.js';
-import { MANUAL, askFor, chosenOf, describe, filterEnv, players, quantity, whole } from './context.js';
+import { MANUAL, askFor, chosenOf, describe, filterEnv, players, quantity, spokenOf, whole } from './context.js';
 
 export function modal(run: Run, step: StepOf<'modal'>, answers: Answer[] | null): Out {
   const { state, lib } = run;
@@ -83,30 +83,67 @@ export function choosePlayer(run: Run, step: Extract<StepIR, { op: 'choosePlayer
 /**
  * "Target opponent chooses a creature they control" (CR 608.2d): that player picks among their
  * own permanents that fit; what they pick is "it" for the instructions that follow. Fewer than
- * asked for: all of them, with nothing to ask (CR 609.3).
+ * asked for: all of them, with nothing to ask (CR 609.3). With any, the choice is among the
+ * objects of every player the filter allows ("tap up to two creatures", "exile up to two cards
+ * from a graveyard"); with upTo the player may choose fewer, also none. Nothing is targeted
+ * (CR 115.1): hexproof and the like do not stop the choice.
  */
 export function playerChooses(run: Run, step: Extract<StepIR, { op: 'chooses' }>, answers: Answer[] | null): Out {
   const { state, lib, memo } = run;
   const n = whole(quantity(run, step.n));
   const seat = players(run, step.who, step.whoRef)[0];
-  if (n === null) return MANUAL('That player chooses (the engine could not work out how many).');
+  // An X nothing paid for and nothing defined (the text defines it somewhere the reader did not follow): by hand, not zero.
+  const noX = step.any === true && typeof step.n === 'object' && 'x' in step.n && (run.st.x === undefined || run.st.x === null);
+  if (n === null || noX) {
+    // Nothing is chosen, so "it" and "them" in what follows speak of nothing (never of whatever "it" was before).
+    memo.them = [];
+    return MANUAL('That player chooses, and does to what they chose what the effect says (the engine could not work out how many).');
+  }
   if (seat === undefined) {
     memo.them = [];
     return 'next';
   }
   // Among their own permanents, or (filter.zone 'hand') the cards in their hand, which nobody else sees.
   const hand = step.filter.zone === 'hand';
-  const from = allChars(state, lib, hand ? 'hand' : 'battlefield')
-    .filter((d) => (hand ? d.owner === seat && matchBody(state, { ...step.filter, controller: 'any' }, d, seat, run.self) : d.controller === seat && matchesObjectFilter(state, { ...step.filter, controller: 'any' }, d, seat, run.self, filterEnv(run)))).map((d) => d.id);
-  if (!answers && from.length > n && n > 0) {
+  const zone = step.filter.zone ?? 'battlefield';
+  const scr: { yard?: Seat } = typeof memo.scr === 'object' && memo.scr !== null && !Array.isArray(memo.scr) ? (memo.scr as { yard?: Seat }) : {};
+  const wide = (): ObjId[] => {
+    // Whose they are is what the filter says, as the controller of the ability reads it.
+    const seen = spokenOf(run, step.filter);
+    if (seen === null) return [];
+    return allChars(state, lib, zone).filter((d) => (seen.seat === undefined || d.controller === seen.seat) && matchesObjectFilter(state, seen.filter, d, run.you, run.self, filterEnv(run))).map((d) => d.id);
+  };
+  let from = step.any && !hand ? wide()
+    : allChars(state, lib, hand ? 'hand' : 'battlefield')
+      .filter((d) => (hand ? d.owner === seat && matchBody(state, { ...step.filter, controller: 'any' }, d, seat, run.self) : d.controller === seat && matchesObjectFilter(state, { ...step.filter, controller: 'any' }, d, seat, run.self, filterEnv(run)))).map((d) => d.id);
+  if (step.any && zone === 'graveyard' && step.filter.controller === undefined) {
+    // "from a graveyard": the cards of one graveyard (CR 404.2), named first when several hold cards that fit.
+    const yards = [...new Set(from.map((id) => getObject(state, id).owner))];
+    const named = answers?.[0];
+    if (named && named.k === 'choosePlayer' && scr.yard === undefined) {
+      scr.yard = yards.includes(named.seat) ? named.seat : yards[0];
+      memo.scr = scr;
+      answers = null;
+    } else if (scr.yard === undefined && yards.length > 1 && n > 0) {
+      return askFor(run, makePrompt(state, {
+        seat, for: run.obj.id, title: 'choosing a graveyard',
+        body: { k: 'choosePlayer', options: yards, text: 'Choose whose graveyard the cards come from.' }, default: { k: 'choosePlayer', seat: yards[0] as Seat },
+      }));
+    }
+    const yard = scr.yard ?? yards[0];
+    from = from.filter((id) => getObject(state, id).owner === yard);
+  }
+  const max = Math.min(n, from.length);
+  const min = step.upTo ? 0 : max;
+  if (!answers && max > 0 && (from.length > max || min < max)) {
     return askFor(run, makePrompt(state, {
       seat, for: run.obj.id, title: 'choosing for an effect', ...(hand ? { private: true } : {}),
-      body: { k: 'chooseObjects', from, min: n, max: n, text: 'Choose ' + (n === 1 ? 'one of these' : n + ' of these') + '.' },
-      default: { k: 'chooseObjects', objs: from.slice(0, n) },
+      body: { k: 'chooseObjects', from, min, max, text: 'Choose ' + (min < max ? 'up to ' + max + ' of these' : max === 1 ? 'one of these' : max + ' of these') + '.' },
+      default: { k: 'chooseObjects', objs: from.slice(0, min) },
     }));
   }
   let chosen = [...new Set(chosenOf(answers, 0))].filter((id) => from.includes(id));
-  if (chosen.length < Math.min(n, from.length)) chosen = [...chosen, ...from.filter((id) => !chosen.includes(id))];
-  memo.them = chosen.slice(0, n);
+  if (chosen.length < min) chosen = [...chosen, ...from.filter((id) => !chosen.includes(id))];
+  memo.them = chosen.slice(0, answers || !step.upTo ? max : 0);
   return 'next';
 }

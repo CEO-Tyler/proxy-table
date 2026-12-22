@@ -330,6 +330,8 @@ function body(c: Ctx): (HTMLElement | null)[] {
     case 'yesNo':
       return [h('p', null, b.text), h('div.r-prompt-actions', null, option(c, 'Yes', { k: 'yesNo', yes: true }), option(c, 'No', { k: 'yesNo', yes: false }))];
     case 'chooseObjects':
+      // Nothing to choose: cards the player is shown (a look, a reveal), named here, and one button to go on.
+      if (b.max === 0) return [h('p', null, b.text), h('div.r-chips', null, ...b.from.map((id) => h('span.r-chip', null, objName(names, id)))), foot(c)];
       return [
         h('p', null, b.text + ' (' + rangeText(b.min, b.max) + ')'),
         h('p.muted', null, 'Click the glowing cards, or the names here.'),

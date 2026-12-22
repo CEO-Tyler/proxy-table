@@ -30,6 +30,7 @@ import { foldInstead } from './instead.js';
 import { chanceClauses, chanceSentences, rollTable } from './chance.js';
 import { keywordActions } from './keywordsMore.js';
 import { alsoDeals, spellDeals } from './alsoDeals.js';
+import { endsInWideSearch, libraryAcross, libraryClauses, orHalves, shuffleIfSearched } from './library.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -336,7 +337,7 @@ function cardFilter(f: NonNullable<Extract<StepIR, { op: 'dig' }>['filter']>): N
 }
 
 /** Instructions that run over a full stop; effectBody tries them at the start of each sentence. */
-const acrossSentences: P<Steps> = alt(impulse, dig, combatSentences, chanceSentences);
+const acrossSentences: P<Steps> = alt(impulse, dig, combatSentences, chanceSentences, libraryAcross);
 
 /** An invented keyword action the cards explain in reminder text: "loot", "recruit twice". */
 const actionWord: P<Steps> = (toks, i, c) => {
@@ -376,6 +377,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   ...moreClauses,
   ...chanceClauses,
   ...keywordActions, alsoDeals,
+  ...libraryClauses,
   lazy(() => playerSteps),
   combatClause,
 );
@@ -610,6 +612,15 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     // "This damage can't be prevented" (CR 615.12): said of the damage just before.
     const fixed = whole(noPrevention) ? unpreventable(out.steps) : null;
     if (fixed) { out.steps = fixed; return; }
+    // "Look at ...; or look at ...": one of two things, and nothing here asks which. Both halves stay unread (library.ts).
+    const halves = orHalves(all, e, to);
+    if (halves !== null) {
+      out.steps.push({ op: 'manual', text: sliceText(text, toks, s, halves) });
+      skipTo = halves;
+      return;
+    }
+    // "If you search your library this way, shuffle": the search of several zones before it does that itself (library.ts).
+    if (whole(shuffleIfSearched) && endsInWideSearch(out.steps)) return;
     // Instructions of several sentences: looking at the top cards, exiling them to play.
     const across = acrossSentences(all, s, c);
     if (across && (across.i === to || at(all, across.i, punct('.', ';'), c) !== null)) {
@@ -641,6 +652,17 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     }
     const last = out.steps[out.steps.length - 1];
     const body = (i: number): { steps: StepIR[] } => ({ steps: chain(text, toks, i, e, c) });
+    // "If you don't, draw a card at the beginning of the next end step" (CR 603.7): the one instruction waits for that moment.
+    const later = (i: number): { steps: StepIR[] } => {
+      for (let u = i + 1; u < e; u++) {
+        const r = delayedWhen(t, u, c);
+        if (!r || r.i !== e) continue;
+        const waits = chain(text, toks, i, u, c);
+        if (waits.length === 1 && waits[0]?.op !== 'manual') return { steps: [{ op: 'delayed', when: r.v, body: { steps: waits } }] };
+        break;
+      }
+      return body(i);
+    };
     const continues = (f: (last: StepIR) => StepIR | null): boolean => {
       const next = amend(out.steps, f);
       if (next) out.steps = next;
@@ -650,7 +672,7 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     const did = at(t, s, ifTheyDo, c);
     if (did !== null && continues((l) => (l.op === 'pay' && !l.then ? { ...l, then: body(did) } : null))) return;
     const didNot = at(t, s, ifTheyDont, c);
-    if (didNot !== null && continues((l) => (l.op === 'pay' && !l.otherwise ? { ...l, otherwise: body(didNot) } : l.op === 'may' && !l.ifYouDont ? { ...l, ifYouDont: body(didNot) } : null))) return;
+    if (didNot !== null && continues((l) => (l.op === 'pay' && !l.otherwise ? { ...l, otherwise: body(didNot) } : l.op === 'may' && !l.ifYouDont ? { ...l, ifYouDont: later(didNot) } : null))) return;
     const reflexive = at(t, s, whenYouDo, c);
     if (reflexive !== null && continues((l) => (l.op === 'may' && !l.ifYouDo && !l.whenYouDo ? { ...l, whenYouDo: body(reflexive) } : l.op === 'pay' && !l.then ? { ...l, then: body(reflexive) } : null))) return;
     // What follows a coin flip (CR 705).
@@ -683,6 +705,16 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
         const later = chain(text, toks, cnd.i, u, c);
         if (later.length !== 1 || later[0]?.op === 'manual') break;
         out.steps.push({ op: 'if', cond: cnd.v[1], then: { steps: [{ op: 'delayed', when: r.v, body: { steps: later } }] } });
+        return;
+      }
+      // "If it's a land card, put it onto the battlefield, otherwise put it into your hand": both halves in one sentence.
+      for (let u = cnd.i + 1; u < e; u++) {
+        const o = at(t, u, seq(opt(punct(',')), word('otherwise'), opt(punct(','))), c);
+        if (o === null || o >= e) continue;
+        const then = chain(text, toks, cnd.i, u, c);
+        const other = chain(text, toks, o, e, c);
+        if (then.length === 0 || other.length === 0 || [...then, ...other].some((x) => x.op === 'manual')) break;
+        out.steps.push({ op: 'if', cond: cnd.v[1], then: { steps: then }, otherwise: { steps: other } });
         return;
       }
       out.steps.push({ op: 'if', cond: cnd.v[1], then: spellDeals(cnd.v[1], t, cnd.i, body(cnd.i)) });
