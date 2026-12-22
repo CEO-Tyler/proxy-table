@@ -3,6 +3,7 @@
 // (spans aside) for everything the compiler produces. "~" stands for the card.
 import type { Color, CostSymbol, ManaChoice } from '@proxytable/shared';
 import { triggerWords } from './explainTrigger.js';
+import { happenedMoreAmount, happenedMoreText, limitSentence, statCompareText, turnFactText } from './explainTurn.js';
 import type {
   AbilityIR, ConditionIR, CostIR, CostPart, EffectIR, ObjectFilter, PlayerRef, Quantity, Ref, ReplacementIR, RuleModIR, StaticIR, StepIR, TokenSpec, TriggerIR,
 } from '../ir.js';
@@ -181,6 +182,8 @@ function quantityText(q: Quantity): string {
   if ('cards' in q) return 'the number of cards in your ' + q.cards;
   if ('result' in q) return resultAmountText(q.result) ?? 'the number of ' + resultNoun(q.result, q.filter, true) + ' this way';
   if ('happened' in q) {
+    const moreWords = happenedMoreAmount(q);
+    if (moreWords !== null) return moreWords;
     return q.happened === 'creatureDied' ? (q.who === 'you' ? 'the number of creatures you controlled that died this turn' : 'the number of creatures that died this turn')
       : q.happened === 'lifeGained' ? 'the life you gained this turn' : q.happened === 'lifeLost' ? 'the life you lost this turn' : "the number of spells you've cast this turn";
   }
@@ -546,7 +549,7 @@ function modalHead(s: Extract<StepIR, { op: 'modal' }>): string {
   const how = s.min === 1 && s.max === 1 ? 'one' : s.min === 2 && s.max === 2 ? 'two' : s.min === 3 && s.max === 3 ? 'three'
     : s.min === 1 && s.max === 2 && n === 2 ? 'one or both' : s.min === 1 && s.max === n ? 'one or more' : 'any number';
   if (s.costs) return 'choose ' + how + ' and pay the additional cost.' + (s.freeIf ? ' If ' + conditionText(s.freeIf) + ', cast it without paying the additional cost.' : '');
-  return 'choose ' + how + ' —';
+  return 'choose ' + how + (s.unchosenThisTurn ? " that hasn't been chosen this turn" : '') + ' —';
 }
 
 /** Steps in one sentence, joined by ", then". */
@@ -665,7 +668,10 @@ export function conditionText(c: ConditionIR): string {
       if (c.n) return head + c.n[1] + (c.n[0] === '<=' ? ' or fewer ' : ' or more ') + filterText(f, true);
       return head + aFilter(f);
     }
+    case 'turnFact': return turnFactText(c.fact, refText, aFilter);
     case 'happened': {
+      const moreWords = happenedMoreText(c);
+      if (moreWords !== null) return moreWords;
       const spell = c.what === 'noncreatureSpell' ? 'noncreature spell' : 'spell';
       const more = c.n ? c.n[1] + (c.n[0] === '<=' ? ' or fewer ' : ' or more ') : null;
       switch (c.what) {
@@ -704,6 +710,7 @@ export function conditionText(c: ConditionIR): string {
     case 'is': {
       const f = c.filter;
       const keys = Object.keys(f);
+      if (keys.join() === 'enteredThisTurn') return (c.what.t === 'self' ? '~' : c.what.t === 'it' ? 'it' : refText(c.what)) + ' entered the battlefield this turn';
       const only = (k: keyof ObjectFilter): boolean => keys.length === 1 && keys[0] === k;
       const has = only('keyword') ? KEYWORDS[f.keyword as keyof typeof KEYWORDS].name.toLowerCase()
         : only('power') && f.power ? 'power ' + f.power[1] + (CMP_WORDS[f.power[0]] ?? '')
@@ -735,7 +742,7 @@ export function conditionText(c: ConditionIR): string {
         const n = c.b + (c.cmp === '<=' ? ' or fewer' : ' or more');
         return c.a.cards === 'hand' ? 'you have ' + n + ' cards in hand' : 'there are ' + n + ' cards in your graveyard';
       }
-      return 'a condition';
+      return statCompareText(c, quantityText) ?? 'a condition';
     case 'all': return c.conds.map(conditionText).join(' and ');
     case 'any': {
       // "it's a commander or legendary creature".
@@ -1009,11 +1016,11 @@ export function explainAbility(a: AbilityIR): string {
       const plain = (s: StepIR): boolean => !['if', 'may', 'pay', 'modal', 'delayed', 'manual'].includes(s.op);
       if (!a.ifCond && first && first.op === 'if' && !first.otherwise && first.then.steps.every(plain)) {
         const rest = a.effect.steps.slice(1);
-        return head + chainText(first.then.steps) + ' if ' + conditionText(first.cond) + '.' + (rest.length > 0 ? ' ' + effectText({ steps: rest }) : '');
+        return head + chainText(first.then.steps) + ' if ' + conditionText(first.cond) + '.' + (rest.length > 0 ? ' ' + effectText({ steps: rest }) : '') + limitSentence(a.limit);
       }
       // After "blocks a creature" the first "it" is the creature on the other side: said outright.
       const body = a.when.opposing ? effectText(a.effect).replace(/\b[Ii]t\b(?!')/, (m) => (m === 'It' ? 'That creature' : 'that creature')) : effectText(a.effect);
-      return head + (a.effect.steps[0]?.op === 'manual' ? body : body.charAt(0).toLowerCase() + body.slice(1));
+      return head + (a.effect.steps[0]?.op === 'manual' ? body : body.charAt(0).toLowerCase() + body.slice(1)) + limitSentence(a.limit);
     }
     case 'static': {
       const body = staticText(a.mods);
