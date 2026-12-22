@@ -33,6 +33,7 @@ import { RULES_WORDS } from './grammar/vocab.js';
 import { conditionText, effectText } from './explain.js';
 import { numberOthers, settleMore } from './settleMore.js';
 import { settleChance } from './settleChance.js';
+import { settleTurns } from './settleTurns.js';
 import type { KeywordRead } from './grammar/keyword.js';
 import { keywordRead } from './grammar/keyword.js';
 import { affected, entersReplacement, entersTappedUnless, spellRule, staticAbility } from './grammar/static.js';
@@ -352,7 +353,10 @@ function numberEffect(effect: EffectIR): EffectIR {
         return w.whoRef ? { ...copied, underRef: w.whoRef } : copied;
       }
       case 'may': return drop({ ...s, body: steps(s.body), ifYouDo: opt(s.ifYouDo), whenYouDo: later(s.whenYouDo), ifYouDont: opt(s.ifYouDont) });
-      case 'chooses': case 'loseGame': case 'winGame': case 'playerRule': case 'look': case 'revealUntil': return who(s);
+      case 'chooses': case 'loseGame': case 'winGame': case 'playerRule': case 'look': case 'revealUntil': case 'skip': return who(s);
+      case 'extraTurn': return drop({ ...who(s), atEndStep: later(s.atEndStep) });
+      case 'extraPhase': return s.untap ? { ...s, untap: ref(s.untap) } : s;
+      case 'removeFromCombat': return { ...s, what: ref(s.what) };
       case 'flip': return drop({ ...s, win: opt(s.win), lose: opt(s.lose) });
       case 'modal': return { ...s, modes: s.modes.map(steps) };
       case 'delayed': return { ...s, body: later(s.body) as EffectIR };
@@ -506,7 +510,8 @@ function finish(unsettled: AbilityBody, span: Span, extraWhy?: string): AbilityI
   // Dice, random picks, chosen values and divided amounts, checked as a whole (settleChance.ts).
   const chance = more === null ? null : settleChance(more);
   // "Spent to cast it" only where "it" is surely the ability's own source (grammar/spent.ts).
-  const body = chance === null ? null : settleSpent(chance);
+  // An extra turn or phase in a sentence of its own after "If you do, ..." (settleTurns.ts).
+  const body = chance === null ? null : settleTurns(settleSpent(chance), (s) => effectText({ steps: [s] }));
   if (body === null) return unread(span.text, span, 'a description the engine cannot judge here');
   const numbered = inferZone(settleThisWay(settleResults(settleInsteadOf(numberTargets(body))), { conditionText, effectText }));
   const draft = { ...numbered, conf: 'understood', span } as AbilityIR;

@@ -11,6 +11,7 @@ import { KEYWORDS } from '../keywords.js';
 import { moreAdjectives, moreSuffixes } from './explainMore.js';
 import { chanceCondition, chanceEach, chanceQuantity, chanceStep } from './explainChance.js';
 import { chosenVerbText, lookText, revealUntilText, wideChoiceText, wideSearchText } from './explainLibrary.js';
+import { skipRuleText, turnStepText } from './explainTurns.js';
 import type { Step } from '../state.js';
 import { DURATION_WORDS } from './grammar/duration.js';
 import { duringText } from './grammar/activateOnly.js';
@@ -525,6 +526,8 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     case 'choosePlayer': return one(s.from === 'opponent' ? 'choose an opponent' : 'choose a player');
     case 'look': return one(lookText(s, { filterText, amountText, article }));
     case 'revealUntil': return one(revealUntilText(s, { filterText, amountText, article }));
+    case 'extraTurn': case 'extraPhase': case 'endTurn': case 'endCombat': case 'skip': case 'removeFromCombat':
+      return one(turnStepText(s, { ref: refText, player: (p) => PLAYER_WORDS[p], chain: (e) => chainText(e.steps) }));
     case 'chooses': {
       const acted = chosenVerbText(s, next, { filterText, amountText, article });
       if (acted !== null) return { text: acted, used: 2 };
@@ -803,7 +806,7 @@ export function conditionText(c: ConditionIR): string {
       if (typeof c.a === 'object' && 'result' in c.a && c.cmp === '>=' && c.b === 1) return c.a.result === 'excess' ? 'excess damage was dealt this way' : quantityText(c.a) + ' is 1 or more';
       if (typeof c.a === 'object' && 'bound' in c.a && c.a.bound === 'amount' && typeof c.b === 'number') return 'you gained ' + c.b + (c.cmp === '<=' ? ' or less life' : ' or more life');
       if (typeof c.a === 'object' && 'lifeOf' in c.a && typeof c.b === 'number') return 'you have ' + c.b + (c.cmp === '<=' ? ' or less life' : ' or more life');
-      if (typeof c.a === 'object' && 'countersOn' in c.a && typeof c.b === 'number') return (c.a.countersOn.t === 'self' ? '~' : 'it') + ' has ' + c.b + (c.cmp === '<=' ? ' or fewer ' : ' or more ') + c.a.kind + ' counters on it';
+      if (typeof c.a === 'object' && 'countersOn' in c.a && typeof c.b === 'number') return (c.a.countersOn.t === 'self' ? '~' : 'it') + ' has ' + (c.cmp === '<' ? 'fewer than ' + c.b + ' ' : c.b + (c.cmp === '<=' ? ' or fewer ' : ' or more ')) + c.a.kind + ' counters on it';
       if (typeof c.a === 'object' && 'cards' in c.a && typeof c.b === 'number') {
         const n = c.b + (c.cmp === '<=' ? ' or fewer' : ' or more');
         return c.a.cards === 'hand' ? 'you have ' + n + ' cards in hand' : 'there are ' + n + ' cards in your graveyard';
@@ -962,6 +965,7 @@ function ruleText(r: Extract<StaticIR, { rule: unknown }>['rule']): string {
   switch (r.k) {
     case 'extraLandDrops': return r.n === 1 ? 'You may play an additional land on each of your turns' : 'You may play ' + (NUMBER_NAMES[r.n] ?? r.n) + ' additional lands on each of your turns';
     case 'maxHandSize': return r.n === null ? 'You have no maximum hand size' : 'Your maximum hand size is ' + r.n;
+    case 'skip': return skipRuleText(r);
     case 'costChange': return costChangeText(r, false);
     case 'playerCant': return GROUP_WORDS[r.who as 'you'] === undefined ? PLAYER_WORDS[r.who] + ' ' + playerCantText(r, true) : GROUP_WORDS[r.who as 'you'] + ' ' + playerCantText(r, false);
     case 'objectCant': return objectCantText(r);

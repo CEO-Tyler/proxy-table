@@ -61,6 +61,7 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `rules.ts` | What rule-changing effects allow (613.11): can't attack/block/be blocked, must attack, doesn't untap, extra land drops, hand size, "may play it this turn", hexproof/shroud/protection (`untargetable`, `protectedFrom`), who may block whom (`mayBlock`), and the combat rules `combat.ts` asks about: must block, lure, how many it may block, costs to attack and block, combat damage by toughness | 613.11, 702.11, 702.16, 702.18, 508.1c-g, 509.1a-d, 510.1a |
 | `playerRules.ts` | Rules about players and the "can't" rules about objects that go with them, from static abilities (also a spell's "as long as ~ is on the stack") and from resolved effects (`GameState.playerRules`): can't gain life, draw, search, get counters, cast, activate, play lands, lose or win; can't be sacrificed, countered or targeted; life totals that can't change; cost changes that count (`spellCostChanges`). Each action asks here where it happens (`casting.ts`, `mana.ts`, `costs.ts`, `damage.ts`, `sba.ts`, the executors); a fix asks nothing, so no rule stops a correction | 101.2, 104.3, 119.7, 119.8, 121.3, 601.2f, 601.3, 602.5, 614.17 |
 | `later.ts` | Durations that end in a later turn of one player (`EffectDuration.untilTurnOf`): until the end of your next turn, until your next end step or upkeep. Asked by `layers.ts` and ended in `turn.ts` | 500.5, 611.2 |
+| `turnOrder.ts` | What waits in the turn structure, as plain lists on `TurnState`: extra turns (`extraTurns`, the most recent first, each with what it carries for its end step in `extraTurnRiders`), extra phases of this turn (`extraPhases`), and skips used up when they apply (`skips`). `turn.ts` takes from them (`leavePhase`, `goTo`, `beginNextTurn`) and also ends the turn or the combat phase (`endTheTurn`, `endTheCombat`); `fix.ts` and `multiplayer.ts` drop what can no longer be played and say so | 500.7, 500.8, 500.11, 614.10, 725, 800.4 |
 | `restrictions.ts` | When and by whom an ability may be activated or a spell cast, from the card's own words: steps, a number of times a turn, "any player may activate", "cast only if / only during". Asked by `casting.ts` and `mana.ts` for the legal actions and again when the action is taken; the refusal says why and carries the usual "do it anyway" | 601.3, 602.2, 602.5 |
 | `replace.ts` | The replacement effects the engine applies itself: enters tapped / with counters (also "unless ..." and other permanents' "enter tapped"), "would die, exile it instead". Damage prevention is in `damage.ts`; the commander's 903.9b choice in `zones.ts`. All applicable ones are applied in timestamp order; the 616.1 choice is not asked | 614, 615 |
 | `events.ts` | `GameEvent` union, a ring of the last 512 with per-event visibility. `seq` only ever goes up, also through a cancel. Events are never changed once emitted, so a draft shares them with the state it came from | 603.2, 603.10 |
@@ -119,6 +120,7 @@ an entry. The executors live in `effects/`, one file per group of ops:
 | `gameEnd.ts` | loseGame, winGame (always one yes/no question to the controller first, default no; a yes can be taken back with the `undoVerdict` fix), playerRule (a rule about players for a while, kept in `GameState.playerRules`) |
 | `byHand.ts` | manual |
 | `combat.ts` | combatRule (a combat rule for the turn: who can't block it, must block, "all creatures able to block it do so", a cost to attack or block; kept in `state.combatRules`), becomeBlocked |
+| `turns.ts` | extraTurn (with what happens at that turn's end step), extraPhase (in the ending phase: by hand), endTurn and endCombat (the rest of the instructions first, then the stack is exiled and the game moves on in the middle of the resolution), skip, removeFromCombat |
 | `context.ts` | no op: what every executor shares (`Run`, `askFor`, `objectsOf`, `players`, `quantity`, `moveAll`, ...) |
 | `automatic.ts` | no op: `fullyAutomatic` and `isAutomatic` |
 | `results.ts` | no op: what the instructions of the resolving effect really did (`Memo.res`), for "this way": `moveNoted`, `noteHere`, `began`, `resultItems`, `resultAmount` |
@@ -140,7 +142,7 @@ The real types are in `packages/rules/src/state.ts`, `events.ts`, `prompts.ts` a
 - **`Target`** (`{ obj } | { player }`) replaces the mixed `Seat | ObjId` and `TargetChoice`/`Candidate` spellings everywhere.
 - **`GameState`** adds `settings` (`RulesSettings`), `stage` (`'mulligan' | 'playing' | 'over'`) and `casting` (the cancel checkpoint of CR 734.1, a whole earlier state, never nested).
 - **`PlayerState`** adds `maxHandSize` and `lastTurn` (for summoning sickness, CR 302.6); `StopPrefs` holds the per-step stops, "pass until" and the commander auto-answer.
-- **`TurnState`** adds `tbaDone`, `extraTurns` and `startingPlayer`; `CombatState` adds `attackersDeclared` and `blockersDeclared`.
+- **`TurnState`** adds `tbaDone`, `extraTurns` and `startingPlayer` (and, all optional, `extraTurnRiders`, `extra`, `extraPhases`, `extraPhase` and `skips`: `turnOrder.ts`); `CombatState` adds `attackersDeclared` and `blockersDeclared`.
 - **`ReplacementEffect`** is `event`, `match` (`EventFilter`) and `apply` (`ReplacementOutcome`); `ReplacementIR` in `ir.ts` has the same three. Effects, replacements and delayed triggers carry a duration and the turn they began.
 - **`Task`** (the agenda) is a tagged union: `mulligan`, `beginGame`, `turnBasedAction`, `declareAttackers`, `declareBlockers`, `combatDamage`, `cleanup`, `endStep`, `cast` (one per 601.2 sub-step), `pay`, `resolveTop`, `putTriggers`, `sbaChoice`, `move`, `loopStopped`, and `custom` for later stages. Every task has a `stage` counter and a JSON `memo` private to its module.
 - **`PromptGroup`** has no `task` index: while prompts are waiting, the task on top of the agenda is the one that takes the answers (`agenda.ts`).
@@ -735,7 +737,7 @@ Actions are `pass`, `playLand`, `cast`, `activate`, `manaAbility`, `cancel`, `an
 - Hexproof, shroud, protection, ward, flash, equip, enchant, partner (the Stage 4 keywords). Targets for triggered abilities (CR 603.3d), dividing (601.2d), an Aura attaching as it resolves, a copy of a permanent spell becoming a token.
 - Static abilities read from permanents, replacement effects other than the commander's, dependencies between effects (613.8 is flagged `partial`), layer 3.
 - Phasing, day and night, "doesn't untap", SBAs 704.5e, k and r onward, CR 400.4a.
-- The right turn order after another player's extra turn (there is no extra-turn effect yet).
+- The right turn order after another player's extra turn (there is no extra-turn effect yet). (Done since: `turnOrder.ts`.)
 
 **Decisions made when the modules first ran together** are numbered in the header of `contracts.ts`; the ones a caller meets:
 - A seat is not passed for while its own object is on top of the stack (it holds priority until it passes, or sets "pass until").
@@ -1057,6 +1059,18 @@ again. What is left, with counts, is in `text/gaps.ts`.
   of that step and its question are dropped, the stack and every effect stay, creatures are removed
   from combat when the game leaves it (untapped when going back), and going back does not repeat the
   untap, the draw or a Saga's counter. What it did is said in the log (event `note`).
+- Turns and phases (`turnOrder.ts`, `effects/turns.ts`, `text/grammar/turns.ts`,
+  `turnsPlay.test.ts`): "take an extra turn after this one" (also a target player, several, and
+  "at the beginning of that turn's end step, ..."), "after this phase, there is an additional
+  combat phase" (also "followed by an additional main phase" and "untap it after this phase"),
+  "skip your next turn / draw step / untap step / upkeep / combat phase" and the static "skip your
+  draw step", "end the turn", "end the combat phase", "remove it from combat". After an extra turn
+  the order goes on from the player whose turn came before it (`TurnState.extra.after`), also when
+  that player has left. An extra turn or phase in a sentence of its own after "If you do" is left
+  by hand: the words do not say whether it was paid for. The view says when the turn or the phase
+  is an extra one (`SeatView.turn.extra`). The fix "go to a step" drops the extra phases that had
+  not begun, and, when it changes whose turn it is, the extra turns still waiting; the log names
+  what was dropped.
 - Amounts: "where X is ...", "for each ..." as a product (`Quantity.times`), cards in a hand or
   graveyard, and what happened this turn (`Quantity.happened`, `ConditionIR.happened`): spells
   cast, life gained or lost, creatures that died, attackers. The turn's log is `TurnState.log`.

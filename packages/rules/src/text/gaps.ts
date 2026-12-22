@@ -63,6 +63,13 @@
 // and M damage to each other creature", "each other opponent", "for each player being attacked",
 // "the difference", "plus N" and "minus N", "the sacrificed creature's power", "one of them" of
 // the cards milled together, and a static "+X/+X" by an amount read from copiable values.
+// Also closed, with turns and phases (grammar/turns.ts): extra turns "after this one", also with
+// one instruction "at the beginning of that turn's end step"; additional combat and main phases
+// "after this phase"; "end the turn" and "end the combat phase"; a player's next turn, draw, untap
+// or upkeep step or combat phase skipped, and the same every turn by a static ability; "remove
+// ... from combat"; "untap all creatures that attacked this turn". Still by hand: an extra turn
+// or phase in a sentence of its own after "If you do, ..." (settleTurns.ts: the card does not say
+// whether it was paid for).
 // Also closed, with later times and restrictions: "until the end of your next turn", "until the
 // beginning of your next end step" and "until your next upkeep" on control, pumps and grants; a
 // permanent just exiled that returns "under their control at the beginning of their next end
@@ -265,9 +272,9 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'extra-turns-and-phases',
-    what: 'Extra turns, additional combat phases, ending the turn or the combat, and skipped steps or turns (CR 500.7, 500.8, 723).',
-    example: 'Take an extra turn after this one.',
-    survey: 13,
+    what: 'What is said about one extra turn beyond a single instruction for its end step ("skip the untap step of that turn"), extra steps (CR 500.9), an extra phase "after your next combat phase", a turn skipped by a static ability, and controlling another player\'s turn. Read: "take an extra turn after this one" (also with "at the beginning of that turn\'s end step, ..."), "after this phase, there is an additional combat phase [followed by an additional main phase]", "end the turn", "end the combat phase", "skips their next turn / draw step / untap step / upkeep / combat phase", static "skip your draw step", and "remove ... from combat" (CR 500.7, 500.8, 500.11, 614.10, 725).',
+    example: 'Take an extra turn after this one. Skip the untap step of that turn.',
+    survey: 4,
     compiledAs: 'unread',
     spell: true,
   },

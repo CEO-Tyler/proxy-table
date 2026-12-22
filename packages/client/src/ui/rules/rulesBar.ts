@@ -145,9 +145,12 @@ export class RulesBar {
     const mine = view.turn.active === me;
     const playing = view.stage === 'playing';
     setText(this.turn, playing ? 'Turn ' + view.turn.number : 'Mulligans');
-    setText(this.who, mine ? 'Your turn' : seatName(names, view.turn.active) + "'s turn");
+    // An extra turn or phase is said so (CR 500.7, 500.8), so that nobody wonders why the order changed.
+    const extra = playing ? view.turn.extra : undefined;
+    const turnWord = extra?.turn ? 'extra turn' : 'turn';
+    setText(this.who, mine ? 'Your ' + turnWord : seatName(names, view.turn.active) + "'s " + turnWord);
     this.who.classList.toggle('me', mine);
-    setText(this.stepName, playing ? STEP_LABEL[view.turn.step] : '');
+    setText(this.stepName, playing ? STEP_LABEL[view.turn.step] + (extra?.phase ? ' (extra phase)' : '') : '');
 
     // ---- the steps ----
     const stops = me === null ? null : view.players[me]?.stops;

@@ -48,6 +48,7 @@ import { chooseValue, roll } from './effects/chance.js';
 import { combatRule, becomeBlocked } from './effects/combat.js';
 import { designate } from './effects/designations.js';
 import { endLooks, look, revealUntil } from './effects/looks.js';
+import { endTurn, extraPhase, extraTurn, removeFromCombat, skip } from './effects/turns.js';
 
 // ---------------------------------------------------------------------------------------------
 // The driver
@@ -149,7 +150,7 @@ export function fingerprint(state: GameState, self: ObjId): number {
   const text = JSON.stringify([
     Object.entries(state.objects).filter(([id]) => id !== self), { ...state.zones, stack: state.zones.stack.filter((id) => id !== self) },
     state.players, state.effects, state.replacements, state.ruleEffects, state.shields ?? [], state.playerRules ?? [], state.combatRules ?? [], state.delayed, state.pendingTriggers,
-    state.turn.combat, state.turn.extraTurns, state.stage,
+    state.turn.combat, state.turn.extraTurns, state.turn.extraPhases ?? [], state.turn.skips ?? [], state.stage,
   ]);
   // FNV-1a, 32 bits.
   let h = 0x811c9dc5;
@@ -222,6 +223,7 @@ const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   becomeBlocked,
   look,
   revealUntil,
+  extraTurn, extraPhase, endTurn, endCombat: endTurn, _endTurn: endTurn, skip, removeFromCombat,
 };
 
 function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
