@@ -58,7 +58,10 @@ export function may(run: Run, step: StepOf<'may'>, answers: Answer[] | null): Ou
   const only = step.body.steps.length === 1 ? step.body.steps[0] : undefined;
   const done = only === undefined ? undefined : DONE_AS[only.op];
   const gate = (steps: QStep[]): QStep[] => (done === undefined || steps.length === 0 ? steps : [{ op: 'if', cond: { c: 'result', of: done }, then: { steps: steps as StepIR[] } }]);
-  const then: QStep[] = [...(step.ifYouDo?.steps ?? [])];
+  // "You may discard a card. If you do, it deals 1 damage": a discarded card deals no damage, so "it" is
+  // the source of the ability (CR 608.2c, 608.2h), not the card the discard left behind as "it".
+  const byIt = (s: StepIR): StepIR => (only?.op === 'discard' && s.op === 'damage' && s.from?.t === 'it' ? { ...s, from: { t: 'self' } } : s);
+  const then: QStep[] = (step.ifYouDo?.steps ?? []).map(byIt);
   if (step.whenYouDo) then.push({ op: '_reflexive', effect: step.whenYouDo, text: describe(step.whenYouDo) });
   return [...step.body.steps, ...gate(then)];
 }

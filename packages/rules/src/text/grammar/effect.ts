@@ -523,8 +523,11 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
         continue;
       }
     }
-    // Not read: skip to the next joiner after which a clause reads, and keep the words.
-    let k = i + 1;
+    // Not read: skip to the next joiner after which a clause reads, and keep the words. A sentence
+    // that begins with a condition nobody read ("If this is the second time ..., X") stays whole: X
+    // on its own would be done whether or not the condition holds (CR 608.2c).
+    const first = t[i];
+    let k = i === from && first?.k === 'word' && first.w === 'if' ? to : i + 1;
     while (k < to) {
       const jj = at(t, k, joiner, c);
       if (jj !== null && jj < to && clause(t, jj, c) !== null) break;
