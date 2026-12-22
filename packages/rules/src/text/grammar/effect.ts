@@ -42,7 +42,8 @@ const amountEach: P<Quantity> = map(seq(alt(amount, thatMany), opt(forEach)), ([
 const eachAfter = (n: Quantity, each: Quantity): Quantity | null => withForEach(n, each);
 
 const draw: P<Steps> = alt(
-  map(seq(opt(who), word('draw', 'draws'), count, cards, opt(forEach)), ([p, , n, , each]) => {
+  // ("draw an additional card" in an ability that answers a draw is a card like any other, CR 121.1.)
+  map(seq(opt(who), word('draw', 'draws'), count, opt(word('additional')), cards, opt(forEach)), ([p, , n, , , each]) => {
     const q = withForEach(n, each);
     return q === null ? null : one({ op: 'draw', who: subjectOr(p), n: q });
   }),
@@ -277,7 +278,7 @@ const nextUntap = alt(
 const oneShotRule: P<Steps> = alt(
   map(seq(objectRef, ruleWords, duration), ([what, rules, dur]) =>
     rules.map((rule, i): StepIR => ({ op: 'rule', what: i === 0 ? what : { t: 'it' }, rule, dur }))),
-  map(seq(objectRef, nextUntap), ([what]) => one({ op: 'rule', what, rule: 'doesntUntap', dur: 'nextUntap' })),
+  map(seq(alt(objectRef, map(word('they'), (): Ref => ({ t: 'it' }))), nextUntap), ([what]) => one({ op: 'rule', what, rule: 'doesntUntap', dur: 'nextUntap' })),
   map(seq(objectRef, lit('(attacks|attack) this (turn|combat) if able')), ([what]) => one({ op: 'rule', what, rule: 'mustAttack', dur: 'untilEOT' })),
 );
 
@@ -599,8 +600,7 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     const onceIf = onceAndIf(t, s, c);
     if (onceIf && onceIf.i === e && out.cond === undefined) { out.oncePerTurn = true; out.cond = onceIf.v; return; }
     if (whole(sorceryOnly)) { out.sorcery = true; return; }
-    if (whole(onceEachTurn)) { out.oncePerTurn = true; return; }
-    const onlyIf = activateOnlyIf(t, s, c);
+    if (whole(onceEachTurn)) { out.oncePerTurn = true; return; }    const onlyIf = activateOnlyIf(t, s, c);
     if (onlyIf && onlyIf.i === e && out.cond === undefined) { out.cond = onlyIf.v; return; }
     // "This damage can't be prevented" (CR 615.12): said of the damage just before.
     const fixed = whole(noPrevention) ? unpreventable(out.steps) : null;

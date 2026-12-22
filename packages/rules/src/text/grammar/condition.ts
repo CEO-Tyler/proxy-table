@@ -2,13 +2,14 @@
 // effect (CR 608.2c).
 import type { Comparison, ConditionIR, Happening, ObjectFilter, Ref } from '../../ir.js';
 import type { P } from './kit.js';
-import { ahead, alt, lit, map, number, opt, punct, seq, tok, word } from './kit.js';
+import { ahead, alt, lazy, lit, map, number, opt, punct, seq, tok, word } from './kit.js';
 import { filterPhrase, sortFilter } from './filter.js';
 import { keywordName } from './vocab.js';
 import { namedCondition } from './named.js';
 import { anyCounterOnIt } from './conditionMore.js';
 import { conditionThisWay } from './thisWay.js';
 import { kickedCondition } from './keywordsMore.js';
+import { turnFactCondition } from './turnFacts.js';
 
 const atLeast: P<[Comparison, number]> = alt(
   map(seq(number, lit('or more')), ([n]) => ['>=', n] as [Comparison, number]),
@@ -202,6 +203,8 @@ const aboutOthers: P<ConditionIR> = alt<P<ConditionIR>[]>(
 
 /** The condition itself, after "if" or "as long as". */
 export const condition: P<ConditionIR> = alt<P<ConditionIR>[]>(
+  // What the turn's log keeps besides (turnFacts.ts), and several such facts joined by "or".
+  lazy(() => turnFactCondition),
   aboutOthers,
   aboutAttached,
   // "you control Brass Warden", "you control both Brass Warden and Tin Sentry": cards of the pool by name (named.ts).

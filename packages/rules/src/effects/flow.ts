@@ -1,6 +1,7 @@
 // Instructions that decide what happens next: "if", a coin flip, reflexive and delayed triggers
 // (CR 603.7, 603.12, 705).
 import { makePrompt, pushTask } from '../agenda.js';
+import { chars } from '../characteristics.js';
 import { clone } from '../clone.js';
 import { emit } from '../events.js';
 import type { AbilityOf, ConditionIR } from '../ir.js';
@@ -8,11 +9,12 @@ import { dataSpan } from '../ir.js';
 import { matchBody } from '../layers.js';
 import type { Answer } from '../prompts.js';
 import { newId, nextInt } from '../rng.js';
-import { condition } from '../triggers.js';
+import { condition, syncTurnLog } from '../triggers.js';
 import * as zones from '../zones.js';
 import type { Out, Run, StepOf } from './context.js';
 import { askFor, derivedOf, describe, filterEnv, players, quantity, sourceDerived } from './context.js';
 import { damagedObjects, mostDealtTo, resultItems } from './results.js';
+import { resolvedTimes, turnFact } from '../turnFacts.js';
 
 export function ifStep(run: Run, step: StepOf<'if'>, answers: Answer[] | null): Out {
   const { state } = run;
@@ -77,6 +79,8 @@ export function delayed(run: Run, step: StepOf<'delayed'>): Out {
 }
 
 function holdsNow(run: Run, cond: ConditionIR): boolean | null {
+  // What this very effect has done so far this turn counts (CR 608.2h): the log is brought up to date first.
+  if (cond.c === 'happened' || cond.c === 'turnFact' || (cond.c === 'is' && cond.filter.enteredThisTurn)) syncTurnLog(run.state, run.lib);
   switch (cond.c) {
     case 'is': {
       // What the instruction speaks of, as it is now or last was (CR 608.2h); nothing there, nothing true.
@@ -117,6 +121,18 @@ function holdsNow(run: Run, cond: ConditionIR): boolean | null {
       const [cmp, n] = cond.n;
       // "an opponent was dealt 4 or more": true of one of them; the other comparisons are not written on cards.
       return cmp === '>=' ? most >= n : cmp === '>' ? most > n : null;
+    }
+    // Facts of this turn (turnFacts.ts): how often this ability has resolved, and of what the effect speaks of.
+    case 'turnFact': {
+      if (cond.fact.k === 'resolved') {
+        const n = resolvedTimes(run.state, run.st);
+        return n === null ? null : n === cond.fact.nth;
+      }
+      return turnFact(run.state, cond.fact, {
+        controller: run.you,
+        idOf: (ref) => (ref.t === 'self' ? run.self : derivedOf(run, ref)?.id ?? null),
+        fits: (f, id) => matchBody(run.state, f, chars(run.state, run.lib, id), run.you, run.self, filterEnv(run)),
+      });
     }
     default: {
       const def = run.st.bindings.defender;

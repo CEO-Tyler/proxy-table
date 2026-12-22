@@ -7,7 +7,8 @@
 import { ask, makePrompt, pushTask, takeAnswer } from './agenda.js';
 import { abandonCast, isLegalTarget, effectSteps, isPermanentSpell, targetReqs } from './casting.js';
 import { fingerprint, fullyAutomatic, runEffects } from './effects.js';
-import { condition } from './triggers.js';
+import { condition, itOf } from './triggers.js';
+import { noteResolving } from './turnFacts.js';
 import { chars } from './characteristics.js';
 import type { StackModule } from './contracts.js';
 import { emit } from './events.js';
@@ -59,7 +60,9 @@ export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
       }
       // CR 603.4: an intervening "if" is checked again; when it is false the ability does nothing.
       if (st.ability?.kind === 'triggered' && st.ability.ifCond
-        && condition(state, lib, st.ability.ifCond, { controller: obj.controller, source: st.source, lki: st.sourceLki, ...(st.bindings.defender && 'player' in st.bindings.defender ? { defender: st.bindings.defender.player } : {}) }) === false) return go('finish');
+        && condition(state, lib, st.ability.ifCond, { controller: obj.controller, source: st.source, lki: st.sourceLki, it: itOf(state, lib, st.bindings), ...(st.bindings.defender && 'player' in st.bindings.defender ? { defender: st.bindings.defender.player } : {}) }) === false) return go('finish');
+      // "if this is the second time this ability has resolved this turn": counted as it starts to resolve (turnFacts.ts).
+      noteResolving(state, st);
       const steps = effectSteps(state, lib, obj);
       // What nobody read is resolved by hand as a whole: a stack item made by hand, an ability
       // without data, text the compiler understood nothing of (docs section 2.6).

@@ -186,7 +186,7 @@
      | Turn 4 (Elm): end step.
      events 3/3/3/3/3, seq 236; views b0072293f997a736 4999fbc428ec9ed7 833892dad2308d38 737ef3c5921f0f68 4e3a5c8bd1cf8ad5
 
-==== after 50 accepted actions: state c190b5e37425cd6b ====
+==== after 50 accepted actions: state dbea81ab9ce30ebb ====
 Ash sees
   turn 4 (Elm), end, priority Ash; waiting on Ash has priority
   stack (top first): -
@@ -478,7 +478,7 @@ a spectator sees
 #100 Elm {"t":"pass"} -> ok
      events 1/1/1/1/1, seq 377; views bcf578677bbb772d 9fe988428299f8ce 6d7ae2799cec8130 612e8db84e5e2a98 5b3947b8c2429776
 
-==== after 100 accepted actions: state b3ab28a037aaa3d5 ====
+==== after 100 accepted actions: state 1ceaeaa71d4a7473 ====
 Ash sees
   turn 8 (Elm), main1, priority Ash; waiting on Ash has priority
   stack (top first): Elm: Chalk Sentry 3 "vigilance, reach"
@@ -748,7 +748,7 @@ a spectator sees
      | Slag Trick 1 resolves.
      events 4/4/4/4/4, seq 494; views 8c91df7a844eab31 44f587033fa2c801 e82ab9f9faf4359c c755478f943eaa96 a0b1abc580f219b8
 
-==== after 150 accepted actions: state 393ba697ac3ecf8b ====
+==== after 150 accepted actions: state 28b6ee84fba228b9 ====
 Ash sees
   turn 10 (Bog), main1, priority Bog; waiting on Bog has priority
   stack (top first): Bog: Slag Relic 1
@@ -1044,7 +1044,7 @@ a spectator sees
      | Ash casts Moss Duelist 0.
      events 8/8/8/8/8, seq 642; views 3a9e4cd365ba0cdb 9e09835e0989fdc0 df3dbcb2e2d4168d 5a6b3fa5ef18c6a9 b6fa14e069695d49
 
-==== after 200 accepted actions: state 5fa0c3048bd71638 ====
+==== after 200 accepted actions: state f6bfdc16c6ebf81f ====
 Ash sees
   turn 13 (Ash), main2, priority Ash; waiting on Ash has priority
   stack (top first): Ash: Moss Duelist 0 "doubleStrike"
@@ -1326,7 +1326,7 @@ a spectator sees
 #252 Elm {"t":"pass"} -> ok
      events 1/1/1/1/1, seq 767; views 1ec65e52ed4530e2 f4c8b365cb3f03af 8e0ad5f68135091c ce0044901212e752 4ad428e85d47f038
 
-==== after 250 accepted actions: state 8167af99ef468f76 ====
+==== after 250 accepted actions: state fe251666cc91442f ====
 Ash sees
   turn 15 (Dawn), combatDamage, priority Ash; waiting on Ash has priority
   stack (top first): Bog: Slag Mourner 1 "Whenever another creature dies, you gain 1 life."; Bog: Slag Mourner 1 "Whenever another creature dies, you gain 1 life."
@@ -1602,4 +1602,4 @@ a spectator sees
 #300 Ash {"t":"cast","obj":"oenp8tu1p1t","face":"front"} -> ok
      events 1/1/1/1/1, seq 890; views c6d231b3aac4538c ff3dc6616e364445 608122c5cc5cef20 496f6039e79d95fd 8a53ab1b01384015
 
-final state ee241bccf53e3e8d, v 298, turn 17
+final state 61f29ceeb2afc38e, v 298, turn 17

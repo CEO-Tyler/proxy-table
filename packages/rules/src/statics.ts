@@ -19,6 +19,7 @@ import { faceOf, findDef, manaValueOf, printedValues } from './library.js';
 import { countersOf } from './filterMore.js';
 import type { ContinuousEffect, CopiableValues, GameObject, GameState, ObjId, Seat } from './state.js';
 import { apnapOrder, happened, isPlaying, objectsIn, readTurnLog } from './state.js';
+import { turnFact } from './turnFacts.js';
 
 const cmp = (a: number, c: Comparison, b: number): boolean =>
   c === '<' ? a < b : c === '<=' ? a <= b : c === '=' ? a === b : c === '>=' ? a >= b : c === '>' ? a > b : a !== b;
@@ -162,8 +163,10 @@ function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printe
       if (blocking !== undefined && (combat?.blockers.some((b) => b.id === source) ?? false) !== blocking) return false;
       return matchesPrinted(f, me, you, source, undefined, all);
     }
+    // Of "~" and of what it is attached to; a filter cannot be asked here (copiable values only).
+    case 'turnFact': return turnFact(state, c.fact, { controller: you, idOf: (ref) => (ref.t === 'self' ? source : ref.t === 'enchanted' || ref.t === 'equipped' ? attached()?.obj.id ?? null : undefined) });
     case 'happened': {
-      const n = happened(state, c.what, c.who, you);
+      const n = happened(state, c.what, c.who, you, c.of);
       return c.n ? cmp(n, c.n[0], c.n[1]) : n >= 1;
     }
     case 'attacked': {

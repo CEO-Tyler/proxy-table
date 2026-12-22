@@ -14,6 +14,7 @@ import type { Answer, Prompt, PromptGroup } from '../prompts.js';
 import { newId } from '../rng.js';
 import type { Binding, ContinuousEffect, Derived, EffectDuration, GameObject, GameState, Json, Modification, MoveRequest, ObjId, RuleEffect, Seat, StackData, Target, TaskOf, ZoneName } from '../state.js';
 import { apnapOrder, findObject, getObject, isPlaying, makeMoveRequest, opponentsOf, happened, stamp, zoneList } from '../state.js';
+import { syncTurnLog } from '../triggers.js';
 import * as zones from '../zones.js';
 import type { ResultLog } from './results.js';
 import { resultAmount, resultObjects } from './results.js';
@@ -296,7 +297,8 @@ export function quantity(run: Run, q: Quantity): number | null {
     const n = quantity(run, q.of);
     return n === null ? null : n * q.times;
   }
-  if ('happened' in q) return happened(run.state, q.happened, q.who, run.you);
+  // What this very effect has done so far counts (CR 608.2h): the log is brought up to date first.
+  if ('happened' in q) { syncTurnLog(run.state, run.lib); return happened(run.state, q.happened, q.who, run.you); }
   if ('result' in q) return resultAmount(run, q);
   if ('total' in q) {
     const seen = spokenOf(run, q.of);

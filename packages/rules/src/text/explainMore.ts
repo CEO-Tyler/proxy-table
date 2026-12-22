@@ -37,6 +37,7 @@ export function moreSuffixes(f: ObjectFilter, many: boolean, refText: (r: Ref) =
     out.push('with ' + stat + ' ' + (THAN[f.powerVs.cmp] ?? '') + ' ' + owner + ' ' + (f.powerVs.ofStat ?? stat));
   }
   if (f.notRef) out.push('other than ' + refText(f.notRef));
+  if (f.enteredThisTurn) out.push('that entered this turn');
   if (f.anyOf) {
     const each = f.anyOf.map((g) => [...(g.keyword ? ['with ' + KEYWORDS[g.keyword].name.toLowerCase()] : []), ...moreSuffixes(g, many, refText)].join(' '));
     out.push(each.map((s, i) => (i === 0 ? s : s.replace(/^with /, ''))).join(' or '));
