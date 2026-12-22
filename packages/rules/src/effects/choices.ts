@@ -10,7 +10,7 @@ import type { Answer } from '../prompts.js';
 import type { Seat } from '../state.js';
 import { apnapOrder, opponentsOf } from '../state.js';
 import type { Out, QStep, Run, StepOf } from './context.js';
-import { MANUAL, askFor, chosenOf, describe, players, quantity, whole } from './context.js';
+import { MANUAL, askFor, chosenOf, describe, filterEnv, players, quantity, whole } from './context.js';
 
 export function modal(run: Run, step: StepOf<'modal'>, answers: Answer[] | null): Out {
   const { state, lib } = run;
@@ -93,7 +93,7 @@ export function playerChooses(run: Run, step: Extract<StepIR, { op: 'chooses' }>
   // Among their own permanents, or (filter.zone 'hand') the cards in their hand, which nobody else sees.
   const hand = step.filter.zone === 'hand';
   const from = allChars(state, lib, hand ? 'hand' : 'battlefield')
-    .filter((d) => (hand ? d.owner === seat && matchBody(state, { ...step.filter, controller: 'any' }, d, seat, run.self) : d.controller === seat && matchesObjectFilter(state, { ...step.filter, controller: 'any' }, d, seat, run.self))).map((d) => d.id);
+    .filter((d) => (hand ? d.owner === seat && matchBody(state, { ...step.filter, controller: 'any' }, d, seat, run.self) : d.controller === seat && matchesObjectFilter(state, { ...step.filter, controller: 'any' }, d, seat, run.self, filterEnv(run)))).map((d) => d.id);
   if (!answers && from.length > n && n > 0) {
     return askFor(run, makePrompt(state, {
       seat, for: run.obj.id, title: 'choosing for an effect', ...(hand ? { private: true } : {}),

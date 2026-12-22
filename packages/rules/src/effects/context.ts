@@ -7,6 +7,8 @@ import { allChars, chars, controllerOf } from '../characteristics.js';
 import { emit } from '../events.js';
 import type { Duration, EffectIR, ObjectFilter, PlayerRef, Quantity, Ref, StepIR } from '../ir.js';
 import { matchesObjectFilter } from '../layers.js';
+import type { FilterEnv } from '../filterMore.js';
+import { countersOf } from '../filterMore.js';
 import type { CardLibrary } from '../library.js';
 import type { Answer, Prompt, PromptGroup } from '../prompts.js';
 import { newId } from '../rng.js';
@@ -15,7 +17,9 @@ import { apnapOrder, findObject, getObject, isPlaying, makeMoveRequest, opponent
 import * as zones from '../zones.js';
 
 /** An instruction in the queue: the IR's own, or the reflexive trigger a "when you do" leaves behind (CR 603.12). */
-export type QStep = StepIR | { op: '_reflexive'; effect: EffectIR; text: string };
+export type QStep = StepIR | { op: '_reflexive'; effect: EffectIR; text: string }
+  /** The controller picks one of what of names; it becomes "it" for the instruction that follows (Ref oneOf, effects/pick.ts). */
+  | { op: '_pick'; of: Ref };
 
 export interface Memo {
   obj: ObjId | null;
@@ -111,8 +115,10 @@ export function objectsOf(run: Run, ref: Ref): ObjId[] {
       const seen = spokenOf(run, ref.filter);
       if (seen === null) return [];
       const zone = seen.filter.zone ?? 'battlefield';
-      return allChars(state, lib, zone).filter((d) => (seen.seat === undefined || d.controller === seen.seat) && matchesObjectFilter(state, seen.filter, d, run.you, run.self)).map((d) => d.id);
+      return allChars(state, lib, zone).filter((d) => (seen.seat === undefined || d.controller === seen.seat) && matchesObjectFilter(state, seen.filter, d, run.you, run.self, filterEnv(run))).map((d) => d.id);
     }
+    // The driver asks which one before the instruction runs (effects/pick.ts); reached any other way, nobody was asked.
+    case 'oneOf': run.blind = 'which one was meant'; return [];
     case 'enchanted': case 'equipped': {
       const src = run.self !== null ? findObject(state, run.self) : undefined;
       const to = src ? src.attachedTo : run.st.sourceLki?.attachedTo ?? null;
@@ -155,6 +161,11 @@ export function players(run: Run, who: PlayerRef, whoRef?: Ref): Seat[] {
   switch (who) {
     case 'you': return alive([run.you]);
     case 'eachOpponent': return opponentsOf(state, run.you);
+    case 'eachOtherOpponent': {
+      // Every opponent but the player the event was about; when nobody was, nothing is guessed.
+      const that = players(run, 'thatPlayer');
+      return that.length === 0 ? [] : opponentsOf(state, run.you).filter((s) => !that.includes(s));
+    }
     case 'eachPlayer': return apnapOrder(state);
     case 'targetPlayer': case 'targetOpponent': {
       // Without a whoRef (IR written by hand): the first player among the targets.
@@ -198,14 +209,70 @@ export function players(run: Run, who: PlayerRef, whoRef?: Ref): Seat[] {
 
 /** The characteristics a reference speaks of, also for an object that is gone (CR 608.2h). */
 export function derivedOf(run: Run, ref: Ref): Derived | null {
+  // "the sacrificed creature": what was sacrificed to pay for the ability, as it last was (CR 608.2h).
+  if (ref.t === 'bound' && ref.name === SACRIFICED) {
+    const paid = run.st.paid.sacrificed[0];
+    const was = paid === undefined ? lastSacrificed(run.state, run.you) : leftAs(run.state, paid);
+    if (!was) run.blind = 'what was sacrificed';
+    return was;
+  }
   const id = objectsOf(run, ref)[0];
   const here = id === undefined ? undefined : findObject(run.state, id);
+  // What an instruction just took off the battlefield is spoken of as it last was there (CR 608.2h).
+  // Only what left since this spell or ability was put on the stack: a card that was already in a
+  // graveyard is spoken of as the card it is.
+  if (ref.t === 'it' && id !== undefined && here && here.zone !== 'battlefield') {
+    const since = announced(run);
+    const was = since === null ? null : leftAs(run.state, id, since);
+    if (was) return was;
+  }
   // What left the battlefield is spoken of as it last was there (CR 603.10a, 608.2h), not as the card it is now.
   const itLki = run.st.bindings.itLki;
   const past = ref.t === 'self' ? run.st.sourceLki : ref.t === 'it' && itLki && 'lki' in itLki ? itLki.lki : null;
   if (past && (!here || here.zone !== 'battlefield')) return past;
   if (id !== undefined) return chars(run.state, run.lib, id);
   return past;
+}
+
+/** The binding name of what was sacrificed as a cost (the reader's "the sacrificed creature's power"). */
+export const SACRIFICED = 'sacrificed';
+
+/**
+ * A permanent as it last was on the battlefield, by the id it had there or the id of what it
+ * became, from the event of its leaving (CR 608.2h). since: only if it left after the event with
+ * that number. state.events is a ring: a leaving that fell off it is not known any more.
+ */
+export function leftAs(state: GameState, id: ObjId, since = -1): Derived | null {
+  for (let i = state.events.length - 1; i >= 0; i--) {
+    const ev = state.events[i];
+    if (!ev || ev.seq <= since) break;
+    const b = ev.e;
+    if (b.k === 'zone' && b.from === 'battlefield' && (b.old === id || b.new === id)) return b.lki;
+  }
+  return null;
+}
+
+/** The number of the event that put this spell or ability on the stack; null when the ring no longer has it. */
+function announced(run: Run): number | null {
+  for (let i = run.state.events.length - 1; i >= 0; i--) {
+    const ev = run.state.events[i];
+    if (ev && (ev.e.k === 'cast' || ev.e.k === 'activate' || ev.e.k === 'trigger') && ev.e.obj === run.obj.id) return ev.seq;
+  }
+  return null;
+}
+
+/** What the player last sacrificed, as it last was: the reader asks only right after "you may sacrifice ... If you do" (text/settleMore.ts). */
+function lastSacrificed(state: GameState, seat: Seat): Derived | null {
+  for (let i = state.events.length - 1; i >= 0; i--) {
+    const b = state.events[i]?.e;
+    if (b && b.k === 'zone' && b.from === 'battlefield' && b.cause === 'sacrifice' && b.lki.controller === seat) return b.lki;
+  }
+  return null;
+}
+
+/** What a filter may ask about the game around an object while an instruction runs (filterMore.ts). */
+export function filterEnv(run: Run): FilterEnv {
+  return { lib: run.lib, look: (ref) => derivedOf(run, ref) };
 }
 
 /** A number, worked out now (CR 608.2h); null when the engine cannot tell. */
@@ -216,7 +283,7 @@ export function quantity(run: Run, q: Quantity): number | null {
     const seen = spokenOf(run, q.count);
     if (seen === null) return null;
     const zone = seen.filter.zone ?? 'battlefield';
-    return allChars(run.state, run.lib, zone).filter((d) => (seen.seat === undefined || d.controller === seen.seat) && matchesObjectFilter(run.state, seen.filter, d, run.you, run.self)).length;
+    return allChars(run.state, run.lib, zone).filter((d) => (seen.seat === undefined || d.controller === seen.seat) && matchesObjectFilter(run.state, seen.filter, d, run.you, run.self, filterEnv(run))).length;
   }
   if ('times' in q) {
     const n = quantity(run, q.of);
@@ -226,7 +293,7 @@ export function quantity(run: Run, q: Quantity): number | null {
   if ('total' in q) {
     const seen = spokenOf(run, q.of);
     if (seen === null) return null;
-    const of = allChars(run.state, run.lib, seen.filter.zone ?? 'battlefield').filter((d) => (seen.seat === undefined || d.controller === seen.seat) && matchesObjectFilter(run.state, seen.filter, d, run.you, run.self));
+    const of = allChars(run.state, run.lib, seen.filter.zone ?? 'battlefield').filter((d) => (seen.seat === undefined || d.controller === seen.seat) && matchesObjectFilter(run.state, seen.filter, d, run.you, run.self, filterEnv(run)));
     const each = of.map((d) => (q.total === 'manaValue' ? d.manaValue : (q.total === 'power' ? d.power : d.toughness) ?? 0));
     return q.greatest ? each.reduce((a, b) => Math.max(a, b), 0) : each.reduce((a, b) => a + b, 0);
   }
@@ -245,7 +312,18 @@ export function quantity(run: Run, q: Quantity): number | null {
   }
   if ('countersOn' in q) {
     const d = derivedOf(run, q.countersOn);
-    return d ? d.counters[q.kind] ?? 0 : null;
+    return d ? countersOf(d.counters, q.kind) : null;
+  }
+  if ('minus' in q) {
+    const a = quantity(run, q.minus[0]);
+    const b = quantity(run, q.minus[1]);
+    return a === null || b === null ? null : a - b;
+  }
+  if ('players' in q) {
+    // CR 506.2: the players being attacked now, each once; planeswalkers and battles are not players.
+    const seats = new Set<Seat>();
+    for (const a of run.state.turn.combat?.attackers ?? []) if (a.target && 'player' in a.target) seats.add(a.target.player);
+    return seats.size;
   }
   const b = run.st.bindings[q.bound];
   return b && 'n' in b ? b.n : null;

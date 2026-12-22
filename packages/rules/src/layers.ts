@@ -11,10 +11,13 @@ import type { Color } from '@proxytable/shared';
 import type { LayersModule } from './contracts.js';
 import type { AbilityIR, Comparison, KeywordId, ObjectFilter, Quantity } from './ir.js';
 import { BASIC_LAND_MANA, tapForMana } from './ir.js';
+import { clone } from './clone.js';
 import { manaValueOf } from './library.js';
 import type { ContinuousEffect, CopiableValues, Derived, DerivedAbility, GameState, Layer, Modification, ObjId, Seat } from './state.js';
 import { findObject, hasSubtype, LAYERS, STEPS } from './state.js';
 import { staticEffects } from './statics.js';
+import type { FilterEnv } from './filterMore.js';
+import { hasMore, matchesMore } from './filterMore.js';
 
 // ---------------------------------------------------------------------------------------------
 // Building blocks shared with characteristics.ts
@@ -142,13 +145,13 @@ const compare = (cmp: Comparison, a: number, b: number): boolean => {
  * filter's "you" is; source is the object "other" and "nameIsSelf" refer to. Reads d as it is NOW,
  * which is why layers re-evaluate filters at each effect (CR 613.5). Zone defaults to the battlefield.
  */
-export function matchesObjectFilter(state: GameState, f: ObjectFilter, d: Derived, controller: Seat, source: ObjId | null): boolean {
+export function matchesObjectFilter(state: GameState, f: ObjectFilter, d: Derived, controller: Seat, source: ObjId | null, env?: FilterEnv): boolean {
   if (d.zone !== (f.zone ?? 'battlefield')) return false;
-  return matchBody(state, f, d, controller, source);
+  return matchBody(state, f, d, controller, source, env);
 }
 
 /** matchesObjectFilter without the zone: for objects that are judged as they would be elsewhere (a spell, a card entering). */
-export function matchBody(state: GameState, f: ObjectFilter, d: Derived, controller: Seat, source: ObjId | null): boolean {
+export function matchBody(state: GameState, f: ObjectFilter, d: Derived, controller: Seat, source: ObjId | null, env?: FilterEnv): boolean {
   if (f.types && !f.types.some((t) => d.types.includes(t))) return false;
   if (f.allTypes && !f.allTypes.every((t) => d.types.includes(t))) return false;
   if (f.allSubtypes && !f.allSubtypes.every((s) => hasSubtype(d, s))) return false;
@@ -172,7 +175,9 @@ export function matchBody(state: GameState, f: ObjectFilter, d: Derived, control
   if (f.name !== undefined && d.name.toLowerCase() !== f.name.toLowerCase()) return false;
   if (f.attacking !== undefined && (state.turn.combat?.attackers.some((a) => a.id === d.id) ?? false) !== f.attacking) return false;
   if (f.blocking !== undefined && (state.turn.combat?.blockers.some((b) => b.id === d.id) ?? false) !== f.blocking) return false;
-  if (f.not && matchBody(state, f.not, d, controller, source)) return false;
+  if (f.not && matchBody(state, f.not, d, controller, source, env)) return false;
+  // Counters, damage, attachments, combat and comparisons with another object (filterMore.ts).
+  if (hasMore(f) && !matchesMore(state, f, d, source, env, (g) => matchBody(state, g, d, controller, source, env))) return false;
   return true;
 }
 
@@ -195,6 +200,9 @@ function readsOf(f: ObjectFilter): number {
   if (f.toughness) m |= TOUGHNESS;
   if (f.manaValue) m |= VALUE;
   if (f.name !== undefined) m |= NAME;
+  if (f.colorCount) m |= COLORS;
+  if (f.powerVs) m |= POWER | TOUGHNESS;
+  for (const g of f.anyOf ?? []) m |= readsOf(g);
   if (f.not) m |= readsOf(f.not);
   return m;
 }
@@ -359,6 +367,31 @@ export const applyLayers: LayersModule['applyLayers'] = (state, lib, base) => {
   // CR 611.3: the effects of static abilities are read from the battlefield now, never stored.
   const derived = staticEffects(state, lib);
   const plan = state.effects.length === 0 && derived.length === 0 ? null : planEffects(state, derived);
+  const env: FilterEnv = { lib };
+  // CR 613.8a: "creatures with power 4 or greater have trample" depends on everything that changes
+  // power. Such an effect is rare: only then are the layers run once more, on a copy, to learn the
+  // power and toughness its filter should see.
+  let settled: Map<ObjId, [number | null, number | null]> | null = null;
+  if (plan && plan.slice(0, FIRST_PT_LAYER).some((list) => list.some((p) => (p.reads & (POWER | TOUGHNESS)) !== 0))) {
+    const copy = bf.map((d) => clone(d));
+    runLayers(state, copy, Object.fromEntries(copy.map((d) => [d.id, d])), plan, env, null);
+    settled = new Map(copy.map((d) => [d.id, [d.power, d.toughness]]));
+  }
+  runLayers(state, bf, base, plan, env, settled);
+  // A static ability that an effect gave a permanent, and that would itself change characteristics,
+  // is not applied (statics.ts reads copiable values): the permanent says "check this".
+  for (const d of bf) {
+    if (d.abilities.some((a) => a.origin.k === 'effect' && a.ir.kind === 'static' && (a.ir.zone === undefined || a.ir.zone === 'battlefield') && a.ir.mods.some((m) => !('rule' in m)))) d.partial = true;
+  }
+};
+
+const FIRST_PT_LAYER = LAYERS.indexOf('7a');
+
+/** One pass over the layers for the battlefield objects bf (those of base). */
+function runLayers(
+  state: GameState, bf: Derived[], base: Record<ObjId, Derived | undefined>, plan: Prepared[][] | null, env: FilterEnv,
+  settled: Map<ObjId, [number | null, number | null]> | null,
+): void {
   const retype = new Set<ObjId>();
 
   for (const [index, layer] of LAYERS.entries()) {
@@ -373,7 +406,7 @@ export const applyLayers: LayersModule['applyLayers'] = (state, lib, base) => {
         }
       }
     }
-    for (const { e, suspect } of plan?.[index] ?? []) {
+    for (const { e, suspect, reads } of plan?.[index] ?? []) {
       const affected = e.affected;
       if ('locked' in affected) {
         for (const id of affected.locked) {
@@ -381,8 +414,13 @@ export const applyLayers: LayersModule['applyLayers'] = (state, lib, base) => {
           if (d && d.zone === 'battlefield') touch(e, d, suspect, retype);
         }
       } else {
+        // CR 613.8: a filter that asks about power or toughness in a layer before they are worked
+        // out is judged by what they come to (settled), not by the printed numbers.
+        const ahead = settled !== null && index < FIRST_PT_LAYER && (reads & (POWER | TOUGHNESS)) !== 0;
         for (const d of bf) {
-          if (matchesObjectFilter(state, affected.filter, d, e.controller, e.source)) touch(e, d, suspect, retype);
+          const s = ahead ? settled.get(d.id) : undefined;
+          const as = s ? { ...d, power: s[0], toughness: s[1] } : d;
+          if (matchesObjectFilter(state, affected.filter, as, e.controller, e.source, env)) touch(e, d, suspect, retype);
         }
       }
     }
@@ -402,7 +440,7 @@ export const applyLayers: LayersModule['applyLayers'] = (state, lib, base) => {
     // CR 306.5b-c: a planeswalker's loyalty is the loyalty counters on it.
     d.loyalty = d.types.includes('planeswalker') ? d.counters['loyalty'] ?? 0 : null;
   }
-};
+}
 
 function touch(e: ContinuousEffect, d: Derived, suspect: boolean, retype: Set<ObjId>): void {
   applyMod(e, d, retype);

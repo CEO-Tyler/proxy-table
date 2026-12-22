@@ -42,6 +42,7 @@ import { life, damage, fight, prevent } from './effects/damage.js';
 import { modal, may, choosePlayer, playerChooses } from './effects/choices.js';
 import { ifStep, flip, reflexive, delayed } from './effects/flow.js';
 import { counter, pay } from './effects/counterspells.js';
+import { pick, splitOneOf } from './effects/pick.js';
 
 // ---------------------------------------------------------------------------------------------
 // The driver
@@ -86,6 +87,9 @@ export function runEffects(state: GameState, lib: CardLibrary, t: TaskOf<'resolv
   for (;;) {
     const step = memo.q[0];
     if (!step) break;
+    // "One of them": the pick first, then the instruction about what was picked (effects/pick.ts).
+    const split = answers === null ? splitOneOf(step) : null;
+    if (split) { memo.q.splice(0, 1, ...split); continue; }
     const below = state.agenda.length;
     run.blind = null;
     // "If you can't, ..." next (ConditionIR couldNot): whether this instruction changes anything is kept for it.
@@ -188,6 +192,7 @@ const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   chooses: playerChooses,
   may,
   _reflexive: reflexive,
+  _pick: pick,
   delayed,
   attach: attachStep,
   counter,
