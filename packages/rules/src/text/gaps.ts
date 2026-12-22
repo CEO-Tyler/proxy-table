@@ -14,7 +14,11 @@
 // additional costs, and several trigger events. Closed in Stage 6: "where X is" and counted
 // amounts, conditions inside effects, what happened this turn, modes with costs, invented keyword
 // actions, Sagas, mana kept for a turn, proliferate, coin flips, prevention for a turn, and the
-// Nth spell of a turn.
+// Nth spell of a turn. Closed with the text-shape and condition work: modes without bullets on
+// instants and sorceries, numbered and dashless labels, continuation lines, two abilities in one
+// sentence, "you may choose both" on a condition (modal.maxIf), conditions about other players
+// (forPlayer), about what the source is attached to, and about the instruction before ("If you
+// can't", "If they don't", "If that target is ...").
 
 export interface IrGap {
   id: string;
@@ -30,6 +34,21 @@ export interface IrGap {
 }
 
 export const IR_GAPS: readonly IrGap[] = [
+  {
+    id: 'conditions-not-read',
+    what: 'Conditions the grammar has no words for: about what was just made ("if you don\'t already control one"), about owners ("you own more creatures than ..."), about a phase ("during your main phase") and "If you can\'t" / "If they don\'t" after anything but a plain instruction or a counter-unless-pays (CR 608.2c).',
+    example: "When ~ enters, create a Treasure token if you don't already control one.",
+    survey: 4,
+    compiledAs: 'partial: the clause, or the condition alone, is a manual step',
+  },
+  {
+    id: 'text-shape',
+    what: 'Shapes of text that are not split: a mode list under a header the reader does not know ("Choose one that hasn\'t been chosen —"), a line on a permanent that goes on from an ability that is itself unread, and three or more abilities in one sentence.',
+    example: "Choose one that hasn't been chosen —\nDraw a card.\nYou gain 2 life.",
+    survey: 3,
+    compiledAs: 'unread: the header and each line stay as they are written',
+    spell: true,
+  },
   {
     id: 'group-payments',
     what: 'A payment by a group, or one with a choice in it: "each opponent may pay {2}", "any player may pay", "pay {X}" inside an effect (CR 118.12). StepIR pay names one player and a fixed cost.',
