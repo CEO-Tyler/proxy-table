@@ -311,7 +311,7 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
           const min = Math.min(modal.min, modal.modes.length);
           const prompt = makePrompt(state, {
             seat, for: obj.id, title: 'choosing modes',
-            body: { k: 'modes', min, max: Math.min(modal.max, modal.modes.length), texts: modeTexts(state, lib, obj, modal).map((text, i) => text + modeCostNote(state, lib, obj, modal, i)) },
+            body: { k: 'modes', min, max: modalMax(state, lib, obj, modal), texts: modeTexts(state, lib, obj, modal).map((text, i) => text + modeCostNote(state, lib, obj, modal, i)) },
             default: { k: 'modes', modes: suggestedModes(state, lib, obj, steps, modal) },
           });
           ask(state, prompt, { ...t, stage: 1 });
@@ -581,6 +581,16 @@ export function targetSlots(steps: readonly StepIR[], modes: readonly number[]):
   };
   walk(chosen);
   return [...found.keys()].sort((a, b) => a - b).map((i) => ({ i, req: found.get(i) as TargetReq }));
+}
+
+/**
+ * The most modes that may be chosen now (CR 700.2): more when the card says so and its condition
+ * holds as the modes are chosen ("If you control a Plains, you may choose both", CR 601.2b). A
+ * condition the engine cannot tell leaves the printed number.
+ */
+export function modalMax(state: GameState, lib: CardLibrary, obj: GameObject, modal: Extract<StepIR, { op: 'modal' }>): number {
+  const more = modal.maxIf !== undefined && condition(state, lib, modal.maxIf.cond, { controller: obj.controller, source: obj.id }) === true;
+  return Math.min(more && modal.maxIf ? Math.max(modal.max, modal.maxIf.max) : modal.max, modal.modes.length);
 }
 
 /**

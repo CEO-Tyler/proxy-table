@@ -88,9 +88,18 @@ export function runEffects(state: GameState, lib: CardLibrary, t: TaskOf<'resolv
     if (!step) break;
     const below = state.agenda.length;
     run.blind = null;
+    // "If you can't, ..." next (ConditionIR couldNot): whether this instruction changes anything is kept for it.
+    const next = memo.q[1];
+    const watched = next !== undefined && next.op === 'if' && next.cond.c === 'couldNot';
+    if (watched && typeof memo.pre !== 'number') memo.pre = fingerprint(state, obj.id);
     let out = exec(run, step, answers);
     answers = null;
     if (out === 'asked') return;
+    if (watched) {
+      // An instruction that became others (a choice, a part by hand) is not judged here: the controller says.
+      memo.did = out === 'next' && run.blind === null && findObject(state, obj.id) ? fingerprint(state, obj.id) !== memo.pre : null;
+      memo.pre = null;
+    }
     // The instruction speaks of someone or something the engine could not find out (not: found
     // nothing): it is never skipped in silence, the controller does it by hand.
     if (run.blind !== null && !step.op.startsWith('_') && step.op !== 'manual' && !(Array.isArray(out) && out.some((s) => s.op === 'manual'))) {

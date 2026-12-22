@@ -58,7 +58,7 @@ export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
       }
       // CR 603.4: an intervening "if" is checked again; when it is false the ability does nothing.
       if (st.ability?.kind === 'triggered' && st.ability.ifCond
-        && condition(state, lib, st.ability.ifCond, { controller: obj.controller, source: st.source, lki: st.sourceLki }) === false) return go('finish');
+        && condition(state, lib, st.ability.ifCond, { controller: obj.controller, source: st.source, lki: st.sourceLki, ...(st.bindings.defender && 'player' in st.bindings.defender ? { defender: st.bindings.defender.player } : {}) }) === false) return go('finish');
       const steps = effectSteps(state, lib, obj);
       // What nobody read is resolved by hand as a whole: a stack item made by hand, an ability
       // without data, text the compiler understood nothing of (docs section 2.6).

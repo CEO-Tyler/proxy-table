@@ -1,7 +1,7 @@
 // Choices made as the effect resolves: modes, "you may", choosing a player, a player choosing
 // (CR 608.2d, 700.2).
 import { makePrompt } from '../agenda.js';
-import { modeTexts } from '../casting.js';
+import { modalMax, modeTexts } from '../casting.js';
 import { allChars } from '../characteristics.js';
 import { emit } from '../events.js';
 import type { StepIR } from '../ir.js';
@@ -21,10 +21,11 @@ export function modal(run: Run, step: StepOf<'modal'>, answers: Answer[] | null)
     if (a?.k === 'modes') run.st.modes = modes = [...new Set(a.modes)].sort((x, y) => x - y);
   } else if (modes.length === 0 && step.modes.length > 0) {
     const min = Math.min(step.min, step.modes.length);
-    if (Math.min(step.max, step.modes.length) > 0) {
+    const max = modalMax(state, lib, run.obj, step);
+    if (max > 0) {
       return askFor(run, makePrompt(state, {
         seat: run.you, for: run.obj.id, title: 'choosing modes',
-        body: { k: 'modes', min, max: Math.min(step.max, step.modes.length), texts: modeTexts(state, lib, run.obj, step) },
+        body: { k: 'modes', min, max, texts: modeTexts(state, lib, run.obj, step) },
         default: { k: 'modes', modes: step.modes.slice(0, min).map((_, i) => i) },
       }));
     }

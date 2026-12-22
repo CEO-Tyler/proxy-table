@@ -185,7 +185,9 @@ export type StepIR =
    */
   | { op: 'modal'; min: number; max: number; modes: EffectIR[]; costs?: (CostIR | null)[]; freeIf?: ConditionIR;
       /** Each mode in the words of the card, for the prompt that asks which; absent for modes given as data. */
-      texts?: string[] }
+      texts?: string[];
+      /** "If you control a Plains, you may choose both": while cond holds as the modes are chosen (CR 601.2b, 700.2), up to max of them instead. */
+      maxIf?: { cond: ConditionIR; max: number } }
   /**
    * "Choose an opponent", "choose another player", "choose a player": the controller chooses as
    * the effect resolves (CR 608.2d); it is not a target (CR 115.1). The player chosen is "that
@@ -273,7 +275,7 @@ export type Quantity =
   | { total: 'power' | 'toughness' | 'manaValue'; of: ObjectFilter; greatest?: true }
   | { lifeOf: PlayerRef }
   | { countersOn: Ref; kind: string }
-  | { bound: string }                                            // a numeric StackData binding
+  | { bound: string }                                            // a numeric StackData binding ('castNth': which of its caster's spells this turn the spell that triggered was)
   | { times: number; of: Quantity }
   /** How much of it happened this turn: "the number of creatures that died this turn", "the life you gained this turn". */
   | { happened: Happening; who: 'you' | 'anyone' }                              // "2 damage for each ...": a product
@@ -294,8 +296,26 @@ export type ConditionIR =
   | { c: 'is'; what: Ref; filter: ObjectFilter }
   /** Something happened earlier this turn: "if you cast a spell this turn", "if a creature died this turn". n defaults to one or more. */
   | { c: 'happened'; what: Happening; who: 'you' | 'opponent' | 'anyone'; n?: [Comparison, number] }
-  /** "if ~ attacked this turn". */
+  /** "if ~ attacked this turn"; of what the source is attached to: "if equipped creature didn't attack this turn". */
   | { c: 'attacked'; what: Ref }
+  /**
+   * A condition about another player, or about every one of a group (CR 608.2c): "if an opponent
+   * has 10 or less life", "as long as you control more lands than each opponent", "if defending
+   * player controls more creatures than you". Inside cond "you" is still the controller and the
+   * player looked at is 'thatPlayer' (a PlayerRef in a Quantity, a controller in a filter). anOpponent
+   * and aPlayer hold when cond holds for one of them, eachOpponent and eachPlayer when for all.
+   */
+  | { c: 'forPlayer'; who: 'anOpponent' | 'eachOpponent' | 'aPlayer' | 'eachPlayer' | 'defendingPlayer'; cond: ConditionIR }
+  /**
+   * "If you can't, ...": the instruction just before, in the same effect, changed nothing in the
+   * game (CR 608.2c, 609.3). Only inside an effect, straight after a plain instruction.
+   */
+  | { c: 'couldNot' }
+  /**
+   * "Counter target spell unless its controller pays {2}. If they don't, ...": the payment the
+   * instruction just before offered was not made (CR 118.12). Only straight after such an instruction.
+   */
+  | { c: 'unpaid' }
   | { c: 'manual'; text: string };
 
 /**

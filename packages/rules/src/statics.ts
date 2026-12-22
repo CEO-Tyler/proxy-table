@@ -17,7 +17,7 @@ import type { AbilityIR, Comparison, ConditionIR, ObjectFilter, Quantity, Static
 import type { CardLibrary } from './library.js';
 import { faceOf, findDef, printedValues } from './library.js';
 import type { ContinuousEffect, CopiableValues, GameObject, GameState, ObjId, Seat } from './state.js';
-import { happened, objectsIn, readTurnLog } from './state.js';
+import { apnapOrder, happened, isPlaying, objectsIn, readTurnLog } from './state.js';
 
 const cmp = (a: number, c: Comparison, b: number): boolean =>
   c === '<' ? a < b : c === '<=' ? a <= b : c === '=' ? a === b : c === '>=' ? a >= b : c === '>' ? a > b : a !== b;
@@ -37,7 +37,7 @@ export function quickController(state: GameState, obj: GameObject): Seat {
 interface Printed { obj: GameObject; v: CopiableValues; controller: Seat }
 
 /** A filter against copiable values (no layers): enough for the conditions and counts of static abilities. */
-function matchesPrinted(f: ObjectFilter, p: Printed, you: Seat, source: ObjId | null): boolean {
+function matchesPrinted(f: ObjectFilter, p: Printed, you: Seat, source: ObjId | null, that?: Seat): boolean {
   const v = p.v;
   const subs = v.subtypes.map((s) => s.toLowerCase());
   if (f.types && !f.types.some((t) => v.types.includes(t))) return false;
@@ -49,7 +49,8 @@ function matchesPrinted(f: ObjectFilter, p: Printed, you: Seat, source: ObjId | 
   if (f.colorless && v.colors.length > 0) return false;
   if (f.controller === 'you' && p.controller !== you) return false;
   if (f.controller === 'opponent' && p.controller === you) return false;
-  if (f.controller === 'defendingPlayer' || f.controller === 'thatPlayer') return false;
+  // "That player" is somebody only inside a 'forPlayer' condition, which looks at each player in turn.
+  if (f.controller === 'defendingPlayer' || (f.controller === 'thatPlayer' && (that === undefined || p.controller !== that))) return false;
   if (f.tapped !== undefined && p.obj.status.tapped !== f.tapped) return false;
   if (f.other && p.obj.id === source) return false;
   if (f.nameIsSelf && p.obj.id !== source) return false;
@@ -59,48 +60,61 @@ function matchesPrinted(f: ObjectFilter, p: Printed, you: Seat, source: ObjId | 
   if (f.toughness && (v.toughness === null || !cmp(v.toughness.n, f.toughness[0], f.toughness[1]))) return false;
   if (f.keyword && !v.abilities.some((a) => a.kind === 'keyword' && a.kw === f.keyword)) return false;
   if (f.zone !== undefined && f.zone !== 'battlefield') return false;
-  if (f.not && matchesPrinted(f.not, p, you, source)) return false;
+  if (f.not && matchesPrinted(f.not, p, you, source, that)) return false;
   return true;
 }
 
 /** A number for a static ability; null when it cannot be worked out here. */
-function quantityPrinted(state: GameState, q: Quantity, all: readonly Printed[], you: Seat, source: ObjId): number | null {
+function quantityPrinted(state: GameState, q: Quantity, all: readonly Printed[], you: Seat, source: ObjId, that?: Seat): number | null {
   if (typeof q === 'number') return q;
-  if ('count' in q) return all.filter((p) => matchesPrinted(q.count, p, you, source)).length;
-  if ('lifeOf' in q) return q.lifeOf === 'you' ? state.players[you]?.life ?? null : null;
+  if ('count' in q) return all.filter((p) => matchesPrinted(q.count, p, you, source, that)).length;
+  if ('lifeOf' in q) return q.lifeOf === 'you' ? state.players[you]?.life ?? null : q.lifeOf === 'thatPlayer' && that !== undefined ? state.players[that]?.life ?? null : null;
   if ('countersOn' in q && q.countersOn.t === 'self') return state.objects[source]?.counters[q.kind] ?? 0;
   if ('times' in q) {
-    const n = quantityPrinted(state, q.of, all, you, source);
+    const n = quantityPrinted(state, q.of, all, you, source, that);
     return n === null ? null : n * q.times;
   }
-  if ('cards' in q) return q.of === 'you' ? state.zones[q.cards][you]?.length ?? 0 : null;
+  if ('cards' in q) return q.of === 'you' ? state.zones[q.cards][you]?.length ?? 0 : q.of === 'thatPlayer' && that !== undefined ? state.zones[q.cards][that]?.length ?? 0 : null;
   if ('happened' in q) return happened(state, q.happened, q.who, you);
   return null;
 }
 
 /** An "as long as" condition (CR 611.3a) from copiable values; null when it cannot be told. */
-function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printed[], you: Seat, source: ObjId): boolean | null {
+function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printed[], you: Seat, source: ObjId, that?: Seat): boolean | null {
+  /** What the source is attached to, if that is on the battlefield (CR 301.5, 303.4). */
+  const attached = (): Printed | null => {
+    const to = all.find((p) => p.obj.id === source)?.obj.attachedTo ?? null;
+    return to && 'obj' in to ? all.find((p) => p.obj.id === to.obj) ?? null : null;
+  };
   switch (c.c) {
     case 'controls': {
-      const n = all.filter((p) => matchesPrinted({ ...c.filter, controller: c.filter.controller ?? 'you' }, p, you, source)).length;
+      const n = all.filter((p) => matchesPrinted({ ...c.filter, controller: c.filter.controller ?? 'you' }, p, you, source, that)).length;
       return c.n ? cmp(n, c.n[0], c.n[1]) : n >= 1;
     }
     case 'compare': {
-      const a = quantityPrinted(state, c.a, all, you, source);
-      const b = quantityPrinted(state, c.b, all, you, source);
+      const a = quantityPrinted(state, c.a, all, you, source, that);
+      const b = quantityPrinted(state, c.b, all, you, source, that);
       return a === null || b === null ? null : cmp(a, c.cmp, b);
     }
     case 'yourTurn': return state.turn.active === you;
     case 'not': {
-      const v = conditionPrinted(state, c.cond, all, you, source);
+      const v = conditionPrinted(state, c.cond, all, you, source, that);
       return v === null ? null : !v;
     }
     case 'all': case 'any': {
-      const vs = c.conds.map((x) => conditionPrinted(state, x, all, you, source));
+      const vs = c.conds.map((x) => conditionPrinted(state, x, all, you, source, that));
       if (c.c === 'all') return vs.includes(false) ? false : vs.includes(null) ? null : true;
       return vs.includes(true) ? true : vs.includes(null) ? null : false;
     }
     case 'is': {
+      // "If enchanted creature is a Warrior, it has lifelink": what the source is attached to, by its copiable values.
+      if (c.what.t === 'enchanted' || c.what.t === 'equipped') {
+        const to = attached();
+        if (!to) return false;
+        const { zone: _zone, attacking: _a, blocking: _b, ...rest } = c.filter;
+        if (c.filter.attacking !== undefined || c.filter.blocking !== undefined) return null;
+        return matchesPrinted(rest, to, you, source, that);
+      }
       // "as long as ~ is tapped": only the source itself can be judged here.
       if (c.what.t !== 'self') return null;
       const me = all.find((p) => p.obj.id === source);
@@ -115,7 +129,28 @@ function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printe
       const n = happened(state, c.what, c.who, you);
       return c.n ? cmp(n, c.n[0], c.n[1]) : n >= 1;
     }
-    case 'attacked': return c.what.t === 'self' ? readTurnLog(state)?.attacked.includes(source) ?? false : null;
+    case 'attacked': {
+      if (c.what.t === 'enchanted' || c.what.t === 'equipped') {
+        const to = attached();
+        return to ? readTurnLog(state)?.attacked.includes(to.obj.id) ?? false : false;
+      }
+      return c.what.t === 'self' ? readTurnLog(state)?.attacked.includes(source) ?? false : null;
+    }
+    case 'forPlayer': {
+      let seats: Seat[];
+      if (c.who === 'defendingPlayer') {
+        const seat = state.turn.combat?.attackers.find((a) => a.id === source)?.defender;
+        if (seat === undefined) return null;
+        seats = [seat];
+      } else {
+        seats = apnapOrder(state).filter((s) => isPlaying(state, s) && (c.who === 'aPlayer' || c.who === 'eachPlayer' || s !== you));
+      }
+      const vs = seats.map((seat) => conditionPrinted(state, c.cond, all, you, source, seat));
+      if (c.who === 'anOpponent' || c.who === 'aPlayer') return vs.includes(true) ? true : vs.includes(null) ? null : false;
+      return vs.includes(false) ? false : vs.includes(null) ? null : true;
+    }
+    // Said of a resolving effect only (effects/flow.ts).
+    case 'couldNot': case 'unpaid': return null;
     case 'manual': return null;
   }
 }

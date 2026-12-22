@@ -27,6 +27,12 @@ export interface Memo {
   mark: number | null;
   asked: number | null;
   them: ObjId[];
+  /** While the next instruction asks "if you can't": the game as it was before this one (fingerprint). */
+  pre?: number | null;
+  /** Whether the instruction just carried out changed anything; null or absent when nobody watched. */
+  did?: boolean | null;
+  /** Whether the payment the last "counter ... unless" offered was made; null or absent when none was offered. */
+  paid?: boolean | null;
 }
 
 /** Everything one instruction needs. */

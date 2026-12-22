@@ -24,7 +24,7 @@ export function ifStep(run: Run, step: StepOf<'if'>, answers: Answer[] | null): 
     // The engine cannot tell: the controller says (docs section 2.6).
     return askFor(run, makePrompt(state, {
       seat: run.you, for: run.obj.id, title: 'checking a condition',
-      body: { k: 'yesNo', text: 'Is this true? ' + (step.cond.c === 'manual' ? step.cond.text : 'the condition of this effect') }, default: { k: 'yesNo', yes: false },
+      body: { k: 'yesNo', text: 'Is this true? ' + (step.cond.c === 'manual' ? step.cond.text : step.cond.c === 'couldNot' ? 'what the card said to do just before could not be done' : step.cond.c === 'unpaid' ? 'the player did not pay' : 'the condition of this effect') }, default: { k: 'yesNo', yes: false },
     }));
   }
   return holds ? step.then.steps : step.otherwise?.steps ?? [];
@@ -92,7 +92,12 @@ function holdsNow(run: Run, cond: ConditionIR): boolean | null {
       if (a === null || b === null) return null;
       return { '<': a < b, '<=': a <= b, '=': a === b, '>=': a >= b, '>': a > b, '!=': a !== b }[cond.cmp];
     }
-    default:
-      return condition(run.state, run.lib, cond, { controller: run.you, source: run.self, lki: run.st.sourceLki });
+    // What the instruction just before did (effects.ts keeps it in the memo); null when it was not watched.
+    case 'couldNot': return typeof run.memo.did === 'boolean' ? !run.memo.did : null;
+    case 'unpaid': return typeof run.memo.paid === 'boolean' ? !run.memo.paid : null;
+    default: {
+      const def = run.st.bindings.defender;
+      return condition(run.state, run.lib, cond, { controller: run.you, source: run.self, lki: run.st.sourceLki, ...(def && 'player' in def ? { defender: def.player } : {}) });
+    }
   }
 }
