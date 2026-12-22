@@ -58,7 +58,7 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `characteristics.ts` | `chars(state, lib, id)`: copiable values, intrinsic basic-land mana abilities, then layers. `controllerOf` and `controlledBy` are how every module asks who controls a permanent now (`GameObject.controller` is only the base, before layer 2). Any cache must be unobservable: the draft changes many times within one action while `state.v` stays the same, so `v` alone is not a cache key | 109.3, 613, 305.6 |
 | `layers.ts` | Layers 1-7d pipeline, timestamps, CDAs first in each layer (`ContinuousEffect.cda`), dependency hook (613.8 is flagged, not solved). Effects come from `state.effects` and, each time, from the static abilities of permanents (`statics.ts`) | 613.1-613.8 |
 | `statics.ts` | The continuous effects of static abilities, derived from the permanents on the battlefield every time characteristics are asked for (nothing is stored): anthems, keyword grants, "equipped/enchanted creature", control, colour; conditions and counts are read from copiable values. Durations of one-shot effects end in `turn.ts` `expire` | 604, 611.3, 613 |
-| `rules.ts` | What rule-changing effects allow (613.11): can't attack/block/be blocked, must attack, doesn't untap, extra land drops, hand size, "may play it this turn", hexproof/shroud/protection (`untargetable`, `protectedFrom`), who may block whom (`mayBlock`) | 613.11, 702.11, 702.16, 702.18, 509.1b |
+| `rules.ts` | What rule-changing effects allow (613.11): can't attack/block/be blocked, must attack, doesn't untap, extra land drops, hand size, "may play it this turn", hexproof/shroud/protection (`untargetable`, `protectedFrom`), who may block whom (`mayBlock`), and the combat rules `combat.ts` asks about: must block, lure, how many it may block, costs to attack and block, combat damage by toughness | 613.11, 702.11, 702.16, 702.18, 508.1c-g, 509.1a-d, 510.1a |
 | `replace.ts` | The replacement effects the engine applies itself: enters tapped / with counters (also "unless ..." and other permanents' "enter tapped"), "would die, exile it instead". Damage prevention is in `damage.ts`; the commander's 903.9b choice in `zones.ts`. All applicable ones are applied in timestamp order; the 616.1 choice is not asked | 614, 615 |
 | `events.ts` | `GameEvent` union, a ring of the last 512 with per-event visibility. `seq` only ever goes up, also through a cancel. Events are never changed once emitted, so a draft shares them with the state it came from | 603.2, 603.10 |
 | `turn.ts` | Steps, turn-based actions, land drop count, skipping the first draw, cleanup discard, extra cleanup | 500-514, 703, 103.8 |
@@ -68,7 +68,7 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `costs.ts` | Cost model and payment: mana, {T}/{Q}, sacrifice, discard, life, counters, exile | 118, 107.3 (X) |
 | `mana.ts` | Mana pool with restrictions, mana abilities outside the stack, emptying between steps | 106, 605 |
 | `payment.ts` | Concrete auto-pay planner (which sources to tap for what) plus manual pay from pool | 601.2g-h, 118.3 |
-| `combat.ts` | Declare attackers (multiple players), blockers APNAP, requirements and restrictions, damage assignment, first-strike step, commander damage | 506-511, 802 |
+| `combat.ts` | Declare attackers (multiple players), blockers APNAP, requirements and restrictions, damage assignment, first-strike step, commander damage. Blocking requirements (509.1c) are obeyed as far as a search of the possible blocks can tell; past `MAX_BLOCK_SEARCH` any legal declaration stands and a `requirement` event names who was left out. A cost to attack or block (508.1g-j, 509.1d-g) is asked through the pay prompt (`declaring`) after the declaration is chosen and before it is made; "back" takes the declaration back | 506-511, 802 |
 | `keywords.ts` | Data table of keyword abilities: evasion, combat damage, static rule hooks | 702 |
 | `sba.ts` | 704.5a-z (the supported subset) and 704.6c/d; loop until stable | 704, 104.3 |
 | `triggers.ts` | Matches events to triggers, intervening "if", APNAP ordering prompt, delayed triggers | 603 |
@@ -105,6 +105,7 @@ an entry. The executors live in `effects/`, one file per group of ops:
 | `flow.ts` | if, flip, delayed, `_reflexive` (the trigger a "when you do" leaves) |
 | `counterspells.ts` | counter, pay |
 | `byHand.ts` | manual |
+| `combat.ts` | combatRule (a combat rule for the turn: who can't block it, must block, "all creatures able to block it do so", a cost to attack or block; kept in `state.combatRules`), becomeBlocked |
 | `context.ts` | no op: what every executor shares (`Run`, `askFor`, `objectsOf`, `players`, `quantity`, `moveAll`, ...) |
 | `automatic.ts` | no op: `fullyAutomatic` and `isAutomatic` |
 
