@@ -16,6 +16,7 @@ import { emit } from './events.js';
 import { enteringChanges, enteringLoyalty, replaceEntering, replaceLeaving } from './replace.js';
 import { riotAfterEntering, runRiot } from './keywordEnters.js';
 import { newId, shuffle } from './rng.js';
+import { rememberCastMana } from './spent.js';
 import type { Derived, GameObject, GameState, Json, MoveRequest, ObjId, Seat, Task, TaskOf, ZoneName } from './state.js';
 import {
   HIDDEN_ZONES, cardOf, findObject, getObject, makeMoveRequest, makeObject, makeStackData, objectsIn,
@@ -248,7 +249,10 @@ function moveOne(
     loyalty = enteringLoyalty(printedValues(state, lib, obj)?.loyalty ?? null, obj.stack?.x ?? null);
     if (typeof loyalty === 'number' && loyalty > 0) req = { ...req, counters: { ...req.counters, loyalty } };
   }
+  const spell = obj.zone === 'stack' ? obj.stack : null;
   const result = carryOut(state, req, lki ?? lastKnown(state, lib, obj.id), batch, batchNo);
+  // "The amount of mana spent to cast it": the permanent remembers what its spell was paid with (spent.ts).
+  if (spell && result.k === 'moved' && result.to === 'battlefield') rememberCastMana(state, lib, spell, result.obj);
   if (loyalty === 'ask' && result.k === 'moved' && result.obj !== null && result.to === 'battlefield') askLoyalty(state, result.obj, 1);
   // CR 702.136a: riot's choice, for a permanent that entered by the rules (a fix places it as the players say).
   if (result.k === 'moved' && result.obj !== null && result.to === 'battlefield' && obj.zone !== 'battlefield' && req.cause !== 'fix') riotAfterEntering(state, lib, result.obj);

@@ -24,6 +24,8 @@ import { alt, end, lit, many, map, opt, punct, seq, whole, word } from './gramma
 import { cost as wholeCost, costPart, buildCost } from './grammar/cost.js';
 import { CAST_NTH, THAT_TARGET, condition, ifAttached, ifCond, unless } from './grammar/condition.js';
 import { effectBody } from './grammar/effect.js';
+import { mendOffer, momentFirst } from './grammar/payments.js';
+import { settleSpent } from './grammar/spent.js';
 import { settleThisWay } from './grammar/thisWay.js';
 import { settleInstead } from './grammar/instead.js';
 import { RULES_WORDS } from './grammar/vocab.js';
@@ -342,7 +344,8 @@ function numberEffect(effect: EffectIR): EffectIR {
       case 'fight': { const a = ref(s.a); return { ...s, a, b: ref(s.b) }; }
       case 'attach': { const what = ref(s.what); return { ...s, what, to: ref(s.to) }; }
       case 'token': {
-        const copied = s.spec.copyOf ? { ...s, spec: { ...s.spec, copyOf: ref(s.spec.copyOf) } } : s;
+        const made = s.spec.copyOf ? { ...s, spec: { ...s.spec, copyOf: ref(s.spec.copyOf) } } : s;
+        const copied = made.attachTo ? { ...made, attachTo: ref(made.attachTo) } : made;
         if (copied.under !== 'targetPlayer' && copied.under !== 'targetOpponent') return copied;
         const w = who<{ who: PlayerRef; whoRef?: Ref }>({ who: copied.under });
         return w.whoRef ? { ...copied, underRef: w.whoRef } : copied;
@@ -401,6 +404,14 @@ function settleThatPlayer(body: AbilityBody): AbilityBody {
       case 'flip': out = { ...s, ...(s.win ? { win: eff(s.win) as EffectIR } : {}), ...(s.lose ? { lose: eff(s.lose) as EffectIR } : {}) }; break;
       case 'if': case 'pay':
         if (s.op === 'pay' && s.who === 'thatPlayer' && !st.named) { out = { op: 'manual', text: cap(effectText({ steps: [s] })) }; break; }
+        if (s.op === 'pay' && s.each) {
+          // "For each opponent who doesn't, ... that player": the player whose answer it is (effects/counterspells.ts).
+          const was = st.named;
+          st.named = true;
+          out = { ...s, ...(s.then ? { then: eff(s.then) as EffectIR } : {}), ...(s.otherwise ? { otherwise: eff(s.otherwise) as EffectIR } : {}) };
+          st.named = was;
+          break;
+        }
         out = { ...s, ...(s.then ? { then: eff(s.then) as EffectIR } : {}), ...(s.otherwise ? { otherwise: eff(s.otherwise) as EffectIR } : {}) } as StepIR; break;
       case 'modal': out = { ...s, modes: s.modes.map((m) => eff(m) as EffectIR) }; break;
       case 'delayed': out = { ...s, body: eff(s.body) as EffectIR }; break;
@@ -491,7 +502,9 @@ function settleInsteadOf(body: AbilityBody): AbilityBody {
 function finish(unsettled: AbilityBody, span: Span, extraWhy?: string): AbilityIR {
   const more = settleMore(settleThatPlayer(unsettled), span.text);
   // Dice, random picks, chosen values and divided amounts, checked as a whole (settleChance.ts).
-  const body = more === null ? null : settleChance(more);
+  const chance = more === null ? null : settleChance(more);
+  // "Spent to cast it" only where "it" is surely the ability's own source (grammar/spent.ts).
+  const body = chance === null ? null : settleSpent(chance);
   if (body === null) return unread(span.text, span, 'a description the engine cannot judge here');
   const numbered = settleThisWay(settleResults(settleInsteadOf(numberTargets(body))), { conditionText, effectText });
   const draft = { ...numbered, conf: 'understood', span } as AbilityIR;
@@ -630,7 +643,8 @@ const triggerHead = map(seq(trigger, opt(duringTurn), opt(punct(',')), opt(seq(i
 });
 
 /** Reads one ability's text (no reminder text) into IR bodies. Never throws. */
-function readAbility(text: string, modes: readonly string[], f: FaceCtx, c: ParseCtx): { bodies: AbilityBody[]; why?: string } | null {
+function readAbility(written: string, modes: readonly string[], f: FaceCtx, c: ParseCtx): { bodies: AbilityBody[]; why?: string } | null {
+  const text = mendOffer(written);
   const toks = lex(text);
   if (toks.length === 0) return null;
   // Rules about casting the card itself (additional costs, CR 601.2b; "can't be countered"): read
@@ -653,6 +667,12 @@ function readAbility(text: string, modes: readonly string[], f: FaceCtx, c: Pars
       const body = tpl.t.build(r.v);
       if (body) return { bodies: [body] };
     }
+  }
+  // "Create a token at the beginning of your upkeep unless ...": a trigger with its moment written last (grammar/payments.ts).
+  const moved = f.isSpell ? null : momentFirst(text);
+  if (moved) {
+    const r = readAbility(moved, modes, f, c);
+    if (r && r.bodies.length === 1 && r.bodies[0]?.kind === 'triggered') return r;
   }
   // Triggered (CR 603).
   const th = triggerHead(toks, 0, c);

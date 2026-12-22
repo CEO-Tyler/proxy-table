@@ -6,6 +6,8 @@ import { alt, lazy, lit, longest, map, number, opt, seq, tok, word } from './kit
 import { filterPhrase } from './filter.js';
 import { forEachCounter } from './counterWords.js';
 import { amountThisWay, forEachThisWay } from './thisWay.js';
+import { amountSpent, forEachSpent } from './spent.js';
+import { exiledStat } from './namedTokens.js';
 import { turnFactAmount } from './turnFacts.js';
 import { chanceAmount, forEachFlip } from './chanceWords.js';
 
@@ -47,6 +49,8 @@ const counterHolder: P<Ref> = alt<P<Ref>[]>(
 /** A number worked out from the game: "the number of Soldiers you control", "its power", "your life total". */
 const plainQuantity: P<Quantity> = longest<P<Quantity>[]>(
   amountThisWay,
+  // "the amount of mana spent to cast it" (spent.ts); "the mana value of the exiled card" (namedTokens.ts).
+  amountSpent, exiledStat,
   lazy(() => turnFactAmount),
   chanceAmount,
   // "the difference": between the two numbers the sentence compared (settleMore.ts says which).
@@ -85,6 +89,8 @@ export const forEach: P<Quantity> = alt<P<Quantity>[]>(
   // "for each charge counter on ~", "for each counter it had" (counterWords.ts).
   forEachCounter,
   forEachThisWay,
+  // "for each {R} spent to activate this ability" (spent.ts).
+  forEachSpent,
   forEachFlip,
   map(seq(lit('for each'), filterPhrase), ([, f]) => ({ count: f.f })),
 );

@@ -191,7 +191,7 @@ function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printe
     }
     // Said of a resolving effect only (effects/flow.ts).
     case 'couldNot': case 'unpaid': return null;
-    case 'result': case 'dealtThisWay': return null;
+    case 'result': case 'dealtThisWay': case 'spentFrom': return null;
     case 'kicked': return (state.objects[source]?.designations ?? []).includes('kicked');
     case 'manual': return null;
   }

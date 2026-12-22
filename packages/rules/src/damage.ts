@@ -2,7 +2,11 @@
 // deathtouch, lifelink, infect, wither, toxic, protection, prevention, planeswalker loyalty and
 // commander damage are the same wherever damage comes from.
 import { allChars } from './characteristics.js';
+import { makePrompt } from './agenda.js';
 import { emit } from './events.js';
+import type { Answer, Prompt } from './prompts.js';
+import type { ShieldPlan } from './shields.js';
+import { amountShields, plan } from './shields.js';
 import { hasDeathtouch, hasLifelink } from './keywords.js';
 import { matchBody } from './layers.js';
 import type { CardLibrary } from './library.js';
@@ -62,11 +66,50 @@ function prevented(state: GameState, board: readonly Derived[], hit: Hit, target
   // Effects that prevent all damage this turn (CR 615.1); a shield of another turn is over.
   for (const s of state.shields ?? []) {
     if (s.turn !== state.turn.number || (s.combat && !combat)) continue;
+    if (s.left !== undefined) continue;   // a shield that is used up: shields.ts
     if (s.objs === null) return hit.n;
     if (s.side !== 'by' && target && s.objs.includes(target.id)) return hit.n;
     if (s.side !== 'to' && s.objs.includes(hit.src.id)) return hit.n;
   }
   return Math.min(hit.n, stop);
+}
+
+function shieldPlan(state: GameState, board: readonly Derived[], byId: ReadonlyMap<ObjId, Derived>, hits: readonly Hit[], combat: boolean, picks: readonly number[]): ShieldPlan | null {
+  return plan(state, byId, hits, combat, picks, (i) => {
+    const hit = hits[i] as Hit;
+    return prevented(state, board, hit, 'obj' in hit.to ? byId.get(hit.to.obj) ?? null : null, combat);
+  });
+}
+
+/**
+ * The decision the affected player still has to make about shields before these hits are dealt
+ * (CR 615.7, 616.1), as a prompt; null when the picks settle everything. The caller asks, adds the
+ * answer to picks, asks again, and passes the picks to dealDamage.
+ */
+export function shieldQuestion(state: GameState, lib: CardLibrary, hits: readonly Hit[], combat: boolean, picks: readonly number[]): Prompt | null {
+  if (amountShields(state).length === 0) return null;
+  const board = allChars(state, lib, 'battlefield');
+  const ask = shieldPlan(state, board, new Map(board.map((d) => [d.id, d])), hits, combat, picks)?.ask ?? null;
+  if (!ask) return null;
+  return makePrompt(state, {
+    seat: ask.seat, title: 'choosing which damage to prevent',
+    body: { k: 'modes', min: 1, max: 1, texts: ask.texts }, default: { k: 'modes', modes: [0] },
+  });
+}
+
+/** The pick a shield prompt's answer stands for. */
+export function shieldPick(answer: Answer | undefined): number {
+  return answer && answer.k === 'modes' && typeof answer.modes[0] === 'number' ? answer.modes[0] : 0;
+}
+
+/** Uses the shields up and says what each prevented (CR 615.7; a 'prevented' event for "when damage is prevented this way", CR 615.13). */
+function useShields(state: GameState, hits: readonly Hit[], p: ShieldPlan): void {
+  for (const u of p.used) {
+    const s = (state.shields ?? []).find((x) => x.id === u.shield);
+    if (!s || s.left === undefined || u.n <= 0) continue;
+    s.left -= u.n;
+    emit(state, 'public', { k: 'prevented', shield: u.shield, to: (hits[u.hit] as Hit).to, n: u.n });
+  }
 }
 
 /**
@@ -75,9 +118,11 @@ function prevented(state: GameState, board: readonly Derived[], hit: Hit, target
  * events. combat: this is combat damage (commander damage, CR 903.10a; toxic, CR 702.164c).
  * Returns what each hit really dealt, parallel to hits.
  */
-export function dealDamage(state: GameState, lib: CardLibrary, hits: readonly Hit[], combat: boolean): number[] {
+export function dealDamage(state: GameState, lib: CardLibrary, hits: readonly Hit[], combat: boolean, picks: readonly number[] = []): number[] {
   const board = allChars(state, lib, 'battlefield');
   const byId = new Map(board.map((d) => [d.id, d]));
+  // Shields that are used up, with what the affected players decided about them (CR 615.7, 616.1).
+  const shielded = shieldPlan(state, board, byId, hits, combat, picks);
   const dealt: number[] = [];
   const bySource = new Map<ObjId, { src: Derived; n: number }>();
   // CR 101.2, 119.7, 119.8: the rules about players and counters in force as the damage is dealt.
@@ -87,7 +132,7 @@ export function dealDamage(state: GameState, lib: CardLibrary, hits: readonly Hi
     let n = hit.n;
     if (n <= 0 || ('obj' in hit.to && !target) || ('player' in hit.to && !isPlaying(state, hit.to.player))) { dealt.push(0); continue; }   // CR 120.8
     if (target && !(hasType(target, 'creature') || hasType(target, 'planeswalker') || hasType(target, 'battle'))) { dealt.push(0); continue; }   // CR 120.1
-    if (!hit.unpreventable) n -= prevented(state, board, hit, target, combat);
+    if (!hit.unpreventable) n -= shielded ? shielded.stop[dealt.length] ?? 0 : prevented(state, board, hit, target, combat);
     if (n <= 0) { dealt.push(0); continue; }
     dealt.push(n);
     const src = hit.src;
@@ -142,6 +187,7 @@ export function dealDamage(state: GameState, lib: CardLibrary, hits: readonly Hi
       }
     }
   }
+  if (shielded) useShields(state, hits, shielded);
   // CR 702.15b, 702.15e: each lifelink source is its own life gain.
   for (const { src, n } of bySource.values()) {
     if (n <= 0 || !hasLifelink(src.keywords)) continue;

@@ -9,6 +9,7 @@ import { dataSpan } from '../ir.js';
 import { matchBody } from '../layers.js';
 import type { Answer } from '../prompts.js';
 import { newId, nextInt } from '../rng.js';
+import { manaSpent, spentFrom } from '../spent.js';
 import { condition, syncTurnLog } from '../triggers.js';
 import * as zones from '../zones.js';
 import type { Out, Run, StepOf } from './context.js';
@@ -85,6 +86,11 @@ export function delayed(run: Run, step: StepOf<'delayed'>): Out {
     when.objs = damagedObjects(run).filter((id) => state.objects[id]?.zone === 'battlefield');
     if (when.objs.length === 0) return 'next';
   }
+  if (step.watch === 'shield') {
+    // "When damage is prevented this way": only the shield the instruction before made (CR 615.13); none made, nothing to wait for.
+    if (typeof memo.shield !== 'string') return 'next';
+    when.objs = [memo.shield];
+  }
   const bindings = clone(run.st.bindings);
   if (memo.them[0] !== undefined) bindings.it = { obj: memo.them[0] };
   state.delayed.push({
@@ -131,6 +137,11 @@ function holdsNow(run: Run, cond: ConditionIR): boolean | null {
       const [cmp, n] = cond.n ?? ['>=', 1];
       const have = items.length;
       return { '<': have < n, '<=': have <= n, '=': have === n, '>=': have >= n, '>': have > n, '!=': have !== n }[cmp];
+    }
+    case 'spentFrom': {
+      // CR 106.4: where the mana that paid for it came from; the controller says when that is no longer known.
+      const units = manaSpent(run.state, run.obj, cond.of);
+      return units === null ? null : spentFrom(run.state, run.lib, units, cond.filter, run.you);
     }
     case 'dealtThisWay': {
       const seats = cond.who === 'you' ? [run.you] : cond.who === 'anOpponent' ? players(run, 'eachOpponent') : players(run, 'eachPlayer');

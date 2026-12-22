@@ -7,6 +7,7 @@ import type { ObjectFilter, Quantity, SpendRestrictionIR, StepIR } from '../../i
 import type { P } from './kit.js';
 import { alt, lit, many, map, number, opt, punct, seq, tok, word } from './kit.js';
 import { filterPhrase } from './filter.js';
+import { moreRestrictions } from './spending.js';
 import { amount, equalTo, forEach } from './quantity.js';
 
 type Mana = ManaChoice[number];
@@ -51,6 +52,8 @@ const combination: P<AddBody> = map(
 const amountOf: P<AddBody> = map(seq(lit('an amount of'), group, opt(word('mana')), equalTo), ([, g, , q]) => ({ choices: [g], n: q }));
 
 export const restriction: P<SpendRestrictionIR> = alt<P<SpendRestrictionIR>[]>(
+  // The longer wordings first (spending.ts); effect.ts takes a restriction only when it reads its whole sentence.
+  ...moreRestrictions,
   map(seq(lit('spend this mana only to cast'), filterPhrase), ([, f]) => {
     const filter: ObjectFilter = { ...f.f };
     if (filter.zone === 'stack') delete filter.zone;

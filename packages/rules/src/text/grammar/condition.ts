@@ -9,6 +9,7 @@ import { namedCondition } from './named.js';
 import { anyCounterOnIt } from './conditionMore.js';
 import { chanceCondition } from './chanceWords.js';
 import { conditionThisWay } from './thisWay.js';
+import { spentCondition } from './spent.js';
 import { kickedCondition } from './keywordsMore.js';
 import { turnFactCondition } from './turnFacts.js';
 
@@ -110,6 +111,8 @@ const itWords: P<Ref> = alt<P<Ref>[]>(
 const aboutIt: P<ConditionIR> = alt<P<ConditionIR>[]>(
   // "If that creature had a counter on it": counters of any kind (conditionMore.ts).
   anyCounterOnIt,
+  // "If you spent mana from a Treasure to activate this ability" (spent.ts).
+  spentCondition,
   // "If the result equals the chosen number", "if the result is 10 or greater": after a roll (chanceWords.ts).
   chanceCondition,
   // "If that target is a creature": the one target of the instruction before. The reader puts that

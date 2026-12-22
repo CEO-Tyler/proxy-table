@@ -91,6 +91,8 @@ export function choosePlayer(run: Run, step: Extract<StepIR, { op: 'choosePlayer
 export function playerChooses(run: Run, step: Extract<StepIR, { op: 'chooses' }>, answers: Answer[] | null): Out {
   const { state, lib, memo } = run;
   const n = whole(quantity(run, step.n));
+  // "Each player ..." / "each opponent ...": one after the other in turn order (groupChooses); one player's choice, also "up to", is below.
+  if (n !== null && (step.who === 'eachPlayer' || step.who === 'eachOpponent')) return groupChooses(run, step, n, answers);
   const seat = players(run, step.who, step.whoRef)[0];
   // An X nothing paid for and nothing defined (the text defines it somewhere the reader did not follow): by hand, not zero.
   const noX = step.any === true && typeof step.n === 'object' && 'x' in step.n && (run.st.x === undefined || run.st.x === null);
@@ -145,5 +147,44 @@ export function playerChooses(run: Run, step: Extract<StepIR, { op: 'chooses' }>
   let chosen = [...new Set(chosenOf(answers, 0))].filter((id) => from.includes(id));
   if (chosen.length < min) chosen = [...chosen, ...from.filter((id) => !chosen.includes(id))];
   memo.them = chosen.slice(0, answers || !step.upTo ? max : 0);
+  return 'next';
+}
+
+/**
+ * "Each player returns a creature they control ..." (CR 101.4): the players choose one after the
+ * other, in turn order starting with the active player, each seeing what was chosen before them
+ * (CR 101.4b: the battlefield hides nothing); everything chosen is "it" for the instruction that
+ * follows, which happens to all of it at once. With upTo a player may choose fewer, or none.
+ */
+function groupChooses(run: Run, step: Extract<StepIR, { op: 'chooses' }>, n: number, answers: Answer[] | null): Out {
+  const { state, lib, memo } = run;
+  if (step.filter.zone === 'hand') return MANUAL('Each of those players chooses from their hand.');
+  const seats = players(run, step.who, step.whoRef);
+  const picked: ObjId[][] = Array.isArray(memo.scr) ? (memo.scr as ObjId[][]).map((x) => [...x]) : [];
+  const options = (seat: Seat): ObjId[] => allChars(state, lib, 'battlefield')
+    .filter((d) => d.controller === seat && matchesObjectFilter(state, { ...step.filter, controller: 'any' }, d, seat, run.self, filterEnv(run))).map((d) => d.id);
+  const min = (from: readonly ObjId[]): number => (step.upTo ? 0 : Math.min(n, from.length));
+  if (answers) {
+    const seat = seats[picked.length];
+    const from = seat === undefined ? [] : options(seat);
+    let chosen = [...new Set(chosenOf(answers, 0))].filter((id) => from.includes(id)).slice(0, n);
+    if (chosen.length < min(from)) chosen = [...chosen, ...from.filter((id) => !chosen.includes(id))].slice(0, min(from));
+    picked.push(chosen);
+  }
+  for (;;) {
+    const seat = seats[picked.length];
+    if (seat === undefined) break;
+    const from = options(seat);
+    // Nothing to decide: nothing fits, or everything that fits must be chosen (CR 609.3).
+    if (n <= 0 || from.length === 0 || (!step.upTo && from.length <= n)) { picked.push(n <= 0 ? [] : from); continue; }
+    memo.scr = picked;
+    const max = Math.min(n, from.length);
+    return askFor(run, makePrompt(state, {
+      seat, for: run.obj.id, title: 'choosing for an effect',
+      body: { k: 'chooseObjects', from, min: min(from), max, text: 'Choose ' + (step.upTo ? 'up to ' : '') + (n === 1 ? 'one of these' : n + ' of these') + '.' },
+      default: { k: 'chooseObjects', objs: step.upTo ? [] : from.slice(0, max) },
+    }));
+  }
+  memo.them = picked.flat();
   return 'next';
 }
