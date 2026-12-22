@@ -39,6 +39,8 @@ const IRREGULAR_PLURALS: Readonly<Record<string, string>> = {
   merfolk: 'merfolk', pegasi: 'pegasus', thieves: 'thief', leeches: 'leech', witches: 'witch', plains: 'plains',
   treefolk: 'treefolk', octopi: 'octopus', cyclopes: 'cyclops', homunculi: 'homunculus', mercenaries: 'mercenary',
   sorceries: 'sorcery', abilities: 'ability', gates: 'gate',
+  // Singulars that end in s: without these "Cyclops" would lose its s.
+  cyclops: 'cyclops', aurochs: 'aurochs', rhinoceros: 'rhinoceros', thalakos: 'thalakos',
 };
 
 /** The singular of a word, or the word itself; plural is true when it was one. */
@@ -46,6 +48,8 @@ export function singular(w: string): { w: string; plural: boolean } {
   const lower = w.toLowerCase();
   const irr = IRREGULAR_PLURALS[lower];
   if (irr !== undefined) return { w: irr, plural: irr !== lower };
+  // A word in -us is a singular (Fungus, Pegasus, Octopus, Homunculus, Locus), never the plural of one in -u.
+  if (/us$/.test(lower)) return { w: lower, plural: false };
   if (/[^s]s$/.test(lower) && lower.length > 3) return { w: lower.slice(0, -1), plural: true };
   return { w: lower, plural: false };
 }

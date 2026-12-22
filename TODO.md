@@ -8,8 +8,6 @@ Taken from the group's own notes. Priorities are theirs where they gave one. Cau
 have not been looked into yet.
 
 Bugs in a rules game:
-2. "Each other creature you control that's a Fungus or Saproling gets +1/+1" gave a Saproling
-   nothing. The static ability is not applied; check how the line is read.
 3. A Treasure token could not be sacrificed for mana.
 4. A trigger that adds X mana "in any combination of colors", restricted to casting spells and kept
    until end of turn, gave no mana and did not ask for it to be done by hand.
