@@ -267,6 +267,12 @@ export interface GameObject {
   commanderStays: boolean;
   /** Indexes (into Derived.abilities) of once-per-turn abilities already activated this turn (CR 606.3, 602.5b). */
   usedAbilities: number[];
+  /**
+   * Markers of a permanent that last until it leaves the battlefield (a new object has none, CR
+   * 400.7): 'renowned' (CR 702.112b), and 'kicked' for a permanent whose spell was kicked (CR
+   * 702.33d-e). Absent when it has none.
+   */
+  designations?: string[];
 }
 
 /** What kind of thing a stack object is. */
@@ -322,6 +328,11 @@ export interface StackData {
   bindings: Record<string, Binding>;
   /** False while the spell is being cast or the ability activated (CR 601.2a-h); true from 601.2i on. */
   complete: boolean;
+  /**
+   * The kicker costs its caster chose to pay, by their order on the card (CR 702.33d): kicked when
+   * there is one or more. Absent before the caster has said, and for a spell without kicker.
+   */
+  kicked?: number[];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -673,7 +684,7 @@ export interface ReplacementEffect {
  */
 export interface RuleEffect {
   id: string;
-  rule: 'cantBlock' | 'cantAttack' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap' | 'mayPlay';
+  rule: 'cantBlock' | 'cantAttack' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap' | 'mayPlay' | 'cantActivate';
   objs: ObjId[];
   /** Who made it; for 'mayPlay', who may play the cards. */
   controller: Seat;

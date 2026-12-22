@@ -71,6 +71,7 @@ function matchesPrinted(f: ObjectFilter, p: Printed, you: Seat, source: ObjId | 
     if (f.counters.n ? !cmp(n, f.counters.n[0], f.counters.n[1]) : n < 1) return false;
   }
   if (f.damaged && p.obj.damage <= 0) return false;
+  if (f.designation && !(p.obj.designations ?? []).includes(f.designation)) return false;
   if (f.colorCount && !cmp(v.colors.length, f.colorCount[0], f.colorCount[1])) return false;
   if (f.attached) {
     const subtype = f.attached === 'equipped' ? 'equipment' : 'aura';
@@ -191,6 +192,7 @@ function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printe
     // Said of a resolving effect only (effects/flow.ts).
     case 'couldNot': case 'unpaid': return null;
     case 'result': case 'dealtThisWay': return null;
+    case 'kicked': return (state.objects[source]?.designations ?? []).includes('kicked');
     case 'manual': return null;
   }
 }
