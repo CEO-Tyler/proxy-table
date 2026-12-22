@@ -34,7 +34,7 @@ import {
   permanentsOf, sameTarget, task,
 } from './state.js';
 import { effectText } from './text/explain.js';
-import { condition } from './triggers.js';
+import { collect, condition } from './triggers.js';
 import { chosenModes, noModeLeft, noteModes } from './turnFacts.js';
 import * as zones from './zones.js';
 import { isKickerTask, kickerTask, runKicker, settleKicked, withKicker } from './kicker.js';
@@ -368,6 +368,9 @@ export function castDuringResolution(
   const card = getObject(state, id);
   const info = faceInfo(state, lib, card, face) as FaceInfo;
   const from = card.zone;
+  // What has happened in this resolution so far is looked at for triggers now (CR 603.2): taking
+  // the cast back skips the trigger cursor past the undone events (rollbackCast), and must not skip these.
+  collect(state, lib);
   // CR 734.1: what to go back to: this very moment, with the effect set to go on without the cast.
   pushTask(state, declined);
   const checkpoint = clone(state);

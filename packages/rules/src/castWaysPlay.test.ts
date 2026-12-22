@@ -259,6 +259,27 @@ describe('"You may cast it without paying its mana cost": cast while the effect 
     expect(t.sc.state.agenda).toStrictEqual([]);
   });
 
+  it('what happened earlier in the same resolution still triggers when the cast is taken back (CR 603.2)', () => {
+    const watcher = read('Test Grave Watcher', 'Enchantment', '{1}{B}', 'Whenever a card leaves your graveyard, you gain 1 life.');
+    const run = (cancel: boolean): number => {
+      const t = playTable({ hands: [[echo], []], battlefield: [[watcher], []], graveyards: [[jab()], []], libraries: [deck(), deck(12, 'b')] });
+      const life = t.life(0);
+      t.d.act(0, { t: 'cast', obj: t.sc.id('Test Echo'), face: 'front' });
+      for (let i = 0; i < 40 && !(t.sc.state.pending && t.sc.state.casting?.nested); i++) {
+        const p = t.sc.state.pending?.prompts[0];
+        if (!p) { t.d.pass(t.sc.state.turn.priority as Seat); continue; }
+        const answer = p.body.k === 'targets' ? { k: 'targets' as const, chosen: [[{ obj: t.sc.id('Test Jab') }]] } : p.body.k === 'yesNo' ? { k: 'yesNo' as const, yes: true } : p.default;
+        t.d.act(p.seat, { t: 'answer', prompt: p.id, answer });
+      }
+      if (cancel) t.d.act(0, { t: 'cancel' });
+      t.settle((p) => (p.body.k === 'targets' ? { k: 'targets', chosen: [[{ player: 1 }]] } : undefined));
+      return t.life(0) - life;
+    };
+    // Exiled from the graveyard once either way; cast from exile, the card leaves exile, not the graveyard.
+    expect(run(false)).toBe(1);
+    expect(run(true)).toBe(1);
+  });
+
   it('"reveal the top card of your library. You may cast that card without paying its mana cost": a land is never offered', () => {
     const seer = read('Test Seer', 'Enchantment', '{2}{U}', 'At the beginning of your end step, reveal the top card of your library. You may cast that card without paying its mana cost.');
     const t = playTable({ battlefield: [[seer], []], libraries: [[vanilla('Test Giant', '{5}{G}{G}', '7/7'), ...deck()], deck(12, 'b')] });
