@@ -1,0 +1,91 @@
+// The words for the trigger events of grammar/triggerEvents.ts, and for lists of events: the same
+// reading explain.ts gives of every other trigger, kept apart so that file changes by two lines.
+import type { ObjectFilter, TriggerIR } from '../ir.js';
+
+/** What explain.ts lends: its own words for filters. */
+export interface Words {
+  filterText: (f: ObjectFilter, many?: boolean) => string;
+  aFilter: (f: ObjectFilter) => string;
+  article: (s: string) => string;
+}
+
+const ZONE: Record<string, string> = { exile: 'exile', hand: 'hand', graveyard: 'graveyard', library: 'library', battlefield: 'the battlefield', stack: 'the stack', command: 'the command zone' };
+
+function fromText(w: TriggerIR): string {
+  if (!w.from || w.from.length === 0) return '';
+  const z = w.from[0] as string;
+  if (z === 'exile' || z === 'battlefield') return ' from ' + (ZONE[z] ?? z);
+  return ' from ' + (w.fromWhose === 'your' ? 'your ' : 'a ') + (ZONE[z] ?? z);
+}
+
+const count = (n: [string, number]): string => n[1] + (n[0] === '<=' ? ' or fewer' : ' or more');
+
+/** One event in words, or null when explain.ts has the words itself. */
+function eventText(w: TriggerIR, h: Words): string | null {
+  const f = w.filter;
+  const who = w.whose === 'opponent' ? 'an opponent' : w.whose === 'each' ? 'a player' : 'you';
+  const s = w.whose === 'your' || w.whose === undefined ? '' : 's';
+  const thing = f?.nameIsSelf ? '~' : f ? h.aFilter(f) : 'a permanent';
+  const card = (many: boolean): string => {
+    const { token: _t, zone: _z, ...kind } = f ?? {};
+    const noun = many ? 'cards' : 'card';
+    const words = Object.keys(kind).length === 0 ? noun : h.filterText(kind, many).replace(/ cards?$/, '') + ' ' + noun;
+    return many ? 'one or more ' + words : h.article(words);
+  };
+  const counters = (many: boolean): string => (many ? 'one or more ' + (w.counter ? w.counter + ' ' : '') + 'counters' : h.article((w.counter ? w.counter + ' ' : '') + 'counter'));
+  switch (w.ev) {
+    case 'sacrificed': return 'Whenever ' + who + ' sacrifice' + s + ' ' + (w.oneOrMore ? 'one or more ' + h.filterText(f ?? {}, true) : thing);
+    case 'discards': return 'Whenever ' + who + ' discard' + s + ' ' + card(w.oneOrMore === true);
+    case 'countersPut':
+      if (w.whose) return 'Whenever ' + who + ' put' + s + ' ' + counters(w.oneOrMore === true) + ' on ' + thing;
+      return 'Whenever ' + counters(w.oneOrMore === true) + (w.oneOrMore ? ' are' : ' is') + ' put on ' + thing;
+    case 'counterRemoved':
+      if (w.whose) return 'Whenever ' + who + ' remove' + s + ' ' + counters(w.oneOrMore === true) + ' from ' + thing;
+      return 'Whenever ' + counters(w.oneOrMore === true) + (w.oneOrMore ? ' are' : ' is') + ' removed from ' + thing;
+    case 'exiled':
+      if (w.from?.[0] === 'battlefield') return (f?.nameIsSelf ? 'When ' : 'Whenever ') + thing + ' is exiled';
+      return 'Whenever ' + card(w.oneOrMore === true) + (w.oneOrMore ? ' are' : ' is') + ' exiled' + fromText(w);
+    case 'leavesGraveyard': return 'Whenever ' + card(w.oneOrMore === true) + (w.oneOrMore ? ' leave ' : ' leaves ') + (w.whose === 'your' ? 'your graveyard' : w.whose === 'opponent' ? "an opponent's graveyard" : 'a graveyard');
+    case 'putIntoGraveyard':
+      return 'Whenever ' + card(w.oneOrMore === true) + (w.oneOrMore ? ' are' : ' is') + ' put into ' + (w.whose === 'your' ? 'your graveyard' : w.whose === 'opponent' ? "an opponent's graveyard" : 'a graveyard') + (w.from ? fromText(w) : ' from anywhere');
+    case 'losesLife': return 'Whenever ' + who + ' lose' + s + ' life';
+    case 'activates': return 'Whenever ' + who + ' activate' + s + ' an ability' + (f ? ' of ' + thing : '');
+    case 'playsLand': return 'Whenever ' + who + ' play' + s + ' a land' + fromText(w);
+    case 'attacks': {
+      if (w.alongside) return 'Whenever ~ and at least ' + w.alongside[1] + ' other creatures attack';
+      if (!w.attackers && !w.defender) return null;
+      const { controller: _c, ...kind } = f ?? {};
+      const whom = w.defender === 'you' ? ' you' : w.defender === 'notYou' ? ' a player other than you' : '';
+      return 'Whenever ' + who + ' attack' + s + whom + (w.attackers ? ' with ' + count(w.attackers) + ' ' + h.filterText(kind, true) : '');
+    }
+    case 'blocks': {
+      if (!w.attackers) return null;
+      const { controller: _c, ...kind } = f ?? {};
+      return 'Whenever you block with ' + count(w.attackers) + ' ' + h.filterText(kind, true);
+    }
+    default: return null;
+  }
+}
+
+/**
+ * A trigger in words. plain is explain.ts's own wording of one event. Where something came from,
+ * noncombat damage and a turn are added to it; the events of a list are joined by "or".
+ */
+export function triggerWords(w: TriggerIR, plain: (w: TriggerIR) => string, h: Words): string {
+  const one = (e: TriggerIR): string => {
+    let out = eventText(e, h);
+    if (out === null) {
+      out = plain(e);
+      if (e.noncombat) out = out.replace(/\b(deals?) damage\b/, '$1 noncombat damage');
+      if (e.ev === 'enters' || e.ev === 'cast') out += fromText(e);
+    }
+    return out + (e.turn === 'your' ? ' during your turn' : e.turn === 'notYours' ? " during an opponent's turn" : '');
+  };
+  const { or, ...first } = w;
+  const [land] = or ?? [];
+  // To play a card is to cast it or to play it as a land (CR 701.18b).
+  if (or?.length === 1 && land && first.ev === 'cast' && land.ev === 'playsLand' && first.from && !first.filter && JSON.stringify([first.whose, first.from, first.fromWhose]) === JSON.stringify([land.whose, land.from, land.fromWhose])) {
+    return one(land).replace(/ a land\b/, ' a card');
+  }
+  return [one(first), ...(or ?? []).map((e) => one(e).replace(/^When(?:ever)? /, ''))].join(' or ');
+}

@@ -12,7 +12,7 @@ import { KNOWN_SUBTYPES } from './vocab.js';
 const SELF: ObjectFilter = { nameIsSelf: true };
 
 /** The object a trigger is about: "~", another card of the pool by its name, or "a(nother) <filter>". */
-const subject: P<ObjectFilter> = alt<P<ObjectFilter>[]>(
+export const subject: P<ObjectFilter> = alt<P<ObjectFilter>[]>(
   map(lit('~'), () => SELF),
   // "When Brass Warden enters": any object with that name, whoever controls it (named.ts).
   map(bareCardName, (name): ObjectFilter => ({ name })),
@@ -30,13 +30,13 @@ const withController = (f: ObjectFilter, yours: unknown): ObjectFilter =>
 type About = Pick<TriggerIR, 'filter' | 'oneOrMore' | 'subject'>;
 
 /** "equipped creature", "enchanted creature": whatever the source is attached to. */
-const attachedSubject: P<About> = map(alt(lit('equipped creature'), lit('enchanted (creature|permanent|land|artifact)')), () => ({ subject: 'attached' as const }));
+export const attachedSubject: P<About> = map(alt(lit('equipped creature'), lit('enchanted (creature|permanent|land|artifact)')), () => ({ subject: 'attached' as const }));
 
 /** "one or more creatures you control": once however many did it at the same time (CR 603.2c). */
-const groupSubject: P<About> = map(seq(lit('one or more'), filterPhrase), ([, f]) => ({ filter: f.f, oneOrMore: true as const }));
+export const groupSubject: P<About> = map(seq(lit('one or more'), filterPhrase), ([, f]) => ({ filter: f.f, oneOrMore: true as const }));
 
 /** A filter as what something is, without the zone its noun implies ("a creature card" is a creature). */
-const kindOf = (f: ObjectFilter): ObjectFilter => sortFilter((({ zone: _z, ...rest }) => rest)(f));
+export const kindOf = (f: ObjectFilter): ObjectFilter => sortFilter((({ zone: _z, ...rest }) => rest)(f));
 
 const COMMON_SUBTYPES = new Set(KNOWN_SUBTYPES.map((s) => s.toLowerCase()));
 const IT_WORDS: readonly string[] = ['it', 'its', "it's", 'itself'];
@@ -150,7 +150,7 @@ const objectEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
   map(seq(subject, lit('becomes tapped')), ([f]) => ({ ev: 'tapped' as const, filter: f })),
 );
 
-const whoseWord: P<'your' | 'opponent' | 'each'> = alt(
+export const whoseWord: P<'your' | 'opponent' | 'each'> = alt(
   map(word('you'), () => 'your' as const),
   map(lit('an opponent'), () => 'opponent' as const),
   map(lit('a player'), () => 'each' as const),
@@ -211,8 +211,11 @@ const stepEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
   map(lit('the end of combat'), () => ({ ev: 'step' as const, step: 'endCombat' as const, whose: 'each' as const })),
 );
 
+/** One event after "when" or "whenever"; grammar/triggerEvents.ts adds more events and lists of them. */
+export const knownEvent: P<TriggerIR> = alt(targetingEvent, aboutEvent, objectEvent, playerEvent);
+
 /** The whole trigger: "When/Whenever <event>" or "At <step>", without the comma. */
 export const trigger: P<TriggerIR> = alt<P<TriggerIR>[]>(
-  map(seq(word('when', 'whenever'), alt(targetingEvent, aboutEvent, objectEvent, playerEvent)), ([, e]) => e),
+  map(seq(word('when', 'whenever'), knownEvent), ([, e]) => e),
   map(seq(word('at'), stepEvent), ([, e]) => e),
 );

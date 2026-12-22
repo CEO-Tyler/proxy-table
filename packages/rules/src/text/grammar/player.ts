@@ -19,6 +19,8 @@ export const player: P<PlayerRef> = alt<P<PlayerRef>[]>(
   map(lit("that creature's controller"), () => 'controllerOfIt' as const),
   map(lit("that permanent's controller"), () => 'controllerOfIt' as const),
   map(lit("its owner"), () => 'ownerOfIt' as const),
+  map(lit("that creature's owner"), () => 'ownerOfIt' as const),
+  map(lit("that permanent's owner"), () => 'ownerOfIt' as const),
   map(lit("that card's owner"), () => 'ownerOfIt' as const),
   map(lit('you'), () => 'you' as const),
 );
