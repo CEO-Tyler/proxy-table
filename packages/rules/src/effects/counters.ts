@@ -1,0 +1,98 @@
+// Counters on permanents and players, and proliferate (CR 122, 701.34).
+import { makePrompt } from '../agenda.js';
+import { clone } from '../clone.js';
+import { emit } from '../events.js';
+import type { Answer, Prompt } from '../prompts.js';
+import type { GameState, ObjId, Seat, Target } from '../state.js';
+import { countersOn, findObject, getObject, isPlaying } from '../state.js';
+import type { Out, Run, StepOf } from './context.js';
+import { MANUAL, askFor, chosenOf, objectsOf, playersOfRef, quantity, whole } from './context.js';
+
+export function counters(run: Run, step: StepOf<'counters'>): Out {
+  const { state, memo } = run;
+  if (step.remove && step.all) {
+    const ids = objectsOf(run, step.on);
+    for (const id of ids) {
+      const held = getObject(state, id).counters;
+      for (const kind of Object.keys(held)) if (step.kind === '*' || kind === step.kind) changeCounters(state, { obj: id }, kind, -(held[kind] ?? 0));
+    }
+    if (ids.length > 0) memo.them = ids;
+    return 'next';
+  }
+  const n = whole(quantity(run, step.n));
+  if (n === null) return MANUAL('Put or remove the counters (the engine could not work out how many).');
+  const ids = objectsOf(run, step.on);
+  for (const id of ids) changeCounters(state, { obj: id }, step.kind, step.remove ? -n : n);
+  for (const seat of playersOfRef(run, step.on)) changeCounters(state, { player: seat }, step.kind, step.remove ? -n : n);
+  if (ids.length > 0) memo.them = ids;
+  return 'next';
+}
+
+/** Adds counters to, or removes them from, a permanent or a player (CR 122). */
+export function changeCounters(state: GameState, on: Target, kind: string, delta: number): void {
+  if (delta === 0) return;
+  let applied = 0;
+  if ('player' in on) {
+    const p = state.players[on.player];
+    if (!p) return;
+    if (kind === 'poison') {
+      const next = Math.max(0, p.poison + delta);
+      applied = next - p.poison;
+      p.poison = next;
+    } else {
+      const cur = p.counters[kind] ?? 0;
+      const next = Math.max(0, cur + delta);
+      applied = next - cur;
+      if (next === 0) delete p.counters[kind]; else p.counters[kind] = next;
+    }
+  } else {
+    const obj = findObject(state, on.obj);
+    if (!obj) return;
+    const cur = countersOn(obj, kind);
+    const next = Math.max(0, cur + delta);
+    applied = next - cur;
+    if (next === 0) delete obj.counters[kind]; else obj.counters[kind] = next;
+  }
+  if (applied !== 0) emit(state, 'public', { k: 'counters', on: clone(on), kind, delta: applied });
+}
+
+/** CR 701.34a: the controller chooses any number of permanents and players that have counters; each gets one more of each kind it has. */
+export function proliferate(run: Run, answers: readonly Answer[] | null): Out {
+  const { state, memo } = run;
+  const kinds = (c: Record<string, number>): string[] => Object.keys(c).filter((k) => (c[k] ?? 0) > 0);
+  if (!answers) {
+    const from = state.zones.battlefield.filter((id) => kinds(getObject(state, id).counters).length > 0);
+    const seats = state.players.filter((p) => isPlaying(state, p.seat) && (p.poison > 0 || kinds(p.counters).length > 0)).map((p) => p.seat);
+    memo.scr = { from, seats };
+    const prompts: Prompt[] = [];
+    if (from.length > 0) {
+      prompts.push(makePrompt(state, {
+        seat: run.you, for: run.obj.id, title: 'proliferating',
+        body: { k: 'chooseObjects', from, min: 0, max: from.length, text: 'Choose the permanents that get one more of each kind of counter they have.' },
+        default: { k: 'chooseObjects', objs: [] },
+      }));
+    }
+    for (const seat of seats) {
+      prompts.push(makePrompt(state, {
+        seat: run.you, for: run.obj.id, title: 'proliferating',
+        body: { k: 'yesNo', text: 'Does the player in seat ' + (seat + 1) + ' get one more of each kind of counter they have?' }, default: { k: 'yesNo', yes: false },
+      }));
+    }
+    if (prompts.length > 0) return askFor(run, prompts);
+    return 'next';
+  }
+  const asked = memo.scr as { from: ObjId[]; seats: Seat[] };
+  const offset = asked.from.length > 0 ? 1 : 0;
+  const chosen = offset === 1 ? [...new Set(chosenOf([...answers], 0))].filter((id) => asked.from.includes(id) && findObject(state, id) !== undefined) : [];
+  for (const id of chosen) for (const kind of kinds(getObject(state, id).counters)) changeCounters(state, { obj: id }, kind, 1);
+  asked.seats.forEach((seat, k) => {
+    const a = answers[offset + k];
+    if (a?.k !== 'yesNo' || !a.yes) return;
+    const p = state.players[seat];
+    if (!p) return;
+    if (p.poison > 0) changeCounters(state, { player: seat }, 'poison', 1);
+    for (const kind of kinds(p.counters)) changeCounters(state, { player: seat }, kind, 1);
+  });
+  memo.them = chosen;
+  return 'next';
+}

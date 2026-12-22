@@ -72,7 +72,7 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `keywords.ts` | Data table of keyword abilities: evasion, combat damage, static rule hooks | 702 |
 | `sba.ts` | 704.5a-z (the supported subset) and 704.6c/d; loop until stable | 704, 104.3 |
 | `triggers.ts` | Matches events to triggers, intervening "if", APNAP ordering prompt, delayed triggers | 603 |
-| `effects.ts` | The executor: one case per IR op, run from `stack.ts` as a resumable task that may ask mid-resolution; partial readings run what was read and ask by hand for the rest, in order; counterspells and payments inside effects; `isAutomatic(ability)` | 608.2, 610, 701, 118.12 |
+| `effects.ts`, `effects/` | The executor: one function per IR op (in `effects/`, see below), run from `stack.ts` as a resumable task that may ask mid-resolution; partial readings run what was read and ask by hand for the rest, in order; counterspells and payments inside effects; `isAutomatic(ability)` | 608.2, 610, 701, 118.12 |
 | `damage.ts` | Dealing damage, shared by combat and effects: protection and static prevention, infect, wither, toxic, deathtouch, lifelink, commander damage, planeswalkers | 120, 702.2, 702.15, 702.90 |
 | `builtin.ts` | The predefined tokens (Treasure, Food, Clue, Blood, Gold, Map) and the abilities keywords stand for (prowess, exalted, undying, persist, ward, equip, cycling) | 111.10, 702 |
 | `prompts.ts` | `Prompt`, `PromptBody`, `PromptGroup`, `Answer` types (one answer shape per prompt kind) and `isAnswerShape`, the structural check. Legality is `answers.ts` | 101.4, 601.2 |
@@ -87,6 +87,33 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | (Stage 2, not written) `text/normalize.ts`, `text/split.ts`, `text/lexer.ts`, `text/grammar/*.ts`, `text/templates/*.ts`, `text/compile.ts`, `text/explain.ts`, `text/coverage.ts` | The text compiler (§3) | 113, 207.2, 702 |
 | `overrides.ts` (Stage 2, not written) | Card override file format (versioned JSON), merging, validation | — |
 | `testing/` | `scenario.ts` (invented cards, a state built from lists), `harness.ts` (a driver and small builders), `table.ts` (whole games from `newGame`, stock decks), `player.ts` (the random table, with fixes), `games.ts` (a random game with every per-action property checked) | — |
+
+**Where an executor goes.** `effects.ts` holds only the driver (`runEffects`, `fingerprint`) and
+`EXECUTORS`, the table that names one function per IR op; its type makes every op in `ir.ts` need
+an entry. The executors live in `effects/`, one file per group of ops:
+
+| File (under `src/effects/`) | Ops |
+|---|---|
+| `cards.ts` | draw, discard, mill, scry, surveil, search, shuffle, dig, impulse |
+| `zones.ts` | destroy, exile, sacrifice, playerSacrifices, returnToHand, move |
+| `permanents.ts` | tap, untap, pump, grant, control, goad, rule, transform, attach |
+| `counters.ts` | counters, proliferate |
+| `tokens.ts` | token |
+| `mana.ts` | addMana |
+| `damage.ts` | gainLife, loseLife, damage, fight, prevent |
+| `choices.ts` | modal, may, choosePlayer, chooses |
+| `flow.ts` | if, flip, delayed, `_reflexive` (the trigger a "when you do" leaves) |
+| `counterspells.ts` | counter, pay |
+| `byHand.ts` | manual |
+| `context.ts` | no op: what every executor shares (`Run`, `askFor`, `objectsOf`, `players`, `quantity`, `moveAll`, ...) |
+| `automatic.ts` | no op: `fullyAutomatic` and `isAutomatic` |
+
+To add an op: its member in `StepIR` (`ir.ts`); a function
+`export function myOp(run: Run, step: StepOf<'myOp'>, answers: Answer[] | null): Out` in the file of
+its group, or in a new file for a new group; and one line `myOp,` in `EXECUTORS`. If the op holds
+nested effects, `fullyAutomatic` and `isAutomatic` need to look into them; `describe` in
+`context.ts` gives its words in prompts (the op name otherwise). A group file imports from
+`context.ts` and the modules above `effects/`, never from `effects.ts`.
 
 ### 1.2 Core data model (sketches)
 
