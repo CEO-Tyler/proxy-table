@@ -33,6 +33,12 @@
 // a card of a kind or of a whole hand, a sacrifice of "all" of a kind or of two things, a search or
 // shuffle by another player, cards exiled to play "until the end of your next turn", and tokens
 // that are no creature or have their name after their abilities.
+// Also closed, with filters and amounts (settleMore.ts says where each may stand): "that are
+// equipped", "with a bounty counter on it", "damaged", "multicolored", "blocking or blocked by ~",
+// "with power greater than ~'s power", "other than target creature", "N damage to target creature
+// and M damage to each other creature", "each other opponent", "for each player being attacked",
+// "the difference", "plus N" and "minus N", "the sacrificed creature's power", "one of them" of
+// the cards milled together, and a static "+X/+X" by an amount read from copiable values.
 
 export interface IrGap {
   id: string;
