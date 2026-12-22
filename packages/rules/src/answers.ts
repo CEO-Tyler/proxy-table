@@ -1,0 +1,152 @@
+// Legality of answers to prompts: the generic checks, then the asking module's own.
+//
+// validateAnswer first checks the shape (prompts.isAnswerShape), then everything the prompt body
+// settles by itself (chosen items were offered, counts and amounts fit, an order is a
+// permutation), then, for the kinds in PROMPT_OWNER, asks the module that knows the game rules.
+// Kinds nobody owns are fully decided here. Pure: nothing is changed.
+import * as casting from './casting.js';
+import * as combat from './combat.js';
+import type { AnswerChecker, AnswersModule, ModuleName } from './contracts.js';
+import { PROMPT_OWNER } from './contracts.js';
+import * as costs from './costs.js';
+import * as mulligan from './mulligan.js';
+import type { CardLibrary } from './library.js';
+import type { Answer, AnswerOf, Prompt } from './prompts.js';
+import { isAnswerShape } from './prompts.js';
+import type { GameState, Target } from './state.js';
+import { sameTarget } from './state.js';
+
+/** The modules that decide the rules behind a prompt. Looked up at call time, so import cycles cannot matter. */
+function ownerCheckers(): Partial<Record<ModuleName, AnswerChecker>> {
+  return { mulligan: mulligan.checkAnswer, casting: casting.checkAnswer, costs: costs.checkAnswer, combat: combat.checkAnswer };
+}
+
+const NOT_AN_ANSWER = 'That is not an answer to this question.';
+const noRepeats = <T>(list: readonly T[], same: (a: T, b: T) => boolean = (a, b) => a === b): boolean =>
+  list.every((x, i) => list.findIndex((y) => same(x, y)) === i);
+const sum = (list: readonly number[]): number => list.reduce((a, b) => a + b, 0);
+const plural = (n: number, one: string, many: string): string => n + ' ' + (n === 1 ? one : many);
+
+/** Checks that do not need the game: only the prompt body and the answer. */
+function checkBody(prompt: Prompt, answer: Answer): string | null {
+  const body = prompt.body;
+  switch (body.k) {
+    case 'bottom': {
+      const a = answer as AnswerOf<'bottom'>;
+      if (!a.objs.every((o) => body.from.includes(o))) return 'Choose cards from your hand.';
+      if (!noRepeats(a.objs)) return 'Choose each card only once.';
+      const want = Math.min(body.n, body.from.length);
+      return a.objs.length === want ? null : 'Put ' + plural(want, 'card', 'cards') + ' on the bottom.';
+    }
+    case 'targets': {
+      const a = answer as AnswerOf<'targets'>;
+      for (const [i, req] of body.reqs.entries()) {
+        const chosen = a.chosen[i] ?? [];
+        const legal = body.legal[i] ?? [];
+        if (chosen.length < req.min || chosen.length > req.max) {
+          return req.min === req.max ? 'Choose ' + plural(req.min, 'target', 'targets') + ' for ' + req.text + '.' : 'Choose ' + req.min + ' to ' + req.max + ' targets for ' + req.text + '.';
+        }
+        if (!chosen.every((t) => legal.some((l) => sameTarget(l, t)))) return 'That is not a legal target for ' + req.text + '.';
+        if (!noRepeats<Target>(chosen, sameTarget)) return 'Choose each target only once for ' + req.text + '.';
+      }
+      return null;
+    }
+    case 'modes': {
+      const a = answer as AnswerOf<'modes'>;
+      if (!a.modes.every((m) => m < body.texts.length)) return 'That mode does not exist.';
+      if (!noRepeats(a.modes)) return 'Choose each mode only once.';
+      if (a.modes.length < body.min || a.modes.length > body.max) return 'Choose ' + body.min + ' to ' + body.max + ' modes.';
+      return null;
+    }
+    case 'x': {
+      const a = answer as AnswerOf<'x'>;
+      return body.max !== null && a.x > body.max ? 'X can be at most ' + body.max + '.' : null;
+    }
+    case 'divide': {
+      const a = answer as AnswerOf<'divide'>;
+      if (a.amounts.some((n) => n < body.min)) return 'Each target must get at least ' + body.min + '.';
+      return sum(a.amounts) === body.total ? null : 'The amounts must add up to ' + body.total + '.';
+    }
+    case 'orderTriggers': {
+      const a = answer as AnswerOf<'orderTriggers'>;
+      const ids = body.items.map((i) => i.id);
+      const ok = a.order.length === ids.length && noRepeats(a.order) && a.order.every((id) => ids.includes(id));
+      return ok ? null : 'Put every ability in the order, once each.';
+    }
+    case 'attackers': {
+      const a = answer as AnswerOf<'attackers'>;
+      for (const { id, target } of a.attacks) {
+        const option = body.options.find((o) => o.id === id);
+        if (!option) return 'That creature cannot attack.';
+        if (!option.targets.some((t) => sameTarget(t, target))) return 'That creature cannot attack there.';
+      }
+      return noRepeats(a.attacks.map((x) => x.id)) ? null : 'A creature attacks only once.';
+    }
+    case 'blockers': {
+      const a = answer as AnswerOf<'blockers'>;
+      for (const { id, attackers } of a.blocks) {
+        const option = body.options.find((o) => o.id === id);
+        if (!option) return 'That creature cannot block.';
+        if (attackers.length === 0) return 'A blocking creature must block something.';
+        if (!noRepeats(attackers)) return 'A creature blocks each attacker only once.';
+        if (!attackers.every((x) => option.canBlock.includes(x))) return 'That creature cannot block that attacker.';
+        if (attackers.length > option.maxBlocks) return 'That creature can block at most ' + plural(option.maxBlocks, 'attacker', 'attackers') + '.';
+      }
+      return noRepeats(a.blocks.map((x) => x.id)) ? null : 'A creature blocks only once.';
+    }
+    case 'assignDamage': {
+      const a = answer as AnswerOf<'assignDamage'>;
+      return sum(a.amounts) === body.total ? null : 'Assign exactly ' + body.total + ' damage.';
+    }
+    case 'replacement': {
+      const a = answer as AnswerOf<'replacement'>;
+      return a.choice < body.options.length ? null : 'That option does not exist.';
+    }
+    case 'chooseObjects': {
+      const a = answer as AnswerOf<'chooseObjects'>;
+      if (!a.objs.every((o) => body.from.includes(o))) return 'Choose from the choices shown.';
+      if (!noRepeats(a.objs)) return 'Choose each one only once.';
+      // Fewer choices than the minimum: everything must be chosen.
+      const min = Math.min(body.min, body.from.length);
+      return a.objs.length >= min && a.objs.length <= body.max ? null : 'Choose ' + (min === body.max ? String(min) : min + ' to ' + body.max) + '.';
+    }
+    case 'choosePlayer': {
+      const a = answer as AnswerOf<'choosePlayer'>;
+      return body.options.includes(a.seat) ? null : 'Choose one of the players shown.';
+    }
+    case 'chooseColor': {
+      const a = answer as AnswerOf<'chooseColor'>;
+      return body.options.includes(a.color) ? null : 'Choose one of the colors shown.';
+    }
+    case 'chooseNumber': {
+      const a = answer as AnswerOf<'chooseNumber'>;
+      return a.n >= body.min && a.n <= body.max ? null : 'Choose a number from ' + body.min + ' to ' + body.max + '.';
+    }
+    case 'chooseType': {
+      const a = answer as AnswerOf<'chooseType'>;
+      if (!body.free) return body.options.includes(a.type) ? null : 'Choose one of the choices shown.';
+      return a.type.length <= MAX_FREE_TEXT ? null : 'That is too long.';
+    }
+    case 'legend': {
+      const a = answer as AnswerOf<'legend'>;
+      return body.objs.includes(a.keep) ? null : 'Keep one of the permanents shown.';
+    }
+    // Nothing to check against the body: the asking module decides, or any answer of the right shape is legal.
+    case 'mulligan': case 'pay': case 'commanderToCommand': case 'yesNo': case 'confirmReading': case 'resolveByHand':
+      return null;
+  }
+}
+
+/** The longest free text a player may answer with (a creature type, a name). */
+export const MAX_FREE_TEXT = 200;
+
+export const validateAnswer: AnswersModule['validateAnswer'] = (state: GameState, lib: CardLibrary, prompt: Prompt, answer: Answer) => {
+  if (!isAnswerShape(prompt.body, answer)) return NOT_AN_ANSWER;
+  const generic = checkBody(prompt, answer);
+  if (generic !== null) return generic;
+  const owner = PROMPT_OWNER[prompt.body.k];
+  if (owner === undefined) return null;
+  const check = ownerCheckers()[owner];
+  if (!check) throw new Error('validateAnswer: no checkAnswer for module ' + owner);
+  return check(state, lib, prompt, answer);
+};

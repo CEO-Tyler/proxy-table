@@ -1,0 +1,182 @@
+// The keyword table (CR 702): one entry per KeywordId, as data.
+//
+// Stage 1 item D owns this file. The table and the name lookup below are complete for what the
+// contract asks (KeywordsModule). Below them, KEYWORD_RULES says what each Stage 1 keyword does
+// (evasion, attack rules, damage modifiers, static hooks), with the helpers that read it.
+import type { KeywordInfo, KeywordsModule } from './contracts.js';
+import { KEYWORD_IDS } from './ir.js';
+import type { KeywordId, Stage1Keyword } from './ir.js';
+
+const info = (id: KeywordId, name: string, cr: string, stage: 1 | 4, takes: KeywordInfo['takes'] = 'nothing'): KeywordInfo =>
+  ({ id, name, cr, stage, takes });
+
+export const KEYWORDS: KeywordsModule['KEYWORDS'] = {
+  // Stage 1: enforced from data, no text reading.
+  flying: info('flying', 'Flying', '702.9', 1),
+  reach: info('reach', 'Reach', '702.17', 1),
+  haste: info('haste', 'Haste', '702.10', 1),
+  vigilance: info('vigilance', 'Vigilance', '702.20', 1),
+  firstStrike: info('firstStrike', 'First strike', '702.7', 1),
+  doubleStrike: info('doubleStrike', 'Double strike', '702.4', 1),
+  deathtouch: info('deathtouch', 'Deathtouch', '702.2', 1),
+  lifelink: info('lifelink', 'Lifelink', '702.15', 1),
+  trample: info('trample', 'Trample', '702.19', 1),
+  menace: info('menace', 'Menace', '702.111', 1),
+  defender: info('defender', 'Defender', '702.3', 1),
+  indestructible: info('indestructible', 'Indestructible', '702.12', 1),
+  // Stage 4.
+  hexproof: info('hexproof', 'Hexproof', '702.11', 4),
+  shroud: info('shroud', 'Shroud', '702.18', 4),
+  ward: info('ward', 'Ward', '702.21', 4, 'cost'),
+  protection: info('protection', 'Protection', '702.16', 4, 'quality'),
+  flash: info('flash', 'Flash', '702.8', 4),
+  equip: info('equip', 'Equip', '702.6', 4, 'cost'),
+  enchant: info('enchant', 'Enchant', '702.5', 4, 'quality'),
+  partner: info('partner', 'Partner', '702.124', 4),
+  partnerWith: info('partnerWith', 'Partner with', '702.124', 4, 'name'),
+  prowess: info('prowess', 'Prowess', '702.108', 4),
+  undying: info('undying', 'Undying', '702.93', 4),
+  persist: info('persist', 'Persist', '702.79', 4),
+  crew: info('crew', 'Crew', '702.122', 4, 'number'),
+  cascade: info('cascade', 'Cascade', '702.85', 4),
+  fear: info('fear', 'Fear', '702.36', 4),
+  intimidate: info('intimidate', 'Intimidate', '702.13', 4),
+  skulk: info('skulk', 'Skulk', '702.118', 4),
+  shadow: info('shadow', 'Shadow', '702.28', 4),
+  horsemanship: info('horsemanship', 'Horsemanship', '702.31', 4),
+  infect: info('infect', 'Infect', '702.90', 4),
+  wither: info('wither', 'Wither', '702.80', 4),
+  toxic: info('toxic', 'Toxic', '702.164', 4, 'number'),
+  cycling: info('cycling', 'Cycling', '702.29', 4, 'cost'),
+  flashback: info('flashback', 'Flashback', '702.34', 4, 'cost'),
+  devoid: info('devoid', 'Devoid', '702.114', 4),
+  exalted: info('exalted', 'Exalted', '702.83', 4),
+};
+
+const squash = (text: string): string => text.toLowerCase().replace(/[^a-z]/g, '');
+
+export const keywordByName: KeywordsModule['keywordByName'] = (name) => {
+  const want = squash(name);
+  return KEYWORD_IDS.find((id) => squash(KEYWORDS[id].name) === want) ?? null;
+};
+
+
+// ---------------------------------------------------------------------------------------------
+// What the Stage 1 keywords do, as data (docs section 3.4)
+// ---------------------------------------------------------------------------------------------
+//
+// combat.ts (and sba.ts, casting.ts, mana.ts for haste and indestructible) read keyword
+// behaviour from this table through the helpers below, never from a list of ifs of their own,
+// so a later keyword or a granted ability changes behaviour by adding a row.
+
+/** How one keyword changes the rules. Every field is optional: absent means "no change". */
+export interface KeywordRules {
+  /**
+   * Evasion (CR 509.1b): the creature can't be blocked except by creatures that have at least
+   * one of these keywords. Different evasion abilities are cumulative.
+   */
+  blockableOnlyBy?: readonly KeywordId[];
+  /** Evasion: the creature can't be blocked except by this many creatures or more. */
+  minBlockers?: number;
+  /** The creature can't attack (CR 702.3b). */
+  cantAttack?: true;
+  /** The creature may attack, and use {T} and {Q} abilities, while summoning sick (CR 302.6, 702.10b-c). */
+  ignoresSummoningSickness?: true;
+  /** Attacking doesn't tap the creature (CR 508.1f, 702.20b). */
+  attacksWithoutTapping?: true;
+  /**
+   * The combat damage steps the creature assigns damage in (CR 510.4): 'first' only the
+   * first-strike step (CR 702.7b), 'both' both of them (CR 702.4b). Absent: the regular step.
+   */
+  damageSteps?: 'first' | 'both';
+  /** Any nonzero damage it deals to a creature counts as lethal (CR 702.2c) and destroys it (CR 702.2b, 704.5h). */
+  deathtouch?: true;
+  /** Damage it deals also makes its controller gain that much life (CR 702.15b, 120.3f). */
+  lifelink?: true;
+  /** As an attacker, damage beyond lethal to its blockers may go to what it attacks (CR 702.19b-d). */
+  trample?: true;
+  /** It can't be destroyed: lethal damage and deathtouch don't destroy it (CR 702.12b, 704.5g-h). */
+  indestructible?: true;
+}
+
+/** The rules of each Stage 1 keyword. Stage 4 keywords are enforced elsewhere and have no row. */
+export const KEYWORD_RULES: Readonly<Record<Stage1Keyword, KeywordRules>> = {
+  flying: { blockableOnlyBy: ['flying', 'reach'] },   // CR 702.9b
+  reach: {},                                           // CR 702.17b: named by flying's evasion
+  haste: { ignoresSummoningSickness: true },           // CR 702.10b-c
+  vigilance: { attacksWithoutTapping: true },          // CR 702.20b
+  firstStrike: { damageSteps: 'first' },               // CR 702.7b
+  doubleStrike: { damageSteps: 'both' },               // CR 702.4b
+  deathtouch: { deathtouch: true },                    // CR 702.2b-c
+  lifelink: { lifelink: true },                        // CR 702.15b
+  trample: { trample: true },                          // CR 702.19b
+  menace: { minBlockers: 2 },                          // CR 702.111b
+  defender: { cantAttack: true },                      // CR 702.3b
+  indestructible: { indestructible: true },            // CR 702.12b
+};
+
+const isStage1 = (id: KeywordId): id is Stage1Keyword => Object.hasOwn(KEYWORD_RULES, id);
+
+/** The rules of every Stage 1 keyword in a list; multiple instances are redundant (CR 702.2f and the like). */
+export function rulesOf(keywords: readonly KeywordId[]): KeywordRules[] {
+  return [...new Set(keywords)].filter(isStage1).map((id) => KEYWORD_RULES[id]);
+}
+
+const any = (keywords: readonly KeywordId[], test: (r: KeywordRules) => boolean): boolean => rulesOf(keywords).some(test);
+
+/**
+ * Whether a creature with blockerKeywords may block one with attackerKeywords, as far as
+ * evasion by keyword goes (CR 509.1b, 702.9b, 702.17b). Menace, which counts blockers, is
+ * minBlockers and is checked over the whole declaration.
+ */
+export function evasionAllows(attackerKeywords: readonly KeywordId[], blockerKeywords: readonly KeywordId[]): boolean {
+  return rulesOf(attackerKeywords).every((r) => !r.blockableOnlyBy || r.blockableOnlyBy.some((k) => blockerKeywords.includes(k)));
+}
+
+/** The fewest creatures that may block it (CR 702.111b): 1 without menace. */
+export function minBlockers(keywords: readonly KeywordId[]): number {
+  return Math.max(1, ...rulesOf(keywords).map((r) => r.minBlockers ?? 1));
+}
+
+/** CR 702.3b. */
+export function cantAttack(keywords: readonly KeywordId[]): boolean {
+  return any(keywords, (r) => r.cantAttack === true);
+}
+
+/** CR 702.10b-c: haste, for combat.ts, casting.ts and mana.ts alike. */
+export function ignoresSummoningSickness(keywords: readonly KeywordId[]): boolean {
+  return any(keywords, (r) => r.ignoresSummoningSickness === true);
+}
+
+/** CR 508.1f, 702.20b. */
+export function tapsToAttack(keywords: readonly KeywordId[]): boolean {
+  return !any(keywords, (r) => r.attacksWithoutTapping === true);
+}
+
+/** Which combat damage steps a creature assigns damage in, by its keywords now (CR 510.4, 702.4b, 702.7b). */
+export function damageSteps(keywords: readonly KeywordId[]): { first: boolean; regular: boolean } {
+  const steps = rulesOf(keywords).map((r) => r.damageSteps).filter((s) => s !== undefined);
+  if (steps.includes('both')) return { first: true, regular: true };
+  if (steps.includes('first')) return { first: true, regular: false };
+  return { first: false, regular: true };
+}
+
+/** CR 702.2. */
+export function hasDeathtouch(keywords: readonly KeywordId[]): boolean {
+  return any(keywords, (r) => r.deathtouch === true);
+}
+
+/** CR 702.15. */
+export function hasLifelink(keywords: readonly KeywordId[]): boolean {
+  return any(keywords, (r) => r.lifelink === true);
+}
+
+/** CR 702.19. */
+export function hasTrample(keywords: readonly KeywordId[]): boolean {
+  return any(keywords, (r) => r.trample === true);
+}
+
+/** CR 702.12b: for sba.ts, which skips CR 704.5g-h for it. */
+export function isIndestructible(keywords: readonly KeywordId[]): boolean {
+  return any(keywords, (r) => r.indestructible === true);
+}

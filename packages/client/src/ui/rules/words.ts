@@ -1,0 +1,147 @@
+// How a rules game's things are named on screen: objects, players, targets, costs, mana, steps.
+// Pure; everything comes from the SeatView and the room's player names.
+import type { CostSymbol } from '@proxytable/shared';
+import type { Answer, CostIR, ObjectView, PaymentPlan, SeatView, Step, Target } from '@proxytable/rules';
+
+export interface Names {
+  /** Player names by seat. */
+  players: readonly string[];
+  /** Objects the view shows, by id. */
+  objects: ReadonlyMap<string, ObjectView>;
+  /** The stack, top first. */
+  stack: SeatView['stack'];
+}
+
+export const STEP_LABEL: Readonly<Record<Step, string>> = {
+  untap: 'Untap',
+  upkeep: 'Upkeep',
+  draw: 'Draw',
+  main1: 'Main 1',
+  beginCombat: 'Begin combat',
+  declareAttackers: 'Attackers',
+  declareBlockers: 'Blockers',
+  firstStrikeDamage: 'First strike',
+  combatDamage: 'Damage',
+  endCombat: 'End combat',
+  main2: 'Main 2',
+  end: 'End step',
+  cleanup: 'Cleanup',
+};
+
+/** Text the engine words about a player ("keep their opening hand"), said to that player. */
+export function forYou(text: string): string {
+  return text.replace(/\btheir\b/g, 'your').replace(/\bthemselves\b/g, 'yourself');
+}
+
+export function seatName(names: Names, seat: number): string {
+  return names.players[seat] ?? 'Seat ' + (seat + 1);
+}
+
+/** An object's name as the viewer may know it. */
+export function objName(names: Names, id: string | null | undefined): string {
+  if (id === null || id === undefined) return 'nothing';
+  const obj = names.objects.get(id);
+  if (obj) return obj.def?.name ?? (obj.zone === 'hand' || obj.zone === 'library' ? 'a hidden card' : 'a face-down card');
+  const item = names.stack.find((s) => s.id === id);
+  if (item) return item.source ? (item.kind === 'spell' ? item.source.name : 'ability of ' + item.source.name) : item.kind === 'spell' ? 'a face-down spell' : 'an ability';
+  return 'a card no longer there';
+}
+
+export function targetName(names: Names, t: Target | null | undefined): string {
+  if (!t) return 'nothing';
+  return 'player' in t ? seatName(names, t.player) : objName(names, t.obj);
+}
+
+export function sameTarget(a: Target, b: Target): boolean {
+  return 'player' in a ? 'player' in b && a.player === b.player : 'obj' in b && a.obj === b.obj;
+}
+
+export function symbolText(s: CostSymbol): string {
+  switch (s.kind) {
+    case 'generic':
+      return '{' + s.n + '}';
+    case 'color':
+      return '{' + s.c + '}';
+    case 'colorless':
+      return '{C}';
+    case 'hybrid':
+      return '{' + s.options.join('/') + '}';
+    case 'phyrexian':
+      return '{' + (s.c ?? (s.options ? s.options.join('/') : '')) + (s.c || s.options ? '/' : '') + 'P}';
+    case 'snow':
+      return '{S}';
+    case 'x':
+      return '{X}';
+    default:
+      return '{?}';
+  }
+}
+
+/** A cost in words: "{2}{G}, {T}, sacrifice a creature". */
+export function costText(cost: CostIR | null | undefined): string {
+  if (!cost) return '';
+  const parts: string[] = [];
+  if (cost.mana && cost.mana.length > 0) parts.push(cost.mana.map(symbolText).join(''));
+  if (cost.tap) parts.push('{T}');
+  if (cost.untap) parts.push('{Q}');
+  for (const p of cost.parts ?? []) {
+    if (p.k === 'unread') parts.push(p.text);
+    else if (p.k === 'life') parts.push('pay life');
+    else if (p.k === 'removeCounters') parts.push('remove ' + p.kind + ' counters');
+    else parts.push(p.k.replace(/([A-Z])/g, ' $1').toLowerCase());
+  }
+  return parts.join(', ') || 'nothing';
+}
+
+/** Mana as pips text: ["G","G","C"] -> "{G}{G}{C}". */
+export function manaText(units: readonly string[]): string {
+  return units.map((u) => '{' + u + '}').join('');
+}
+
+/** A payment plan in words, for the pay prompt. */
+export function planText(names: Names, plan: PaymentPlan | null): string {
+  if (!plan) return 'No way to pay it as things stand.';
+  const bits: string[] = [];
+  if (plan.taps.length > 0) bits.push('tap ' + plan.taps.map((t) => objName(names, t.source) + (t.produce.length ? ' for ' + manaText(t.produce) : '')).join(', '));
+  if (plan.fromPool.length > 0) bits.push('spend ' + plan.fromPool.length + ' mana from your pool');
+  if (plan.life > 0) bits.push('pay ' + plan.life + ' life');
+  if (plan.x !== null) bits.push('X = ' + plan.x);
+  return bits.length > 0 ? bits.join('; ') + '.' : 'Nothing to pay.';
+}
+
+/** A default answer in a few words, for the OK button. */
+export function answerText(names: Names, a: Answer | null | undefined): string {
+  if (!a) return '';
+  switch (a.k) {
+    case 'mulligan':
+      return a.keep ? 'Keep' : 'Mulligan';
+    case 'yesNo':
+      return a.yes ? 'Yes' : 'No';
+    case 'commanderToCommand':
+      return a.move ? 'To the command zone' : 'Leave it';
+    case 'resolveByHand':
+      return 'Done';
+    case 'confirmReading':
+      return a.apply ? 'Apply' : 'By hand';
+    case 'pay':
+      return a.plan ? 'Pay' : 'Pay from pool';
+    case 'attackers':
+      return a.attacks.length === 0 ? 'No attack' : 'Attack with ' + a.attacks.length;
+    case 'blockers':
+      return a.blocks.length === 0 ? 'No blocks' : 'Block with ' + a.blocks.length;
+    case 'choosePlayer':
+      return seatName(names, a.seat);
+    case 'chooseColor':
+      return a.color;
+    case 'chooseNumber':
+      return String(a.n);
+    case 'x':
+      return 'X = ' + a.x;
+    case 'chooseType':
+      return a.type;
+    case 'legend':
+      return 'Keep ' + objName(names, a.keep);
+    default:
+      return 'OK';
+  }
+}

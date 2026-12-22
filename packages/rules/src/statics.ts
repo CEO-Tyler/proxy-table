@@ -1,0 +1,241 @@
+// Continuous effects of static abilities (CR 604, 611.3, 613): read from the permanents on the
+// battlefield every time characteristics are computed, never stored.
+//
+// layers.ts asks staticEffects() for the effects and files them with the stored ones, so a
+// static pump, a keyword grant, a type or colour change takes its place in the layers by the
+// timestamp of the permanent it comes from (CR 613.7a).
+//
+// Known simplifications, each flagged where it bites:
+//  - A static ability is read from the copiable values of its permanent (CR 707.2): one that
+//    another effect grants, or one on a permanent that lost its abilities, is not seen.
+//  - "As long as" conditions and "for each" amounts are worked out from copiable values too,
+//    because working them out from computed characteristics would need the layers to have run
+//    (the dependency of CR 613.8). Counters and control changes are therefore not seen by them.
+//  - Who "you" is for a static ability is its permanent's base controller, corrected for
+//    stored control effects that name the permanent (CR 613.1b).
+import type { AbilityIR, Comparison, ConditionIR, ObjectFilter, Quantity, StaticIR } from './ir.js';
+import type { CardLibrary } from './library.js';
+import { faceOf, findDef, printedValues } from './library.js';
+import type { ContinuousEffect, CopiableValues, GameObject, GameState, ObjId, Seat } from './state.js';
+import { happened, objectsIn, readTurnLog } from './state.js';
+
+const cmp = (a: number, c: Comparison, b: number): boolean =>
+  c === '<' ? a < b : c === '<=' ? a <= b : c === '=' ? a === b : c === '>=' ? a >= b : c === '>' ? a > b : a !== b;
+
+/** The controller of a permanent after stored control effects that are locked to it (CR 613.1b). */
+export function quickController(state: GameState, obj: GameObject): Seat {
+  let seat = obj.controller;
+  let best = -1;
+  for (const e of state.effects) {
+    if (e.layer !== '2' || e.modify.k !== 'control' || !('locked' in e.affected) || !e.affected.locked.includes(obj.id)) continue;
+    if (e.duration === 'untilEOT' && state.turn.number > e.createdTurn) continue;
+    if (e.timestamp > best) { best = e.timestamp; seat = e.modify.to; }
+  }
+  return seat;
+}
+
+interface Printed { obj: GameObject; v: CopiableValues; controller: Seat }
+
+/** A filter against copiable values (no layers): enough for the conditions and counts of static abilities. */
+function matchesPrinted(f: ObjectFilter, p: Printed, you: Seat, source: ObjId | null): boolean {
+  const v = p.v;
+  const subs = v.subtypes.map((s) => s.toLowerCase());
+  if (f.types && !f.types.some((t) => v.types.includes(t))) return false;
+  if (f.allTypes && !f.allTypes.every((t) => v.types.includes(t))) return false;
+  if (f.subtypes && !f.subtypes.some((s) => subs.includes(s.toLowerCase()))) return false;
+  if (f.allSubtypes && !f.allSubtypes.every((s) => subs.includes(s.toLowerCase()))) return false;
+  if (f.supertypes && !f.supertypes.some((s) => v.supertypes.includes(s))) return false;
+  if (f.colors && !f.colors.some((c) => v.colors.includes(c))) return false;
+  if (f.colorless && v.colors.length > 0) return false;
+  if (f.controller === 'you' && p.controller !== you) return false;
+  if (f.controller === 'opponent' && p.controller === you) return false;
+  if (f.controller === 'defendingPlayer' || f.controller === 'thatPlayer') return false;
+  if (f.tapped !== undefined && p.obj.status.tapped !== f.tapped) return false;
+  if (f.other && p.obj.id === source) return false;
+  if (f.nameIsSelf && p.obj.id !== source) return false;
+  if (f.token !== undefined && (p.obj.kind === 'token') !== f.token) return false;
+  if (f.name !== undefined && v.name.toLowerCase() !== f.name.toLowerCase()) return false;
+  if (f.power && (v.power === null || !cmp(v.power.n, f.power[0], f.power[1]))) return false;
+  if (f.toughness && (v.toughness === null || !cmp(v.toughness.n, f.toughness[0], f.toughness[1]))) return false;
+  if (f.keyword && !v.abilities.some((a) => a.kind === 'keyword' && a.kw === f.keyword)) return false;
+  if (f.zone !== undefined && f.zone !== 'battlefield') return false;
+  if (f.not && matchesPrinted(f.not, p, you, source)) return false;
+  return true;
+}
+
+/** A number for a static ability; null when it cannot be worked out here. */
+function quantityPrinted(state: GameState, q: Quantity, all: readonly Printed[], you: Seat, source: ObjId): number | null {
+  if (typeof q === 'number') return q;
+  if ('count' in q) return all.filter((p) => matchesPrinted(q.count, p, you, source)).length;
+  if ('lifeOf' in q) return q.lifeOf === 'you' ? state.players[you]?.life ?? null : null;
+  if ('countersOn' in q && q.countersOn.t === 'self') return state.objects[source]?.counters[q.kind] ?? 0;
+  if ('times' in q) {
+    const n = quantityPrinted(state, q.of, all, you, source);
+    return n === null ? null : n * q.times;
+  }
+  if ('cards' in q) return q.of === 'you' ? state.zones[q.cards][you]?.length ?? 0 : null;
+  if ('happened' in q) return happened(state, q.happened, q.who, you);
+  return null;
+}
+
+/** An "as long as" condition (CR 611.3a) from copiable values; null when it cannot be told. */
+function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printed[], you: Seat, source: ObjId): boolean | null {
+  switch (c.c) {
+    case 'controls': {
+      const n = all.filter((p) => matchesPrinted({ ...c.filter, controller: c.filter.controller ?? 'you' }, p, you, source)).length;
+      return c.n ? cmp(n, c.n[0], c.n[1]) : n >= 1;
+    }
+    case 'compare': {
+      const a = quantityPrinted(state, c.a, all, you, source);
+      const b = quantityPrinted(state, c.b, all, you, source);
+      return a === null || b === null ? null : cmp(a, c.cmp, b);
+    }
+    case 'yourTurn': return state.turn.active === you;
+    case 'not': {
+      const v = conditionPrinted(state, c.cond, all, you, source);
+      return v === null ? null : !v;
+    }
+    case 'all': case 'any': {
+      const vs = c.conds.map((x) => conditionPrinted(state, x, all, you, source));
+      if (c.c === 'all') return vs.includes(false) ? false : vs.includes(null) ? null : true;
+      return vs.includes(true) ? true : vs.includes(null) ? null : false;
+    }
+    case 'is': {
+      // "as long as ~ is tapped": only the source itself can be judged here.
+      if (c.what.t !== 'self') return null;
+      const me = all.find((p) => p.obj.id === source);
+      if (!me) return null;
+      const { zone: _z, attacking, blocking, ...f } = c.filter;
+      const combat = state.turn.combat;
+      if (attacking !== undefined && (combat?.attackers.some((a) => a.id === source) ?? false) !== attacking) return false;
+      if (blocking !== undefined && (combat?.blockers.some((b) => b.id === source) ?? false) !== blocking) return false;
+      return matchesPrinted(f, me, you, source);
+    }
+    case 'happened': {
+      const n = happened(state, c.what, c.who, you);
+      return c.n ? cmp(n, c.n[0], c.n[1]) : n >= 1;
+    }
+    case 'attacked': return c.what.t === 'self' ? readTurnLog(state)?.attacked.includes(source) ?? false : null;
+    case 'manual': return null;
+  }
+}
+
+/**
+ * The continuous effects of the static abilities on the battlefield right now, as
+ * ContinuousEffects for layers.ts: timestamp of the permanent (CR 613.7a), affected set either a
+ * filter (read again in each layer, CR 613.5) or the one object the ability names (itself, what
+ * it is attached to). An ability whose condition is false or unknown makes nothing; an amount
+ * that cannot be worked out is left to the players.
+ */
+export function staticEffects(state: GameState, lib: CardLibrary): ContinuousEffect[] {
+  const out: ContinuousEffect[] = [];
+  const sources = sourcesOf(state, lib);
+  if (sources.length === 0) return out;
+  let all: Printed[] | null = null;
+  const everyone = (): Printed[] => {
+    if (all === null) {
+      all = [];
+      for (const o of objectsIn(state, 'battlefield')) {
+        const v = printedValues(state, lib, o);
+        if (v) all.push({ obj: o, v, controller: quickController(state, o) });
+      }
+    }
+    return all;
+  };
+  for (const id of sources) {
+    const obj = state.objects[id] as GameObject;
+    const values = printedValues(state, lib, obj);
+    if (!values) continue;
+    for (let i = 0; i < values.abilities.length; i++) {
+      const a = values.abilities[i];
+      if (!a) continue;
+      if (a.kind === 'keyword') {
+        // CR 702.114a: devoid is a characteristic-defining ability, "this object is colorless".
+        if (a.kw === 'devoid') out.push(effect(obj, 'k' + i, '5', { locked: [obj.id] }, { k: 'setColors', colors: [] }, obj.controller, true));
+        continue;
+      }
+      if (a.kind !== 'static' || (a.zone !== undefined && a.zone !== 'battlefield')) continue;
+      if (!a.mods.some((m) => !('rule' in m))) continue;
+      const you = quickController(state, obj);
+      if (a.cond && conditionPrinted(state, a.cond, everyone(), you, obj.id) !== true) continue;
+      for (let j = 0; j < a.mods.length; j++) {
+        const mod = a.mods[j] as StaticIR;
+        if ('rule' in mod) continue;
+        let affected: ContinuousEffect['affected'];
+        if ('filter' in mod.affected) affected = { filter: mod.affected.filter };
+        else if (mod.affected.t === 'self') affected = { locked: [obj.id] };
+        else if (mod.affected.t === 'enchanted' || mod.affected.t === 'equipped') {
+          if (!obj.attachedTo || !('obj' in obj.attachedTo)) continue;
+          affected = { locked: [obj.attachedTo.obj] };
+        } else continue;
+        let modify = mod.modify;
+        if (modify.k === 'addPT' || modify.k === 'setPT') {
+          // CR 613.4: a number that depends on the game is worked out each time.
+          const p = modify.power === null ? null : quantityPrinted(state, modify.power, everyone(), you, obj.id);
+          const t = modify.toughness === null ? null : quantityPrinted(state, modify.toughness, everyone(), you, obj.id);
+          if ((modify.power !== null && p === null) || (modify.toughness !== null && t === null)) continue;
+          modify = modify.k === 'addPT' ? { k: 'addPT', power: p ?? 0, toughness: t ?? 0 } : { k: 'setPT', power: p, toughness: t };
+        }
+        out.push(effect(obj, i + '/' + j, mod.layer, affected, modify, you, false));
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The permanents that have an effect-making static ability. This is asked for every object
+ * whose characteristics are computed, so the answer is remembered for a state as long as
+ * nothing entered, left, turned over or was fixed: every one of those takes a timestamp
+ * (state.stamp) or emits an event. Only the list of sources is remembered, never an effect.
+ */
+const SOURCES = new WeakMap<GameState, { ts: number; seq: number; n: number; ids: ObjId[] }>();
+function sourcesOf(state: GameState, lib: CardLibrary): ObjId[] {
+  const known = SOURCES.get(state);
+  const n = state.zones.battlefield.length;
+  if (known && known.ts === state.nextTimestamp && known.seq === state.eventSeq && known.n === n) return known.ids;
+  const ids = state.zones.battlefield.filter((id) => {
+    const o = state.objects[id];
+    return o !== undefined && !o.status.faceDown && makesEffects(abilitiesOf(state, lib, o));
+  });
+  SOURCES.set(state, { ts: state.nextTimestamp, seq: state.eventSeq, n, ids });
+  return ids;
+}
+
+/** The abilities among an object's copiable values, without building anything. */
+function abilitiesOf(state: GameState, lib: CardLibrary, o: GameObject): readonly AbilityIR[] {
+  if (o.copyOf) return o.copyOf.abilities;
+  if (o.tokenDef) return o.tokenDef.values.abilities;
+  const card = o.card === null ? undefined : state.cards[o.card];
+  const def = card ? findDef(lib, card.def) : undefined;
+  return def ? faceOf(def, o.face).abilities : NONE;
+}
+const NONE: readonly AbilityIR[] = [];
+
+/** Remembered per abilities list: library data is frozen and shared, so most lookups hit. */
+const MAKES = new WeakMap<readonly AbilityIR[], boolean>();
+function makesEffects(abilities: readonly AbilityIR[]): boolean {
+  if (abilities.length === 0) return false;
+  let known = MAKES.get(abilities);
+  if (known === undefined) {
+    known = abilities.some((a) => (a.kind === 'keyword' && a.kw === 'devoid')
+      || (a.kind === 'static' && (a.zone === undefined || a.zone === 'battlefield') && a.mods.some((m) => !('rule' in m))));
+    MAKES.set(abilities, known);
+  }
+  return known;
+}
+
+/** Whether a static ability changes who controls something (CR 613.1b): characteristics.controllerOf must then run the layers. */
+export function staticControl(state: GameState, lib: CardLibrary): boolean {
+  return staticEffects(state, lib).some((e) => e.layer === '2');
+}
+
+function effect(
+  obj: GameObject, key: string, layer: ContinuousEffect['layer'], affected: ContinuousEffect['affected'],
+  modify: ContinuousEffect['modify'], controller: Seat, cda: boolean,
+): ContinuousEffect {
+  return {
+    id: 's:' + obj.id + ':' + key, layer, timestamp: obj.timestamp, source: obj.id, controller, affected, modify, cda,
+    duration: 'permanent', createdTurn: 0, origin: 'static',
+  };
+}

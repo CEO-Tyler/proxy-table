@@ -21,7 +21,11 @@ export interface CardRef {
 }
 
 export type ClientMsg =
-  | { t: 'join'; room: string; name: string; seatKey?: string }
+  /**
+   * mode: how a room this join creates is played (rulesProtocol.ts); ignored for a room that exists.
+   * spectate: watch a rules room without a seat (no name or seat key needed).
+   */
+  | { t: 'join'; room: string; name: string; seatKey?: string; mode?: 'manual' | 'rules'; spectate?: boolean }
   | { t: 'deck'; cards: CardRef[]; commanders: CardRef[] }
   | { t: 'start' }
   /**
@@ -90,6 +94,15 @@ export interface GameSettings {
   autoDraw: boolean;
   /** The first player skips the draw of turn 1. The default below is the two-player one. */
   skipFirstDraw: boolean;
+  /** 'rules' in a room played with the rules engine; absent in a manual room. Set when the room is created. */
+  mode?: 'manual' | 'rules';
+  /**
+   * Rules rooms only: once a disconnected player has been away this long, the game gives their
+   * default answer whenever it waits on them. 0 turns it off.
+   */
+  absentSeconds?: number;
+  /** Rules rooms only: a connected player who takes longer than this over one decision gets its default. 0: off. */
+  turnTimerSeconds?: number;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {

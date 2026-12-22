@@ -1,0 +1,173 @@
+// Static abilities (CR 604, 613): pumps and keyword grants for the card itself and for groups
+// ("Other Soldiers you control get +1/+1", "Equipped creature gets +2/+0 and has flying"), rule
+// changes ("~ can't block", "~ can't be blocked", CR 613.11) and the enters replacements ("~ enters
+// tapped", "~ enters with two +1/+1 counters on it", CR 614.1c-d).
+import type { AbilityIR, ConditionIR, ObjectFilter, Quantity, ReplacementIR, RuleModIR, StaticIR } from '../../ir.js';
+import type { P } from './kit.js';
+import { alt, lit, map, number, opt, punct, seq, tok, word } from './kit.js';
+import { COLOR_WORDS, subtypeWord } from './vocab.js';
+import type { Color } from '@proxytable/shared';
+import { manaRun } from './cost.js';
+import { asLongAs, condition } from './condition.js';
+import { cost } from './cost.js';
+import { granted } from './effect.js';
+import { filterPhrase, sortFilter } from './filter.js';
+import { count } from './quantity.js';
+
+type Affected = { filter: ObjectFilter } | { t: 'self' } | { t: 'enchanted' } | { t: 'equipped' };
+
+/** Who a static ability changes. */
+export const affected: P<Affected> = alt<P<Affected>[]>(
+  map(lit('~'), () => ({ t: 'self' as const })),
+  map(lit('enchanted (creature|permanent|land|artifact|planeswalker)'), () => ({ t: 'enchanted' as const })),
+  map(lit('equipped creature'), () => ({ t: 'equipped' as const })),
+  map(seq(word('each', 'all'), filterPhrase), ([, f]) => ({ filter: f.f })),
+  map(filterPhrase, (f) => (f.plural ? { filter: f.f } : null)),
+);
+
+const addPT: P<[Quantity, Quantity]> = tok((tk) => {
+  if (tk.k !== 'pt' || !/^[+-]\d+$/.test(tk.p) || !/^[+-]\d+$/.test(tk.t)) return null;
+  // "+0"/"-0" both mean no change; plain 0, never -0.
+  return [Number(tk.p) + 0, Number(tk.t) + 0];
+});
+
+/** One or more subtypes in the singular: "Zombie", "Human Wizard". */
+const subtypes1: P<string[]> = (t, i, c) => {
+  const out: string[] = [];
+  let at = i;
+  for (;;) {
+    const r = subtypeWord(c.ownSubtypes)(t, at, c);
+    if (!r) break;
+    out.push(r.v.subtype);
+    at = r.i;
+  }
+  return out.length > 0 ? { v: out, i: at } : null;
+};
+const colorWord: P<Color> = tok((tk) => (tk.k === 'word' && Object.hasOwn(COLOR_WORDS, tk.w) ? (COLOR_WORDS as Record<string, Color>)[tk.w] ?? null : null));
+
+const pumpMod = (who: Affected, [p, t]: [Quantity, Quantity]): StaticIR => ({ layer: '7c', affected: who, modify: { k: 'addPT', power: p, toughness: t } });
+const grantMod = (who: Affected, abilities: AbilityIR[]): StaticIR => ({ layer: '6', affected: who, modify: { k: 'addAbilities', abilities } });
+const rule = (r: RuleModIR): StaticIR => ({ rule: r });
+
+/** One change: "gets +1/+1", "has flying and ward {2}", "can't block", "attacks each combat if able". */
+const change = (who: Affected): P<StaticIR[]> => alt<P<StaticIR[]>[]>(
+  // "gains +0/+4" is a slip for "gets".
+  map(seq(word('get', 'gets', 'gain', 'gains'), addPT), ([, pt]) => [pumpMod(who, pt)]),
+  map(seq(word('have', 'has', 'gain', 'gains'), granted), ([, ab]) => [grantMod(who, ab)]),
+  map(lit("can't attack or block"), () => [rule({ k: 'cantAttack', affected: who }), rule({ k: 'cantBlock', affected: who })]),
+  map(lit("can't block"), () => [rule({ k: 'cantBlock', affected: who })]),
+  map(lit("can't attack"), () => [rule({ k: 'cantAttack', affected: who })]),
+  map(seq(lit("can't be blocked by"), filterPhrase), ([, f]) => (f.plural ? [rule({ k: 'cantBeBlockedBy', affected: who, by: f.f })] : null)),
+  // "except by creatures with flying": whatever is not one of those can't block it (CR 509.1b).
+  map(seq(lit("can't be blocked except by"), filterPhrase), ([, f]) => (f.plural && !f.f.not && Object.keys(f.f).length > 1 ? [rule({ k: 'cantBeBlockedBy', affected: who, by: { not: f.f } })] : null)),
+  // "is a Wizard in addition to its other types" (CR 205.1b), "is green in addition to its other colors" (CR 105.3).
+  map(seq(word('is', 'are'), opt(word('a', 'an')), subtypes1, alt(lit('in addition to (its|their) other types'), lit('in addition to (its|their) other creature types'))), ([, , subs]) =>
+    [{ layer: '4' as const, affected: who, modify: { k: 'addTypes' as const, supertypes: [], types: [], subtypes: subs } }]),
+  map(seq(word('is', 'are'), colorWord, lit('in addition to (its|their) other colors')), ([, color]) =>
+    [{ layer: '5' as const, affected: who, modify: { k: 'addColors' as const, colors: [color] } }]),
+  map(lit("can't be blocked"), () => [rule({ k: 'cantBeBlocked', affected: who })]),
+  map(lit('(attacks|attack) each combat if able'), () => [rule({ k: 'mustAttack', affected: who })]),
+  map(lit('(blocks|block) each combat if able'), () => [rule({ k: 'mustBlock', affected: who })]),
+  map(seq(alt(lit("doesn't untap during"), lit("don't untap during"), lit('does not untap during')),
+    alt(lit('your untap step'), lit("its controller's untap step"), lit("it's controller's untap step"), lit("their controller's untap step"))),
+  () => [rule({ k: 'doesntUntap', affected: who })]),
+);
+
+/** Bare keywords after a joiner: "gets +2/+2 and trample" (the verb left out). */
+const bareGrant = (who: Affected): P<StaticIR[]> => map(granted, (ab) => [grantMod(who, ab)]);
+
+const joiner = alt(seq(punct(','), word('and')), punct(','), word('and'));
+
+/** What the affected objects get, joined by commas and "and". */
+const changes = (who: Affected): P<StaticIR[]> => (t, i, c) => {
+  const first = change(who)(t, i, c);
+  if (!first) return null;
+  const mods = [...first.v];
+  let at = first.i;
+  for (;;) {
+    const j = joiner(t, at, c);
+    if (!j) break;
+    const next = change(who)(t, j.i, c) ?? bareGrant(who)(t, j.i, c);
+    if (!next) break;
+    mods.push(...next.v);
+    at = next.i;
+  }
+  return { v: mods, i: at };
+};
+
+export type StaticRead = { mods: StaticIR[]; cond?: ConditionIR };
+
+/** "<affected> <changes> [as long as <condition>]", or the condition first. */
+const affectedChanges: P<StaticRead> = alt<P<StaticRead>[]>(
+  (t, i, c) => {
+    const a = affected(t, i, c);
+    if (!a) return null;
+    const ch = changes(a.v)(t, a.i, c);
+    if (!ch) return null;
+    const cond = opt(asLongAs)(t, ch.i, c) as { v: ConditionIR | undefined; i: number };
+    return { v: cond.v ? { mods: ch.v, cond: cond.v } : { mods: ch.v }, i: cond.i };
+  },
+  (t, i, c) => {
+    const cond = seq(asLongAs, punct(','))(t, i, c);
+    if (!cond) return null;
+    const rest = affectedChanges(t, cond.i, c);
+    return rest && !rest.v.cond ? { v: { mods: rest.v.mods, cond: cond.v[0] }, i: rest.i } : null;
+  },
+);
+
+const spellsYouCast: P<{ spells: ObjectFilter; who: 'you' | 'eachOpponent' }> = map(
+  seq(filterPhrase, alt(map(lit('you cast'), () => 'you' as const), map(lit('your opponents cast'), () => 'eachOpponent' as const), map(lit('opponents cast'), () => 'eachOpponent' as const))),
+  ([f, w]) => {
+    if (f.f.zone !== 'stack') return null;
+    const spells = { ...f.f };
+    delete spells.zone;
+    return { spells: sortFilter(spells), who: w };
+  },
+);
+
+/** Rule changes that are not about one group of objects (CR 305.2, 402.2, 601.2f). */
+const ruleChange: P<StaticRead> = alt<P<StaticRead>[]>(
+  map(seq(spellsYouCast, word('cost', 'costs'), manaRun, word('less', 'more'), opt(lit('to cast'))), ([s, , delta, dir]) =>
+    ({ mods: [rule({ k: 'costChange', spells: s.spells, who: s.who, delta, reduce: dir === 'less' })] })),
+  map(lit('you may play an additional land on each of your turns'), () => ({ mods: [rule({ k: 'extraLandDrops', who: 'you', n: 1 })] })),
+  map(seq(lit('you may play'), number, lit('additional lands on each of your turns')), ([, n]) => ({ mods: [rule({ k: 'extraLandDrops', who: 'you', n })] })),
+  map(lit('you have no maximum hand size'), () => ({ mods: [rule({ k: 'maxHandSize', who: 'you', n: null })] })),
+  map(seq(lit('your maximum hand size is'), number), ([, n]) => ({ mods: [rule({ k: 'maxHandSize', who: 'you', n })] })),
+);
+
+export const staticAbility: P<StaticRead> = alt(affectedChanges, ruleChange);
+
+/**
+ * Rules about casting the card itself, which an instant or sorcery can have too: "~ can't be
+ * countered" (CR 101.2) and an additional cost (CR 601.2b, 601.2f). The cost is read whole or not at all.
+ */
+export const spellRule: P<StaticRead> = alt<P<StaticRead>[]>(
+  map(seq(alt(lit("~ can't be countered"), lit("this spell can't be countered")), opt(lit('by spells or abilities'))), () => ({ mods: [rule({ k: 'cantBeCountered' })] })),
+  map(seq(lit('as an additional cost to cast'), alt(lit('~'), lit('this spell')), punct(','), cost), ([, , , c]) => ({ mods: [rule({ k: 'additionalCost', cost: c })] })),
+);
+
+const counterKind: P<string> = tok((tk) => (tk.k === 'pt' ? tk.p + '/' + tk.t : tk.k === 'word' && !['counter', 'counters'].includes(tk.w) && tk.n === undefined ? tk.w : null));
+
+/** "~ enters tapped", "~ enters with N <kind> counters on it" (CR 614.1c). */
+export const entersReplacement: P<ReplacementIR[]> = alt<P<ReplacementIR[]>[]>(
+  map(seq(lit('~ enters tapped with'), count, counterKind, word('counter', 'counters'), lit('on it')), ([, n, kind]) => [
+    { event: 'enter', match: { what: 'self' }, apply: { k: 'entersTapped' } },
+    { event: 'enter', match: { what: 'self' }, apply: { k: 'entersWithCounters', kind, n } },
+  ]),
+  // "~ enters tapped unless you control ..." (CR 614.1c): only with a condition that is read.
+  map(seq(lit('~ enters tapped'), opt(punct(',')), word('unless'), condition), ([, , , unless]) =>
+    [{ event: 'enter' as const, match: { what: 'self' as const }, apply: { k: 'entersTapped' as const }, unless }]),
+  map(lit('~ enters tapped'), () => [{ event: 'enter', match: { what: 'self' }, apply: { k: 'entersTapped' } }]),
+  // "If ~ would die, exile it instead" (CR 614.1a, 614.6).
+  map(seq(lit('if ~ would die'), opt(punct(',')), lit('exile it instead')), () =>
+    [{ event: 'zoneChange' as const, match: { what: 'self' as const, to: ['graveyard' as const] }, apply: { k: 'moveInstead' as const, to: 'exile' as const } }]),
+  // "Prevent all (combat) damage that would be dealt to ~" (CR 615.1a).
+  map(seq(lit('prevent all'), opt(word('combat')), lit('damage that would be dealt to'), alt(map(lit('~'), () => 'self' as const), map(filterPhrase, (f) => (f.plural ? f.f : null)))), ([, combat, , what]) =>
+    [{ event: 'damage' as const, match: combat ? { what, combat: true } : { what }, apply: { k: 'prevent' as const, n: 'all' as const } }]),
+  map(seq(filterPhrase, lit('enter tapped')), ([f]) => (f.plural ? [{ event: 'enter' as const, match: { what: f.f }, apply: { k: 'entersTapped' as const } }] : null)),
+  map(seq(lit('~ enters with'), count, opt(word('additional')), counterKind, word('counter', 'counters'), lit('on it')), ([, n, , kind]) =>
+    [{ event: 'enter', match: { what: 'self' }, apply: { k: 'entersWithCounters', kind, n } }]),
+);
+
+/** "~ enters tapped unless ...": the condition has no place in ReplacementIR (see gaps.ts). */
+export const entersTappedUnless: P<true> = map(seq(lit('~ enters tapped'), opt(punct(',')), word('unless')), () => true);

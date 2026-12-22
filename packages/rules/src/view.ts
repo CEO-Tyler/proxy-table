@@ -1,0 +1,284 @@
+// The per-seat projection: the engine's only exit for information, and the hidden-information
+// boundary (CR 400.2). Everything a client learns about a game comes from viewFor (and the public
+// log lines of log.ts), so this file decides, for every object, whether a seat may know what it is:
+//  - libraries are hidden from everyone, hands from everyone but their owner (CR 400.2, 401.2, 402.3);
+//  - a face-down object is known only to its controller (CR 708.5, 406.3);
+//  - an explicit reveal or look (GameObject.revealedTo, CR 701.20) shows an object to those seats;
+//  - a spectator (seat null, or a seat number that is not at the table) sees only public things.
+// A hidden object never appears at all, not even by id: counts stand in for it.
+import { openPrompts } from './agenda.js';
+import { chars, controllerOf } from './characteristics.js';
+import { clone } from './clone.js';
+import { tax } from './commander.js';
+import type { ActionHint, ObjectRulesView, ObjectView, PlayerView, ReadingView, StackItemView, ViewModule } from './contracts.js';
+import { legalActions, waitingOn } from './engine.js';
+import type { GameEvent } from './events.js';
+import { visibleTo } from './events.js';
+import type { Confidence } from './ir.js';
+import { minConfidence } from './ir.js';
+import type { CardLibrary, DefKey } from './library.js';
+import { findDef, printedValues } from './library.js';
+import type { CombatState, GameObject, GameState, ObjId, Seat, Target } from './state.js';
+import { HIDDEN_ZONES, findObject, hasKeyword, hasType, isSummoningSick, objectsIn, zoneList } from './state.js';
+
+/**
+ * Whether a seat (null: a spectator) may know which card an object is, where it is now. The one
+ * rule every other module uses for "can this seat see it" (zones.ts event visibility, fix.ts
+ * refusals), so the view and the events can never disagree.
+ */
+export function canSee(state: GameState, obj: GameObject, seat: Seat | null): boolean {
+  if (obj.revealedTo === 'all') return true;
+  if (seat !== null && obj.revealedTo.includes(seat)) return true;
+  // CR 401.2: nobody may look at a library, its owner included.
+  if (obj.zone === 'library') return false;
+  // CR 402.3: a player may look at their own hand.
+  if (obj.zone === 'hand') return seat !== null && seat === obj.owner;
+  // CR 708.5: the controller of a face-down permanent or spell may look at it; a card exiled
+  // face down is its owner's to look at (its controller off the battlefield, CR 406.3).
+  if (obj.status.faceDown) return seat !== null && seat === obj.controller;
+  return true;
+}
+
+/**
+ * The source of a stack ability as a viewer may know it (CR 113.7a: the source as it was). A source
+ * that was face down or in a hidden zone stays unknown unless the viewer may see that very object now.
+ */
+export function knownSource(state: GameState, obj: GameObject, seat: Seat | null): { key: DefKey; name: string } | null {
+  const lki = obj.stack?.sourceLki;
+  if (!lki) return null;
+  const source = obj.stack?.source;
+  const now = source === null || source === undefined ? undefined : findObject(state, source);
+  // An ability has no name of its own: one whose source is another ability names nothing
+  // (its last known "name" would be that ability's source, which may be hidden).
+  if (lki.kind === 'ability') return null;
+  const wasPublic = !lki.faceDown && !HIDDEN_ZONES.includes(lki.zone);
+  return wasPublic || (now !== undefined && canSee(state, now, seat)) ? { key: lki.def ?? '', name: lki.name } : null;
+}
+
+/**
+ * The events a seat (null: a spectator) may be sent, safe to send: only the events visible to
+ * it (events.visibleTo), and in them no id of an object that is hidden from it now. A public
+ * event can name such an object: the new id of a card returned from a graveyard to a hand, a
+ * fix that names a hand card. The card was public when the event happened, so the event stays,
+ * but the id would let the seat follow the card inside the hidden zone, so it is blanked
+ * ('' in place of an id, null where the field allows it, dropped from a list of ids).
+ * state is the state after the action that made the events. Pure; the events are not changed.
+ */
+export function eventsFor(state: GameState, _lib: CardLibrary, seat: Seat | null, events: readonly GameEvent[]): GameEvent[] {
+  const viewer = viewerSeat(state, seat);
+  const hidden = new Set<string>();
+  for (const obj of Object.values(state.objects)) if (!canSee(state, obj, viewer)) hidden.add(obj.id);
+  const out: GameEvent[] = [];
+  for (const ev of events) {
+    if (!visibleTo(ev, viewer)) continue;
+    out.push(hidden.size === 0 ? ev : (scrub(ev, hidden, null) as GameEvent));
+  }
+  return out;
+}
+
+/** A copy of value without the hidden ids; the same value when it holds none. */
+function scrub(value: unknown, hidden: ReadonlySet<string>, key: string | null): unknown {
+  if (typeof value === 'string') return hidden.has(value) ? (key === 'new' ? null : '') : value;
+  if (typeof value !== 'object' || value === null) return value;
+  if (Array.isArray(value)) {
+    let changed = false;
+    const list: unknown[] = [];
+    for (const item of value) {
+      if (typeof item === 'string' && hidden.has(item)) { changed = true; continue; }
+      const next = scrub(item, hidden, null);
+      if (next !== item) changed = true;
+      list.push(next);
+    }
+    return changed ? list : value;
+  }
+  let copy: Record<string, unknown> | null = null;
+  for (const [k, v] of Object.entries(value)) {
+    const next = scrub(v, hidden, k);
+    if (next !== v) (copy ??= { ...(value as Record<string, unknown>) })[k] = next;
+  }
+  return copy ?? value;
+}
+
+/** A seat at the table, or null for anyone else. */
+export function viewerSeat(state: GameState, seat: Seat | null): Seat | null {
+  return seat !== null && Number.isInteger(seat) && seat >= 0 && seat < state.seats ? seat : null;
+}
+
+/** The least understood of a list of confidences; 'understood' when there is none. */
+function leastOf(list: readonly Confidence[]): Confidence {
+  return list.reduce<Confidence>((a, b) => minConfidence(a, b), 'understood');
+}
+
+/** The card definition an object shows, as the view names it: its card's, its token's, or none. */
+function defKeyOf(state: GameState, obj: GameObject): DefKey | null {
+  if (obj.card !== null) return state.cards[obj.card]?.def ?? null;
+  return obj.tokenDef?.def ?? null;
+}
+
+function readingOf(lib: CardLibrary, key: DefKey): ReadingView | null {
+  const def = findDef(lib, key);
+  if (!def) return null;
+  const lines = def.faces.flatMap((face) => face.abilities.map((ab) => ({ text: ab.span.text, conf: ab.conf, reads: null })));
+  return { name: def.name, conf: leastOf(lines.map((l) => l.conf)), lines };
+}
+
+function attackerTarget(combat: CombatState | null, id: ObjId): Target | null {
+  const a = combat?.attackers.find((x) => x.id === id);
+  return a ? clone(a.target) : null;
+}
+
+export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
+  const viewer = viewerSeat(state, seat);
+  const sees = (obj: GameObject): boolean => canSee(state, obj, viewer);
+  const myActions: ActionHint[] = viewer === null ? [] : clone(legalActions(state, lib, viewer));
+  const usable = new Set<string>();
+  for (const hint of myActions) {
+    const a = hint.action;
+    if (a.t === 'activate' || a.t === 'manaAbility') usable.add(a.obj + '#' + a.ability);
+  }
+  const readings: Record<DefKey, ReadingView> = {};
+  const combat = state.turn.combat;
+
+  const rulesOf = (obj: GameObject): ObjectRulesView | null => {
+    if (obj.kind === 'ability' || obj.kind === 'emblem') return null;
+    const d = chars(state, lib, obj.id);
+    const pair = (p: number | null, t: number | null): [number, number] | null => (p !== null && t !== null ? [p, t] : null);
+    return {
+      name: d.name,
+      types: [...d.types],
+      subtypes: [...d.subtypes],
+      supertypes: [...d.supertypes],
+      colors: [...d.colors],
+      pt: pair(d.power, d.toughness),
+      basePt: pair(d.basePower, d.baseToughness),
+      loyalty: d.loyalty,
+      damage: obj.damage,
+      // CR 302.6, 702.10: a creature that came under control since its controller's turn began, without haste.
+      sick: obj.zone === 'battlefield' && hasType(d, 'creature') && isSummoningSick(state, obj) && !hasKeyword(d, 'haste'),
+      commander: d.commander,
+      token: obj.kind === 'token',
+      attacking: attackerTarget(combat, obj.id),
+      blocking: [...(combat?.blockers.find((b) => b.id === obj.id)?.blocking ?? [])],
+      attachedTo: obj.attachedTo ? clone(obj.attachedTo) : null,
+      keywords: [...d.keywords],
+      conf: leastOf(d.abilities.map((a) => a.ir.conf)),
+      abilities: d.abilities.map((a, i) => ({ i, text: a.ir.span.text, conf: a.ir.conf, usable: usable.has(obj.id + '#' + i) })),
+      partial: d.partial,
+    };
+  };
+
+  /** Adds the reading of a card the viewer can see (CR 712.4: both faces of a card it may look at). */
+  const noteReading = (key: DefKey | null): void => {
+    if (key === null || Object.hasOwn(readings, key)) return;
+    const reading = readingOf(lib, key);
+    if (reading) readings[key] = reading;
+  };
+
+  const objectView = (obj: GameObject): ObjectView => {
+    const known = sees(obj);
+    const values = known ? printedValues(state, lib, obj) : null;
+    const key = known ? defKeyOf(state, obj) : null;
+    noteReading(key);
+    const card = known && obj.card !== null ? state.cards[obj.card] : undefined;
+    return {
+      id: obj.id,
+      kind: obj.kind,
+      zone: obj.zone,
+      owner: obj.owner,
+      controller: controllerOf(state, lib, obj),
+      // A token without a definition of its own has no key: '' says so.
+      def: values ? { key: key ?? '', name: values.name, face: obj.face } : null,
+      // Only commanders: a stable key on any other card would link it across hidden zones (CR 400.7).
+      card: card?.commander ? card.key : null,
+      tapped: obj.status.tapped,
+      faceDown: obj.status.faceDown,
+      counters: { ...obj.counters },
+      rules: values ? rulesOf(obj) : null,
+    };
+  };
+
+  const visibleTarget = (t: Target): boolean => {
+    if ('player' in t) return true;
+    const obj = findObject(state, t.obj);
+    return obj !== undefined && sees(obj);
+  };
+
+  const stackView = (obj: GameObject): StackItemView | null => {
+    const s = obj.stack;
+    if (!s) return null;
+    let source: StackItemView['source'] = null;
+    let text = s.text;
+    if (s.kind === 'spell') {
+      // CR 601.2a: a spell is public once it is on the stack, unless it was cast face down (CR 708.4).
+      if (sees(obj)) {
+        const values = printedValues(state, lib, obj);
+        const key = defKeyOf(state, obj);
+        noteReading(key);
+        if (values) source = { key: key ?? '', name: values.name };
+      } else text = '';
+    } else source = knownSource(state, obj, viewer);
+    return {
+      id: obj.id,
+      kind: s.kind,
+      controller: obj.controller,
+      source,
+      text,
+      targets: s.targets.map((list) => list.filter(visibleTarget).map((t) => clone(t))),
+      x: s.x,
+      modes: [...s.modes],
+      confidence: s.confidence,
+      inProgress: !s.complete,
+    };
+  };
+
+  const players: PlayerView[] = state.players.map((p) => ({
+    seat: p.seat,
+    life: p.life,
+    poison: p.poison,
+    counters: { ...p.counters },
+    status: p.status,
+    lossReason: p.lossReason,
+    handCount: zoneList(state, 'hand', p.seat).length,
+    libraryCount: zoneList(state, 'library', p.seat).length,
+    // CR 106.4: mana pools are public.
+    pool: p.pool.map((u) => ({ type: u.type, snow: u.snow, restricted: u.restriction !== null })),
+    landsPlayed: p.landsPlayed,
+    landDrops: p.landDrops,
+    commanderDamage: { ...p.commanderDamage },
+    commanderTax: Object.fromEntries(Object.values(state.cards).filter((c) => c.commander && c.owner === p.seat).map((c) => [c.key, tax(state, c.key)])),
+    mulligans: p.mulligans,
+    kept: p.kept,
+    stops: p.seat === viewer ? clone(p.stops) : null,
+  }));
+
+  const revealed: ObjectView[] = [];
+  for (const zone of HIDDEN_ZONES) {
+    for (let s = 0; s < state.seats; s++) {
+      if (zone === 'hand' && s === viewer) continue;
+      for (const obj of objectsIn(state, zone, s)) if (sees(obj)) revealed.push(objectView(obj));
+    }
+  }
+
+  const myPrompt = viewer === null ? null : openPrompts(state, viewer)[0] ?? null;
+
+  return {
+    v: state.v,
+    viewer,
+    stage: state.stage,
+    result: state.result ? clone(state.result) : null,
+    turn: { number: state.turn.number, active: state.turn.active, step: state.turn.step, priority: state.turn.priority },
+    players,
+    battlefield: objectsIn(state, 'battlefield').map(objectView),
+    exile: objectsIn(state, 'exile').map(objectView),
+    command: objectsIn(state, 'command').map(objectView),
+    graveyards: state.players.map((p) => objectsIn(state, 'graveyard', p.seat).map(objectView)),
+    stack: [...objectsIn(state, 'stack')].reverse().map(stackView).filter((x): x is StackItemView => x !== null),
+    hand: viewer === null ? [] : objectsIn(state, 'hand', viewer).map(objectView),
+    revealed,
+    combat: combat ? clone(combat) : null,
+    myPrompt: myPrompt ? clone(myPrompt) : null,
+    waiting: clone(waitingOn(state)),
+    myActions,
+    readings,
+  };
+};

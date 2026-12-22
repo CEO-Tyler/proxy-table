@@ -1,0 +1,34 @@
+// Players: "you", "each opponent", "target player", "defending player", "its controller"
+// (CR 102, 115.1, 506.2).
+import type { PlayerRef } from '../../ir.js';
+import type { P } from './kit.js';
+import { alt, lit, map } from './kit.js';
+
+/** A player as the subject or object of an instruction. */
+export const player: P<PlayerRef> = alt<P<PlayerRef>[]>(
+  map(lit('each opponent'), () => 'eachOpponent' as const),
+  map(lit('each of your opponents'), () => 'eachOpponent' as const),
+  map(lit('each player'), () => 'eachPlayer' as const),
+  map(lit('target player'), () => 'targetPlayer' as const),
+  map(lit('target opponent'), () => 'targetOpponent' as const),
+  map(lit('that player'), () => 'thatPlayer' as const),
+  map(lit('that opponent'), () => 'thatPlayer' as const),
+  map(lit('defending player'), () => 'defendingPlayer' as const),
+  map(lit('the defending player'), () => 'defendingPlayer' as const),
+  map(lit("its controller"), () => 'controllerOfIt' as const),
+  map(lit("that creature's controller"), () => 'controllerOfIt' as const),
+  map(lit("that permanent's controller"), () => 'controllerOfIt' as const),
+  map(lit("its owner"), () => 'ownerOfIt' as const),
+  map(lit("that card's owner"), () => 'ownerOfIt' as const),
+  map(lit('you'), () => 'you' as const),
+);
+
+/** The canonical words for a player (explain.ts). */
+export const PLAYER_WORDS: Readonly<Record<PlayerRef, string>> = {
+  you: 'you', eachOpponent: 'each opponent', eachPlayer: 'each player', targetPlayer: 'target player',
+  defendingPlayer: 'defending player', controllerOfIt: 'its controller', ownerOfIt: 'its owner',
+  thatPlayer: 'that player', targetOpponent: 'target opponent',
+};
+
+/** True for players named in the third person singular ("each opponent loses", "you lose"). */
+export const isThirdPerson = (p: PlayerRef): boolean => p !== 'you';

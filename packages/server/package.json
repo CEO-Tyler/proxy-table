@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Authoritative WebSocket game server for Proxy Table.",
   "dependencies": {
+    "@proxytable/rules": "*",
     "@proxytable/shared": "*",
     "ws": "^8.23.4"
   },

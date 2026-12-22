@@ -14,6 +14,8 @@ import { closeMenu } from './menus.js';
 import { Overlays } from './overlays.js';
 import type { Overrides } from './overrides.js';
 import { OpponentArea, OwnArea } from './playerArea.js';
+import type { RulesController } from './rules/controller.js';
+import { RulesBar } from './rules/rulesBar.js';
 import './features.js';
 import { settingsButton } from './settingsDialog.js';
 import { SourcesPanel } from './sourcesPanel.js';
@@ -38,6 +40,11 @@ export interface TableContext {
   title?: string;
   /** Adds a Leave button beside the title. */
   onLeave?: () => void;
+  /**
+   * A room played with the rules engine: the view is adapted from the engine's (rules/adapter.ts),
+   * the turn bar is the rules bar, and the table's controls become engine actions and fixes.
+   */
+  rules?: RulesController;
 }
 
 const COUNTER_KINDS = ['+1/+1', '-1/-1', 'charge', 'loyalty', 'shield', 'stun', 'oil', 'time', 'lore', 'flood'];
@@ -56,7 +63,7 @@ class Table {
   private readonly hand: Hand;
   private readonly opponents = new Map<number, OpponentArea>();
   private readonly oppRow = h('div.opponents');
-  private readonly turnBar: TurnBar;
+  private readonly turnBar: { element: HTMLElement; render(): void };
   private readonly titleEl = h('span.room-title');
   private readonly unsubscribe: () => void;
   readonly ui: Ui;
@@ -86,11 +93,15 @@ class Table {
       get casts() {
         return self.casts;
       },
+      get rules() {
+        return self.ctx.rules;
+      },
       images: this.images,
       send: (msg) => {
         self.overlays.noteSent(msg);
         for (const feature of self.features ?? []) feature.sent?.(msg);
-        self.ctx.send(msg);
+        if (self.ctx.rules) self.ctx.rules.sendManual(msg);
+        else self.ctx.send(msg);
       },
       card: (slot: Slot, card: CardView, zone: Zone, opts?: { small?: boolean }) => self.cards.get(slot, card, zone, opts),
       showDetails: (card, zone) => self.zoom.show(card, zone),
@@ -108,7 +119,9 @@ class Table {
     this.overlays = new Overlays(get);
     this.own = new OwnArea(get);
     this.hand = new Hand(get, { cards: this.own.handCards, bar: this.own.handBar });
-    this.turnBar = new TurnBar(get);
+    this.turnBar = ctx.rules ? new RulesBar(get) : new TurnBar(get);
+    // Mana in a rules game is the engine's: the manual table's source editor does not apply.
+    this.sources.element.hidden = ctx.rules !== undefined;
     this.unsubscribe = ctx.overrides.onChange(() => this.ui.rerender());
 
     const datalist = h('datalist', { id: 'counter-kinds' }, ...COUNTER_KINDS.map((k) => h('option', { value: k })));
@@ -129,6 +142,7 @@ class Table {
       this.chat.element,
     );
     const main = h('main.table', null, this.oppRow, this.turnBar.element, this.own.element);
+    main.classList.toggle('rules-game', ctx.rules !== undefined);
     const ptRoot = h('div.pt-root', null, main, side, this.overlays.element, datalist);
     root.replaceChildren(ptRoot);
     this.features = createFeatures(
@@ -148,7 +162,8 @@ class Table {
   update(view: PlayerView, ctx: TableContext): void {
     this.view = view;
     this.ctx = ctx;
-    this.casts = analyzeCasts(view, ctx.index, ctx.overrides);
+    // In a rules game what can be played comes from the engine's legal actions (rules/cardRules.ts).
+    this.casts = ctx.rules ? new Map() : analyzeCasts(view, ctx.index, ctx.overrides);
     this.titleEl.textContent = ctx.title ?? '';
 
     this.cards.beginRender();

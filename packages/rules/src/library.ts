@@ -1,0 +1,265 @@
+// The card library: what the engine knows about every card in the game (CR 108, 200-209).
+//
+// A CardLibrary is built once per game from the card data the players' clients send, and is
+// immutable from then on. It lives OUTSIDE GameState, so it is never cloned, hashed or sent to
+// anyone; state refers to it by DefKey. Every engine function takes (state, lib, ...).
+import { parseManaCost } from '@proxytable/shared';
+import type { Card, Color, CostSymbol } from '@proxytable/shared';
+import type { AbilityIR, CompiledCard } from './ir.js';
+import type { CardType, CopiableValues, GameObject, GameState, Seat, StatValue, Supertype } from './state.js';
+import { parseLoyalty, parsePT, parseTypeLine } from './typeLine.js';
+
+/**
+ * The key of a card definition: defKey(owner, name). Each player brings their own definitions
+ * (their database and their overrides may differ from another player's for the same name), so
+ * the owner's seat is part of the key; built-in definitions (predefined tokens) use 'builtin'.
+ */
+export type DefKey = string;
+
+export function defKey(owner: Seat | 'builtin', name: string): DefKey {
+  return owner + '/' + name.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/**
+ * The rules data of one card face as a client sends it (docs/RULES-ENGINE.md section 5.2): a
+ * Cockatrice card without art or printings. related names the owner's token definitions the
+ * card makes; transform names its other face.
+ */
+export type WireCard =
+  Pick<Card, 'name' | 'text' | 'typeLine' | 'mainType' | 'manaCost' | 'colors' | 'colorIdentity' | 'pt' | 'loyalty' | 'layout' | 'side' | 'isToken'>
+  & { related: string[]; transform?: string };
+
+/** The printed characteristics of one face (CR 200-209), parsed. */
+export interface FaceDef {
+  name: string;
+  /** Empty for a card with no mana cost, like a land (CR 202.1b); {0} also reads as empty. */
+  manaCost: CostSymbol[];
+  /**
+   * The face has NO mana cost (CR 202.1b): nothing is written where the cost would be, or what is
+   * written could not be read. That is an unpayable cost (CR 118.6), not a cost of {0}: the face
+   * cannot be cast by paying it. Lands are played without paying anything (CR 305.1).
+   */
+  noManaCost: boolean;
+  /** CR 202.3. */
+  manaValue: number;
+  colors: Color[];
+  supertypes: Supertype[];
+  types: CardType[];
+  subtypes: string[];
+  power: StatValue | null;
+  toughness: StatValue | null;
+  loyalty: StatValue | null;
+  /** The rules text as written, for display and for the text compiler. */
+  text: string;
+  /**
+   * The abilities the engine uses for this face. In Stage 1 these are exactly the "extra"
+   * abilities given as data; from Stage 2 the compiler's reading of text comes first and the
+   * extras follow. Intrinsic abilities of basic land types (CR 305.6) are NOT listed here:
+   * characteristics.chars() adds them from the subtypes.
+   */
+  abilities: AbilityIR[];
+}
+
+/** Everything the engine knows about one card (or one token definition). Immutable. */
+export interface CardDef {
+  key: DefKey;
+  /** The front face's name. */
+  name: string;
+  /** Whose card data this is; null for a built-in definition. */
+  owner: Seat | null;
+  layout: string;
+  isToken: boolean;
+  /** Front first; a second entry is the back face of a double-faced card (CR 712); layout says which kind (isModalDfc). */
+  faces: FaceDef[];
+  /** CR 903.4: both faces count (903.4d). */
+  colorIdentity: Color[];
+  /** Keys of the token definitions this card is linked to. */
+  related: DefKey[];
+  /** The text compiler's output, once there is one (Stage 2). */
+  compiled: CompiledCard | null;
+  /** Things worth telling the owner: an unreadable mana cost, a type line with no card type. */
+  warnings: string[];
+}
+
+export interface CardLibrary {
+  readonly defs: Readonly<Record<DefKey, CardDef>>;
+}
+
+/** What makeDef needs: the wire data plus abilities supplied as IR. */
+export interface DefInput {
+  owner: Seat | 'builtin';
+  card: WireCard;
+  /** The other face of a transforming card. */
+  back?: WireCard;
+  /** Abilities given as data, so Stage 1 needs no text reading. */
+  extra?: AbilityIR[];
+  extraBack?: AbilityIR[];
+}
+
+const COLOR_ORDER: readonly Color[] = ['W', 'U', 'B', 'R', 'G'];
+
+function sortColors(found: Iterable<string>): Color[] {
+  const set = new Set<string>();
+  for (const c of found) set.add(c.toUpperCase());
+  return COLOR_ORDER.filter((c) => set.has(c));
+}
+
+/** The mana value of a cost (CR 202.3): a hybrid symbol counts its largest part, X counts 0 (202.3e-f). */
+export function manaValueOf(cost: readonly CostSymbol[]): number {
+  const option = (o: Color | 'C' | number): number => (typeof o === 'number' ? o : 1);
+  let total = 0;
+  for (const sym of cost) {
+    switch (sym.kind) {
+      case 'generic': total += sym.n; break;
+      case 'x': break;
+      case 'hybrid': total += Math.max(0, ...sym.options.map(option)); break;
+      case 'phyrexian': total += sym.options ? Math.max(0, ...sym.options.map(option)) : 1; break;
+      default: total += 1;
+    }
+  }
+  return total;
+}
+
+/** The colors of the mana symbols in a cost (CR 202.2). */
+export function colorsOfCost(cost: readonly CostSymbol[]): Color[] {
+  const found: string[] = [];
+  for (const sym of cost) {
+    if (sym.kind === 'color') found.push(sym.c);
+    else if (sym.kind === 'hybrid') found.push(...sym.options.filter((o): o is Color => typeof o === 'string' && o !== 'C'));
+    else if (sym.kind === 'phyrexian') {
+      if (sym.c) found.push(sym.c);
+      if (sym.options) found.push(...sym.options.filter((o): o is Color => typeof o === 'string' && o !== 'C'));
+    }
+  }
+  return sortColors(found);
+}
+
+function makeFace(card: WireCard, extra: AbilityIR[], warnings: string[]): FaceDef {
+  const cost = parseManaCost(card.manaCost);
+  if (cost === null) warnings.push(card.name + ': the mana cost "' + card.manaCost + '" could not be read');
+  const manaCost = cost ?? [];
+  const typeLine = parseTypeLine(card.typeLine, card.mainType);
+  if (typeLine.types.length === 0) warnings.push(card.name + ': the type line "' + card.typeLine + '" names no card type');
+  const pt = parsePT(card.pt);
+  if (card.pt !== undefined && card.pt.trim() !== '' && pt === null) warnings.push(card.name + ': the power/toughness "' + card.pt + '" could not be read');
+  return {
+    name: card.name,
+    manaCost,
+    noManaCost: cost === null || card.manaCost.trim() === '',
+    manaValue: manaValueOf(manaCost),
+    // The database's colors and the cost's colors together: hand-written sets often leave the field out.
+    colors: sortColors([...card.colors, ...colorsOfCost(manaCost)]),
+    supertypes: typeLine.supertypes,
+    types: typeLine.types,
+    subtypes: typeLine.subtypes,
+    power: pt?.power ?? null,
+    toughness: pt?.toughness ?? null,
+    loyalty: parseLoyalty(card.loyalty),
+    text: card.text,
+    abilities: extra,
+  };
+}
+
+/** Parses one card's wire data into a CardDef. Pure; never throws on sloppy data (see warnings). */
+export function makeDef(input: DefInput): CardDef {
+  const warnings: string[] = [];
+  const faces = [makeFace(input.card, input.extra ?? [], warnings)];
+  if (input.back) faces.push(makeFace(input.back, input.extraBack ?? [], warnings));
+  const identity = [
+    ...input.card.colorIdentity, ...(input.back?.colorIdentity ?? []),
+    ...faces.flatMap((f) => f.colors),
+  ];
+  return {
+    key: defKey(input.owner, input.card.name),
+    name: input.card.name,
+    owner: input.owner === 'builtin' ? null : input.owner,
+    layout: input.card.layout,
+    isToken: input.card.isToken,
+    faces,
+    colorIdentity: sortColors(identity),
+    related: input.card.related.map((name) => defKey(input.owner, name)),
+    compiled: null,
+    warnings,
+  };
+}
+
+function deepFreeze<T>(value: T): T {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const key of Object.keys(value)) deepFreeze((value as Record<string, unknown>)[key]);
+  }
+  return value;
+}
+
+/**
+ * The immutable library of a game. A later def with the same key replaces an earlier one. The
+ * defs are frozen, deeply, so no module can change a card for everyone by accident.
+ */
+export function makeLibrary(defs: readonly CardDef[]): CardLibrary {
+  const byKey: Record<DefKey, CardDef> = {};
+  for (const def of defs) byKey[def.key] = def;
+  return deepFreeze({ defs: byKey });
+}
+
+/** A library with more defs (tokens met mid-game, a card re-read after an override); the original is unchanged. */
+export function extendLibrary(lib: CardLibrary, defs: readonly CardDef[]): CardLibrary {
+  return makeLibrary([...Object.values(lib.defs), ...defs]);
+}
+
+/** The def, or undefined when the library has none by that key. */
+export function findDef(lib: CardLibrary, key: DefKey): CardDef | undefined {
+  return Object.hasOwn(lib.defs, key) ? lib.defs[key] : undefined;
+}
+
+/** The def; throws when it is missing (state that names a def the library lacks is a bug). */
+export function getDef(lib: CardLibrary, key: DefKey): CardDef {
+  const def = findDef(lib, key);
+  if (!def) throw new Error('no card definition ' + key);
+  return def;
+}
+
+/** The def of a card by owner and name, or undefined. */
+export function defByName(lib: CardLibrary, owner: Seat | 'builtin', name: string): CardDef | undefined {
+  return findDef(lib, defKey(owner, name));
+}
+
+/**
+ * A modal double-faced card (CR 712.3): the only kind whose back face may be chosen as it is cast
+ * or played (CR 712.8b, 712.9). Told by the layout word of the card database ('modal_dfc'); a
+ * 'transform' or 'meld' card, and any layout the engine does not know, is front face up only.
+ */
+export function isModalDfc(def: Pick<CardDef, 'layout' | 'faces'>): boolean {
+  return def.faces.length > 1 && /^modal/i.test(def.layout.trim());
+}
+
+/** A face of a def; a card without a back face gives its front for 'back'. */
+export function faceOf(def: CardDef, face: 'front' | 'back'): FaceDef {
+  return (face === 'back' ? def.faces[1] : undefined) ?? (def.faces[0] as FaceDef);
+}
+
+export function faceValues(face: FaceDef): CopiableValues {
+  return {
+    name: face.name, manaCost: face.manaCost, colors: face.colors, supertypes: face.supertypes, types: face.types,
+    subtypes: face.subtypes, power: face.power, toughness: face.toughness, loyalty: face.loyalty, abilities: face.abilities,
+  };
+}
+
+/**
+ * The copiable values of an object before any layer (CR 707.2): its copy values if it is a
+ * copy, else its token definition, else the face of its card that is up. null for an ability
+ * or emblem, which has none. The result may share (frozen) data with the library: do not mutate.
+ * characteristics.chars() builds on this; the view and tests use it for names.
+ */
+export function printedValues(state: GameState, lib: CardLibrary, obj: GameObject): CopiableValues | null {
+  if (obj.copyOf) return obj.copyOf;
+  if (obj.tokenDef) return obj.tokenDef.values;
+  if (obj.card === null) return null;
+  const card = state.cards[obj.card];
+  if (!card) return null;
+  return faceValues(faceOf(getDef(lib, card.def), obj.face));
+}
+
+/** The printed name of an object, or null for an ability or emblem. */
+export function printedName(state: GameState, lib: CardLibrary, obj: GameObject): string | null {
+  return printedValues(state, lib, obj)?.name ?? null;
+}

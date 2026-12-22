@@ -2,12 +2,13 @@
 // APIs. The transport (Task 8) calls join / applyMessage / disconnect, then sends viewFor(seat) to
 // every seat plus whatever takeMessages(seat) returns. The rules live in game/, one module per part,
 // as functions taking the game's state first; this class holds that state and routes each message.
-import type { ClientMsg, GameSettings, PlayerView, ServerMsg } from '@proxytable/shared';
+import type { AnyClientMsg, AnyServerMsg, GameSettings, PlayerView, RoomMode, RulesServerMsg, ServerMsg } from '@proxytable/shared';
 import { LIMITS } from '@proxytable/shared';
 import { libraryHandlers } from './game/library.js';
 import { lobbyHandlers } from './game/lobby.js';
 import { moveHandlers } from './game/moves.js';
 import { disconnect, error, join, log, name, removeSeat, takeMessages, type JoinResult } from './game/seats.js';
+import type { RulesHostFactory, RulesWaiting } from './game/rulesApi.js';
 import { randomInt, Refused, type GameState, type Handler } from './game/state.js';
 import { turnHandlers } from './game/turns.js';
 import { FINAL, undoHandlers } from './game/undo.js';
@@ -23,13 +24,22 @@ export interface GameOptions {
   settings?: Partial<GameSettings>;
   /** Seat key generator; defaults to crypto.randomUUID(). Tests inject a deterministic one. */
   newSeatKey?: () => string;
+  /** How the room plays; default 'manual'. A 'rules' room needs rulesHost. */
+  mode?: RoomMode;
+  /**
+   * Makes the rules engine's host for a 'rules' room (game/rules/host.ts). Injected, so that this
+   * file, which the browser demo also runs, never imports the engine.
+   */
+  rulesHost?: RulesHostFactory;
 }
 
 /** Messages a seat may send in the lobby as well as in the game. */
 type AnytimeMsg = 'chat' | 'die' | 'undo' | 'join' | 'deck' | 'start' | 'settings';
 /** Answered by the transport (server.ts); one that reaches the game is an unknown message. */
 type TransportMsg = 'leave' | 'playmat';
-type InGameMsg = Exclude<ClientMsg['t'], AnytimeMsg | TransportMsg>;
+/** Rules rooms only; routed to the room's RulesHost. */
+type RulesMsg = 'rulesCards' | 'rulesOverrides' | 'rules' | 'rulesActFor';
+type InGameMsg = Exclude<AnyClientMsg['t'], AnytimeMsg | TransportMsg | RulesMsg>;
 
 // Every message type has a handler in one of these two tables, or the file does not compile.
 
@@ -60,6 +70,9 @@ const ANYTIME: Record<AnytimeMsg, Handler> = {
   settings: lobbyHandlers.settings,
 };
 
+/** The manual protocol's server messages (protocol.ts ServerMsg). */
+const MANUAL_MESSAGES: Record<ServerMsg['t'], true> = { state: true, log: true, error: true, seat: true, cue: true, playmat: true };
+
 /** Messages refused until the game has started. */
 const IN_GAME: Record<InGameMsg, Handler> = {
   draw: libraryHandlers.draw,
@@ -87,9 +100,11 @@ export class Game {
   private readonly g: GameState;
 
   constructor(opts: GameOptions) {
+    const rules = opts.mode === 'rules';
+    if (rules && !opts.rulesHost) throw new Error('A rules room needs a rules host.');
     this.g = {
       rng: opts.rng,
-      chosen: initialSettings(opts.settings),
+      chosen: initialSettings(rules ? { ...opts.settings, mode: 'rules' } : opts.settings),
       newSeatKey: opts.newSeatKey ?? (() => globalThis.crypto.randomUUID()),
       table: { started: false, turn: null, drewThisTurn: false, players: [] },
       seats: [],
@@ -98,7 +113,14 @@ export class Game {
       undoSlot: null,
       issued: new Set(),
       showedHidden: false,
+      rules: null,
     };
+    if (rules) this.g.rules = opts.rulesHost!(this.g);
+  }
+
+  /** How the room plays, fixed when it was created. */
+  get mode(): RoomMode {
+    return this.g.rules ? 'rules' : 'manual';
   }
 
   // ---- seats -------------------------------------------------------------------------------
@@ -131,15 +153,23 @@ export class Game {
     return this.g.seats.map(({ seatKey, connected }) => ({ seatKey, connected }));
   }
 
-  /** Log lines and errors queued for this seat since the last call (empty while disconnected). */
+  /**
+   * Log lines and errors queued for this seat since the last call (empty while disconnected): the
+   * manual table's messages. A room sends takeAllMessages, which a rules room's messages are in too.
+   */
   takeMessages(seat: number): ServerMsg[] {
+    return takeMessages(this.g, seat).filter((m): m is ServerMsg => Object.hasOwn(MANUAL_MESSAGES, m.t));
+  }
+
+  /** Everything queued for this seat since the last call, rules messages included. */
+  takeAllMessages(seat: number): AnyServerMsg[] {
     return takeMessages(this.g, seat);
   }
 
   // ---- messages ----------------------------------------------------------------------------
 
   /** Never throws. A refused or malformed message queues an error for the seat and changes nothing. */
-  applyMessage(seat: number, msg: ClientMsg): void {
+  applyMessage(seat: number, msg: AnyClientMsg): void {
     if (!this.g.seats[seat]) return;
     const raw: unknown = msg;
     if (!v.isObject(raw) || typeof raw.t !== 'string') return error(this.g, seat, 'Malformed message.');
@@ -157,10 +187,94 @@ export class Game {
   /** Returns true when the table changed (an undoable action), false for chat/dice/undo. */
   private dispatch(seat: number, m: Record<string, unknown>): boolean {
     const t = m.t as string;
+    if (this.g.rules) {
+      const handled = this.dispatchRules(seat, t, m);
+      if (handled !== null) return handled;
+    }
     if (Object.hasOwn(ANYTIME, t)) return ANYTIME[t as AnytimeMsg](this.g, seat, m);
     if (!this.g.table.started) throw new Refused('The game has not started yet.');
     if (Object.hasOwn(IN_GAME, t)) return IN_GAME[t as InGameMsg](this.g, seat, m);
     throw new Refused('Unknown message.');
+  }
+
+  /**
+   * A rules room's messages, and the manual ones it handles its own way; null for a message the
+   * manual tables above handle as they always do (chat, dice, settings).
+   */
+  private dispatchRules(seat: number, t: string, m: Record<string, unknown>): boolean | null {
+    const rules = this.g.rules!;
+    switch (t) {
+      case 'rulesCards':
+        rules.cards(seat, m);
+        return false;
+      case 'rulesOverrides':
+        rules.overrides(seat, m);
+        return false;
+      case 'rules':
+        rules.act(seat, m);
+        return false;
+      case 'rulesActFor':
+        rules.actFor(seat, m);
+        return false;
+      case 'undo':
+        rules.undo(seat);
+        return false;
+      case 'deck':
+        rules.checkDeck(seat, m);
+        lobbyHandlers.deck(this.g, seat, m);
+        rules.deckChanged(seat);
+        return true;
+      case 'start':
+        rules.start();
+        return true;
+      default:
+        if (Object.hasOwn(IN_GAME, t)) throw new Refused('This room is played with the rules engine: change the table by hand with a fix.');
+        return null;
+    }
+  }
+
+  // ---- rules rooms ---------------------------------------------------------------------------
+
+  /**
+   * The rules messages that describe the room now for a seat (null: a spectator); the room
+   * sends each again only when it changed. Empty in a manual room.
+   */
+  standing(seat: number | null): RulesServerMsg[] {
+    return this.g.rules?.standing(seat) ?? [];
+  }
+
+  /** Public rules events and lines for spectators since the last call. */
+  takeSpectatorMessages(): RulesServerMsg[] {
+    return this.g.rules?.takeSpectatorMessages() ?? [];
+  }
+
+  /** Who the rules engine waits for, for the room's away and turn timers. */
+  rulesWaiting(): RulesWaiting | null {
+    return this.g.rules?.waiting() ?? null;
+  }
+
+  /** A rules timer fired for a seat at table version v. True when a default answer was applied. */
+  rulesTimeout(seat: number, v: number, present: boolean): boolean {
+    try {
+      return this.g.rules?.timeout(seat, v, present) ?? false;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The seat's player leaves a started rules game for good: they concede. False otherwise. */
+  leaveForGood(seat: number): boolean {
+    if (!this.g.rules || !this.g.table.started || !this.g.seats[seat]) return false;
+    try {
+      return this.g.rules.leave(seat);
+    } catch {
+      return false;
+    }
+  }
+
+  /** The room is closing: a rules room drops its card data, library and game. */
+  close(): void {
+    this.g.rules?.close();
   }
 
   // ---- views -------------------------------------------------------------------------------
@@ -168,5 +282,10 @@ export class Game {
   /** What one seat may see (game/view.ts). An unknown seat gets the public view with no hand. */
   viewFor(seat: number): PlayerView {
     return viewFor(this.g, seat);
+  }
+
+  /** What a spectator of a rules room sees of the room (its game is in the rulesView). */
+  spectatorView(): PlayerView {
+    return viewFor(this.g, -1);
   }
 }

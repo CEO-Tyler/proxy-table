@@ -1,0 +1,153 @@
+/* Rules games: the turn bar with its steps and big button, the dock with the stack and the question,
+   refusals, the fix window, the engine's facts on cards, and the rules part of the waiting room. */
+
+/* ---- the bar ---- */
+/* The bar's parts share one wrapping row, so at 1366 wide it takes two lines: the turn and its
+   steps, then who has priority, the big button and the tools. */
+.rules-bar { justify-content: flex-start; }
+.rules-bar .turn-left { display: contents; }
+.rules-bar .tools { margin-left: auto; }
+.r-steps { display: flex; flex-wrap: wrap; }
+.r-step { padding: 2px 5px; font-size: 11px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-left-width: 0; white-space: nowrap; }
+.r-step:first-child { border-left-width: 1px; border-radius: 6px 0 0 6px; }
+.r-step:last-child { border-radius: 0 6px 6px 0; }
+.r-step.current { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.r-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.r-priority { font-weight: 700; }
+.r-priority.me { color: var(--good); }
+.r-waiting { color: var(--warn); }
+.r-pool { font-weight: 700; color: var(--accent); }
+.r-result { font-weight: 700; color: var(--good); }
+.r-watch { color: var(--muted); font-style: italic; }
+.r-primary { min-width: 120px; padding: 6px 22px; font-size: 16px; font-weight: 800; border-radius: 8px; }
+.r-primary.ready { box-shadow: 0 0 0 2px var(--good), 0 0 12px 2px rgb(70 214 132 / 55%); }
+.r-primary::after { content: ' (Space)'; font-size: 11px; font-weight: 400; opacity: 0.75; }
+
+/* ---- the dock: stack and question ---- */
+/* Floats over the top right of the player's own battlefield, so the battlefield keeps its size. */
+.rules-game .me { position: relative; }
+.r-dock { position: absolute; z-index: 20; top: 6px; right: 12px; width: min(560px, 58%); max-height: calc(100% - 12px); display: flex; flex-direction: column; align-items: stretch; gap: 6px; overflow-y: auto; pointer-events: none; }
+.r-dock > * { pointer-events: auto; box-shadow: 0 8px 24px #0009; }
+.r-stack { max-height: 200px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; background: rgb(35 44 56 / 97%); }
+.r-stack .panel-head { display: flex; justify-content: space-between; gap: 8px; }
+.r-stack .panel-title { font-weight: 700; }
+.r-stack-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.r-stack-item { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
+.r-stack-item.top { border-color: var(--accent); }
+.r-stack-line { display: flex; gap: 6px; align-items: baseline; }
+.r-stack-kind { font-size: 10px; text-transform: uppercase; color: var(--muted); }
+.r-stack-name { font-weight: 700; }
+.r-stack-who { margin-left: auto; color: var(--muted); font-size: 12px; }
+.r-stack-text { font-size: 12px; white-space: pre-line; }
+.r-stack-targets { font-size: 12px; color: var(--accent); }
+.r-stack-tags { display: flex; gap: 4px; }
+.r-tag { font-size: 10px; padding: 0 4px; border-radius: 3px; background: var(--bg); }
+.r-tag.warn { color: var(--warn); }
+.r-prompt-box { border-radius: 10px; }
+.r-prompt { padding: 8px 10px; border: 2px solid var(--accent); border-radius: 10px; background: rgb(35 44 56 / 98%); max-height: 340px; overflow-y: auto; }
+.r-prompt-head { display: flex; gap: 8px; align-items: baseline; margin-bottom: 4px; }
+.r-prompt-title { font-weight: 800; font-size: 14px; color: var(--accent); }
+.r-prompt p { margin: 0 0 6px; }
+.r-prompt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.r-problem { color: var(--warn); font-size: 12px; }
+.r-chips, .r-list { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.r-list { flex-direction: column; align-items: flex-start; }
+.r-chip { padding: 3px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); cursor: pointer; text-align: left; }
+.r-chip:hover { border-color: var(--accent); }
+.r-chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.r-req { padding: 4px 6px; margin: 4px 0; border: 1px dashed var(--line); border-radius: 6px; }
+.r-req.active { border-color: var(--accent); }
+.r-req-name { background: none; border: 0; padding: 0; color: var(--text); font-weight: 700; cursor: pointer; }
+.r-field { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 3px 0; }
+.r-number { width: 70px; }
+.r-field select, .r-number, .r-prompt input[type='text'] { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 2px 4px; }
+.r-order { margin: 4px 0; padding-left: 20px; }
+.r-order li { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+.r-order li span { flex: 1; }
+.r-plan { color: var(--good); }
+.r-reading { margin: 4px 0; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--bg); white-space: pre-line; }
+.r-notice { padding: 6px 10px; border-radius: 8px; background: rgb(35 44 56 / 97%); border: 1px solid var(--warn); color: var(--warn); }
+
+/* ---- refusal, near where the player acted ---- */
+.r-refusal { position: fixed; z-index: 60; width: 340px; transform: translateY(-100%); padding: 8px 10px; background: rgb(33 41 52 / 98%); border: 2px solid var(--bad); border-radius: 10px; box-shadow: 0 10px 30px #000b; }
+.r-refusal-text { font-weight: 600; }
+
+/* ---- cards ---- */
+.card.r-playable { box-shadow: 0 0 0 2px var(--good), 0 0 10px 2px rgb(70 214 132 / 60%); cursor: pointer; }
+.card.r-candidate { box-shadow: 0 0 0 2px #6fb6ff, 0 0 12px 3px rgb(111 182 255 / 65%); cursor: crosshair; }
+.card.r-selected { box-shadow: 0 0 0 3px var(--accent), 0 0 14px 4px rgb(233 162 59 / 75%); }
+.card.r-flash { animation: r-flash 0.8s ease-out 2; }
+@keyframes r-flash { 0% { filter: brightness(1.8); } 100% { filter: none; } }
+.card.r-attacking { outline: 2px solid var(--bad); outline-offset: 1px; }
+.card.r-blocking { outline: 2px solid #6fb6ff; outline-offset: 1px; }
+.card.r-attached { margin-left: -60px; z-index: 0; }
+.card.r-sick { filter: saturate(0.6); }
+.badge.r-pt { font-weight: 800; font-size: 12px; background: rgb(12 15 20 / 95%); }
+.badge.r-pt.changed { color: var(--accent); }
+.badge.r-damage { background: var(--bad); color: #fff; font-weight: 700; }
+.badge.r-attack { background: #7a2a24; }
+.badge.r-block { background: #24527a; }
+.badge.r-sick { color: var(--muted); }
+.badge.r-check { color: var(--warn); }
+.badge.r-loyalty { font-weight: 700; }
+/* Opponents' cards are small: smaller labels, so the card still shows. */
+.bf.small .badge[class*='r-'] { font-size: 9px; line-height: 11px; padding: 0 2px; }
+.bf.small .badge.r-sick { display: none; }
+
+/* ---- players ---- */
+.rules-game .me > .bf.empty > .others::after { content: 'Your battlefield: click a card in your hand to play it'; }
+.r-priority.opp, .opp.r-priority { box-shadow: inset 0 0 0 2px var(--good); }
+.r-waiting.opp { box-shadow: inset 0 0 0 2px var(--warn); }
+.opp.r-candidate, .own.r-candidate { box-shadow: inset 0 0 0 3px #6fb6ff; cursor: crosshair; }
+.opp.r-selected, .own.r-selected { box-shadow: inset 0 0 0 3px var(--accent); }
+.r-out { opacity: 0.55; }
+.r-flash.opp { animation: r-flash 0.8s ease-out 2; }
+.r-pstat { margin-left: 6px; font-size: 11px; color: var(--good); font-weight: 700; }
+.r-pstat.out { color: var(--bad); }
+.r-modes .r-chip, .r-modes button { white-space: normal; text-align: left; }
+/* Cards of the library the game shows (a search, a by-hand look): below the turn bar, beside the dock. */
+.look-panel.rules-look { top: auto; bottom: 8px; right: calc(min(560px, 58%) + 28px); left: 8px; max-height: 42%; }
+
+/* ---- fix window ---- */
+.fix-panel { position: fixed; z-index: 55; top: 70px; right: calc(var(--side-w) + 16px); width: 380px; max-height: calc(100vh - 100px); }
+.fix-body { padding: 8px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.fix-kind, .fix-field select, .fix-field input[type='text'], .fix-field input[type='number'] { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; max-width: 100%; }
+.fix-fields { display: flex; flex-direction: column; gap: 6px; }
+.fix-field { display: flex; flex-direction: column; gap: 2px; }
+.fix-label { font-size: 12px; color: var(--muted); }
+.fix-objs, .fix-seats { display: flex; flex-direction: column; max-height: 160px; overflow-y: auto; }
+.float-head .spacer { flex: 1; }
+
+/* ---- waiting room ---- */
+.r-lobby { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 8px; }
+.r-mode { color: var(--accent); font-weight: 600; }
+.r-summary { margin: 4px 0; padding-left: 18px; }
+.r-report summary { cursor: pointer; font-weight: 700; margin: 6px 0; }
+.r-report-part h4 { margin: 8px 0 4px; }
+.r-report-part[data-group='auto'] h4 { color: var(--good); }
+.r-report-part[data-group='part'] h4 { color: var(--warn); }
+.r-report-part[data-group='hand'] h4 { color: var(--bad); }
+.r-report-part > p.muted { margin: 0 0 4px; font-size: 12px; }
+.r-deck-ok { color: var(--good); margin: 6px 0; }
+.r-deck-warnings { margin: 6px 0; }
+.r-deck-warnings ul { margin: 2px 0; padding-left: 18px; font-size: 13px; }
+.r-report-cards { margin: 0; padding-left: 18px; }
+.r-report-name { font-weight: 700; }
+.r-report-abilities { margin: 2px 0 6px; padding-left: 16px; font-size: 12px; }
+.r-conf { font-size: 10px; text-transform: uppercase; color: var(--muted); }
+li[data-conf='partial'] > .r-conf { color: var(--warn); }
+li[data-conf='none'] > .r-conf { color: var(--bad); }
+.r-reads { color: var(--muted); }
+.r-host { margin-top: 8px; }
+.r-ok { color: var(--good); }
+.rules-choice { margin-top: 6px; }
+
+/* ---- stops (settings) ---- */
+.r-stops-cols { display: flex; gap: 24px; margin: 6px 0; }
+.r-stops-cols > div { display: flex; flex-direction: column; gap: 2px; }
+.r-stops > label.check { display: flex; align-items: flex-start; gap: 6px; margin: 3px 0; }
+
+/* The log of a rules room: one heading per turn; step and mana lines only with "Every step". */
+.log-line.log-turn { color: var(--accent); font-weight: 700; margin-top: 6px; border-top: 1px solid var(--line, #333); padding-top: 3px; }
+.log-line.log-detail { opacity: 0.65; font-size: 11px; }
+.log-steps { margin-left: auto; font-size: 12px; color: var(--muted); display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }

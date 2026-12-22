@@ -3,9 +3,10 @@
 // and fan-out of per-seat views.
 import http from 'node:http';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
-import { PLAYMAT_LIMITS, type ClientMsg, type ServerMsg } from '@proxytable/shared';
+import { PLAYMAT_LIMITS, type AnyClientMsg, type AnyServerMsg, type ServerMsg } from '@proxytable/shared';
 import { realTimers, type TimerId, type Timers } from './clock.js';
 import { Game } from './game.js';
+import { RulesRoom } from './game/rules/host.js';
 import { PlaymatBudget, PlaymatSocket } from './playmats.js';
 import { SlidingWindowLimit, TokenBucket } from './rateLimit.js';
 import { Room, RoomRegistry, type Peer } from './rooms.js';
@@ -96,8 +97,8 @@ const MAX_SEAT_KEY_LENGTH = 100;
 /** How JSON.stringify starts a playmat message; only such a frame may exceed maxMessageBytes. */
 const PLAYMAT_PREFIX = Buffer.from('{"t":"playmat",');
 
-/** Every ClientMsg type; the Record type makes the compiler flag one that is added but missing here. */
-const CLIENT_TYPES: Record<ClientMsg['t'], true> = {
+/** Every client message type; the Record type makes the compiler flag one that is added but missing here. */
+const CLIENT_TYPES: Record<AnyClientMsg['t'], true> = {
   join: true,
   deck: true,
   start: true,
@@ -125,6 +126,10 @@ const CLIENT_TYPES: Record<ClientMsg['t'], true> = {
   die: true,
   attack: true,
   playmat: true,
+  rulesCards: true,
+  rulesOverrides: true,
+  rules: true,
+  rulesActFor: true,
 };
 
 function secureRandom(): number {
@@ -170,7 +175,7 @@ class Conn implements Peer {
     readonly playmat: PlaymatSocket,
   ) {}
 
-  send(msg: ServerMsg): void {
+  send(msg: AnyServerMsg): void {
     if (this.ws.readyState !== WebSocket.OPEN) return;
     if (this.ws.bufferedAmount > MAX_BUFFERED_BYTES) {
       this.ws.terminate();
@@ -183,6 +188,12 @@ class Conn implements Peer {
     this.room = null;
     this.send({ t: 'error', text: 'This seat was taken over by another connection.' });
     this.ws.close(CLOSE_TAKEN_OVER, 'Seat taken over');
+  }
+
+  /** A spectator's room closed. */
+  close(): void {
+    this.room = null;
+    closeSocket(this.ws, 1000, 'The room closed');
   }
 }
 
@@ -207,7 +218,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     now,
     maxRooms: opts.maxRooms ?? 500,
     seatGraceMs: opts.seatGraceMs ?? 60_000,
-    makeGame: () => new Game({ rng }),
+    makeGame: (mode) => new Game({ rng, mode, rulesHost: (g) => new RulesRoom(g) }),
     playmatBudget: new PlaymatBudget(opts.maxPlaymatBytes, opts.maxPlaymatBytesPerRoom),
     timers,
   });
@@ -267,6 +278,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!conn.room) armJoinTimer(conn);
       return;
     }
+    if (room.isSpectator(conn)) {
+      if (type === 'leave') {
+        room.removeSpectator(conn);
+        conn.room = null;
+        return closeSocket(conn.ws, 1000, 'Left the room');
+      }
+      // A client may send its playmat after any join; a spectator has no seat to show it at.
+      return type === 'playmat' ? undefined : reply(conn, 'Spectators can only watch.');
+    }
     if (type === 'leave') return leave(conn, room);
     if (type === 'playmat') {
       const refused = room.playmats.receive(room.seatOf(conn), conn, msg as Record<string, unknown>);
@@ -275,17 +295,37 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
     // From here Game validates every field itself; it refuses (and reports) rather than throws.
     // A refusal queues an error for the sender only, and broadcast sends a view only where it changed.
-    room.game.applyMessage(room.seatOf(conn), msg as ClientMsg);
+    room.game.applyMessage(room.seatOf(conn), msg as AnyClientMsg);
     room.broadcast();
   }
 
-  /** In a lobby the seat is freed and the socket is done with; in a game the seat is kept. */
+  /**
+   * In a lobby the seat is freed and the socket is done with. In a manual game the seat is kept;
+   * in a rules game the player concedes (CR 104.3a) and the socket is done with, the seat kept.
+   */
   function leave(conn: Conn, room: Room): void {
-    if (!room.vacate(conn)) return;
+    const seat = room.seatOf(conn);
+    if (!room.vacate(conn)) {
+      if (!room.game.leaveForGood(seat)) return;
+      room.detach(seat, conn);
+      room.game.disconnect(seat);
+    }
     conn.room = null;
     closeSocket(conn.ws, 1000, 'Left the room');
     room.broadcast();
     registry.release(room);
+  }
+
+  /** A join with spectate: true. Only a rules room that exists can be watched. */
+  function watch(conn: Conn, code: string): void {
+    const room = registry.get(code);
+    if (!room) return reply(conn, 'There is no room with that code to watch.');
+    if (room.game.mode !== 'rules') return reply(conn, 'Only rooms played with the rules engine can be watched.');
+    if (!room.addSpectator(conn)) return reply(conn, 'This room has as many spectators as it can take.');
+    conn.room = room;
+    timers.clearTimeout(conn.joinTimer);
+    conn.send({ t: 'spectator' });
+    room.sendState(null, conn);
   }
 
   function reply(conn: Conn, text: string): void {
@@ -295,6 +335,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   function join(conn: Conn, m: Record<string, unknown>): void {
     const code = normalizeRoomCode(m.room);
     if (code === null) return reply(conn, 'Room code must be 4 letters (A to Z).');
+    if (m.spectate === true) return watch(conn, code);
     const seatKey = m.seatKey;
     if (seatKey !== undefined && (typeof seatKey !== 'string' || seatKey === '' || seatKey.length > MAX_SEAT_KEY_LENGTH)) {
       return reply(conn, 'Bad seat key.');
@@ -306,7 +347,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!roomCreates.allows(conn.address)) {
         return reply(conn, 'You have created too many rooms recently; join an existing room or wait a minute.');
       }
-      room = registry.create(code);
+      room = registry.create(code, m.mode === 'rules' ? 'rules' : 'manual');
       if (!room) return reply(conn, 'The server has too many rooms open right now; try again later.');
       roomCreates.record(conn.address);
     }
@@ -323,7 +364,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     registry.activate(room);
 
     // The joiner gets its key and a full state; the join log line is already in that state's log.
-    room.game.takeMessages(joined.seat);
+    room.game.takeAllMessages(joined.seat);
     conn.send({ t: 'seat', seatKey: joined.seatKey, seat: joined.seat });
     room.sendState(joined.seat, conn);
     room.broadcast(conn);
@@ -348,6 +389,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     else socketsByAddress.delete(conn.address);
     const { room } = conn;
     conn.room = null;
+    if (room?.isSpectator(conn)) return room.removeSpectator(conn);
     // A seat taken over by a newer socket is not disconnected: only the current holder counts.
     const seat = room?.seatOf(conn) ?? -1;
     if (!room || !room.detach(seat, conn)) return;

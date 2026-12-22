@@ -2,24 +2,36 @@
 // free an abandoned lobby seat and delete a room nobody has been connected to for a while. No
 // sockets here: a Peer is anything that can be sent a ServerMsg.
 import { createHash } from 'node:crypto';
-import type { ServerMsg } from '@proxytable/shared';
+import type { AnyServerMsg, RoomMode } from '@proxytable/shared';
+import { RULES_LIMITS } from '@proxytable/shared';
 import { realTimers, type TimerId, type Timers } from './clock.js';
 import type { Game } from './game.js';
 import { LobbyGrace } from './lobbyGrace.js';
 import { PlaymatBudget, RoomPlaymats } from './playmats.js';
+import { RulesClock } from './rulesClock.js';
 import { closeGap } from './seatShift.js';
 
 export interface Peer {
-  send(msg: ServerMsg): void;
+  send(msg: AnyServerMsg): void;
   /** A newer connection took this one's seat: tell it, forget the seat, and close it. */
   evict(): void;
+  /** The room it watches is closing (spectators only): close the connection. */
+  close?(): void;
 }
 
 export class Room {
   /** seat -> its live connection. A seat with no entry is disconnected. */
   private readonly peers = new Map<number, Peer>();
-  /** A digest of the state each connection was sent last, so an unchanged view is not sent again. */
-  private readonly sentState = new WeakMap<Peer, string>();
+  /**
+   * What each connection was sent last of each standing message (the state, and in a rules room
+   * the rulesView, rulesReport and rulesSummary), so an unchanged one is not sent again.
+   */
+  private readonly sent = new WeakMap<Peer, Map<string, { msg: AnyServerMsg; digest: string }>>();
+  /** Rules rooms: connections watching without a seat. */
+  private readonly spectators = new Set<Peer>();
+  /** When each seat lost its connection, for the away timer. */
+  private readonly awaySince = new Map<number, number>();
+  private readonly rulesClock: RulesClock;
   idleTimer: TimerId | undefined;
   /** When the last connection left (set by RoomRegistry.release). */
   emptySince = 0;
@@ -28,6 +40,7 @@ export class Room {
   private readonly grace: LobbyGrace;
 
   readonly playmats: RoomPlaymats;
+  private readonly now: () => number;
 
   constructor(
     readonly code: string,
@@ -35,8 +48,14 @@ export class Room {
     seatGraceMs: number,
     playmatBudget = new PlaymatBudget(),
     timers: Timers = realTimers,
+    now: () => number = Date.now,
   ) {
     this.playmats = new RoomPlaymats(playmatBudget, this.peers);
+    this.rulesClock = new RulesClock(timers, now, (seat, v, present) => {
+      if (this.game.rulesTimeout(seat, v, present)) this.broadcast();
+      else this.syncRulesClock();
+    });
+    this.now = now;
     this.grace = new LobbyGrace(
       seatGraceMs,
       (seatKey) => {
@@ -74,6 +93,7 @@ export class Room {
   private free(seat: number): boolean {
     if (!this.game.removeSeat(seat)) return false;
     closeGap(this.peers, seat);
+    closeGap(this.awaySince, seat);
     this.playmats.removeSeat(seat);
     return true;
   }
@@ -82,12 +102,32 @@ export class Room {
   dispose(): void {
     this.grace.dispose();
     this.playmats.clear();
+    this.rulesClock.clear();
+    this.game.close();
+    for (const s of [...this.spectators]) s.close?.();
+    this.spectators.clear();
+  }
+
+  /** Adds a spectator to a rules room; false when it has as many as it may. */
+  addSpectator(peer: Peer): boolean {
+    if (this.spectators.size >= RULES_LIMITS.maxSpectators) return false;
+    this.spectators.add(peer);
+    return true;
+  }
+
+  removeSpectator(peer: Peer): void {
+    this.spectators.delete(peer);
+  }
+
+  isSpectator(peer: Peer): boolean {
+    return this.spectators.has(peer);
   }
 
   /** Puts a connection on a seat and returns the one it replaces, if any. */
   attach(seat: number, peer: Peer): Peer | undefined {
     const previous = this.peers.get(seat);
     this.peers.set(seat, peer);
+    this.awaySince.delete(seat);
     return previous;
   }
 
@@ -95,6 +135,7 @@ export class Room {
   detach(seat: number, peer: Peer): boolean {
     if (this.peers.get(seat) !== peer) return false;
     this.peers.delete(seat);
+    this.awaySince.set(seat, this.now());
     return true;
   }
 
@@ -108,21 +149,51 @@ export class Room {
     this.grace.sync(this.game.seatStatus(), this.game.started);
     for (const [seat, peer] of this.peers) {
       if (peer === skip) continue;
-      for (const msg of this.game.takeMessages(seat)) peer.send(msg);
+      for (const msg of this.game.takeAllMessages(seat)) peer.send(msg);
       this.sendState(seat, peer);
     }
+    const watched = this.game.takeSpectatorMessages();
+    for (const peer of this.spectators) {
+      if (peer === skip) continue;
+      for (const msg of watched) peer.send(msg);
+      this.sendState(null, peer);
+    }
+    this.syncRulesClock();
   }
 
   /**
-   * Sends the seat's view unless this connection already has exactly that view. So a refused or
-   * no-op message costs nobody a full update: the sender gets its error, everyone else nothing.
+   * Sends the seat's view (null: a spectator's) unless this connection already has exactly that
+   * view, and in a rules room each of its standing rules messages likewise. So a refused or no-op
+   * message costs nobody a full update: the sender gets its error, everyone else nothing.
    */
-  sendState(seat: number, peer: Peer): void {
-    const msg: ServerMsg = { t: 'state', view: this.game.viewFor(seat) };
+  sendState(seat: number | null, peer: Peer): void {
+    this.sendIfChanged(peer, { t: 'state', view: seat === null ? this.game.spectatorView() : this.game.viewFor(seat) });
+    for (const msg of this.game.standing(seat)) this.sendIfChanged(peer, msg);
+  }
+
+  private sendIfChanged(peer: Peer, msg: AnyServerMsg): void {
+    let sent = this.sent.get(peer);
+    if (!sent) {
+      sent = new Map();
+      this.sent.set(peer, sent);
+    }
+    const last = sent.get(msg.t);
+    // The rules host hands out the same view object until the table changes: no need to hash it.
+    if (last?.msg === msg) return;
     const digest = createHash('sha256').update(JSON.stringify(msg)).digest('base64');
-    if (this.sentState.get(peer) === digest) return;
-    this.sentState.set(peer, digest);
+    sent.set(msg.t, { msg, digest });
+    if (last?.digest === digest) return;
     peer.send(msg);
+  }
+
+  /** Rules rooms: brings the away and turn timers up to date. */
+  private syncRulesClock(): void {
+    this.rulesClock.sync(
+      this.game.rulesWaiting(),
+      this.peers.size > 0,
+      (seat) => this.peers.has(seat),
+      (seat) => this.awaySince.get(seat),
+    );
   }
 }
 
@@ -141,7 +212,7 @@ export interface RegistryOptions {
   maxRooms: number;
   /** How long a disconnected seat is held in a room with no game running. */
   seatGraceMs: number;
-  makeGame: () => Game;
+  makeGame: (mode?: RoomMode) => Game;
   /** Shared by every room; default: one of the default size per room. */
   playmatBudget?: PlaymatBudget;
   /** Default: the real timers. */
@@ -178,9 +249,9 @@ export class RoomRegistry {
    * A fresh room under this code. At the room limit it first evicts one room that nobody is
    * connected to (see evictOne); null when every room has someone connected.
    */
-  create(code: string): Room | null {
+  create(code: string, mode: RoomMode = 'manual'): Room | null {
     if (this.rooms.size >= this.opts.maxRooms && !this.evictOne()) return null;
-    const room = new Room(code, this.opts.makeGame(), this.opts.seatGraceMs, this.opts.playmatBudget, this.timers);
+    const room = new Room(code, this.opts.makeGame(mode), this.opts.seatGraceMs, this.opts.playmatBudget, this.timers, this.opts.now ?? Date.now);
     this.rooms.set(code, room);
     return room;
   }

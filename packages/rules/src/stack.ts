@@ -1,0 +1,159 @@
+// Resolving and removing stack objects (CR 405, 608, 701.6).
+//
+// Stage 1 has no effect executors (they are Stage 4, effects/*.ts), so the only things that
+// resolve by themselves are objects with nothing to carry out: permanent spells, and spells and
+// abilities whose effect is empty. Everything else becomes the 'resolveByHand' prompt of docs
+// section 2.6: the controller does what the text says with fixes, then answers Done.
+import { ask, makePrompt, pushTask, takeAnswer } from './agenda.js';
+import { abandonCast, isLegalTarget, effectSteps, isPermanentSpell, targetReqs } from './casting.js';
+import { fullyAutomatic, runEffects } from './effects.js';
+import { condition } from './triggers.js';
+import { chars } from './characteristics.js';
+import type { StackModule } from './contracts.js';
+import { emit } from './events.js';
+import type { CardLibrary } from './library.js';
+import { givePriority } from './priority.js';
+import type { GameObject, GameState, MoveCause, ObjId, TaskOf } from './state.js';
+import { findObject, getObject, makeMoveRequest, stackTop } from './state.js';
+import * as zones from './zones.js';
+
+export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
+  // CR 608.2c-m: the instructions are carried out by effects.ts, which keeps its own place.
+  if (t.phase === 'effects') return runEffects(state, lib, t);
+  // The object is remembered by id: while a prompt waits, a fix may add to or take from the stack.
+  const id = t.phase === 'check' ? stackTop(state)?.id : typeof t.memo.obj === 'string' ? t.memo.obj : undefined;
+  const obj = id === undefined ? undefined : findObject(state, id);
+  const go = (phase: TaskOf<'resolveTop'>['phase']): void => {
+    pushTask(state, { ...t, phase, stage: 0, memo: { ...t.memo, obj: id ?? null } });
+  };
+
+  if ((t.phase === 'confirm' || t.phase === 'byHand') && t.stage > 0) {
+    // A prompt of this task was answered; take the answer even when the object is gone.
+    if (t.phase === 'confirm') {
+      const apply = takeAnswer(state, 'confirmReading').apply;
+      if (obj && obj.zone === 'stack') return go(apply ? 'effects' : 'byHand');
+    } else {
+      takeAnswer(state, 'resolveByHand');
+      if (obj && obj.zone === 'stack') return go('finish');
+    }
+  }
+  if (!obj || obj.zone !== 'stack' || obj.stack === null) {
+    // It left the stack some other way (a fix, its controller leaving): nothing resolves.
+    givePriority(state, state.turn.active);
+    return;
+  }
+  const st = obj.stack;
+
+  switch (t.phase) {
+    case 'check': {
+      // CR 608.2b: with targets, at least one must still be legal.
+      if (allTargetsIllegal(state, lib, obj)) {
+        removeFromStack(state, lib, obj.id, 'fizzled', 'graveyard');
+        givePriority(state, state.turn.active);
+        return;
+      }
+      // CR 603.4: an intervening "if" is checked again; when it is false the ability does nothing.
+      if (st.ability?.kind === 'triggered' && st.ability.ifCond
+        && condition(state, lib, st.ability.ifCond, { controller: obj.controller, source: st.source, lki: st.sourceLki }) === false) return go('finish');
+      const steps = effectSteps(state, lib, obj);
+      // What nobody read is resolved by hand as a whole: a stack item made by hand, an ability
+      // without data, text the compiler understood nothing of (docs section 2.6).
+      const noAbility = st.kind !== 'spell' && st.ability === null;
+      if (st.kind === 'manual' || noAbility || st.confidence === 'none') return go('byHand');
+      // A partly read text whose unread parts are marked is carried out as far as it was read,
+      // each unread part asked by hand in its place. One whose doubt is not in an instruction
+      // (a condition, a cost) is shown to its controller first.
+      if (st.confidence === 'partial' && !state.settings.trustPartial && fullyAutomatic(steps)) return go('confirm');
+      return go('effects');
+    }
+    case 'confirm': {
+      const prompt = makePrompt(state, {
+        seat: obj.controller,
+        for: obj.id,
+        title: 'checking how a card was read',
+        body: { k: 'confirmReading', obj: obj.id, explained: st.text },
+        default: { k: 'confirmReading', apply: true },
+      });
+      ask(state, prompt, { ...t, stage: 1 });
+      return;
+    }
+    case 'byHand': {
+      const prompt = makePrompt(state, {
+        seat: obj.controller,
+        for: obj.id,
+        title: 'resolving by hand',
+        body: { k: 'resolveByHand', obj: obj.id, text: st.text },
+        default: { k: 'resolveByHand', done: true },
+      });
+      ask(state, prompt, { ...t, stage: 1 });
+      return;
+    }
+    case 'finish':
+      leaveStackResolved(state, lib, obj);
+      // CR 117.3b: the active player receives priority after a spell or ability resolves.
+      givePriority(state, state.turn.active);
+      return;
+  }
+};
+
+/** CR 608.2b: the object has targets and every one of them is now illegal. */
+function allTargetsIllegal(state: GameState, lib: CardLibrary, obj: GameObject): boolean {
+  const st = obj.stack;
+  if (!st) return false;
+  const reqs = targetReqs(effectSteps(state, lib, obj), st.modes);
+  let any = false;
+  for (let i = 0; i < st.targets.length; i++) {
+    for (const target of st.targets[i] ?? []) {
+      any = true;
+      if (isLegalTarget(state, lib, obj, reqs[i] ?? null, target)) return false;
+    }
+  }
+  return any;
+}
+
+/** The last part of resolving (CR 608.2n, 608.3): where the object goes. */
+function leaveStackResolved(state: GameState, lib: CardLibrary, obj: GameObject): void {
+  const id = obj.id;
+  if (obj.kind === 'ability') {
+    // CR 608.2n: an ability is removed from the stack and ceases to exist (zones deletes it whatever the zone named).
+    zones.moveObject(state, lib, makeMoveRequest(id, 'graveyard', 'resolve'));
+  } else if (isPermanentSpell(chars(state, lib, id))) {
+    // CR 608.3: a permanent spell enters the battlefield under its controller's control;
+    // CR 608.3b, 303.4f: an Aura enters attached to its target.
+    const d = chars(state, lib, id);
+    const target = d.subtypes.includes('Aura') ? obj.stack?.targets[0]?.[0] ?? null : null;
+    const face = obj.face;
+    const moved = zones.moveObject(state, lib, makeMoveRequest(id, 'battlefield', 'resolve', { controller: obj.controller, attachTo: target }));
+    const now = moved.k === 'moved' && moved.obj !== null ? findObject(state, moved.obj) : undefined;
+    // CR 712.10: it enters with the face up that was up on the stack.
+    if (now && face === 'back') now.face = face;
+    if (now && now.attachedTo) emit(state, 'public', { k: 'attach', obj: now.id, to: { ...now.attachedTo } });
+  } else {
+    // CR 608.2n: an instant or sorcery is put into its owner's graveyard; CR 702.34a: one cast
+    // with flashback is exiled instead.
+    zones.moveObject(state, lib, makeMoveRequest(id, flashedBack(state, lib, obj) ? 'exile' : 'graveyard', 'resolve'));
+  }
+  emit(state, 'public', { k: 'resolve', obj: id });
+}
+
+export const removeFromStack: StackModule['removeFromStack'] = (state, lib, id, how, to) => {
+  const obj = getObject(state, id);
+  if (obj.zone !== 'stack') throw new Error('removeFromStack: ' + id + ' is in ' + obj.zone + ', not on the stack');
+  forget(state, id);
+  // CR 701.6a: a countered spell is put into its owner's graveyard; CR 608.2b the same for one
+  // with no legal target. An ability just ceases to exist (zones sees to that).
+  const cause: MoveCause = how === 'countered' ? 'countered' : how === 'fix' ? 'fix' : 'effect';
+  // CR 702.34a: a spell cast with flashback is exiled when it would leave the stack for anywhere.
+  zones.moveObject(state, lib, makeMoveRequest(id, how !== 'fix' && flashedBack(state, lib, obj) ? 'exile' : to, cause));
+  if (how !== 'fix') emit(state, 'public', { k: how, obj: id });
+};
+
+/** CR 702.34a: the spell was cast from a graveyard by its flashback ability. */
+function flashedBack(state: GameState, lib: CardLibrary, obj: GameObject): boolean {
+  return obj.kind === 'card' && obj.stack?.kind === 'spell' && obj.stack.castFrom === 'graveyard' && chars(state, lib, obj.id).keywords.includes('flashback');
+}
+
+/** Drops the work still queued for a stack object that is being taken away while it is cast. */
+function forget(state: GameState, id: ObjId): void {
+  if (state.casting?.obj === id) abandonCast(state);
+}

@@ -9,7 +9,7 @@ import { log, name } from './seats.js';
 import { emptyZones, player, randomInt, Refused, settings, type GameState, type Handler } from './state.js';
 
 /** The library a deck starts with: a commander also listed among the cards leaves it. */
-function libraryOf(deck: { cards: CardRef[]; commanders: CardRef[] }): CardRef[] {
+export function libraryOf(deck: { cards: CardRef[]; commanders: CardRef[] }): CardRef[] {
   const library = [...deck.cards];
   for (const c of deck.commanders) {
     // Exact printing first, else by name.

@@ -1,0 +1,462 @@
+// One player's rules game in the browser: the engine's latest view, sending actions with its version,
+// refusals ("Do it anyway"), undo, "pass until", answering for an away player, and the prompt
+// being answered. No DOM: the rules features draw from it (docs/RULES-ENGINE.md section 6, Stage 3,
+// "What the client does with a view").
+import type { Card, ClientMsg, PlayerView } from '@proxytable/shared';
+import type { Action, ActionHint, Answer, FixOp, GameEvent, ObjectView, SeatView, StopPrefs, Target } from '@proxytable/rules';
+import type { ClientOut, RulesIn } from '../../net/rulesTypes.js';
+import type { RulesRoomState } from '../../net/roomClient.js';
+import { commanderSeatsOf, objectsById } from './adapter.js';
+import { PromptDraft } from './draft.js';
+import { translateManual, type TranslateContext } from './translate.js';
+import type { Names } from './words.js';
+
+/** The part of the room client the controller uses. */
+export interface RulesLink {
+  readonly rules: RulesRoomState;
+  readonly view: PlayerView | null;
+  readonly spectator: boolean;
+  send(m: ClientOut): boolean;
+  onRules(cb: (m: RulesIn) => void): () => void;
+}
+
+/** Where the player acted, to show a refusal there: an element, or a point in the window. */
+export type Anchor = { el: Element } | { x: number; y: number } | null;
+
+export interface Refusal {
+  reason: string;
+  /** The action that does it anyway, when the engine offered one. */
+  fix: Action | null;
+  stale: boolean;
+  anchor: Anchor;
+}
+
+/** How long a changed card glows after an event. */
+export const FLASH_MS = 1600;
+
+/** Events that make an action impossible to undo (the server's rule: draws, shuffles, reveals, ...). */
+export function isFinalEvent(e: GameEvent): boolean {
+  const k = e.e.k;
+  if (k === 'draw' || k === 'shuffle' || k === 'reveal' || k === 'mulligan') return true;
+  return k === 'zone' && (e.e as { from: string }).from === 'library';
+}
+
+/**
+ * A sound for a rules event that the table's own sounds (worked out from the change between two
+ * views) cannot hear: the engine gives a card a new id when it changes zones, so a creature dying
+ * or being exiled, and an instant or sorcery being cast, look like nothing to them.
+ */
+/**
+ * The commander tax the view carries (newer engines: players[].commanderTax, in generic mana, CR 903.8);
+ * null when no player has it, so the client falls back to counting casts.
+ */
+export function viewTax(view: SeatView | null): Map<string, number> | null {
+  if (!view) return null;
+  let out: Map<string, number> | null = null;
+  for (const p of view.players) {
+    const tax = (p as { commanderTax?: unknown }).commanderTax;
+    if (!tax || typeof tax !== 'object') continue;
+    out ??= new Map();
+    for (const [k, n] of Object.entries(tax as Record<string, unknown>)) if (typeof n === 'number' && Number.isFinite(n) && n >= 0) out.set(k, n);
+  }
+  return out;
+}
+
+export function soundFor(e: GameEvent): 'destroyed' | 'exiled' | 'instant' | 'sorcery' | null {
+  const b = e.e as { k: string; from?: string; to?: string; lki?: { types?: string[] } | null };
+  if (b.k !== 'zone') return null;
+  if (b.from === 'battlefield' && b.to === 'graveyard') return 'destroyed';
+  if (b.from === 'battlefield' && b.to === 'exile') return 'exiled';
+  if (b.to === 'stack' && b.from !== 'stack') {
+    const types = b.lki?.types ?? [];
+    if (types.includes('instant')) return 'instant';
+    if (types.includes('sorcery')) return 'sorcery';
+  }
+  return null;
+}
+
+/** The objects and players an event touches, for the table to flash. */
+export function touched(e: GameEvent): { objs: string[]; seats: number[] } {
+  const b = e.e as Record<string, unknown>;
+  const objs: string[] = [];
+  const seats: number[] = [];
+  const obj = (x: unknown): void => {
+    if (typeof x === 'string') objs.push(x);
+  };
+  const target = (t: unknown): void => {
+    if (t && typeof t === 'object') {
+      const r = t as { obj?: unknown; player?: unknown };
+      obj(r.obj);
+      if (typeof r.player === 'number') seats.push(r.player);
+    }
+  };
+  obj(b.obj);
+  obj(b.new);
+  obj(b.src);
+  obj(b.attacker);
+  target(b.to);
+  target(b.on);
+  target(b.target);
+  if ((b.k === 'life' || b.k === 'lost' || b.k === 'mana') && typeof b.seat === 'number') seats.push(b.seat);
+  return { objs, seats };
+}
+
+export class RulesController {
+  private readonly listeners = new Set<() => void>();
+  private readonly off: () => void;
+  private pending: { v: number; action: Action; anchor: Anchor } | null = null;
+  private finalSeen = false;
+  private follow: { afterV: number; next: (view: SeatView) => Action | null } | null = null;
+  private draftOf: PromptDraft | null = null;
+  private namesFor: { v: number; names: Names } | null = null;
+  private seats = new Map<string, number>();
+  private readonly castsFromCommand = new Map<string, number>();
+  private readonly castObj = new Map<string, string>();
+  readonly flashObjs = new Map<string, number>();
+  readonly flashSeats = new Map<number, number>();
+
+  /** The last refusal, until it is dismissed or the table changes. */
+  refusal: Refusal | null = null;
+  /**
+   * Whether the server will take an undo now. A server that says so with each view (rulesView.undo)
+   * is believed; an older one is guessed at: the viewer acted last and nothing final happened.
+   */
+  undoable = false;
+  /** The highest event seq seen; -1 after an undo (the server's seqs go back). */
+  lastSeq = -1;
+  /** A line to show the player (a stale click, an action that is not available). */
+  notice: string | null = null;
+  /** Called with sounds the table should play for events (slot ids of audio/slots.ts). */
+  onSound: ((slots: string[]) => void) | null = null;
+
+  constructor(
+    private readonly link: RulesLink,
+    /** The card database, for tokens made with the fix tool. */
+    private readonly translateContext: Pick<TranslateContext, 'card'> = {},
+    private readonly now: () => number = () => Date.now(),
+  ) {
+    this.off = link.onRules((m) => this.take(m));
+  }
+
+  destroy(): void {
+    this.off();
+    this.listeners.clear();
+  }
+
+  /** Something the features draw changed (not a new view: that comes through the room). */
+  onChange(cb: () => void): () => void {
+    this.listeners.add(cb);
+    return () => void this.listeners.delete(cb);
+  }
+
+  private changed(): void {
+    for (const cb of [...this.listeners]) cb();
+  }
+
+  get view(): SeatView | null {
+    return this.link.rules.view;
+  }
+
+  get spectator(): boolean {
+    return this.link.spectator || this.view?.viewer === null;
+  }
+
+  get seat(): number | null {
+    return this.view?.viewer ?? null;
+  }
+
+  /** Names of players and objects for the current view. */
+  get names(): Names {
+    const view = this.view;
+    if (!view) return { players: [], objects: new Map(), stack: [] };
+    if (this.namesFor?.v !== view.v) {
+      this.seats = commanderSeatsOf(view, this.seats);
+      this.namesFor = { v: view.v, names: { players: (this.link.view?.players ?? []).map((p) => p.name), objects: objectsById(view), stack: view.stack } };
+    }
+    return this.namesFor.names;
+  }
+
+  /** The seat each commander card key belongs to, as far as the views have shown. */
+  get commanderSeats(): ReadonlyMap<string, number> {
+    void this.names;
+    return this.seats;
+  }
+
+  /**
+   * Commander tax in mana by card key: from the view when the engine sends it (players[].commanderTax),
+   * else counted from the casts this client saw.
+   */
+  get tax(): ReadonlyMap<string, number> {
+    const fromView = viewTax(this.view);
+    if (fromView) return fromView;
+    return new Map([...this.castsFromCommand].map(([k, n]) => [k, 2 * n]));
+  }
+
+  object(id: string): ObjectView | undefined {
+    return this.names.objects.get(id);
+  }
+
+  /** The viewer's card database entry for a card name, when the controller was given the database. */
+  cardData(name: string): Card | undefined {
+    return this.translateContext.card?.(name);
+  }
+
+  /** The legal actions for one object (play, cast, abilities, mana). */
+  hintsFor(id: string): ActionHint[] {
+    return (this.view?.myActions ?? []).filter((h) => h.obj === id && h.action.t !== 'pass' && h.action.t !== 'cancel');
+  }
+
+  /** The prompt being answered, with what the player has picked so far. */
+  get draft(): PromptDraft | null {
+    const prompt = this.view?.myPrompt ?? null;
+    if (!prompt) {
+      this.draftOf = null;
+      return null;
+    }
+    if (this.draftOf?.id !== prompt.id || JSON.stringify(this.draftOf.prompt.body) !== JSON.stringify(prompt.body)) this.draftOf = new PromptDraft(prompt);
+    return this.draftOf;
+  }
+
+  // ---- sending -----------------------------------------------------------------------------------
+
+  /** Sends one engine action for the current view. */
+  act(action: Action, anchor: Anchor = null): boolean {
+    const view = this.view;
+    if (!view) return false;
+    if (this.spectator) return this.say('Spectators can only watch.');
+    this.refusal = null;
+    this.notice = null;
+    const sent = this.link.send({ t: 'rules', action, v: view.v });
+    if (sent) {
+      this.pending = { v: view.v, action, anchor };
+      this.finalSeen = action.t === 'concede' || (action.t === 'fix' && ['draw', 'mill', 'shuffle', 'reveal', 'look'].includes(action.op.op));
+    }
+    this.changed();
+    return sent;
+  }
+
+  answer(answer: Answer, anchor: Anchor = null): boolean {
+    const prompt = this.view?.myPrompt;
+    if (!prompt) return false;
+    return this.act({ t: 'answer', prompt: prompt.id, answer }, anchor);
+  }
+
+  fix(op: FixOp, anchor: Anchor = null): boolean {
+    return this.act({ t: 'fix', op }, anchor);
+  }
+
+  /** What the big button does now: the prompt's default, cancel a payment that cannot be made, or pass. */
+  primaryAction(): { action: Action; label: string } | null {
+    const view = this.view;
+    if (!view || this.spectator) return null;
+    const prompt = view.myPrompt;
+    if (prompt) {
+      if (prompt.body.k === 'pay' && prompt.body.plan === null) return { action: { t: 'cancel' }, label: 'Cancel' };
+      const draft = this.draft;
+      const own = draft?.answer() ?? null;
+      const answer = own && draft?.problem() === null ? own : prompt.default;
+      return { action: { t: 'answer', prompt: prompt.id, answer }, label: 'OK' };
+    }
+    const pass = view.myActions.find((h) => h.action.t === 'pass');
+    return pass ? { action: pass.action, label: 'Pass' } : null;
+  }
+
+  primary(anchor: Anchor = null): boolean {
+    const p = this.primaryAction();
+    return p ? this.act(p.action, anchor) : false;
+  }
+
+  /** Passes now and keeps passing until the turn ends (or something happens, or an opponent acts). */
+  passUntil(kind: 'endOfTurn' | 'change', anchor: Anchor = null): boolean {
+    const view = this.view;
+    const me = this.seat;
+    if (!view || me === null) return false;
+    const stops = view.players[me]?.stops;
+    if (!stops) return false;
+    const passUntil: StopPrefs['passUntil'] = kind === 'endOfTurn' ? { k: 'endOfTurn', turn: view.turn.number } : { k: 'change', sinceSeq: Math.max(0, this.lastSeq + 1) };
+    const sent = this.act({ t: 'setStops', stops: { ...stops, passUntil } }, anchor);
+    // The pass waits for the view that follows, since it needs the new version.
+    if (sent) this.follow = { afterV: view.v, next: (next) => next.myActions.find((h) => h.action.t === 'pass')?.action ?? null };
+    return sent;
+  }
+
+  stopPassing(): boolean {
+    const view = this.view;
+    const me = this.seat;
+    const stops = me === null ? null : view?.players[me]?.stops;
+    return stops ? this.act({ t: 'setStops', stops: { ...stops, passUntil: null } }) : false;
+  }
+
+  setStops(stops: StopPrefs): boolean {
+    return this.act({ t: 'setStops', stops });
+  }
+
+  undo(): boolean {
+    if (this.spectator) return this.say('Spectators can only watch.');
+    this.refusal = null;
+    return this.link.send({ t: 'undo' });
+  }
+
+  /** Gives the default answer for a disconnected seat the game is waiting on. */
+  actFor(seat: number): boolean {
+    if (this.spectator) return this.say('Spectators can only watch.');
+    return this.link.send({ t: 'rulesActFor', seat });
+  }
+
+  /** "Do it anyway": the refused action's fix. */
+  doItAnyway(): boolean {
+    const fix = this.refusal?.fix;
+    if (!fix) return false;
+    const anchor = this.refusal?.anchor ?? null;
+    this.refusal = null;
+    return this.act(fix, anchor);
+  }
+
+  dismissRefusal(): void {
+    this.refusal = null;
+    this.changed();
+  }
+
+  /** A manual table control used in a rules room (menus, drag and drop, life buttons). */
+  sendManual(msg: ClientMsg, anchor: Anchor = null): boolean {
+    const view = this.view;
+    if (!view) return this.link.send(msg);
+    const out = translateManual(msg, view, {
+      ...this.translateContext,
+      commanderOf: (seat) => [...this.commanderSeats].find(([, s]) => s === seat)?.[0] ?? null,
+      casts: (key) => {
+        const tax = viewTax(this.view)?.get(key);
+        return tax === undefined ? (this.castsFromCommand.get(key) ?? 0) : Math.round(tax / 2);
+      },
+    });
+    if (out.kind === 'action') return this.act(out.action, anchor);
+    if (out.kind === 'room') {
+      if (this.spectator) return this.say('Spectators can only watch.');
+      if (out.msg.t === 'undo') return this.undo();
+      return this.link.send(out.msg);
+    }
+    if (out.why) this.say(out.why);
+    return false;
+  }
+
+  /** A player clicked an object on the table while a prompt wants objects: true when the draft took it. */
+  pickObject(id: string): boolean {
+    const draft = this.draft;
+    if (!draft?.clickObj(id)) return false;
+    this.changed();
+    return true;
+  }
+
+  pickPlayer(seat: number): boolean {
+    const draft = this.draft;
+    if (!draft?.clickPlayer(seat)) return false;
+    this.changed();
+    return true;
+  }
+
+  private say(text: string): false {
+    this.notice = text;
+    this.changed();
+    return false;
+  }
+
+  /** Whether an object glows from a recent event. */
+  flashing(id: string): boolean {
+    const until = this.flashObjs.get(id);
+    return until !== undefined && until > this.now();
+  }
+
+  seatFlashing(seat: number): boolean {
+    const until = this.flashSeats.get(seat);
+    return until !== undefined && until > this.now();
+  }
+
+  // ---- what the room says ----------------------------------------------------------------------
+
+  private take(m: RulesIn): void {
+    switch (m.t) {
+      case 'rulesView':
+        this.viewArrived(m.view);
+        if (typeof m.undo === 'boolean') this.undoable = m.undo;
+        break;
+      case 'rulesEvents':
+        this.events(m.events);
+        break;
+      case 'rulesRefused': {
+        const anchor = this.pending?.anchor ?? null;
+        this.pending = null;
+        this.follow = null;
+        if (m.stale) {
+          // The view in it already replaced ours: the click was for a table that is gone.
+          this.undoable = false;
+          this.refusal = { reason: m.reason, fix: null, stale: true, anchor };
+          this.draftOf = null;
+        } else this.refusal = { reason: m.reason, fix: m.fix ?? null, stale: false, anchor };
+        this.changed();
+        break;
+      }
+      case 'rulesUndone':
+        this.undoable = false;
+        this.pending = null;
+        this.follow = null;
+        this.lastSeq = -1;
+        this.draftOf = null;
+        this.refusal = null;
+        break;
+      default:
+        break;
+    }
+  }
+
+  private viewArrived(view: SeatView): void {
+    if (this.pending && view.v === this.pending.v + 1) this.undoable = !this.finalSeen;
+    else if (!this.pending || view.v > this.pending.v + 1) this.undoable = false;
+    if (this.pending && view.v > this.pending.v) this.pending = null;
+    this.finalSeen = false;
+    if (this.refusal && !this.refusal.stale) this.refusal = null;
+    const follow = this.follow;
+    if (follow && view.v > follow.afterV) {
+      this.follow = null;
+      const next = follow.next(view);
+      if (next) queueMicrotask(() => this.act(next));
+    }
+  }
+
+  private events(events: GameEvent[]): void {
+    const until = this.now() + FLASH_MS;
+    for (const [id, t] of this.flashObjs) if (t <= this.now()) this.flashObjs.delete(id);
+    for (const e of events) {
+      this.lastSeq = Math.max(this.lastSeq, e.seq);
+      if (this.pending && isFinalEvent(e)) this.finalSeen = true;
+      const b = e.e as Record<string, unknown> & { k: string };
+      if (b.k === 'cancelled') {
+        // CR 734.1: the cast was taken back; what was shown for it no longer holds.
+        const obj = String(b.obj);
+        this.flashObjs.delete(obj);
+        const key = this.castObj.get(obj);
+        if (key !== undefined) {
+          this.castsFromCommand.set(key, Math.max(0, (this.castsFromCommand.get(key) ?? 0) - 1));
+          this.castObj.delete(obj);
+        }
+        if (this.draftOf?.prompt.for === obj) this.draftOf = null;
+        continue;
+      }
+      if (b.k === 'zone' && b.from === 'command' && b.to === 'stack' && typeof b.card === 'string') {
+        this.castsFromCommand.set(b.card, (this.castsFromCommand.get(b.card) ?? 0) + 1);
+        if (typeof b.new === 'string') this.castObj.set(b.new, b.card);
+      }
+      if (b.k === 'fix' && (b.op as FixOp).op === 'commanderCasts') {
+        const op = b.op as Extract<FixOp, { op: 'commanderCasts' }>;
+        this.castsFromCommand.set(op.card, op.set);
+      }
+      const sound = soundFor(e);
+      if (sound) this.onSound?.([sound]);
+      if (b.k === 'attack' && this.seat !== null && (b.target as Target | null) && 'player' in (b.target as Target) && (b.target as { player: number }).player === this.seat) {
+        this.onSound?.(['attacked']);
+      }
+      const t = touched(e);
+      for (const id of t.objs) this.flashObjs.set(id, until);
+      for (const s of t.seats) this.flashSeats.set(s, until);
+    }
+  }
+}

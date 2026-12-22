@@ -1,0 +1,61 @@
+// Public entry point of @proxytable/rules: a pure Commander rules engine (docs/RULES-ENGINE.md).
+//
+// The server (and the browser demo) uses only what this file exports:
+//
+//   const lib = makeLibrary(defs);                       // card data, immutable, outside the state
+//   let state = newGame(lib, setup, seedFrom(numbers));  // plain JSON from here on
+//   const r = apply(state, lib, seat, action, state.v);  // never changes the state passed in
+//   if (r.ok) state = r.state; else show(r.reason, r.fix);
+//   send(seat, viewFor(state, lib, seat));               // the only way information leaves
+//
+// Stages 1, 2, 4 and 5 (docs/RULES-ENGINE.md section 6) are built: whole games run through these
+// functions, card text is compiled by compileCard, and an understood effect is carried out by the
+// engine itself (effects.ts); what it cannot do is asked by hand, never a stall or a throw.
+
+// Types, state helpers and data builders (item 1a, the contract).
+export * from './state.js';
+export * from './ir.js';
+export * from './library.js';
+export * from './events.js';
+export * from './prompts.js';
+export * from './actions.js';
+export * from './clone.js';
+export * from './rng.js';
+export * from './typeLine.js';
+export type * from './contracts.js';
+
+/**
+ * newGame(lib, setup, seed): a new game ready for its first decision (CR 103).
+ * apply(state, lib, seat, action, v): one action applied to a copy; a Refusal says why not.
+ * legalActions(state, lib, seat): what a seat can do now.
+ * defaultAnswer(state, lib, seat): the action that moves the game on for a seat it waits for.
+ * waitingOn(state): who the game is waiting for.
+ * All five are implemented in engine.ts by Stage 1 item B.
+ */
+export { apply, defaultAnswer, legalActions, newGame, setupEvents, waitingOn } from './engine.js';
+
+/** viewFor(state, lib, seat): everything a seat may see. Implemented in view.ts by Stage 1 item A. */
+export { viewFor } from './view.js';
+
+/**
+ * eventsFor(state, lib, seat, events): the events a seat may be sent, with the ids of objects
+ * hidden from that seat blanked. Send these, never the raw events of apply. view.ts.
+ */
+export { eventsFor } from './view.js';
+/** isAutomatic(ability): whether the engine carries out the whole ability with nothing left to resolve by hand. effects.ts. */
+export { isAutomatic } from './effects.js';
+
+/** checkDeck(lib, deck): the deck-building warnings of a Commander deck (CR 903.5, 702.124). commander.ts. */
+export { checkDeck } from './commander.js';
+
+/** describeEvent(state, lib, event, names): a public log line. Implemented in log.ts by Stage 1 item A. */
+export { describe as describeEvent } from './log.js';
+
+/** The keyword table (CR 702). keywords.ts, Stage 1 item D. */
+export { KEYWORDS, keywordByName } from './keywords.js';
+
+/** The card-text compiler (docs section 3): printed text to ability IR, with a confidence per ability. */
+export { COMPILER_VERSION, compileCard, compileCards, compileText, learnKeywords, learnSubtypes } from './text/compile.js';
+export type { CompileOptions, KeywordBook } from './text/compile.js';
+export { explainAbilities, explainAbility } from './text/explain.js';
+export * from './overrides.js';

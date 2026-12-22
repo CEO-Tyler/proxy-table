@@ -1,0 +1,116 @@
+// Word lists the sub-grammars share: card types, supertypes, colours, subtypes and keywords.
+import type { Color } from '@proxytable/shared';
+import type { KeywordId } from '../../ir.js';
+import { KEYWORD_IDS } from '../../ir.js';
+import { KEYWORDS } from '../../keywords.js';
+import type { CardType, Supertype } from '../../state.js';
+import type { Token } from '../lexer.js';
+import type { P } from './kit.js';
+import { tok } from './kit.js';
+
+/** CR 205.2a, the types a Commander game meets. */
+export const CARD_TYPES: readonly CardType[] = ['artifact', 'battle', 'creature', 'enchantment', 'instant', 'kindred', 'land', 'planeswalker', 'sorcery'];
+/** CR 205.4a. */
+export const SUPERTYPES: readonly Supertype[] = ['basic', 'legendary', 'snow', 'world'];
+export const COLOR_WORDS: Readonly<Record<string, Color>> = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+export const COLOR_NAMES: Readonly<Record<Color, string>> = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green' };
+
+/**
+ * Common subtypes (CR 205.3) that sloppy text writes in lower case ("a 2/2 dragon creature
+ * token"). Capitalised words in a subtype position are read as subtypes whether listed or not.
+ */
+export const KNOWN_SUBTYPES: readonly string[] = [
+  'Advisor', 'Angel', 'Assassin', 'Aura', 'Bat', 'Bear', 'Beast', 'Bird', 'Cat', 'Cleric', 'Construct', 'Demon',
+  'Detective', 'Devil', 'Dinosaur', 'Djinn', 'Dog', 'Dragon', 'Drake', 'Druid', 'Dwarf', 'Elemental', 'Elf', 'Equipment',
+  'Faerie', 'Fish', 'Fox', 'Fungus', 'Giant', 'Gnome', 'Goat', 'Goblin', 'God', 'Golem', 'Horror', 'Horse', 'Human',
+  'Hydra', 'Illusion', 'Insect', 'Knight', 'Merfolk', 'Minotaur', 'Monk', 'Mouse', 'Mutant', 'Ninja', 'Noble', 'Ogre',
+  'Orc', 'Ox', 'Peasant', 'Pegasus', 'Pirate', 'Plant', 'Rabbit', 'Rat', 'Robot', 'Rogue', 'Saproling', 'Scout',
+  'Serpent', 'Shaman', 'Shark', 'Skeleton', 'Snake', 'Soldier', 'Sphinx', 'Spider', 'Spirit', 'Squirrel', 'Thopter',
+  'Treefolk', 'Troll', 'Vampire', 'Vehicle', 'Wall', 'Warlock', 'Warrior', 'Wizard', 'Wolf', 'Wurm', 'Zombie',
+  'Citizen', 'Food', 'Treasure', 'Clue', 'Blood', 'Gold', 'Map', 'Powerstone', 'Junk', 'Forest', 'Island', 'Mountain',
+  'Plains', 'Swamp', 'Gate', 'Cave', 'Desert', 'Town', 'Shrine', 'Saga', 'Curse', 'Role', 'Rune', 'Shard',
+];
+const KNOWN_LOWER = new Set(KNOWN_SUBTYPES.map((s) => s.toLowerCase()));
+
+/** Plurals that do not end in a plain s (CR 205.3 subtypes in the plural). */
+const IRREGULAR_PLURALS: Readonly<Record<string, string>> = {
+  elves: 'elf', dwarves: 'dwarf', wolves: 'wolf', allies: 'ally', fungi: 'fungus', mice: 'mouse', oxen: 'ox',
+  sphinxes: 'sphinx', foxes: 'fox', fishes: 'fish', zombies: 'zombie', faeries: 'faerie', djinn: 'djinn',
+  merfolk: 'merfolk', pegasi: 'pegasus', thieves: 'thief', leeches: 'leech', witches: 'witch', plains: 'plains',
+  treefolk: 'treefolk', octopi: 'octopus', cyclopes: 'cyclops', homunculi: 'homunculus', mercenaries: 'mercenary',
+  sorceries: 'sorcery', abilities: 'ability', gates: 'gate',
+};
+
+/** The singular of a word, or the word itself; plural is true when it was one. */
+export function singular(w: string): { w: string; plural: boolean } {
+  const lower = w.toLowerCase();
+  const irr = IRREGULAR_PLURALS[lower];
+  if (irr !== undefined) return { w: irr, plural: irr !== lower };
+  if (/[^s]s$/.test(lower) && lower.length > 3) return { w: lower.slice(0, -1), plural: true };
+  return { w: lower, plural: false };
+}
+
+export function titleCase(w: string): string {
+  return w.toLowerCase().replace(/(^|-)([a-z])/g, (_m, lead: string, ch: string) => lead + ch.toUpperCase());
+}
+
+/**
+ * Words that are never a subtype even when capitalised at the start of a sentence: the rules
+ * vocabulary the grammars read.
+ */
+export const RULES_WORDS: ReadonlySet<string> = new Set([
+  'a', 'an', 'the', 'and', 'or', 'of', 'to', 'from', 'on', 'in', 'into', 'onto', 'with', 'without', 'for', 'each', 'all',
+  'any', 'another', 'other', 'target', 'you', 'your', 'they', 'their', 'it', 'its', 'that', 'this', 'those', 'these',
+  'creature', 'creatures', 'artifact', 'artifacts', 'enchantment', 'enchantments', 'land', 'lands', 'planeswalker',
+  'planeswalkers', 'instant', 'instants', 'sorcery', 'sorceries', 'permanent', 'permanents', 'spell', 'spells', 'card',
+  'cards', 'token', 'tokens', 'player', 'players', 'opponent', 'opponents', 'control', 'controls', 'get', 'gets', 'have',
+  'has', 'gain', 'gains', 'when', 'whenever', 'at', 'if', 'until', 'up', 'as', 'long', 'equipped', 'enchanted', 'attacking',
+  'blocking', 'tapped', 'untapped', 'nontoken', 'legendary', 'basic', 'snow', 'white', 'blue', 'black', 'red', 'green',
+  'colorless', 'draw', 'create', 'destroy', 'exile', 'return', 'put', 'sacrifice', 'discard', 'deal', 'deals', 'add',
+  'tap', 'untap', 'counter', 'counters', 'choose', 'may', 'then', 'also', 'is', 'are', 'be', 'can', "can't", 'battle',
+  'battles', 'kindred', 'equipment', 'aura', 'auras', 'vehicle', 'vehicles', 'other', 'nonland', 'noncreature',
+  'non', 'one', 'two', 'three', 'four', 'five', 'x', 'more', 'less', 'power', 'toughness', 'mana', 'life', 'damage',
+  'commander', 'ward', 'equip', 'enchant', 'crew', 'protection', 'partner', 'flying', 'haste', 'vigilance', 'trample',
+  'reach', 'menace', 'deathtouch', 'lifelink', 'indestructible', 'defender', 'hexproof', 'shroud', 'flash', 'prowess',
+  'first', 'double', 'strike', 'undying', 'persist', 'cascade', 'there', 'where', 'equal', 'number', 'turn', 'end',
+  'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'infect', 'wither', 'devoid', 'exalted', 'toxic', 'cycling', 'flashback',
+]);
+
+/**
+ * A word in a subtype position: capitalised and not rules vocabulary, a known subtype in any
+ * case, or one of the card's own subtypes. Gives the singular in title case.
+ */
+export function subtypeWord(ownSubtypes: readonly string[]): P<{ subtype: string; plural: boolean }> {
+  const own = new Set(ownSubtypes.map((s) => s.toLowerCase()));
+  return tok((tk: Token) => {
+    if (tk.k !== 'word' || tk.n !== undefined) return null;
+    const { w, plural } = singular(tk.w);
+    // Equipment, Aura and Vehicle are rules words and subtypes both (CR 205.3g, 205.3h).
+    if (w === 'equipment' || w === 'aura' || w === 'vehicle') return { subtype: titleCase(w), plural };
+    if (RULES_WORDS.has(tk.w) || RULES_WORDS.has(w)) return null;
+    if (CARD_TYPES.includes(w as CardType) || (SUPERTYPES as readonly string[]).includes(w)) return null;
+    const capital = /^[A-Z]/.test(tk.raw);
+    if (!capital && !KNOWN_LOWER.has(w) && !own.has(w)) return null;
+    return { subtype: titleCase(w), plural };
+  });
+}
+
+/** Keyword names by their words, longest first: "first strike" before "first". */
+const KEYWORD_PHRASES: readonly [string[], KeywordId][] = KEYWORD_IDS
+  .map((id): [string[], KeywordId] => [KEYWORDS[id].name.toLowerCase().split(' '), id])
+  .sort((a, b) => b[0].length - a[0].length);
+
+/** A keyword by name ("first strike"), in any case, with no parameter. */
+export const keywordName: P<KeywordId> = (t, i) => {
+  for (const [words, id] of KEYWORD_PHRASES) {
+    if (words.every((w, k) => { const tk = t[i + k]; return tk?.k === 'word' && tk.w === w; })) return { v: id, i: i + words.length };
+  }
+  return null;
+};
+
+/** Keywords that take no parameter and can be granted ("gains flying"). */
+export const PLAIN_KEYWORDS: ReadonlySet<KeywordId> = new Set<KeywordId>([
+  'flying', 'reach', 'haste', 'vigilance', 'firstStrike', 'doubleStrike', 'deathtouch', 'lifelink', 'trample', 'menace',
+  'defender', 'indestructible', 'hexproof', 'shroud', 'flash', 'prowess', 'undying', 'persist', 'cascade',
+  'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'infect', 'wither', 'devoid', 'exalted',
+]);

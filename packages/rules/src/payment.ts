@@ -1,0 +1,411 @@
+// The automatic payment planner (docs section 2.5; CR 601.2g-h, 107.4, 118).
+//
+// What it decides. Given the mana in a pool, the untapped mana abilities a seat can activate and
+// a cost, it finds a concrete PaymentPlan: which sources to tap for which mana, and which units
+// of the pool to spend. It is EXACT: it returns a plan whenever one exists (for the model below)
+// and null only when none does. Preference order: pool mana, then sources with one type of mana,
+// then lands before other permanents before creatures; sources that cost something besides
+// tapping (sacrifice, life, counters) and Phyrexian life only when nothing else works.
+//
+// The model. A cost becomes a handful of Requirements (CR 107.4): hybrid and Phyrexian symbols
+// each offer a choice, so a cost has one Requirement per distinct way to pay it: how many mana
+// of each type, how many mana "of a snow source" (CR 107.4h), how many generic, and how much
+// life. Units of mana (pool units and what a source would make) then fill those slots. A
+// typed slot takes only its type, a snow slot any unit from a snow source, a generic slot any
+// unit. X is paid at the announced value as generic mana (CR 107.3).
+//
+// The search. Sources are tried in preference order; each is used with one of its modes (what it
+// adds, at what cost) or skipped. A search state is (next source, slots still open, life left),
+// and a state that failed once is remembered, so the work is bounded by the number of distinct
+// states, not by the number of ways to tap. Two tricks keep it small: a unit that can fill a
+// typed slot of its own type never goes to a generic slot (swapping the two is always possible,
+// CR 107.4b), and a state is dropped at once when the sources left cannot supply some open slot.
+//
+// Bounds (documented, tested with 30 sources):
+//  - MAX_REQUIREMENTS = 4096 distinct ways to pay one cost (a cost would need 12 different
+//    hybrid symbols to get there); more are ignored, preferring the cheapest in life.
+//  - MAX_NODES = 1,500,000 search states per requirement searched. A real board stays under a few thousand: the
+//    30-source test visits well under 100,000. If the cap is hit the planner answers null, which
+//    is the one case where it may miss a plan; nothing in a real game comes near it.
+//  - A permanent is used at most once per plan (so a permanent with a tap ability AND a
+//    sacrifice ability is never both tapped and sacrificed), and an ability at most once.
+import type { CostSymbol } from '@proxytable/shared';
+import { manaSourcesDetailed, maySpend, payTargetOf, type ManaSourceDetail, type PayTarget } from './mana.js';
+import type { CostIR } from './ir.js';
+import type { PaymentModule } from './contracts.js';
+import type { CardLibrary } from './library.js';
+import type { PaymentPlan } from './prompts.js';
+import type { GameState, ManaType, ManaUnit, ObjId, Seat } from './state.js';
+import { playerOf } from './state.js';
+
+export const MAX_REQUIREMENTS = 4096;
+export const MAX_NODES = 1_500_000;
+/** Life paid for one Phyrexian symbol (CR 107.4f). */
+export const PHYREXIAN_LIFE = 2;
+
+// ---------------------------------------------------------------------------------------------
+// Requirements
+// ---------------------------------------------------------------------------------------------
+
+const TYPE_IX: Readonly<Record<ManaType, number>> = { W: 0, U: 1, B: 2, R: 3, G: 4, C: 5 };
+const SNOW = 6;
+const GEN = 7;
+const DIMS = 8;
+
+/** One way to pay a whole cost: slots per mana type (0-5), snow (6), generic (7), and the life. */
+export interface Requirement { need: number[]; life: number }
+
+type Way = { slot: number | null; size: number; life: number };
+
+function waysOf(symbol: CostSymbol, x: number): Way[] {
+  const typed = (t: ManaType): Way => ({ slot: TYPE_IX[t], size: 1, life: 0 });
+  const generic = (n: number): Way => ({ slot: GEN, size: n, life: 0 });
+  const options = (list: readonly (ManaType | number)[]): Way[] => list.map((o) => (typeof o === 'number' ? generic(o) : typed(o)));
+  switch (symbol.kind) {
+    case 'generic': return [generic(symbol.n)];
+    case 'color': return [typed(symbol.c)];
+    case 'colorless': return [typed('C')];
+    case 'snow': return [{ slot: SNOW, size: 1, life: 0 }];
+    case 'x': return [generic(x)];
+    case 'hybrid': return options(symbol.options);
+    case 'phyrexian': {
+      const mana = symbol.options ? options(symbol.options) : symbol.c === undefined ? [generic(1)] : [typed(symbol.c)];
+      return [...mana, { slot: null, size: 0, life: PHYREXIAN_LIFE }];
+    }
+  }
+}
+
+/**
+ * Every distinct way to pay the symbols (CR 107.4e-f), cheapest in life first. Ways that differ
+ * only in life keep the cheaper one.
+ */
+export function requirementsOf(symbols: readonly CostSymbol[], x: number): Requirement[] {
+  let ways = new Map<string, Requirement>([['0,0,0,0,0,0,0,0', { need: new Array<number>(DIMS).fill(0), life: 0 }]]);
+  for (const symbol of symbols) {
+    const options = waysOf(symbol, x);
+    const next = new Map<string, Requirement>();
+    for (const way of ways.values()) {
+      for (const o of options) {
+        const need = way.need.slice();
+        if (o.slot !== null) need[o.slot] = (need[o.slot] ?? 0) + o.size;
+        const life = way.life + o.life;
+        const key = need.join(',');
+        const known = next.get(key);
+        if (known === undefined || life < known.life) next.set(key, { need, life });
+      }
+    }
+    ways = next;
+    if (ways.size > MAX_REQUIREMENTS) {
+      ways = new Map([...ways].sort((a, b) => a[1].life - b[1].life).slice(0, MAX_REQUIREMENTS));
+    }
+  }
+  return [...ways.values()].sort((a, b) => a.life - b.life);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Matching units to slots
+// ---------------------------------------------------------------------------------------------
+
+/** What a unit of mana is for matching: its type and whether a snow source made it. */
+export interface Unit { type: ManaType; snow: boolean }
+
+/**
+ * Whether the units can pay the requirement, and which ones do: the indexes of a smallest set
+ * that pays it, preferring earlier units. Typed and snow slots are matched first (augmenting
+ * paths), then generic slots take the earliest units left. null when they cannot.
+ */
+export function assignUnits(req: Requirement, units: readonly Unit[]): number[] | null {
+  const slots: ('snow' | number)[] = [];
+  for (let t = 0; t < 6; t++) for (let k = 0; k < (req.need[t] ?? 0); k++) slots.push(t);
+  for (let k = 0; k < (req.need[SNOW] ?? 0); k++) slots.push('snow');
+  const generic = req.need[GEN] ?? 0;
+  if (slots.length + generic > units.length) return null;
+  const fits = (slot: 'snow' | number, u: Unit): boolean => (slot === 'snow' ? u.snow : TYPE_IX[u.type] === slot);
+  const owner = new Array<number>(units.length).fill(-1);
+  const tryFor = (slot: number, seen: boolean[]): boolean => {
+    for (let u = 0; u < units.length; u++) {
+      if (seen[u] || !fits(slots[slot] as 'snow' | number, units[u] as Unit)) continue;
+      seen[u] = true;
+      const other = owner[u] as number;
+      if (other === -1 || tryFor(other, seen)) { owner[u] = slot; return true; }
+    }
+    return false;
+  };
+  for (let s = 0; s < slots.length; s++) if (!tryFor(s, new Array<boolean>(units.length).fill(false))) return null;
+  const used: number[] = [];
+  let spare = generic;
+  for (let u = 0; u < units.length; u++) {
+    if (owner[u] !== -1) used.push(u);
+    else if (spare > 0) { used.push(u); spare--; }
+  }
+  return spare === 0 ? used : null;
+}
+
+/** Whether exactly these units pay exactly this cost, with this much life (a manual payment, CR 118.3). */
+export function exactlyPays(symbols: readonly CostSymbol[], x: number, units: readonly Unit[], life: number): boolean {
+  for (const req of requirementsOf(symbols, x)) {
+    if (req.life !== life) continue;
+    const total = req.need.reduce((a, b) => a + b, 0);
+    if (total !== units.length) continue;
+    if (assignUnits(req, units) !== null) return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The search
+// ---------------------------------------------------------------------------------------------
+
+interface Mode {
+  ability: number;
+  produce: ManaType[];
+  costly: boolean;
+  life: number;
+  snow: boolean;
+}
+interface Src {
+  /** The permanent to tap; null for a unit of the pool. */
+  obj: ObjId | null;
+  /** Index into the pool; -1 for a permanent. */
+  pool: number;
+  modes: Mode[];
+  /** For ordering: how many types of mana, then land (0), other (1), creature (2). */
+  rank: [number, number];
+}
+interface Pick { src: number; mode: number; used: number[] }
+
+function suffixCaps(srcs: readonly Src[]): { type: number[][]; snow: number[]; all: number[] } {
+  const type: number[][] = [];
+  const snow: number[] = [];
+  const all: number[] = [];
+  let t = new Array<number>(6).fill(0);
+  let s = 0;
+  let a = 0;
+  type[srcs.length] = t; snow[srcs.length] = 0; all[srcs.length] = 0;
+  for (let i = srcs.length - 1; i >= 0; i--) {
+    const src = srcs[i] as Src;
+    t = t.slice();
+    for (let k = 0; k < 6; k++) t[k] = (t[k] as number) + Math.max(0, ...src.modes.map((m) => m.produce.filter((p) => TYPE_IX[p] === k).length));
+    s += Math.max(0, ...src.modes.map((m) => (m.snow ? m.produce.length : 0)));
+    a += Math.max(0, ...src.modes.map((m) => m.produce.length));
+    type[i] = t; snow[i] = s; all[i] = a;
+  }
+  return { type, snow, all };
+}
+
+/** Finds the picks that fill req, or null; overflow is set when the node cap stopped the search. */
+function search(srcs: readonly Src[], req: Requirement, life: number, failed: Set<string>, budget: { nodes: number; overflow: boolean }): Pick[] | null {
+  const caps = suffixCaps(srcs);
+  const picks: Pick[] = [];
+  const rem = req.need.slice();
+  const total = (): number => rem.reduce((a, b) => a + b, 0);
+
+  const place = (i: number, mi: number, unitIx: number, units: readonly ManaType[], snow: boolean, used: number[], lifeLeft: number): boolean => {
+    if (unitIx === units.length) {
+      if (used.length === 0) return false;
+      picks.push({ src: i, mode: mi, used: used.slice() });
+      if (go(i + 1, lifeLeft)) return true;
+      picks.pop();
+      return false;
+    }
+    const t = TYPE_IX[units[unitIx] as ManaType];
+    const tries: number[] = [];
+    if ((rem[t] as number) > 0) tries.push(t);
+    if (snow && (rem[SNOW] as number) > 0) tries.push(SNOW);
+    if ((rem[t] as number) === 0 && (rem[GEN] as number) > 0) tries.push(GEN);
+    if (tries.length === 0) return place(i, mi, unitIx + 1, units, snow, used, lifeLeft);
+    for (const slot of tries) {
+      rem[slot] = (rem[slot] as number) - 1;
+      used.push(unitIx);
+      if (place(i, mi, unitIx + 1, units, snow, used, lifeLeft)) return true;
+      used.pop();
+      rem[slot] = (rem[slot] as number) + 1;
+    }
+    return false;
+  };
+
+  const go = (i: number, lifeLeft: number): boolean => {
+    const open = total();
+    if (open === 0) return true;
+    if (i >= srcs.length || open > (caps.all[i] as number) || (rem[SNOW] as number) > (caps.snow[i] as number)) return false;
+    for (let k = 0; k < 6; k++) if ((rem[k] as number) > ((caps.type[i] as number[])[k] as number)) return false;
+    const key = i + '|' + rem.join(',') + '|' + lifeLeft;
+    if (failed.has(key)) return false;
+    if (++budget.nodes > MAX_NODES) { budget.overflow = true; return false; }
+    const src = srcs[i] as Src;
+    for (let mi = 0; mi < src.modes.length; mi++) {
+      const mode = src.modes[mi] as Mode;
+      if (mode.life > lifeLeft) continue;
+      if (place(i, mi, 0, mode.produce, mode.snow, [], lifeLeft - mode.life)) return true;
+      if (budget.overflow) return false;
+    }
+    if (go(i + 1, lifeLeft)) return true;
+    if (!budget.overflow) failed.add(key);
+    return false;
+  };
+
+  return go(0, life) ? picks : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Planning
+// ---------------------------------------------------------------------------------------------
+
+/** What the planner may use, beyond the contract's options: used by costs.ts. */
+export interface PlanExtra {
+  /** Permanents that must not be tapped for mana: the source of an ability whose cost taps it. */
+  exclude?: readonly ObjId[];
+  /** Spend only what is in the pool. */
+  poolOnly?: boolean;
+  /** Life the rest of the cost will take (a pay-life part): not available for Phyrexian symbols. */
+  reserveLife?: number;
+  /** Filled in with how many search states the planner visited (for tests of the bound). */
+  stats?: { nodes: number };
+}
+
+const unitOf = (u: ManaUnit): Unit => ({ type: u.type, snow: u.snow });
+
+function buildSources(state: GameState, lib: CardLibrary, seat: Seat, target: PayTarget | null, extra: PlanExtra): Src[] {
+  const pool = playerOf(state, seat).pool;
+  const srcs: Src[] = [];
+  const poolSrcs: Src[] = [];
+  pool.forEach((u, i) => {
+    if (!maySpend(u, target)) return;
+    poolSrcs.push({ obj: null, pool: i, modes: [{ ability: -1, produce: [u.type], costly: false, life: 0, snow: u.snow }], rank: [-1, u.restriction === null ? 1 : 0] });
+  });
+  // Restricted mana first (use it or lose it), then in pool order.
+  poolSrcs.sort((a, b) => a.rank[1] - b.rank[1] || a.pool - b.pool);
+  srcs.push(...poolSrcs);
+  if (extra.poolOnly) return srcs;
+  const byObj = new Map<ObjId, { details: ManaSourceDetail[]; src: Src }>();
+  for (const detail of manaSourcesDetailed(state, lib, seat)) {
+    if (extra.exclude?.includes(detail.source)) continue;
+    const eligible = maySpend({ type: 'C', snow: detail.snow, source: detail.source, restriction: detail.restriction }, target);
+    if (!eligible) continue;
+    let entry = byObj.get(detail.source);
+    if (!entry) {
+      entry = { details: [], src: { obj: detail.source, pool: -1, modes: [], rank: [0, detail.isLand ? 0 : detail.creature ? 2 : 1] } };
+      byObj.set(detail.source, entry);
+    }
+    entry.details.push(detail);
+    for (const produce of detail.produces) entry.src.modes.push({ ability: detail.ability, produce, costly: detail.costly, life: detail.life, snow: detail.snow });
+  }
+  const perms = [...byObj.values()].map((e) => e.src);
+  for (const s of perms) {
+    s.modes.sort((a, b) => Number(a.costly) - Number(b.costly) || new Set(a.produce).size - new Set(b.produce).size);
+    s.rank[0] = new Set(s.modes.flatMap((m) => m.produce)).size;
+  }
+  perms.sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || String(a.obj).localeCompare(String(b.obj)));
+  srcs.push(...perms);
+  return srcs;
+}
+
+/** What one try of planning returns. */
+function plan(
+  state: GameState, lib: CardLibrary, seat: Seat, symbols: readonly CostSymbol[], opts: { x: number | null; forObj: ObjId | null }, extra: PlanExtra,
+): PaymentPlan | null {
+  const x = opts.x ?? 0;
+  const life = Math.max(0, playerOf(state, seat).life - (extra.reserveLife ?? 0));
+  const target = payTargetOf(state, lib, opts.forObj);
+  const reqs = requirementsOf(symbols, x);
+  const all = buildSources(state, lib, seat, target, extra);
+  const pool = playerOf(state, seat).pool;
+  const poolOrder = all.filter((s) => s.pool >= 0).map((s) => s.pool);
+
+  const tiers: { costly: boolean; life: boolean }[] = [
+    { costly: false, life: false }, { costly: false, life: true }, { costly: true, life: false }, { costly: true, life: true },
+  ];
+  for (const tier of tiers) {
+    if (tier.life && !reqs.some((r) => r.life > 0)) continue;
+    const srcs: Src[] = all
+      .map((s) => ({ ...s, modes: s.modes.filter((m) => tier.costly || !m.costly) }))
+      .filter((s) => s.modes.length > 0);
+    if (tier.costly && !all.some((s) => s.modes.some((m) => m.costly))) continue;
+    const failed = new Set<string>();
+    const budget = { nodes: 0, overflow: false };
+    let best: { picks: Pick[]; srcs: Src[]; req: Requirement } | null = null;
+    let bestTaps = Infinity;
+    // Least life first (CR 107.4f: life only when needed); among ways with that life, the fewest taps.
+    for (const req of reqs) {
+      if (req.life > 0 && !tier.life) continue;
+      if (req.life > life) continue;
+      if (best && req.life > best.req.life) break;
+      const picks = search(srcs, req, life - req.life, failed, budget);
+      if (extra.stats) extra.stats.nodes += budget.nodes;
+      budget.nodes = 0;
+      if (budget.overflow) return null;
+      if (!picks) continue;
+      const taps = picks.filter((p) => (srcs[p.src] as Src).obj !== null).length;
+      if (taps < bestTaps) { best = { picks, srcs, req }; bestTaps = taps; }
+    }
+    if (best) return finish(symbols, x, best, pool, poolOrder, opts.x);
+  }
+  return null;
+}
+
+/** Turns picks into a plan, dropping any tap another unit could replace (never tap more than needed). */
+function finish(
+  symbols: readonly CostSymbol[], x: number, found: { picks: Pick[]; srcs: Src[]; req: Requirement },
+  pool: readonly ManaUnit[], poolOrder: readonly number[], announced: number | null,
+): PaymentPlan {
+  const srcs = found.srcs;
+  let picks = found.picks;
+  const reqs = requirementsOf(symbols, x).filter((r) => r.life <= found.req.life);
+  /** The units available if exactly these permanents are tapped: the spendable pool, then what each tap makes. ix is the index in the pool as it will be after the taps. */
+  const build = (list: readonly Pick[]): { taps: PaymentPlan['taps']; cands: { u: Unit; ix: number }[] } => {
+    const cands = poolOrder.map((ix) => ({ u: unitOf(pool[ix] as ManaUnit), ix }));
+    const taps: PaymentPlan['taps'] = [];
+    let next = pool.length;
+    for (const p of list) {
+      const src = srcs[p.src] as Src;
+      if (src.obj === null) continue;
+      const mode = src.modes[p.mode] as Mode;
+      taps.push({ source: src.obj, ability: mode.ability, produce: mode.produce.slice() });
+      for (const t of mode.produce) cands.push({ u: { type: t, snow: mode.snow }, ix: next++ });
+    }
+    return { taps, cands };
+  };
+  const payable = (list: readonly Pick[]): { used: number[]; life: number } | null => {
+    const { cands } = build(list);
+    for (const r of reqs) {
+      const used = assignUnits(r, cands.map((c) => c.u));
+      if (used) return { used: used.map((k) => (cands[k] as { ix: number }).ix), life: r.life };
+    }
+    return null;
+  };
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const victim of picks.filter((p) => (srcs[p.src] as Src).obj !== null).reverse()) {
+      const rest = picks.filter((p) => p !== victim);
+      if (payable(rest)) { picks = rest; changed = true; break; }
+    }
+  }
+  const spend = payable(picks) as { used: number[]; life: number };
+  return { taps: build(picks).taps, fromPool: spend.used, life: spend.life, x: announced };
+}
+
+export const planPayment: PaymentModule['planPayment'] = (state, lib, seat, cost, opts) =>
+  plan(state, lib, seat, cost.mana ?? [], opts, {});
+
+/** planPayment with the extras of PlanExtra. */
+export function planPaymentWith(
+  state: GameState, lib: CardLibrary, seat: Seat, cost: CostIR, opts: { x: number | null; forObj: ObjId | null }, extra: PlanExtra,
+): PaymentPlan | null {
+  return plan(state, lib, seat, cost.mana ?? [], opts, extra);
+}
+
+/** The largest X the seat could pay for this mana cost, or null when the cost has no X. */
+export function maxAffordableX(state: GameState, lib: CardLibrary, seat: Seat, cost: CostIR, forObj: ObjId | null): number | null {
+  const symbols = cost.mana ?? [];
+  if (!symbols.some((s) => s.kind === 'x')) return null;
+  const p = playerOf(state, seat);
+  let hi = p.pool.length + manaSourcesDetailed(state, lib, seat).reduce((n, s) => n + Math.max(0, ...s.produces.map((o) => o.length)), 0);
+  const ok = (x: number): boolean => plan(state, lib, seat, symbols, { x, forObj }, {}) !== null;
+  if (!ok(0)) return 0;
+  let lo = 0;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ok(mid)) lo = mid; else hi = mid - 1;
+  }
+  return lo;
+}

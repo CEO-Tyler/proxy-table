@@ -71,6 +71,8 @@ export class Overlays {
   private searching: boolean | null = null;
   private lookWasOpen = false;
   private lookIds: string[] = [];
+  /** In a rules game the game decides when a look ends: the cards the viewer hid the panel on. */
+  private lookDismissed = '';
   private readonly revealEl = h('div.reveal-banner');
   private readonly revealText = h('span');
   /** The cards the viewer closed the banner on; it comes back when the set of revealed cards changes. */
@@ -92,7 +94,7 @@ export class Overlays {
       ),
       spacer: h('span.spacer'),
       shuffle: h('button.btn.small', { type: 'button', onclick: () => (send({ t: 'closeLook' }), send({ t: 'shuffle' })) }, 'Done and shuffle'),
-      done: h('button.btn.small.accent', { type: 'button', title: 'Stop looking; the rest stay where they are', onclick: () => send({ t: 'closeLook' }) }, 'Done'),
+      done: h('button.btn.small.accent', { type: 'button', title: 'Stop looking; the rest stay where they are', onclick: () => this.closeLook() }, 'Done'),
     };
     const dismiss = (): void => {
       this.revealDismissed = this.revealedKey();
@@ -129,10 +131,20 @@ export class Overlays {
     if (isMenuOpen() || isSettingsOpen()) return;
     if (this.tokensOpen) this.tokensOpen = false;
     else if (this.pile) this.pile = null;
-    else if (!this.lookEl.hidden) return this.ui().send({ t: 'closeLook' });
+    else if (!this.lookEl.hidden) return this.closeLook();
     else return;
     this.render();
   };
+
+  /**
+   * Ends a look. At a manual table the server ends it; in a rules game the look lasts as long as
+   * the game shows the cards (a search, a by-hand look), so the panel is only hidden until they change.
+   */
+  private closeLook(): void {
+    if (!this.ui().rules) return this.ui().send({ t: 'closeLook' });
+    this.lookDismissed = this.lookIds.join(',');
+    this.renderLook();
+  }
 
   /** Told what the viewer sends, so a search stays a search after a card is put back into the library. */
   noteSent(msg: ClientMsg): void {
@@ -198,6 +210,12 @@ export class Overlays {
     const ids = looking.map((c) => c.iid);
     if (isNewLook(this.lookIds, ids)) this.lookFilter.value = '';
     this.lookIds = ids;
+    const rulesGame = Boolean(ui.rules);
+    this.lookEl.classList.toggle('rules-look', rulesGame);
+    if (rulesGame && ids.join(',') === this.lookDismissed) {
+      this.lookEl.hidden = true;
+      return;
+    }
     const total = viewerOf(ui.view)?.libraryCount ?? looking.length;
     // After a reload there was no request to go by: the whole library means a search.
     this.searching ??= looking.length >= total && total > 1;
@@ -214,7 +232,8 @@ export class Overlays {
     setChildren(this.lookGrid, shown.map((card) => this.lookTile(card, looking.indexOf(card))));
     const { reveal, spacer, shuffle, done } = this.lookButtons;
     reveal.disabled = looking.length > LIMITS.maxReveal;
-    setChildren(this.lookActions, [reveal, spacer, ...(search ? [shuffle] : []), done]);
+    // In a rules game the game shuffles after its own search; a shuffle by hand is a fix.
+    setChildren(this.lookActions, [reveal, spacer, ...(search && !rulesGame ? [shuffle] : []), done]);
     setText(
       this.lookTitle,
       search ? `Searching your library · ${looking.length}` : `Looking at ${looking.length} card${looking.length === 1 ? '' : 's'} of your library, top first`,

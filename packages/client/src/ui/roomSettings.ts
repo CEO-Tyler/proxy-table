@@ -20,6 +20,27 @@ export interface RoomSettingsPanel {
   update(settings: GameSettings, enabled: boolean): void;
 }
 
+/** Choices for a rules room's timers, in seconds; a room holding another value shows that one too. */
+const ABSENT = [0, 30, 60, 120, 300];
+const TURN_TIMER = [0, 30, 60, 120, 300, 600];
+
+const seconds = (n: number): string => (n === 0 ? 'never' : n < 60 ? n + ' seconds' : n % 60 === 0 ? n / 60 + ' minute' + (n === 60 ? '' : 's') : n + ' seconds');
+
+/** A select of whole seconds that sends its field on change. */
+function secondsSelect(choices: number[], off: string, change: (n: number) => void) {
+  const el = h('select.seconds');
+  el.addEventListener('change', () => change(Number(el.value)));
+  return {
+    el,
+    show(value: number, enabled: boolean): void {
+      const values = [...new Set([...choices, value])].sort((a, b) => a - b);
+      setChildren(el, values.map((n) => h('option', { value: String(n) }, n === 0 ? off : seconds(n))));
+      el.value = String(value);
+      el.disabled = !enabled;
+    },
+  };
+}
+
 export function createRoomSettings(onChange: (change: Partial<GameSettings>) => void): RoomSettingsPanel {
   const life = h('select.start-life');
   life.addEventListener('change', () => onChange({ startingLife: Number(life.value) }));
@@ -37,12 +58,19 @@ export function createRoomSettings(onChange: (change: Partial<GameSettings>) => 
     input.addEventListener('change', () => onChange({ [key]: input.checked }));
     return { key, input, row: h('label.check', null, input, label) };
   });
+  const absent = secondsSelect(ABSENT, 'never', (n) => onChange({ absentSeconds: n }));
+  const turnTimer = secondsSelect(TURN_TIMER, 'off', (n) => onChange({ turnTimerSeconds: n }));
+  const rulesRows = [
+    h('label.life-row.absent-row', { title: 'Once a disconnected player has been away this long, the game gives their usual answer whenever it waits on them.' }, h('span', null, 'Answer for a disconnected player after'), absent.el),
+    h('label.life-row.timer-row', { title: 'A connected player who takes longer than this over one decision gets the usual answer.' }, h('span', null, 'Turn timer per decision'), turnTimer.el),
+  ];
   const element = h(
     'div.room-settings',
     null,
     h('h3', null, 'Game settings'),
     h('label.life-row', null, h('span', null, 'Starting life'), life),
     ...boxes.map((box) => box.row),
+    ...rulesRows,
     h('p.muted', null, 'Anyone here can change these until the game starts.'),
   );
 
@@ -54,9 +82,17 @@ export function createRoomSettings(onChange: (change: Partial<GameSettings>) => 
       // Written only when different, so an update from someone else leaves an open list alone.
       if (life.value !== String(settings.startingLife)) life.value = String(settings.startingLife);
       life.disabled = !enabled;
-      for (const { key, input } of boxes) {
+      // A rules room untaps and draws by the rules; it has timers for away and slow players instead.
+      const rules = settings.mode === 'rules';
+      for (const { key, input, row } of boxes) {
         input.checked = settings[key];
         input.disabled = !enabled;
+        row.hidden = rules && key !== 'skipFirstDraw';
+      }
+      for (const row of rulesRows) row.hidden = !rules;
+      if (rules) {
+        absent.show(settings.absentSeconds ?? 60, enabled);
+        turnTimer.show(settings.turnTimerSeconds ?? 0, enabled);
       }
     },
   };

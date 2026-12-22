@@ -7,7 +7,8 @@ registerTableFeature((parts, ui) => {
   const buttons = new Map<number, HTMLButtonElement>();
   return {
     update(view) {
-      const mine = view.started && view.turn?.activeSeat === view.seat;
+      // A rules game declares attackers when the engine asks.
+      const mine = !ui.rules && view.started && view.turn?.activeSeat === view.seat;
       for (const p of view.players) {
         if (p.seat === view.seat) continue;
         // The area's first child is its header, which every render refills: put the button back.

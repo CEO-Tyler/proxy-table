@@ -1,6 +1,6 @@
 // Seats and what each one is sent: joining, reconnecting, taking a seat back by name, leaving, and
 // the outbox of log lines, errors and cues.
-import type { ServerMsg } from '@proxytable/shared';
+import type { AnyServerMsg, ServerMsg } from '@proxytable/shared';
 import { LIMITS } from '@proxytable/shared';
 import { nameHolder, seatToReclaim } from '../reclaim.js';
 import { closeGap } from '../seatShift.js';
@@ -102,6 +102,7 @@ export function removeSeat(g: GameState, seat: number): boolean {
   if (!info || g.table.started) return false;
   g.seats.splice(seat, 1);
   g.table.players.splice(seat, 1);
+  g.rules?.removeSeat(seat);
   closeGap(g.outbox, seat);
   // A snapshot still holds the freed seat.
   g.undoSlot = null;
@@ -110,7 +111,7 @@ export function removeSeat(g: GameState, seat: number): boolean {
 }
 
 /** Log lines and errors queued for this seat since the last call (empty while disconnected). */
-export function takeMessages(g: GameState, seat: number): ServerMsg[] {
+export function takeMessages(g: GameState, seat: number): AnyServerMsg[] {
   const queue = g.outbox.get(seat) ?? [];
   g.outbox.set(seat, []);
   return queue;
@@ -121,12 +122,21 @@ export function name(g: GameState, seat: number): string {
 }
 
 export function log(g: GameState, line: string): void {
-  const text = line.length > LOG_LINE_MAX ? `${line.slice(0, LOG_LINE_MAX - 1)}…` : line;
-  g.logLines.push(text);
-  if (g.logLines.length > LOG_KEEP) g.logLines.splice(0, g.logLines.length - LOG_KEEP);
+  const text = appendLog(g, line);
   g.seats.forEach((s, i) => {
     if (s.connected) g.outbox.get(i)?.push({ t: 'log', text });
   });
+}
+
+/**
+ * Adds a line to the room's log (what every view's `log` shows) without sending it on its own:
+ * for the rules engine's lines, which reach each seat inside its rulesEvents. Returns the line as kept.
+ */
+export function appendLog(g: GameState, line: string): string {
+  const text = line.length > LOG_LINE_MAX ? `${line.slice(0, LOG_LINE_MAX - 1)}…` : line;
+  g.logLines.push(text);
+  if (g.logLines.length > LOG_KEEP) g.logLines.splice(0, g.logLines.length - LOG_KEEP);
+  return text;
 }
 
 export function broadcastCue(g: GameState, message: ServerMsg): void {
@@ -136,5 +146,10 @@ export function broadcastCue(g: GameState, message: ServerMsg): void {
 }
 
 export function error(g: GameState, seat: number, text: string): void {
-  if (g.seats[seat]?.connected) g.outbox.get(seat)?.push({ t: 'error', text });
+  send(g, seat, { t: 'error', text });
+}
+
+/** Queues any message for one seat, if it is connected. */
+export function send(g: GameState, seat: number, message: AnyServerMsg): void {
+  if (g.seats[seat]?.connected) g.outbox.get(seat)?.push(message);
 }

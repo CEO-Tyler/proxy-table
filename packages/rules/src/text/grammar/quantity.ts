@@ -1,0 +1,76 @@
+// Quantities: "two", "X", "a", "that many", "for each creature you control", "equal to ~'s power"
+// (CR 107.1, 107.3, 608.2h).
+import type { Quantity, Ref } from '../../ir.js';
+import type { P } from './kit.js';
+import { alt, lit, longest, map, number, opt, seq, tok, word } from './kit.js';
+import { filterPhrase } from './filter.js';
+
+/** A plain amount: a number, a number word, or X. */
+export const amount: P<Quantity> = alt<P<Quantity>[]>(
+  number,
+  map(word('x'), () => ({ x: true as const })),
+);
+
+/** How many objects a determiner names: "a", "an", "one", "two", "X". */
+export const count: P<Quantity> = alt<P<Quantity>[]>(map(word('a', 'an'), () => 1), amount);
+
+/** Whose stat: "~'s", "its", "that creature's". */
+const statOwner: P<Ref> = alt<P<Ref>[]>(
+  map(lit("~ 's"), () => ({ t: 'self' as const })),
+  map(word('its'), () => ({ t: 'it' as const })),
+  map(lit("that (creature's|spell's|card's|permanent's|land's|artifact's|token's)"), () => ({ t: 'it' as const })),
+  map(lit("enchanted creature's"), () => ({ t: 'enchanted' as const })),
+  map(lit("equipped creature's"), () => ({ t: 'equipped' as const })),
+);
+
+const stat: P<'power' | 'toughness' | 'manaValue'> = alt(
+  map(word('power'), () => 'power' as const),
+  map(word('toughness'), () => 'toughness' as const),
+  map(lit('mana value'), () => 'manaValue' as const),
+);
+
+const counterKind: P<string> = tok((tk) => (tk.k === 'pt' ? tk.p + '/' + tk.t : tk.k === 'word' && !['counter', 'counters', 'a', 'an', 'cards', 'card'].includes(tk.w) && tk.n === undefined ? tk.w : null));
+const counterHolder: P<Ref> = alt<P<Ref>[]>(
+  map(lit('~'), () => ({ t: 'self' as const })),
+  map(alt(word('it'), lit('that (creature|permanent)')), () => ({ t: 'it' as const })),
+);
+
+/** A number worked out from the game: "the number of Soldiers you control", "its power", "your life total". */
+export const quantityPhrase: P<Quantity> = longest<P<Quantity>[]>(
+  map(seq(lit('the number of'), counterKind, word('counter', 'counters'), word('on'), counterHolder), ([, kind, , , on]) => ({ countersOn: on, kind })),
+  map(seq(lit('the number of cards in your'), word('hand', 'graveyard', 'library')), ([, z]) => ({ cards: z as 'hand' | 'graveyard' | 'library', of: 'you' as const })),
+  map(seq(lit('the number of'), filterPhrase), ([, f]) => ({ count: f.f })),
+  map(seq(statOwner, stat), ([of, s]) => ({ stat: s, of })),
+  map(lit('your life total'), () => ({ lifeOf: 'you' as const })),
+  // What happened this turn (state.ts TurnLog).
+  map(lit('the number of creatures that died this turn'), () => ({ happened: 'creatureDied' as const, who: 'anyone' as const })),
+  map(lit('the number of creatures you controlled that died this turn'), () => ({ happened: 'creatureDied' as const, who: 'you' as const })),
+  map(seq(opt(lit('the amount of')), opt(word('the')), lit('life you gained this turn')), () => ({ happened: 'lifeGained' as const, who: 'you' as const })),
+  map(seq(opt(lit('the amount of')), opt(word('the')), lit('life you lost this turn')), () => ({ happened: 'lifeLost' as const, who: 'you' as const })),
+  map(lit("the number of spells you've cast this turn"), () => ({ happened: 'spell' as const, who: 'you' as const })),
+  map(lit('the number of spells you cast this turn'), () => ({ happened: 'spell' as const, who: 'you' as const })),
+);
+
+/** "equal to ~'s power", "equal to the number of Soldiers you control", "equal to your life total". */
+export const equalTo: P<Quantity> = map(seq(lit('equal to'), quantityPhrase), ([, q]) => q);
+
+/** ", where X is the number of lands you control": X defined after its use (CR 107.3). */
+export const whereX: P<Quantity> = map(seq(opt(tok((tk) => (tk.k === 'punct' && tk.p === ',' ? true : null))), word('where', 'were'), word('x'), word('is', 'was'), opt(lit('equal to')), quantityPhrase), ([, , , , , q]) => q);
+
+/** "for each artifact you control": a count that multiplies the amount before it. */
+export const forEach: P<Quantity> = map(seq(lit('for each'), filterPhrase), ([, f]) => ({ count: f.f }));
+
+/** "that many", "that much": the amount the trigger or previous instruction carried. */
+export const thatMany: P<Quantity> = map(seq(word('that'), word('many', 'much')), () => ({ bound: 'amount' }));
+
+/**
+ * An amount and an optional "for each" after it: "a +1/+1 counter ... for each" is
+ * {count} when the amount is 1. Any other amount with "for each" is refused (no product in the IR).
+ */
+export function withForEach(base: Quantity, each: Quantity | undefined): Quantity | null {
+  if (each === undefined) return base;
+  if (base === 1) return each;
+  return typeof base === 'number' && base > 1 ? { times: base, of: each } : null;
+}
+
+export const optForEach = opt(forEach);

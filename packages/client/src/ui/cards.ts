@@ -4,6 +4,7 @@ import type { CardView, Zone } from '@proxytable/shared';
 import { cardArt, cardBack } from './cardFace.js';
 import { h, setChildren } from './dom.js';
 import { counterRow, openMenu, type MenuEntry } from './menus.js';
+import { rulesBadges, rulesCardMenu, rulesClasses, rulesClick, rulesTitle } from './rules/cardRules.js';
 import type { Slot, Ui } from './uiTypes.js';
 import { doubleClickTarget, lookup, refKey, relatedTokenNames, tokenRefFor, transformChoice } from './viewModel.js';
 
@@ -106,6 +107,11 @@ export class CardElements {
     }
     if (card.token) badges.push(h('span.badge.tok', null, 'token'));
     if (card.faceDown && mine) badges.push(h('span.badge.fd', null, card.ref?.name ?? 'face-down'));
+    if (ui.rules) {
+      badges.push(...rulesBadges(ui.rules, card, zone));
+      for (const [cls, on] of Object.entries(rulesClasses(ui.rules, card))) el.classList.toggle(cls, on);
+      el.title = rulesTitle(ui.rules, card) ?? el.title;
+    }
     setChildren(entry.badges, badges);
     return el;
   }
@@ -121,11 +127,25 @@ export class CardElements {
     el.addEventListener('mouseleave', () => clearTimeout(this.hover));
     el.addEventListener('click', (e) => {
       const m = this.meta.get(el);
+      const ui = this.ui();
+      if (m && ui.rules) {
+        // A rules game: the card's action, or a pick for the question being answered.
+        if (rulesClick(ui, m.card, e, el)) e.stopPropagation();
+        return;
+      }
       if (!m?.mine || m.zone !== 'battlefield') return;
       e.stopPropagation();
       this.ui().send({ t: 'tap', iid: m.card.iid, tapped: !m.card.tapped });
     });
     el.addEventListener('dblclick', (e) => {
+      if (this.ui().rules) {
+        // A rules game: double-click plays a card from hand or the command zone, as a drag would.
+        const m = this.meta.get(el);
+        if (!m || !m.mine || (m.zone !== 'hand' && m.zone !== 'command')) return;
+        e.stopPropagation();
+        this.ui().send({ t: 'move', iid: m.card.iid, to: 'battlefield' });
+        return;
+      }
       const m = this.meta.get(el);
       const to = m ? doubleClickTarget(m.slot, m.zone, m.mine) : null;
       if (!m || to === null) return;
@@ -139,8 +159,11 @@ export class CardElements {
       const ui = this.ui();
       clearTimeout(this.hover);
       ui.showDetails(m.card, m.zone);
-      if (m.mine) openMenu(e.clientX, e.clientY, cardMenu(ui, m.card, m.zone));
+      // In a rules game every card has a menu: its actions and the fixes, whoever owns it.
+      if (ui.rules) openMenu(e.clientX, e.clientY, rulesCardMenu(ui, m.card, m.zone));
+      else if (m.mine) openMenu(e.clientX, e.clientY, cardMenu(ui, m.card, m.zone));
     });
+    this.longPress(el);
     el.addEventListener('dragstart', (e) => {
       const m = this.meta.get(el);
       if (!m?.mine || !e.dataTransfer) return;
@@ -200,12 +223,31 @@ export class CardElements {
     document.addEventListener('mouseup', up, true);
   }
 
+  /** A long touch on a card in a rules game opens its menu, as a right-click does. */
+  private longPress(el: HTMLElement): void {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cancel = (): void => clearTimeout(timer);
+    el.addEventListener('pointerdown', (e) => {
+      const ui = this.ui();
+      if (!ui.rules || e.pointerType !== 'touch') return;
+      cancel();
+      timer = setTimeout(() => {
+        const m = this.meta.get(el);
+        if (m) openMenu(e.clientX, e.clientY, rulesCardMenu(this.ui(), m.card, m.zone));
+      }, LONG_PRESS_MS);
+    });
+    el.addEventListener('pointerup', cancel);
+    el.addEventListener('pointercancel', cancel);
+    el.addEventListener('pointermove', cancel);
+  }
+
   private face(ui: Ui, card: CardView): HTMLElement {
     return card.ref === null || card.faceDown ? cardBack() : cardArt(card.ref, lookup(ui.index, card), ui.images);
   }
 }
 
 const DRAG_THRESHOLD = 5;
+const LONG_PRESS_MS = 550;
 
 /** The drop target (see `dropZone`) at or above this element. */
 function dropTargetOf(target: EventTarget | null): HTMLElement | null {

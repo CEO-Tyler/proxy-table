@@ -1,0 +1,405 @@
+// Zone changes: the only code that edits state.zones (CR 400-408, 400.7, 111.8, 121, 701.24, 903.9b).
+//
+// Every zone change makes a new object (CR 400.7): the old one is deleted, and a new one with a
+// fresh random id and timestamp (CR 613.7d) appears in the destination with its battlefield state
+// dropped (CR 122.2 counters, 110.5 status, 120.3 damage, 506.4 combat). Ids are random and new on
+// every move, so nobody can link a card entering a hidden zone with what it was (rng.newObjId).
+// Each move emits one 'zone' event carrying the old object's last known information (CR 603.10)
+// and a visibility that only names seats who could see the object at one end of the move.
+import { ask, makePrompt, takeAnswer } from './agenda.js';
+import { chars } from './characteristics.js';
+import { clone } from './clone.js';
+import { defenderFor, removeFromCombat } from './combat.js';
+import type { MoveResult, StackAbilityInit, ZonesModule } from './contracts.js';
+import type { Visibility } from './events.js';
+import { emit } from './events.js';
+import { enteringChanges, replaceEntering, replaceLeaving } from './replace.js';
+import { newId, shuffle } from './rng.js';
+import type { Derived, GameObject, GameState, Json, MoveRequest, ObjId, Seat, Task, TaskOf, ZoneName } from './state.js';
+import {
+  HIDDEN_ZONES, cardOf, findObject, getObject, makeMoveRequest, makeObject, makeStackData, objectsIn,
+  playerOf, stamp, task, zoneList,
+} from './state.js';
+import type { CardLibrary } from './library.js';
+import { canSee } from './view.js';
+
+// ---------------------------------------------------------------------------------------------
+// Ids
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Ids still known to anyone: the live objects and the ids the event ring remembers. A new id
+ * avoids all of them, so an id seen once never comes back for another object (a card leaving a
+ * hidden zone and one entering it can never be confused, CR 400.7).
+ */
+function idTaken(state: GameState): (id: string) => boolean {
+  let recent: Set<string> | null = null;
+  return (id) => {
+    if (Object.hasOwn(state.objects, id)) return true;
+    if (recent === null) {
+      recent = new Set<string>();
+      for (const ev of state.events) {
+        const e = ev.e;
+        if (e.k === 'zone') {
+          recent.add(e.old);
+          if (e.new !== null) recent.add(e.new);
+        } else if ('obj' in e && typeof e.obj === 'string') recent.add(e.obj);
+      }
+    }
+    return recent.has(id);
+  };
+}
+
+function freshId(state: GameState, taken: (id: string) => boolean = idTaken(state)): ObjId {
+  return newId(state, 'o', taken);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Visibility of a move
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Who may learn of a move: the seats that could see the object before it moved or can see it
+ * after (CR 400.2: hidden zones). 'public' when a spectator could see it at either end, so the
+ * event (and the last known information it carries) never names a card to someone who could
+ * not see it. A draw is visible to its owner only; a card shuffled away is visible to nobody.
+ */
+function moveVisibility(state: GameState, before: GameObject, after: GameObject | null): Visibility {
+  const at = (obj: GameObject | null, seat: Seat | null): boolean => obj !== null && canSee(state, obj, seat);
+  if (at(before, null) || at(after, null)) return 'public';
+  const seats: Seat[] = [];
+  for (let seat = 0; seat < state.seats; seat++) {
+    if (at(before, seat) || at(after, seat)) seats.push(seat);
+  }
+  return seats;
+}
+
+// ---------------------------------------------------------------------------------------------
+// moveObject
+// ---------------------------------------------------------------------------------------------
+
+/** What the commander rule (CR 903.9b) needs from a move: does the owner have to choose first? */
+function needsCommanderChoice(state: GameState, obj: GameObject, req: MoveRequest): boolean {
+  if (req.commanderChoiceMade) return false;
+  if (req.to !== 'hand' && req.to !== 'library') return false;
+  if (cardOf(state, obj)?.commander !== true) return false;
+  return playerOf(state, obj.owner).status === 'playing';
+}
+
+/** Extra data a deferred move carries: draws still to make, and whose, once the commander has moved. */
+interface MoveMemo { thenDraw: number; seat: Seat }
+
+/**
+ * The commander rule's choice (CR 903.9b). Answered at once when the owner said so in their
+ * stops; otherwise a 'commanderToCommand' prompt is asked (default yes) and a 'move' task waits
+ * for it. When other prompts are already waiting, the move task is queued beneath the task that
+ * takes their answers and asks when it runs.
+ */
+function deferForCommander(state: GameState, obj: GameObject, req: MoveRequest, memo: MoveMemo | null, queueAt: { index: number } | null): void {
+  const moveTask: TaskOf<'move'> = task({ k: 'move', req: clone(req) });
+  if (memo) moveTask.memo = { thenDraw: memo.thenDraw, seat: memo.seat };
+  if (state.pending) {
+    // Keep the continuation that waits for the open prompts on top (agenda.ts): run after it.
+    const index = queueAt ? queueAt.index : state.agenda.length - 1;
+    state.agenda.splice(Math.max(0, index), 0, moveTask);
+    if (queueAt) queueAt.index = index + 1;
+    return;
+  }
+  const seat = obj.owner;
+  const hiddenFrom = HIDDEN_ZONES.includes(obj.zone);
+  const prompt = makePrompt(state, {
+    seat,
+    title: 'choosing whether their commander goes to the command zone',
+    body: { k: 'commanderToCommand', obj: obj.id, from: obj.zone, to: req.to },
+    default: { k: 'commanderToCommand', move: true },
+    for: canSee(state, obj, seat) ? obj.id : null,
+    private: hiddenFrom,
+  });
+  moveTask.stage = 1;
+  ask(state, prompt, moveTask);
+}
+
+/** Where a new object goes in its zone list (CR 401.4-401.5 library positions; the top is the last element). */
+function insert(list: ObjId[], id: ObjId, zone: ZoneName, pos: MoveRequest['pos']): void {
+  if (zone !== 'library' || pos === 'top') {
+    list.push(id);
+    return;
+  }
+  if (pos === 'bottom') {
+    list.unshift(id);
+    return;
+  }
+  const down = Number.isFinite(pos) ? Math.max(0, Math.floor(pos)) : 0;
+  list.splice(Math.max(0, list.length - down), 0, id);
+}
+
+/** True when the object stops existing instead of arriving (CR 111.8, 704.5d, 707.10a, 800.4a). */
+function ceasesToExist(state: GameState, obj: GameObject, to: ZoneName): boolean {
+  if (playerOf(state, obj.owner).status !== 'playing') return true;
+  switch (obj.kind) {
+    case 'token': return obj.zone !== 'battlefield' || to !== 'battlefield';
+    case 'ability':
+    case 'spellCopy': return true;
+    case 'emblem': return to !== 'command';
+    default: return false;
+  }
+}
+
+/** Positive whole counters only (invariants). */
+function cleanCounters(counters: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [kind, n] of Object.entries(counters)) {
+    if (typeof n === 'number' && Number.isInteger(n) && n > 0) out[kind] = n;
+  }
+  return out;
+}
+
+/** The move itself, with the last known information already taken. */
+function carryOut(state: GameState, req: MoveRequest, lki: Derived, batch: ReadonlySet<ObjId>, batchNo: number): MoveResult {
+  const old = findObject(state, req.obj);
+  if (!old) return { k: 'gone' };
+  const from = old.zone;
+  const to = req.to;
+
+  // Leaving the battlefield: out of combat (CR 506.4); whatever was attached falls off (CR 303.4c, 301.5c).
+  if (from === 'battlefield') {
+    removeFromCombat(state, old.id);
+    for (const other of objectsIn(state, 'battlefield')) {
+      if (other.id === old.id || batch.has(other.id) || other.attachedTo === null) continue;
+      if ('obj' in other.attachedTo && other.attachedTo.obj === old.id) {
+        other.attachedTo = null;
+        emit(state, 'public', { k: 'attach', obj: other.id, to: null });
+      }
+    }
+  }
+
+  // Off its zone list.
+  const fromList = zoneList(state, from, old.owner);
+  const at = fromList.indexOf(old.id);
+  if (at >= 0) fromList.splice(at, 1);
+  delete state.objects[old.id];
+
+  const card = cardOf(state, old);
+  let created: GameObject | null = null;
+  if (!ceasesToExist(state, old, to)) {
+    const onBattlefield = to === 'battlefield';
+    const controller = (onBattlefield || to === 'stack') && req.controller !== null && req.controller >= 0 && req.controller < state.seats
+      ? req.controller : old.owner;
+    created = makeObject({
+      id: freshId(state), kind: old.kind, owner: old.owner, zone: to, timestamp: stamp(state),
+      card: old.card, tokenDef: old.tokenDef ? clone(old.tokenDef) : null,
+      controller, controlSinceTurn: state.turn.number,
+    });
+    if (onBattlefield) {
+      created.status.tapped = req.tapped;
+      created.counters = cleanCounters(req.counters);
+      const target = req.attachTo;
+      if (target !== null) {
+        const ok = 'obj' in target
+          ? findObject(state, target.obj)?.zone === 'battlefield'
+          : Number.isInteger(target.player) && target.player >= 0 && target.player < state.seats;
+        if (ok) created.attachedTo = clone(target);
+      }
+    }
+    // Face down is a status of permanents and spells, and the way of exiling face down (CR 406.3, 708).
+    if (req.faceDown && (to === 'battlefield' || to === 'stack' || to === 'exile')) created.status.faceDown = true;
+    // Casting fills the stack data (casting.ts); until then the object is a spell nobody has read.
+    if (to === 'stack') created.stack = makeStackData({ kind: 'spell', text: '', confidence: 'none', castFrom: from });
+    state.objects[created.id] = created;
+    // CR 400.3: a hand, library or graveyard is always the owner's.
+    insert(zoneList(state, to, old.owner), created.id, to, req.pos);
+  }
+  if (card) card.obj = created ? created.id : null;
+
+  emit(state, moveVisibility(state, old, created), {
+    k: 'zone', from, to, old: old.id, new: created ? created.id : null, card: old.card, seat: old.owner, cause: req.cause, lki, batch: batchNo,
+  });
+  return { k: 'moved', old: old.id, obj: created ? created.id : null, to };
+}
+
+/** The object's last known information (CR 603.10, 608.2h), taken before it moves. */
+function lastKnown(state: GameState, lib: CardLibrary, id: ObjId): Derived {
+  return clone(chars(state, lib, id));
+}
+
+function moveOne(
+  state: GameState, lib: CardLibrary, req: MoveRequest, lki: Derived | null, batch: ReadonlySet<ObjId>,
+  memo: MoveMemo | null, queueAt: { index: number } | null, batchNo: number = state.eventSeq,
+): MoveResult {
+  const obj = findObject(state, req.obj);
+  if (!obj) return { k: 'gone' };
+  if (needsCommanderChoice(state, obj, req)) {
+    if (playerOf(state, obj.owner).stops.autoCommanderToCommand) {
+      // Answered at once from the owner's stops (CR 903.9b).
+      req = { ...req, to: 'command', cause: 'commander', commanderChoiceMade: true };
+    } else {
+      deferForCommander(state, obj, req, memo, queueAt);
+      return { k: 'deferred' };
+    }
+  }
+  // CR 614: how it enters, and where it goes instead.
+  req = replaceEntering(state, lib, obj, replaceLeaving(state, lib, obj, req));
+  return carryOut(state, req, lki ?? lastKnown(state, lib, obj.id), batch, batchNo);
+}
+
+export const moveObject: ZonesModule['moveObject'] = (state, lib, request) =>
+  moveOne(state, lib, request, null, new Set([request.obj]), null, null);
+
+export const moveObjects: ZonesModule['moveObjects'] = (state, lib, requests) => {
+  // CR 704.3, 800.4a: simultaneous moves see every object as it was before any of them moved.
+  const lkis = requests.map((r) => (findObject(state, r.obj) ? lastKnown(state, lib, r.obj) : null));
+  const batch = new Set(requests.map((r) => r.obj));
+  const queueAt = { index: -1 };
+  // One batch number for the whole call (events.ts): the seq its first event gets.
+  const batchNo = state.eventSeq;
+  return requests.map((req, i) => {
+    // Deferred commanders queue in request order beneath whatever waits for answers.
+    if (queueAt.index < 0 && state.pending) queueAt.index = state.agenda.length - 1;
+    const result = moveOne(state, lib, req, lkis[i] ?? null, batch, null, state.pending ? queueAt : null, batchNo);
+    return result;
+  });
+};
+
+// ---------------------------------------------------------------------------------------------
+// Tokens and stack abilities
+// ---------------------------------------------------------------------------------------------
+
+export const createToken: ZonesModule['createToken'] = (state, lib, def, controller, opts) => {
+  const ids: ObjId[] = [];
+  const taken = idTaken(state);
+  // CR 614.12: replacement effects on how it enters, its own and other permanents'.
+  const v = def.values;
+  const entering = enteringChanges(state, lib, { id: '', types: v.types, subtypes: v.subtypes, supertypes: v.supertypes, colors: v.colors, name: v.name, abilities: [], kind: 'token', owner: controller }, v.abilities, controller, null);
+  for (let i = 0; i < opts.n; i++) {
+    // CR 111.2: the player who creates a token is its owner; it enters under their control.
+    const obj = makeObject({
+      id: freshId(state, taken), kind: 'token', owner: controller, controller, zone: 'battlefield',
+      timestamp: stamp(state), tokenDef: clone(def), controlSinceTurn: state.turn.number,
+    });
+    obj.status.tapped = opts.tapped || entering.tapped;
+    obj.counters = { ...entering.counters };
+    state.objects[obj.id] = obj;
+    state.zones.battlefield.push(obj.id);
+    // CR 508.4: put onto the battlefield attacking; it was never declared, so no 'attack' event.
+    if (opts.attacking && state.turn.combat) {
+      const defender = defenderFor(state, lib, opts.attacking);
+      if (defender !== null) state.turn.combat.attackers.push({ id: obj.id, target: clone(opts.attacking), defender, blockedBy: [], blocked: false });
+    }
+    emit(state, 'public', { k: 'created', obj: obj.id, zone: 'battlefield', controller });
+    ids.push(obj.id);
+  }
+  return ids;
+};
+
+export const createStackAbility: ZonesModule['createStackAbility'] = (state, lib, init: StackAbilityInit) => {
+  const source = init.source === null ? undefined : findObject(state, init.source);
+  const obj = makeObject({
+    id: freshId(state), kind: 'ability', owner: init.controller, controller: init.controller, zone: 'stack', timestamp: stamp(state),
+  });
+  obj.stack = makeStackData({
+    kind: init.kind,
+    text: init.text,
+    confidence: init.confidence,
+    source: init.source,
+    // CR 113.7a: the ability exists independently of its source, so it keeps the source as it was.
+    sourceLki: init.sourceLki ? clone(init.sourceLki) : source ? lastKnown(state, lib, source.id) : null,
+    ability: init.ability ? clone(init.ability) : null,
+    abilityIndex: init.abilityIndex,
+    bindings: clone(init.bindings),
+    // A triggered or manual item is on the stack once it is there (CR 603.3); an activation is
+    // complete only at CR 602.2b's end, which casting.ts marks.
+    complete: init.kind !== 'activated',
+  });
+  state.objects[obj.id] = obj;
+  state.zones.stack.push(obj.id);
+  return obj.id;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Drawing and shuffling
+// ---------------------------------------------------------------------------------------------
+
+/** Draws up to n cards one at a time (CR 121.2); a deferred commander pauses the rest until its owner answers. */
+function drawCards(state: GameState, lib: CardLibrary, seat: Seat, n: number): ObjId[] {
+  const drawn: ObjId[] = [];
+  const player = playerOf(state, seat);
+  for (let i = 0; i < n; i++) {
+    const library = zoneList(state, 'library', seat);
+    const top = library[library.length - 1];
+    if (top === undefined) {
+      // CR 121.4, 704.5b: the attempt is what counts; nothing is drawn.
+      player.drewFromEmpty = true;
+      break;
+    }
+    const remaining = n - i - 1;
+    const result = moveOne(state, lib, makeMoveRequest(top, 'hand', 'draw'), null, new Set([top]), { thenDraw: remaining, seat }, null);
+    if (result.k === 'deferred') break;
+    if (result.k === 'moved' && result.obj !== null && result.to === 'hand') drawn.push(result.obj);
+  }
+  return drawn;
+}
+
+export const draw: ZonesModule['draw'] = (state, lib, seat, n) => {
+  const count = Math.max(0, Math.floor(n));
+  const drawn = drawCards(state, lib, seat, count);
+  // One public event: everyone knows how many cards were drawn, only the owner which (CR 121.1).
+  emit(state, 'public', { k: 'draw', seat, n: drawn.length });
+  return drawn;
+};
+
+export const shuffleLibrary: ZonesModule['shuffleLibrary'] = (state, _lib, seat) => {
+  const library = zoneList(state, 'library', seat);
+  // CR 701.24a: randomize with the game's generator.
+  shuffle(state, library);
+  // CR 701.20d: reordered cards stop being revealed and become new objects; every card gets a
+  // new id, given out after the shuffle, so no id says where a card was.
+  const taken = idTaken(state);
+  for (let i = 0; i < library.length; i++) {
+    const old = getObject(state, library[i] as ObjId);
+    const fresh = makeObject({
+      id: freshId(state, taken), kind: old.kind, owner: old.owner, zone: 'library', timestamp: stamp(state),
+      card: old.card, tokenDef: old.tokenDef,
+    });
+    delete state.objects[old.id];
+    state.objects[fresh.id] = fresh;
+    library[i] = fresh.id;
+    const card = cardOf(state, fresh);
+    if (card) card.obj = fresh.id;
+  }
+  emit(state, 'public', { k: 'shuffle', seat });
+};
+
+// ---------------------------------------------------------------------------------------------
+// The 'move' task
+// ---------------------------------------------------------------------------------------------
+
+function memoOf(t: Task): MoveMemo | null {
+  const n: Json | undefined = t.memo.thenDraw;
+  const seat: Json | undefined = t.memo.seat;
+  return typeof n === 'number' && typeof seat === 'number' ? { thenDraw: n, seat } : null;
+}
+
+/**
+ * Runs a deferred move (CR 903.9b). Stage 0: it was queued while other prompts waited, so ask
+ * now (or move, if the choice no longer applies). Stage 1: take the answer and move, to the
+ * command zone if the owner said yes. Draws the move interrupted then go on.
+ */
+export const runTask: ZonesModule['runTask'] = (state, lib, t) => {
+  const memo = memoOf(t);
+  let req = t.req;
+  if (t.stage >= 1) {
+    const answer = takeAnswer(state, 'commanderToCommand');
+    req = answer.move
+      ? { ...req, to: 'command', cause: 'commander', commanderChoiceMade: true }
+      : { ...req, commanderChoiceMade: true };
+  }
+  const result = moveOne(state, lib, req, null, new Set([req.obj]), memo, null);
+  // Only a move that interrupted a draw has more to do (its memo says whose draw it was).
+  if (result.k === 'deferred' || !memo) return;
+  const seat = memo.seat;
+  // The rest of an interrupted draw (CR 121.2), and one public event for what was drawn.
+  const drewThis = result.k === 'moved' && result.to === 'hand' && req.cause === 'draw' ? 1 : 0;
+  // A player who left meanwhile draws nothing more (CR 800.4a).
+  const more = playerOf(state, seat).status === 'playing' ? drawCards(state, lib, seat, memo.thenDraw).length : 0;
+  if (drewThis + more > 0) emit(state, 'public', { k: 'draw', seat, n: drewThis + more });
+};

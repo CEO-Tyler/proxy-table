@@ -1,7 +1,8 @@
 // Everything one game holds, and the small reads every part of it uses. The Game class (game.ts)
 // keeps one of these; the modules beside this file are functions that take it first.
-import type { CardRef, GameSettings, ServerMsg, TurnInfo, Zone } from '@proxytable/shared';
+import type { AnyServerMsg, CardRef, GameSettings, TurnInfo, Zone } from '@proxytable/shared';
 import { settingsFor, type ChosenSettings } from '../settings.js';
+import type { RulesHost } from './rulesApi.js';
 
 export interface CardState {
   iid: string;
@@ -54,12 +55,14 @@ export interface GameState {
   table: TableState;
   readonly seats: SeatInfo[];
   readonly logLines: string[];
-  readonly outbox: Map<number, ServerMsg[]>;
+  readonly outbox: Map<number, AnyServerMsg[]>;
   undoSlot: { seat: number; table: TableState } | null;
   /** Every iid handed out, so none is ever reused. */
   readonly issued: Set<string>;
   /** The message being applied has shown someone cards they could not see before. */
   showedHidden: boolean;
+  /** The rules engine of a rules room (settings mode 'rules'); null in a manual room. */
+  rules: RulesHost | null;
 }
 
 export class Refused extends Error {}
