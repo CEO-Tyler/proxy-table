@@ -45,10 +45,16 @@ export const STAGE4_KEYWORDS = [
   // Added with the executors: toxic takes n; cycling and flashback take a cost.
   'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'infect', 'wither', 'toxic', 'cycling', 'flashback', 'devoid', 'exalted',
 ] as const;
-export const KEYWORD_IDS: readonly KeywordId[] = [...STAGE1_KEYWORDS, ...STAGE4_KEYWORDS];
+/**
+ * Keywords the engine carries out through keywordAbilities.ts (the abilities they stand for),
+ * keywordEnters.ts (riot's choice, vanishing's counters) and kicker.ts. rampage, renown and
+ * vanishing take n (vanishing may have none, CR 702.63b); kicker takes a cost.
+ */
+export const MORE_KEYWORDS = ['riot', 'melee', 'rampage', 'renown', 'vanishing', 'kicker'] as const;
+export const KEYWORD_IDS: readonly KeywordId[] = [...STAGE1_KEYWORDS, ...STAGE4_KEYWORDS, ...MORE_KEYWORDS];
 export type Stage1Keyword = (typeof STAGE1_KEYWORDS)[number];
 export type Stage4Keyword = (typeof STAGE4_KEYWORDS)[number];
-export type KeywordId = Stage1Keyword | Stage4Keyword;
+export type KeywordId = Stage1Keyword | Stage4Keyword | (typeof MORE_KEYWORDS)[number];
 
 // ---------------------------------------------------------------------------------------------
 // Abilities
@@ -181,7 +187,11 @@ export type StepIR =
    */
   | { op: 'impulse'; who: PlayerRef; n: Quantity; dur: 'untilEOT' | 'untilYourNextTurn' | 'untilEndOfYourNextTurn' }
   /** A rule change made by a resolving effect for a while (CR 611.2): "can't block this turn". */
-  | { op: 'rule'; what: Ref; rule: 'cantBlock' | 'cantAttack' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap'; dur: Duration | 'nextUntap' }
+  | { op: 'rule'; what: Ref; rule: 'cantBlock' | 'cantAttack' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap'
+      /** Its activated abilities can't be activated, mana abilities included (detain, CR 701.35a, 605.1a). */
+      | 'cantActivate'; dur: Duration | 'nextUntap' }
+  /** The permanent gets a designation that stays until it leaves the battlefield: "it becomes renowned" (CR 702.112b). */
+  | { op: 'designate'; what: Ref; as: Designation }
   /** CR 701.27. */
   | { op: 'transform'; what: Ref }
   /**
@@ -333,6 +343,9 @@ export type ResultOf = 'destroyed' | 'sacrificed' | 'discarded' | 'countered' | 
 /** Amounts an instruction of the resolving effect really caused (CR 119, 120.10, 122). */
 export type ResultAmount = 'lifeGained' | 'lifeLost' | 'countersRemoved' | 'damage' | 'excess';
 
+/** A marker on a permanent with no rules meaning of its own (CR 702.112b). */
+export type Designation = 'renowned';
+
 export type PlayerRef = 'you' | 'eachOpponent' | 'eachPlayer' | 'targetPlayer' | 'defendingPlayer' | 'controllerOfIt' | 'ownerOfIt'
   /** The player the trigger event or the previous instruction was about (the 'player' binding). */
   | 'thatPlayer'
@@ -404,6 +417,8 @@ export interface ObjectFilter {
   notRef?: Ref;
   /** "with a +1/+1 counter on it or haste": besides every other field, at least one of these must hold. */
   anyOf?: ObjectFilter[];
+  /** "renowned": a permanent with that designation (CR 702.112b). */
+  designation?: Designation;
   /** "that entered this turn": a permanent that came onto the battlefield this turn (CR 400.7: as the object it is now), from the turn's log. */
   enteredThisTurn?: true;
 }
@@ -503,6 +518,12 @@ export type ConditionIR =
   | { c: 'result'; of: ResultOf; filter?: ObjectFilter; n?: [Comparison, number]; paid?: true }
   /** "If an opponent is dealt 6 or more damage this way": one such player was, by the damage instruction before (CR 120.3). */
   | { c: 'dealtThisWay'; who: 'anOpponent' | 'aPlayer' | 'you'; n: [Comparison, number] }
+  /**
+   * "If this spell was kicked", "if it was kicked" (CR 702.33d): said of the spell itself, or of the
+   * permanent it became. not: "if it wasn't kicked". In a spell's own instructions the answer is
+   * known as it is cast, so only the part that applies is there to choose targets for (CR 702.33g).
+   */
+  | { c: 'kicked' }
   | { c: 'manual'; text: string };
 
 /**
@@ -580,6 +601,8 @@ export interface TriggerIR {
   noncombat?: true;
   /** For countersPut and counterRemoved: only counters of this kind. */
   counter?: string;
+  /** For counterRemoved, with counter: only when none of that kind is left ("when the last time counter is removed", CR 702.63a). */
+  last?: true;
   /** Only an event in the controller's own turn, or in another player's; said per event of a list ("cast a spell during an opponent's turn or attack ..."). */
   /** theirs: only in the turn of the player the event is about ("loses life for the first time during each of their turns"). */
   turn?: 'your' | 'notYours' | 'theirs';

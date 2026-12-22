@@ -34,6 +34,7 @@ import {
 } from './state.js';
 import { newId } from './rng.js';
 import * as zones from './zones.js';
+import { wasKicked } from './kicker.js';
 import { factPlayers, limitLeft, noteMore, noteTriggered, nthRange, turnFact } from './turnFacts.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -262,6 +263,8 @@ export function condition(state: GameState, lib: CardLibrary, c: ConditionIR, ct
     // Only the resolving effect knows what its last instruction did (effects/flow.ts).
     case 'couldNot': case 'unpaid': return null;
     case 'result': case 'dealtThisWay': return null;
+    // CR 702.33d-e: the spell itself, or the permanent it became; of anything else it is not said.
+    case 'kicked': return ctx.source === null ? null : wasKicked(findObject(state, ctx.source));
     case 'manual': return null;
   }
 }
@@ -314,6 +317,8 @@ interface Fact {
   zoneOwner?: Seat;
   /** For counters put or removed: their kind. */
   counter?: string;
+  /** For counters removed: how many of that kind the object had left afterwards. */
+  left?: number;
   /** For an attack: the player attacked; null when it is a planeswalker or a battle (CR 508.1b). */
   attacked?: Seat | null;
 }
@@ -466,6 +471,8 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null, around: Arou
       const moved = objFact(b.delta > 0 ? 'countersPut' : 'counterRemoved', b.on.obj);
       if (moved) {
         const n = Math.abs(b.delta);
+        // What is left of that kind once this event had happened (CR 702.63a "the last time counter").
+        if (b.delta < 0) moved.left = (moved.subject?.counters[b.kind] ?? 0) - around.laterCounters(b.on.obj, b.kind, e.seq);
         out.push({ ...moved, player: b.by ?? null, counter: b.kind, times: n, bindings: { ...moved.bindings, amount: { n }, ...(b.by === undefined ? {} : { player: { player: b.by } }) } });
       }
       if (b.kind !== 'lore' || b.delta <= 0) return out;
@@ -631,6 +638,7 @@ export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ct
   if (when.fromWhose === 'your' && fact.zoneOwner !== ctx.controller) return false;
   if (when.noncombat && fact.combat) return false;
   if (when.counter !== undefined && fact.counter !== when.counter) return false;
+  if (when.last && fact.left !== 0) return false;
   if (when.turn === 'theirs' ? fact.player !== state.turn.active : when.turn && (state.turn.active === ctx.controller) !== (when.turn === 'your')) return false;
   // CR 506.2: "attacks you", "attacks a player other than you": a player, not a planeswalker.
   if (when.defender && (fact.attacked === undefined || fact.attacked === null || (fact.attacked === ctx.controller) !== (when.defender === 'you'))) return false;
@@ -805,7 +813,7 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
           }
           // "This ability triggers only once each turn": remembered on the source like a once-a-turn activation.
           if (limited) limited.usedAbilities.push(index);
-          const times = limited || when.oneOrMore || when.nth !== undefined ? 1 : Math.min(fact.times, left);
+          const times = limited || when.oneOrMore || when.last || when.nth !== undefined ? 1 : Math.min(fact.times, left);
           if (several) noteTriggered(state, c.d.id, index, several, fact.player, times);
           for (let i = 0; i < times; i++) {
             add({

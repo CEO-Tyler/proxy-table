@@ -29,7 +29,8 @@ const compare = (a: number, cmp: Comparison, b: number): boolean =>
 /** True when a filter has any of the fields matchesMore judges. */
 export function hasMore(f: ObjectFilter): boolean {
   return f.attached !== undefined || f.counters !== undefined || f.damaged !== undefined || f.colorCount !== undefined
-    || f.inCombatWith !== undefined || f.powerVs !== undefined || f.notRef !== undefined || f.anyOf !== undefined || f.enteredThisTurn !== undefined;
+    || f.inCombatWith !== undefined || f.powerVs !== undefined || f.notRef !== undefined || f.anyOf !== undefined || f.enteredThisTurn !== undefined
+    || f.designation !== undefined;
 }
 
 /** The counters of a kind on an object; '*' is every kind together (CR 122.1). */
@@ -74,6 +75,8 @@ export function matchesMore(state: GameState, f: ObjectFilter, d: Derived, sourc
     if (f.counters.n ? !compare(n, f.counters.n[0], f.counters.n[1]) : n < 1) return false;
   }
   if (f.damaged && !(d.zone === 'battlefield' && d.damage > 0)) return false;
+  // CR 702.112b: a designation is the permanent's own, not part of what is computed.
+  if (f.designation && !(state.objects[d.id]?.designations ?? []).includes(f.designation)) return false;
   // "that entered this turn": the turn's log has the ids of what came onto the battlefield (turnFacts.ts).
   if (f.enteredThisTurn && !(d.zone === 'battlefield' && (readTurnLog(state)?.entered?.includes(d.id) ?? false))) return false;
   if (f.colorCount && !compare(d.colors.length, f.colorCount[0], f.colorCount[1])) return false;

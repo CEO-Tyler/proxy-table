@@ -44,7 +44,9 @@ export function damage(run: Run, step: StepOf<'damage'>): Out {
   const shares = step.divide ? dividedShares(state, lib, run.obj, step.to) : undefined;
   if (shares === null) return MANUAL('Deal the damage, divided as the card says (the engine could not tell how it was divided).');
   if ((n === null && shares === undefined) || !src) return MANUAL('Deal the damage (the engine could not work out the amount or its source).');
-  const objs = shares ? shares.flatMap((s) => ('obj' in s.to ? [s.to.obj] : [])) : objectsOf(run, step.to);
+  // "Target creature deals damage to itself": with nothing spoken of before, "it" is the creature dealing the damage.
+  const itself = step.from !== undefined && step.to.t === 'it' && memo.them.length === 0 && findObject(state, src.id)?.zone === 'battlefield';
+  const objs = shares ? shares.flatMap((s) => ('obj' in s.to ? [s.to.obj] : [])) : itself ? [src.id] : objectsOf(run, step.to);
   const fixed = step.unpreventable ? { unpreventable: true as const } : {};
   const all = n ?? 0;
   const hits: Hit[] = shares ? shares.map((s) => ({ src, to: s.to, n: s.n, ...fixed })) : [

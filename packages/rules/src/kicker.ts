@@ -1,0 +1,141 @@
+// Kicker (CR 702.33): an optional additional cost, said as the spell is cast (CR 601.2b), paid
+// with the rest (CR 601.2f-h), and remembered for "if it was kicked".
+//
+// casting.ts calls in here: startCast queues the 'kicker' question before modes and targets,
+// the total cost takes the kicker costs that were chosen (withKicker), and the spell's own
+// instructions are read with the answer already in them (settleKicked), so that the targets of
+// a part that needs the kick are chosen only when it was kicked (CR 702.33g, 601.2c). stack.ts
+// marks the permanent a kicked spell becomes (wasKicked, markKicked).
+import type { CostSymbol } from '@proxytable/shared';
+import { ask, makePrompt, takeAnswers } from './agenda.js';
+import { chars } from './characteristics.js';
+import { clone } from './clone.js';
+import type { ConditionIR, CostIR, EffectIR, StepIR } from './ir.js';
+import type { CardLibrary } from './library.js';
+import type { GameObject, GameState, ObjId, Task } from './state.js';
+import { findObject } from './state.js';
+import { costText } from './text/explain.js';
+
+/** The kicker costs of a spell, in the order its abilities list them (CR 702.33b: each is a kicker cost of its own). */
+export function kickerCosts(state: GameState, lib: CardLibrary, id: ObjId): CostIR[] {
+  const out: CostIR[] = [];
+  for (const a of chars(state, lib, id).abilities) if (a.ir.kind === 'keyword' && a.ir.kw === 'kicker' && a.ir.cost) out.push(a.ir.cost);
+  return out;
+}
+
+/** Whether a kicker cost can be asked for and paid by the engine: nothing in it was left unread. */
+const readable = (c: CostIR): boolean => c.parts.every((part) => part.k !== 'unread');
+
+/** The task that asks whether the spell is kicked, or null for a spell with no kicker the engine can pay. */
+export function kickerTask(state: GameState, lib: CardLibrary, spell: ObjId): Task | null {
+  const all = kickerCosts(state, lib, spell);
+  return all.length > 0 && all.every(readable) ? { k: 'custom', module: 'casting', name: 'kicker', stage: 0, memo: { obj: spell } } : null;
+}
+
+/** Whether a queued task is the kicker question of this spell (casting.abandonCast drops it with the cast). */
+export function isKickerTask(t: Task | undefined, obj: ObjId): boolean {
+  return t !== undefined && t.k === 'custom' && t.module === 'casting' && t.name === 'kicker' && t.memo.obj === obj;
+}
+
+/**
+ * The 'kicker' task (CR 601.2b): one yes or no for a single kicker cost, a choice among them for
+ * several. The answer no is always possible, and is the default.
+ */
+export function runKicker(state: GameState, lib: CardLibrary, t: Task): void {
+  const id = typeof t.memo.obj === 'string' ? t.memo.obj : '';
+  const obj = findObject(state, id);
+  const st = obj?.stack;
+  if (!obj || !st || state.casting?.obj !== id) {
+    // The spell is gone (a fix took it, its controller left): nothing to ask, nothing to keep.
+    if (state.pending !== null && t.stage > 0) state.pending = null;
+    return;
+  }
+  const all = kickerCosts(state, lib, id);
+  if (t.stage >= 1) {
+    const answer = takeAnswers(state).answers[0];
+    if (answer?.k === 'yesNo') st.kicked = answer.yes ? [0] : [];
+    else if (answer?.k === 'modes') st.kicked = [...new Set(answer.modes)].filter((i) => i >= 0 && i < all.length).sort((a, b) => a - b);
+    else st.kicked = [];
+    return;
+  }
+  if (all.length === 0) return;
+  const name = chars(state, lib, id).name;
+  const first = all[0] as CostIR;
+  const prompt = all.length === 1
+    ? makePrompt(state, {
+      seat: obj.controller, for: obj.id, title: 'deciding whether to pay the kicker',
+      body: { k: 'yesNo', text: 'Kicker: pay an additional ' + costText(first) + ' to kick ' + name + '? It is added to what the spell costs.' },
+      default: { k: 'yesNo', yes: false },
+    })
+    : makePrompt(state, {
+      seat: obj.controller, for: obj.id, title: 'choosing which kicker costs to pay',
+      body: { k: 'modes', min: 0, max: all.length, texts: all.map((c) => 'Kicker: pay an additional ' + costText(c)) },
+      default: { k: 'modes', modes: [] },
+    });
+  ask(state, prompt, { ...t, stage: 1 });
+}
+
+/** CR 702.33d: the spell on the stack was kicked. */
+export function wasKicked(obj: GameObject | undefined): boolean {
+  return obj !== undefined && ((obj.stack?.kicked?.length ?? 0) > 0 || (obj.designations ?? []).includes('kicked'));
+}
+
+/** Marks the permanent a kicked spell became, so that its own abilities can ask (CR 702.33e, 607.2). */
+export function markKicked(perm: GameObject): void {
+  if (!(perm.designations ?? []).includes('kicked')) perm.designations = [...(perm.designations ?? []), 'kicked'];
+}
+
+/** CR 601.2b, 601.2f: the kicker costs chosen join the total cost, mana with mana. */
+export function withKicker<C extends CostIR>(state: GameState, lib: CardLibrary, obj: GameObject, cost: C): C {
+  const chosen = obj.stack?.kicked ?? [];
+  if (chosen.length === 0) return cost;
+  const all = kickerCosts(state, lib, obj.id);
+  const mana: CostSymbol[] = clone(cost.mana ?? []);
+  const parts = [...cost.parts];
+  for (const i of chosen) {
+    const extra = all[i];
+    if (!extra) continue;
+    for (const s of extra.mana ?? []) {
+      const generic = s.kind === 'generic' ? mana.find((m) => m.kind === 'generic') : undefined;
+      if (s.kind === 'generic' && generic && generic.kind === 'generic') generic.n += s.n;
+      else if (s.kind === 'generic') mana.unshift(clone(s));
+      else mana.push(clone(s));
+    }
+    parts.push(...clone(extra.parts));
+  }
+  return { ...cost, mana, parts };
+}
+
+/** What the pay prompt says of a kicked spell (PromptBody pay.changes), or nothing. */
+export function kickerNotes(state: GameState, lib: CardLibrary, obj: GameObject | undefined): string[] {
+  const chosen = obj?.stack?.kicked ?? [];
+  if (!obj || chosen.length === 0) return [];
+  const all = kickerCosts(state, lib, obj.id);
+  return chosen.flatMap((i) => (all[i] ? ['kicked: ' + costText(all[i] as CostIR) + ' more'] : []));
+}
+
+const isKicked = (c: ConditionIR): boolean | null =>
+  c.c === 'kicked' ? true : c.c === 'not' && c.cond.c === 'kicked' ? false : null;
+
+/**
+ * A spell's instructions with "if it was kicked" already answered (CR 702.33d, 702.33g): the part
+ * that applies stands in place of the question, so targets are asked for it alone. While the
+ * question is still open (the cast is offered, not begun) the spell counts as not kicked.
+ */
+export function settleKicked(obj: GameObject, steps: StepIR[]): StepIR[] {
+  if (!steps.some(mentionsKicked)) return steps;
+  const kicked = wasKicked(obj);
+  const eff = (e: EffectIR | undefined): EffectIR | undefined => (e === undefined ? undefined : { steps: fix(e.steps) });
+  const fix = (list: readonly StepIR[]): StepIR[] => list.flatMap((s): StepIR[] => {
+    if (s.op !== 'if') return [s];
+    const asks = isKicked(s.cond);
+    if (asks === null) return [{ ...s, then: eff(s.then) as EffectIR, ...(s.otherwise ? { otherwise: eff(s.otherwise) as EffectIR } : {}) }];
+    return fix((asks === kicked ? s.then : s.otherwise)?.steps ?? []);
+  });
+  return fix(steps);
+}
+
+function mentionsKicked(s: StepIR): boolean {
+  if (s.op !== 'if') return false;
+  return isKicked(s.cond) !== null || s.then.steps.some(mentionsKicked) || (s.otherwise?.steps.some(mentionsKicked) ?? false);
+}

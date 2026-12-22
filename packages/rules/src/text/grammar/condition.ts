@@ -9,6 +9,7 @@ import { namedCondition } from './named.js';
 import { anyCounterOnIt, lifeVersus } from './conditionMore.js';
 import { chanceCondition } from './chanceWords.js';
 import { conditionThisWay } from './thisWay.js';
+import { kickedCondition } from './keywordsMore.js';
 import { turnFactCondition } from './turnFacts.js';
 
 const atLeast: P<[Comparison, number]> = alt(
@@ -28,6 +29,7 @@ const isA: P<ObjectFilter> = alt<P<ObjectFilter>[]>(
   map(word('untapped'), () => ({ tapped: false })),
   map(word('attacking'), () => ({ attacking: true })),
   map(word('blocking'), () => ({ blocking: true })),
+  map(word('renowned'), () => ({ designation: 'renowned' as const })),   // CR 702.112b
   map(lit('a token'), () => ({ token: true })),
   map(word('legendary'), () => ({ supertypes: ['legendary' as const] })),
   // "if that creature is ~": the card itself (CR 201.5).
@@ -234,6 +236,7 @@ export const condition: P<ConditionIR> = alt<P<ConditionIR>[]>(
   map(seq(lit('there are'), atLeast, word('cards'), opt(word('are')), lit('in your graveyard')), ([, n]) => ({ c: 'compare' as const, a: { cards: 'graveyard' as const, of: 'you' as const }, cmp: n[0], b: n[1] })),
   aboutSelf,
   thisTurn,
+  kickedCondition,
 );
 
 /** A condition inside an effect, which may also speak of "it" (CR 608.2c). */

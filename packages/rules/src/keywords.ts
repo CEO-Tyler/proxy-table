@@ -51,6 +51,13 @@ export const KEYWORDS: KeywordsModule['KEYWORDS'] = {
   flashback: info('flashback', 'Flashback', '702.34', 4, 'cost'),
   devoid: info('devoid', 'Devoid', '702.114', 4),
   exalted: info('exalted', 'Exalted', '702.83', 4),
+  // Carried out through keywordAbilities.ts, keywordEnters.ts and kicker.ts.
+  riot: info('riot', 'Riot', '702.136', 4),
+  melee: info('melee', 'Melee', '702.121', 4),
+  rampage: info('rampage', 'Rampage', '702.23', 4, 'number'),
+  renown: info('renown', 'Renown', '702.112', 4, 'number'),
+  vanishing: info('vanishing', 'Vanishing', '702.63', 4, 'number'),
+  kicker: info('kicker', 'Kicker', '702.33', 4, 'cost'),
 };
 
 const squash = (text: string): string => text.toLowerCase().replace(/[^a-z]/g, '');

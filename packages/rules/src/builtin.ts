@@ -4,6 +4,7 @@
 import type { AbilityIR, AbilityOf, CostIR, KeywordId, TargetReq } from './ir.js';
 import { dataSpan } from './ir.js';
 import type { CopiableValues, Derived, DerivedAbility } from './state.js';
+import { MORE_ABILITY_KEYWORDS, moreKeywordAbilities } from './keywordAbilities.js';
 
 const understood = <T extends object>(text: string, body: T): T & { conf: 'understood'; span: ReturnType<typeof dataSpan> } =>
   ({ ...body, conf: 'understood' as const, span: dataSpan(text) });
@@ -119,7 +120,7 @@ function keywordAbilityOf(a: AbilityOf<'keyword'>): AbilityIR | null {
 }
 
 /** Keywords whose ability keywordAbilityOf makes. */
-export const ABILITY_KEYWORDS: readonly KeywordId[] = ['prowess', 'exalted', 'undying', 'persist', 'ward', 'equip', 'cycling'];
+export const ABILITY_KEYWORDS: readonly KeywordId[] = ['prowess', 'exalted', 'undying', 'persist', 'ward', 'equip', 'cycling', ...MORE_ABILITY_KEYWORDS];
 
 /**
  * Adds, after the abilities an object has, the ability each of its keywords stands for (origin
@@ -133,6 +134,8 @@ export function expandKeywords(d: Derived): void {
     if (entry.ir.kind !== 'keyword') continue;
     const made = keywordAbilityOf(entry.ir);
     if (made) extra.push({ ir: made, origin: { k: 'rule', rule: entry.ir.kw } });
+    // Melee, rampage, renown, vanishing (keywordAbilities.ts): vanishing stands for two abilities.
+    for (const more of moreKeywordAbilities(entry.ir)) extra.push({ ir: more, origin: { k: 'rule', rule: entry.ir.kw } });
   }
   if (extra.length > 0) d.abilities = [...d.abilities, ...extra];
 }

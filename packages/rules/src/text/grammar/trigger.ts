@@ -206,7 +206,7 @@ const whoseStep: P<'your' | 'each' | 'opponent'> = alt(
 /** "the beginning of your upkeep", "the beginning of combat on your turn", "the end of combat". */
 const stepEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
   map(seq(lit('the beginning of'), whoseStep, stepName), ([, w, s]) => ({ ev: 'step' as const, step: s, whose: w })),
-  map(lit('the beginning of combat on your turn'), () => ({ ev: 'step' as const, step: 'beginCombat' as const, whose: 'your' as const })),
+  map(alt(lit('the beginning of combat on your turn'), lit('the beginning of your combat on your turn')), () => ({ ev: 'step' as const, step: 'beginCombat' as const, whose: 'your' as const })),
   map(lit('the beginning of each combat'), () => ({ ev: 'step' as const, step: 'beginCombat' as const, whose: 'each' as const })),
   map(lit('the end of combat'), () => ({ ev: 'step' as const, step: 'endCombat' as const, whose: 'each' as const })),
 );

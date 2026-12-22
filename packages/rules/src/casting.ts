@@ -28,7 +28,7 @@ import { activateForbidden, castForbidden, landDropsFromEffects, playLandForbidd
 import { givePriority } from './priority.js';
 import { activationLimitProblem, castOnlyProblem, mayActivate } from './restrictions.js';
 import { extraLandDrops, mayPlayFromExile, untargetable } from './rules.js';
-import type { CardType, CastStage, Derived, GameObject, GameState, ObjId, Seat, Target } from './state.js';
+import type { CardType, CastStage, Derived, GameObject, GameState, ObjId, Seat, Target, Task } from './state.js';
 import {
   cardOf, findObject, getObject, isCommander, isPlaying, isSummoningSick, livingSeats, makeMoveRequest, makeStackData, objectsIn,
   permanentsOf, sameTarget, task,
@@ -37,6 +37,7 @@ import { effectText } from './text/explain.js';
 import { condition } from './triggers.js';
 import { chosenModes, noModeLeft, noteModes } from './turnFacts.js';
 import * as zones from './zones.js';
+import { isKickerTask, kickerTask, runKicker, settleKicked, withKicker } from './kicker.js';
 
 const no = (reason: string): Refusal => ({ ok: false, reason, fix: null });
 
@@ -273,7 +274,10 @@ export const startCast: CastingModule['startCast'] = (state, lib, seat, id, face
   spell.controller = seat;
   spell.stack = makeStackData({ kind: 'spell', text: info.text, confidence: info.confidence, castFrom: from });
   state.casting = { obj: spell.id, seat, checkpoint };
-  pushTask(state, task({ k: 'cast', obj: spell.id, sub: 'modes' }));
+  // CR 601.2b, 702.33a: whether it is kicked is said first; the modes and targets follow from it.
+  const kicker = kickerTask(state, lib, spell.id);
+  if (kicker) pushTasks(state, [kicker, task({ k: 'cast', obj: spell.id, sub: 'modes' })]);
+  else pushTask(state, task({ k: 'cast', obj: spell.id, sub: 'modes' }));
   return { ok: true };
 };
 
@@ -314,6 +318,8 @@ export const playLand: CastingModule['playLand'] = (state, lib, seat, id, face) 
 // ---------------------------------------------------------------------------------------------
 
 export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
+  // The custom task is the question whether the spell is kicked (kicker.ts).
+  if ((t as Task).k === 'custom') return runKicker(state, lib, t as Task);
   const obj = findObject(state, t.obj);
   const st = obj?.stack;
   if (!obj || !st) {
@@ -405,7 +411,7 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
       return next('totalCost');
     case 'totalCost': {
       // CR 601.2f: the total cost is locked in; 601.2g-h: costs.ts takes the payment.
-      const cost = withModeCosts(state, lib, obj, steps, costs.totalCost(state, lib, obj.id));
+      const cost = withKicker(state, lib, obj, withModeCosts(state, lib, obj, steps, costs.totalCost(state, lib, obj.id)));
       pushTasks(state, [task({ k: 'pay', obj: obj.id, seat, cost }), task({ k: 'cast', obj: obj.id, sub: 'finish' })]);
       return;
     }
@@ -547,7 +553,7 @@ export function abandonCast(state: GameState): void {
   const casting = state.casting;
   if (!casting) return;
   const mine = (t: GameState['agenda'][number] | undefined): boolean =>
-    t !== undefined && (t.k === 'cast' || t.k === 'pay') && t.obj === casting.obj;
+    t !== undefined && (((t.k === 'cast' || t.k === 'pay') && t.obj === casting.obj) || isKickerTask(t, casting.obj));
   if (state.pending !== null && mine(state.agenda[state.agenda.length - 1])) dropPending(state);
   state.agenda = state.agenda.filter((t) => !mine(t));
   state.casting = null;
@@ -572,7 +578,8 @@ export function effectSteps(state: GameState, lib: CardLibrary, obj: GameObject)
       if (!d.subtypes.includes('Aura')) return [];
       return [{ op: 'attach', what: { t: 'self' }, to: { t: 'target', i: 0, req: auraTarget(d) } }];
     }
-    return d.abilities.flatMap((a) => (a.ir.kind === 'spell' ? a.ir.effect.steps : []));
+    // CR 702.33g: "if it was kicked" is answered as the spell is cast.
+    return settleKicked(obj, d.abilities.flatMap((a) => (a.ir.kind === 'spell' ? a.ir.effect.steps : [])));
   }
   const ability = st.ability;
   return ability && (ability.kind === 'activated' || ability.kind === 'triggered') ? ability.effect.steps : [];

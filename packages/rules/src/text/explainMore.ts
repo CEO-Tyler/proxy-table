@@ -7,6 +7,7 @@ import { KEYWORDS } from '../keywords.js';
 export function moreAdjectives(f: ObjectFilter): string[] {
   const out: string[] = [];
   if (f.damaged) out.push('damaged');
+  if (f.designation) out.push(f.designation);
   if (f.colorCount && f.colorCount[0] === '>=' && f.colorCount[1] === 2) out.push('multicolored');
   if (f.colorCount && f.colorCount[0] === '=' && f.colorCount[1] === 1) out.push('monocolored');
   return out;
