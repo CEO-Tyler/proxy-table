@@ -91,8 +91,20 @@ const noun: P<Noun> = (t, i, c) => {
 /** "or", commas, and "and" between plurals ("artifacts and enchantments you control" is their union). */
 const orJoin = alt(seq(punct(','), word('or')), seq(punct(','), word('and/or')), seq(punct(','), word('and')), word('or'), word('and/or'), word('and'), punct(','));
 
+/**
+ * "a Wizard, Dragon or a Knight card": an article before the last of a list of three or more adds
+ * nothing. Never after "and" ("a creature and a land" is two things), and not between two ("a
+ * Forest or an Island" is left to whoever reads the two halves).
+ */
+const lastWithArticle: P<unknown> = (t, i, c) => {
+  const before = t[i - 2];
+  if (!before || before.k !== 'punct' || before.p !== ',') return null;
+  return seq(alt(seq(punct(','), word('or')), word('or')), word('a', 'an'))(t, i, c);
+};
+const nounJoin = alt(lastWithArticle, orJoin);
+
 /** Nouns joined by "or" and commas: alternatives within one field only. */
-const nounGroup: P<Noun> = map(many(noun, orJoin, 1), (input) => {
+const nounGroup: P<Noun> = map(many(noun, nounJoin, 1), (input) => {
   let ns = input;
   if (ns.length === 1) return ns[0] as Noun;
   // "instant or sorcery spell", "artifact or creature card": the last noun's kind is everyone's.

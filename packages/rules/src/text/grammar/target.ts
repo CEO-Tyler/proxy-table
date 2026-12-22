@@ -10,10 +10,15 @@ import { RULES_WORDS } from './vocab.js';
 const req = (what: TargetReq['what'], min: number, max: number, extra: Partial<TargetReq> = {}): TargetReq =>
   ({ what, ...extra, min, max, text: '' });
 
+/** The most targets "any number of" stands for: more than a battlefield holds. */
+export const ANY_NUMBER = 99;
+
 /** "up to two", "two", or nothing (one). */
 const howMany: P<{ min: number; max: number }> = alt(
   map(seq(lit('up to'), number), ([, n]) => ({ min: 0, max: n })),
   map(lit('up to one'), () => ({ min: 0, max: 1 })),
+  // "any number of target creatures" (CR 115.1): none, or as many as there are.
+  map(lit('any number of'), () => ({ min: 0, max: ANY_NUMBER })),
   map(number, (n) => (n >= 1 ? { min: n, max: n } : null)),
   map(lit(''), () => ({ min: 1, max: 1 })),
 );

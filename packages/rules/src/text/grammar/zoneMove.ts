@@ -1,0 +1,61 @@
+// Zone changes an effect makes (CR 400.7, 110.2): back to a hand, onto the battlefield from a
+// graveyard, exile or a hand, and onto or under a library. How a permanent arrives is said after
+// "the battlefield", in any order: tapped, transformed, attacking, and under whose control.
+import type { StepIR } from '../../ir.js';
+import type { P } from './kit.js';
+import { alt, lit, many, map, seq, word } from './kit.js';
+import { filterPhrase } from './filter.js';
+import { count } from './quantity.js';
+import { objectRef } from './target.js';
+
+type Steps = StepIR[];
+type Move = Extract<StepIR, { op: 'move' }>;
+type How = Pick<Move, 'tapped' | 'transformed' | 'attacking' | 'under'>;
+
+const howPart: P<How> = alt<P<How>[]>(
+  // CR 508.4: put onto the battlefield attacking, it was never declared as an attacker.
+  map(lit('tapped and attacking'), () => ({ tapped: true as const, attacking: true as const })),
+  map(word('tapped'), () => ({ tapped: true as const })),
+  map(word('transformed'), () => ({ transformed: true as const })),
+  map(word('attacking'), () => ({ attacking: true as const })),
+  map(lit('under your control'), () => ({ under: 'you' as const })),
+  map(alt(lit("under its owner's control"), lit("under their owner's control"), lit("under their owners' control")), () => ({ under: 'owner' as const })),
+);
+
+/** Everything said about the arrival; saying one thing twice is not read. */
+const how: P<How> = map(many(howPart), (parts) => {
+  const out: How = {};
+  for (const p of parts) {
+    for (const key of Object.keys(p) as (keyof How)[]) {
+      if (out[key] !== undefined) return null;
+      (out as Record<string, unknown>)[key] = p[key];
+    }
+  }
+  return out;
+});
+
+/** The fields in one fixed order, so the same words give the same IR. */
+const arrive = (what: Move['what'], h: How): Move => ({
+  op: 'move', what, to: 'battlefield',
+  ...(h.tapped ? { tapped: true as const } : {}), ...(h.transformed ? { transformed: true as const } : {}),
+  ...(h.under ? { under: h.under } : {}), ...(h.attacking ? { attacking: true as const } : {}),
+});
+
+const ownersHand = alt(lit("to its owner's hand"), lit("to their owner's hand"), lit("to their owners' hands"), lit('to its owners hand'), lit("to their owner's hands"), lit('to your hand'));
+
+export const zoneMoves: P<Steps> = alt<P<Steps>[]>(
+  map(seq(word('return'), objectRef, ownersHand), ([, what]): Steps => [{ op: 'returnToHand', what }]),
+  // "return it to the battlefield transformed under its owner's control" (CR 712.14a).
+  map(seq(word('return'), objectRef, lit('to the battlefield'), how), ([, what, , h]): Steps => [arrive(what, h)]),
+  map(seq(word('put'), objectRef, lit('onto the battlefield'), how), ([, what, , h]): Steps => [arrive(what, h)]),
+  // "put a land card from your hand onto the battlefield": chosen as the effect resolves, not a
+  // target (CR 608.2d, 115.1). Only from the hand of the player the effect speaks to.
+  map(seq(word('put'), count, filterPhrase, lit('onto the battlefield'), how), ([, n, f, , h]): Steps | null => {
+    if (f.f.zone !== 'hand' || f.f.controller !== 'you') return null;
+    const { controller: _c, ...filter } = f.f;
+    return [{ op: 'chooses', who: 'you', filter, n }, arrive({ t: 'it' }, h)];
+  }),
+  map(seq(word('put'), objectRef, lit('into your hand')), ([, what]): Steps => [{ op: 'returnToHand', what }]),
+  map(seq(word('put'), objectRef, lit("on top of its owner's library")), ([, what]): Steps => [{ op: 'move', what, to: 'library', pos: 'top' }]),
+  map(seq(word('put'), objectRef, lit("on the bottom of its owner's library")), ([, what]): Steps => [{ op: 'move', what, to: 'library', pos: 'bottom' }]),
+);

@@ -216,9 +216,9 @@ function tokenText(spec: TokenSpec, n: Quantity, tapped?: true, attacking?: true
   const tappedWord = tapped && !attacking ? 'tapped ' : '';
   if (spec.copyOf) return "a token that's a copy of " + refText(spec.copyOf);
   if (spec.predefined) return count + ' ' + tappedWord + spec.predefined + ' ' + (many ? 'tokens' : 'token') + ta + tail;
-  if (spec.power === undefined && spec.name) return count + ' ' + tappedWord + spec.name + ' ' + (many ? 'tokens' : 'token') + ta + tail;
+  if (spec.power === undefined && spec.name && spec.types.length === 0) return count + ' ' + tappedWord + spec.name + ' ' + (many ? 'tokens' : 'token') + ta + tail;
   const colors = spec.colors.length === 0 ? 'colorless' : list(spec.colors.map((c: Color) => COLOR_NAMES[c]), 'and');
-  const words = [...spec.supertypes, statText(spec.power) + '/' + statText(spec.toughness), colors, ...spec.subtypes, ...spec.types, many ? 'tokens' : 'token'];
+  const words = [...spec.supertypes, ...(spec.power === undefined ? [] : [statText(spec.power) + '/' + statText(spec.toughness)]), colors, ...spec.subtypes, ...spec.types, many ? 'tokens' : 'token'];
   let out = count + ' ' + tappedWord + words.join(' ');
   if (spec.name) out += ' named ' + spec.name;
   if (spec.abilities.length > 0) out += ' with ' + grantedText(spec.abilities);
@@ -314,7 +314,7 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       const eq = equalTo(s.n);
       return one(eq ? src + ' damage ' + eq + ' to ' + refText(s.to) : src + ' ' + amountText(s.n) + ' damage to ' + refText(s.to) + amountTail(s.n));
     }
-    case 'destroy': case 'exile': case 'tap': case 'untap': case 'counter': case 'goad': return one(s.op + ' ' + refText(s.what));
+    case 'destroy': case 'exile': case 'tap': case 'untap': case 'counter': case 'goad': return one((s.op === 'tap' && s.orUntap ? 'tap or untap' : s.op) + ' ' + refText(s.what));
     case 'sacrifice': return one('sacrifice ' + refText(s.what));
     case 'returnToHand': return one('return ' + refText(s.what) + " to its owner's hand");
     case 'draw': {
@@ -322,7 +322,8 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       return one(who(s.who, 'draw', 'draws') + ' ' + (eq ? 'cards ' + eq : cardsText(s.n)));
     }
     case 'discard':
-      if (typeof s.n === 'object' && 'cards' in s.n && s.n.cards === 'hand') return one('discard your hand');
+      if (typeof s.n === 'object' && 'cards' in s.n && s.n.cards === 'hand') return one(s.who === 'you' ? 'discard your hand' : PLAYER_WORDS[s.who] + ' discards their hand');
+      if (s.filter) return one(who(s.who, 'discard', 'discards') + ' ' + (s.n === 1 ? aFilter(s.filter) : amountText(s.n) + ' ' + filterText(s.filter, true)) + (/cards?$/.test(filterText(s.filter)) ? '' : s.n === 1 ? ' card' : ' cards'));
       return one(who(s.who, 'discard', 'discards') + ' ' + cardsText(s.n));
     case 'mill': return one(who(s.who, 'mill', 'mills') + ' ' + cardsText(s.n));
     case 'scry': return one(who(s.who, 'scry', 'scries') + ' ' + amountText(s.n));
@@ -342,6 +343,16 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     case 'token': return one((s.under && s.under !== 'you' ? (s.under === 'targetPlayer' ? 'target player' : s.under === 'targetOpponent' ? 'target opponent' : PLAYER_WORDS[s.under]) + ' creates ' : 'create ') + tokenText(s.spec, s.n, s.tapped, s.attacking));
     case 'pump': {
       const verb = false ? 'get' : 'gets';
+      // "gets -0/-2 until end of turn for each +1/+1 counter on it".
+      const perCounter = (q: Quantity): { n: number; kind: string; on: Ref } | null => (isNum(q) ? null : 'countersOn' in q ? { n: 1, kind: q.kind, on: q.countersOn }
+        : 'times' in q && !isNum(q.of) && 'countersOn' in q.of ? { n: q.times, kind: q.of.kind, on: q.of.countersOn } : null);
+      const cp = perCounter(s.p);
+      const ct = perCounter(s.t);
+      const cq = cp ?? ct;
+      if (cq && (cp || s.p === 0) && (ct || s.t === 0)) {
+        const signed = (n: number): string => (n < 0 ? '-' + -n : '+' + n);
+        return one(refText(s.what) + ' gets ' + signed(cp?.n ?? 0) + '/' + signed(ct?.n ?? 0) + durText(s.dur) + ' for each ' + cq.kind + ' counter on ' + refText(cq.on));
+      }
       const each = perEach(s.p, s.t);
       if (each) return one(refText(s.what) + ' gets ' + ptText(each.p) + '/' + ptText(each.t) + durText(s.dur) + ' for each ' + filterText(each.each));
       if (next && next.op === 'grant' && next.what.t === 'it' && next.dur === s.dur) {
@@ -354,13 +365,15 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     case 'fight': return one(refText(s.a) + ' fights ' + refText(s.b));
     case 'search': {
       const many = s.n !== 1;
-      const what = (s.n === 1 ? article(filterText(s.filter)) : amountText(s.n) + ' ' + filterText(s.filter, true));
-      const card = /cards?$/.test(what) ? '' : many ? ' cards' : ' card';
-      return one('search your library for ' + what + card + (s.reveal ? ', reveal it' : '') + ', put ' + (many ? 'them' : 'it') + (s.to === 'battlefield' ? ' onto the battlefield' + (s.tapped ? ' tapped' : '') : ' into your hand'));
+      // More than one is always "up to": the searcher may find fewer (CR 701.23b).
+      const what = (s.n === 1 ? article(filterText(s.filter)) : 'up to ' + amountText(s.n) + ' ' + filterText(s.filter).replace(/ card$/, '') + ' cards');
+      const card = /cards?$/.test(what) ? '' : ' card';
+      const me = s.who === 'you';
+      return one((me ? 'search your' : PLAYER_WORDS[s.who] + ' searches their') + ' library for ' + what + card + (s.reveal ? (me ? ', reveal ' : ', reveals ') + (many ? 'them' : 'it') : '') + (me ? ', put ' : ', puts ') + (many ? 'them' : 'it') + (s.to === 'battlefield' ? ' onto the battlefield' + (s.tapped ? ' tapped' : '') : me ? ' into your hand' : ' into their hand'));
     }
-    case 'shuffle': return one('shuffle your library');
+    case 'shuffle': return one(s.who === 'you' ? 'shuffle your library' : PLAYER_WORDS[s.who] + ' shuffles their library');
     case 'move':
-      if (s.to === 'battlefield') return one('return ' + refText(s.what) + ' to the battlefield' + (s.transformed ? ' transformed' : '') + (s.under === 'owner' ? " under its owner's control" : s.under === 'you' ? ' under your control' : '') + (s.tapped ? ' tapped' : ''));
+      if (s.to === 'battlefield') return one('return ' + refText(s.what) + ' to the battlefield' + (s.transformed ? ' transformed' : '') + (s.under === 'owner' ? " under its owner's control" : s.under === 'you' ? ' under your control' : '') + (s.tapped && s.attacking ? ' tapped and attacking' : s.tapped ? ' tapped' : s.attacking ? ' attacking' : ''));
       if (s.to === 'library') return one('put ' + refText(s.what) + (s.pos === 'bottom' ? " on the bottom of its owner's library" : " on top of its owner's library"));
       return one('move ' + refText(s.what));
     case 'addMana': return one(addManaText(s));
@@ -374,8 +387,15 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     case 'prevent': return one('prevent all ' + (s.combat ? 'combat ' : '') + 'damage that would be dealt this turn'
       + (s.what ? (s.side === 'to' ? ' to ' : s.side === 'by' ? ' by ' : ' to and dealt by ') + refText(s.what) : ''));
     case 'choosePlayer': return one(s.from === 'opponent' ? 'choose an opponent' : 'choose a player');
-    case 'chooses': return one(PLAYER_WORDS[s.who] + (s.who === 'you' ? ' choose ' : ' chooses ') + (s.n === 1 ? aFilter(s.filter) : amountText(s.n) + ' ' + filterText(s.filter, true)) + (s.who === 'you' ? ' you control' : ' they control'));
-    case 'playerSacrifices': return one(PLAYER_WORDS[s.who] + ' sacrifices ' + (s.n === 1 ? aFilter(s.filter) : amountText(s.n) + ' ' + filterText(s.filter, true)));
+    case 'chooses':
+      // "put a land card from your hand onto the battlefield": the step after says where it goes.
+      if (s.filter.zone === 'hand') {
+        const { zone: _z, ...f } = s.filter;
+        const what = Object.keys(f).length === 0 ? '' : filterText(f, s.n !== 1) + ' ';
+        return one('choose ' + (s.n === 1 ? article(what + 'card') : amountText(s.n) + ' ' + what + 'cards') + ' from your hand');
+      }
+      return one(PLAYER_WORDS[s.who] + (s.who === 'you' ? ' choose ' : ' chooses ') + (s.n === 1 ? aFilter(s.filter) : amountText(s.n) + ' ' + filterText(s.filter, true)) + (s.who === 'you' ? ' you control' : ' they control'));
+    case 'playerSacrifices': return one(who(s.who, 'sacrifice', 'sacrifices') + ' ' + (s.all ? 'all ' + filterText(s.filter, true) + ' they control' : s.n === 1 ? aFilter(s.filter) : amountText(s.n) + ' ' + filterText(s.filter, true)));
     case 'pay': {
       const head = s.who === 'you' ? 'you may pay ' + costText(s.cost) : PLAYER_WORDS[s.who] + ' may pay ' + costText(s.cost);
       const then = s.then ? '. If ' + (s.who === 'you' ? 'you do' : 'they do') + ', ' + chainText(s.then.steps) : '';
@@ -392,7 +412,7 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       const rest = s.rest === 'bottom' ? 'the rest on the bottom of your library' : s.rest === 'graveyard' ? 'the rest into your graveyard' : 'the rest on top of your library';
       return one(top + ', ' + pick + ' and ' + rest);
     }
-    case 'impulse': return one('exile the top ' + cardsText(s.n) + ' of your library, you may play ' + (s.n === 1 ? 'it' : 'them') + (s.dur === 'untilEOT' ? ' this turn' : ' until the end of your next turn'));
+    case 'impulse': return one('exile the top ' + (s.n === 1 ? 'card' : cardsText(s.n)) + ' of your library, you may play ' + (s.n === 1 ? 'it' : 'them') + (s.dur === 'untilEOT' ? ' this turn' : s.dur === 'untilYourNextTurn' ? ' until your next turn' : ' until the end of your next turn'));
     case 'rule': {
       const words = { cantBlock: "can't block", cantAttack: "can't attack", cantBeBlocked: "can't be blocked", mustAttack: 'attacks if able', doesntUntap: "doesn't untap" }[s.rule];
       return one(refText(s.what) + ' ' + words + (s.dur === 'nextUntap' ? " during its controller's next untap step" : s.dur === 'untilEOT' ? ' this turn' : durText(s.dur)));
