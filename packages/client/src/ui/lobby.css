@@ -227,10 +227,11 @@
 .ptl .ptl-room-names:not(:empty)::before { content: ': '; }
 .ptl .ptl-room-seat-name + .ptl-room-seat-name::before { content: ', '; }
 .ptl .ptl-room-seat-name.away { text-decoration: line-through; text-decoration-color: var(--pt-danger, #e5645c); opacity: 0.75; }
+.ptl .ptl-room-seat-name.away.you { text-decoration: none; opacity: 1; }
 .ptl .ptl-room-watching.some { color: var(--pt-accent-2, #62b2ea); font-weight: 600; }
 .ptl .ptl-room-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .ptl .ptl-room-actions .ptl-btn { min-width: 84px; }
-.ptl .ptl-room-why { max-width: 190px; font-size: 12px; text-align: right; }
+.ptl .ptl-room-why { order: -1; max-width: 190px; font-size: 12px; text-align: right; }
 
 /* ---- the Create room window ---- */
 .ptl .ptl-overlay { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; overflow-y: auto; background: rgb(5 8 14 / 72%); }
@@ -503,10 +504,25 @@
   .ptl .ptl-roomrow { grid-template-columns: auto minmax(0, 1fr); }
   .ptl .ptl-room-actions { grid-column: 1 / -1; justify-content: stretch; }
   .ptl .ptl-room-actions .ptl-btn { flex: 1; }
-  .ptl .ptl-room-why { max-width: none; flex: 1 1 100%; text-align: left; }
+  .ptl .ptl-room-why { order: 0; max-width: none; flex: 1 1 100%; text-align: left; }
+  .ptl .ptl-room-meta { gap: 2px 14px; }
+  .ptl .ptl-room-meta > * + *::before { content: none; }
   .ptl .ptl-dialog-actions .ptl-btn { flex: 1; }
   .net-banner.ptl-net { flex-wrap: wrap; justify-content: center; border-radius: 14px; text-align: center; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ptl *, .ptl-net * { animation: none !important; transition: none !important; }
 }
+
+/* ---- Watching a free table: the table without a seat ----
+   Someone watching has no hand, no piles and nothing to press: their own area and the controls that
+   change the table are put away, and the players' areas take the whole table. (The server refuses
+   anything a watcher sends anyway; this only keeps dead buttons off the screen.) */
+main.table.watching { grid-template-rows: minmax(0, 1fr); }
+main.table.watching > section.me,
+main.table.watching > .resize-opp { display: none; }
+main.table.watching > .opponents { padding-bottom: 8px; }
+main.table.watching ~ aside.side .chat-form,
+main.table.watching ~ aside.side .turn-actions,
+main.table.watching ~ aside.side .tools { display: none; }
+main.table.watching ~ aside.side .phases { pointer-events: none; }

@@ -144,7 +144,7 @@ export function createRoomList(options: RoomListOptions): RoomListScreen {
         stateEl.classList.toggle('playing', row.started);
         setText(host, row.host === '' ? 'No host' : `Host: ${row.host}`);
         setText(players, row.players);
-        const shown = row.seats.map((s) => h(s.away ? 'span.ptl-room-seat-name.away' : 'span.ptl-room-seat-name', { title: s.away ? `${s.name} is disconnected` : '' }, s.name + (s.you ? ' (you)' : '')));
+        const shown = row.seats.map((s) => h(`span.ptl-room-seat-name${s.away ? '.away' : ''}${s.you ? '.you' : ''}`, { title: s.away ? `${s.name} is disconnected` : '' }, s.name + (s.you ? ' (you)' : '')));
         const key = row.seats.map((s) => `${s.name}|${s.away}|${s.you}`).join('\n');
         if (names.dataset.key !== key) {
           names.dataset.key = key;

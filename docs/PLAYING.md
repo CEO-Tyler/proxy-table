@@ -109,8 +109,8 @@ instructions. None of the three ways below has been tried with Proxy Table yet.
 
 **3. Port forwarding (least safe).** On your router, forward TCP port 8787 to the host computer. Friends
 open `http://` + your public IP address + `:8787`. Anyone on the internet can then reach the program,
-nothing is encrypted, and the 4-letter room code is the only lock. Remove the forwarding when you are
-done.
+nothing is encrypted, and there is no lock: whoever opens the address sees the list of rooms and can
+join or watch any of them. Remove the forwarding when you are done.
 
 ## Choose your Cockatrice folder
 
@@ -147,24 +147,44 @@ numbers of cards.
 - Cards missing from your card database are counted on the deck ("1 missing"), named once you pick it,
   and show as placeholders.
 
-## Join a room and start
+## Create, join or watch a room
 
-1. Type your name. No two players in a room can have the same name, and the name is how you get your seat back. If you join before the start under the name of a player who is disconnected, you take that seat. If that player is connected, you are told to pick another name.
-2. One person presses **Make a new code** and tells the others the 4 letters. Everyone else types them.
-   In the waiting room the code is shown large; **Copy code** copies it to send to friends (if the
-   browser will not copy, it selects the code: press Ctrl+C).
-3. Pick your deck and press **Join**. (You can also join first and pick the deck in the waiting room.)
-   Each player in the waiting room has a plate that shows **Deck chosen** or **Choosing a deck…**,
-   whether they are connected, and their commander; the line beside **Start game** says whom it is
-   waiting for.
-4. In the waiting room anyone can change the **game settings**, and everyone sees them:
+After your folder has loaded you see the **list of rooms** on this server. It updates by itself:
+there is nothing to reload, and no code to type or pass on. Everyone who can open the game's address
+sees the same list.
+
+Each room shows its name, whether it is a **Free table** or a **Rules table**, who the host is, how many
+of the 4 seats are taken and by whom (a crossed-out name is a player who is disconnected), how many
+people are watching, whether it is **Waiting to start** or **In progress**, and how long ago it was made.
+
+1. Type **your name**. It is remembered for next time. No two players in a room can have the same name.
+2. To start a new room, press **Create room** at the top. Choose **Free table** or **Rules table**, give
+   the room a name if you like (otherwise it is called "*your name*'s room"), and press **Create room**.
+   You are now in its waiting room as the host, and your friends see the room appear in their list.
+3. To play in a friend's room, press **Join** on its row. Join is there while a seat is free and the
+   game has not started.
+4. To only look, press **Watch** on any row, started or not. You need no name and no deck. A watcher
+   sees what every player at the table can see: no hands, no library cards, no face-down cards. A
+   watcher cannot move anything or write in the chat. Up to 8 people can watch a room, and the players
+   see "2 watching" at the top.
+5. In the waiting room, pick your deck. Each player has a plate that shows **Deck chosen** or
+   **Choosing a deck…**, whether they are connected, and their commander; the line beside
+   **Start game** says whom it is waiting for. The top of the waiting room names the room and its host.
+   If the host leaves before the start, the next player becomes the host.
+6. In the waiting room anyone can change the **game settings**, and everyone sees them:
    - **Starting life:** 20, 30 or 40. It is 40 unless changed.
    - **Untap automatically** at the start of a turn, and **draw automatically** in the draw step. Both
      are on.
    - **The first player skips the first draw:** on with 2 players and off with 3 or 4, until someone
      ticks or unticks it.
-5. When everyone has a deck, anyone presses **Start game**. Rooms hold up to 4 players, and nobody new
-   can join after the start. You can start alone to try things out.
+7. When everyone has a deck, anyone presses **Start game**. Rooms hold up to 4 players, and nobody new
+   can take a seat after the start (they can still watch). The room stays in the list as
+   **In progress**. You can start alone to try things out.
+
+**Leave room** (in a game: **Leave**) always brings you back to the list of rooms.
+
+The waiting room also shows a link that opens the game straight at that room. With your name already
+known it walks right in; otherwise it marks the room in the list.
 
 If something goes wrong:
 
@@ -173,24 +193,25 @@ If something goes wrong:
 - Reloading the page brings you back to your seat. On an `http://` address you choose the folder again
   first. If you type a different name when you come back, your seat takes the new name (unless another
   player in the room already has it).
-- If a room refuses you (it is full, or the name is taken), you go back to the join form with the reason.
-- If the host restarted the program, the old game is gone. You are put in a new waiting room with the
-  same code and a note saying so.
-- After the start, if you closed the tab or the browser crashed, open the address again, type the
-  **same name** and the **room code**, and press **Join**. You don't need your deck. The log tells everyone that your seat was
-  rejoined from a new browser. Anyone who knows the room code and your name could do this while you are
-  away, so share the code only with friends.
+- If a room refuses you (it is full, or the name is taken), you go back to the list of rooms with the reason.
+- If the host restarted the program, the old rooms are gone. You are back on the list of rooms with a
+  note saying that the room is no longer open; create a new one.
+- After the start, if you closed the tab or the browser crashed, open the address again and type the
+  **same name**. Your room now has a **Rejoin** button: press it. You don't need your deck. The log tells everyone that your seat was
+  rejoined from a new browser. Anyone who can open the game's address and types your name could do this
+  while you are disconnected, so give the address only to friends.
 - If it says you are still connected, the server hasn't noticed yet that you left. Close other tabs of
   the game, wait a minute and try again.
 - Before the start, **Leave room** gives up your seat, and a seat whose player has been disconnected for
   60 seconds is freed. So if you dropped out before the start, just join again as usual (if the room
-  says it is full, wait a minute). After the start your seat is kept: press **Leave**, then join the same room code
-  with the same name to return.
+  says it is full, wait a minute). After the start your seat is kept: press **Leave**, and the room in
+  the list has a **Rejoin** button for you.
 - If the player whose turn it is has disconnected, anyone can press **Pass turn** for them. The log says it
   was done for a disconnected player.
 - A started game that everyone has disconnected from is kept for 30 minutes. If only one player was ever
   in it, it is kept for 5 minutes. If the host is full of rooms, a room nobody is in can be removed sooner.
-- To play another game, everyone leaves and joins a new room code.
+- A room that everyone has left before the start disappears from the list at once.
+- To play another game, everyone leaves and someone creates a new room.
 
 ## Playing
 
@@ -304,10 +325,10 @@ setting too.
 
 ## Playing with rules
 
-When you make a new room, the join form offers two ways to play: **Free table** (you move the cards,
-nothing is enforced) and **Rules table** (the game enforces turns, mana and combat). Only the first
-person to join a room code decides; everyone sees "This room plays with the rules engine" in the waiting
-room. With **Free table** you get the normal table, where nothing is ever checked.
+When you press **Create room**, you choose between two ways to play: **Free table** (you move the cards,
+nothing is enforced) and **Rules table** (the game enforces turns, mana and combat). The person who
+creates the room decides; the list of rooms says which kind each room is, and everyone sees "This room
+plays with the rules engine" in the waiting room. With **Free table** you get the normal table, where nothing is ever checked.
 
 **In the waiting room**
 
@@ -408,8 +429,8 @@ room. With **Free table** you get the normal table, where nothing is ever checke
   either.
 - **Concede** (under **More**) leaves the game: you lose and the others play on. Your cards leave the game with you.
 - If a player disconnects and the game waits for them, **Answer for …** gives their usual answer so the
-  game can go on. Rejoin the same room with the same name to come back.
-- **Watch** on the join form lets someone follow a rules game without a seat; they see no hands. The
+  game can go on. They press **Rejoin** on the room in the list to come back.
+- **Watch** in the list of rooms lets someone follow a rules game without a seat; they see no hands. The
   dock then only says whom the game is waiting for: there is nothing to press, and a watcher is never
   called with a sound or a flashing tab.
 
