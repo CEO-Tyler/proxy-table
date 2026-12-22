@@ -7,7 +7,7 @@ import { createRoomClient, type RoomClient } from '../net/roomClient.js';
 import { openRoomFeed, type RoomFeed } from '../net/roomFeed.js';
 import type { OverrideFile } from '@proxytable/rules';
 import { deckCardData } from '../net/rulesCards.js';
-import { adaptView, deckRefs, withEngineCards } from './rules/adapter.js';
+import { adaptView, deckRefs, tokenEntries, withEngineCards } from './rules/adapter.js';
 import { RulesController } from './rules/controller.js';
 import { noteSend } from '../net/serverBus.js';
 import { browserStrings, createSeatStore, type SavedSession } from '../net/seatStore.js';
@@ -71,6 +71,8 @@ export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServic
   let rulesGame: RulesController | null = null;
   /** The card index of a rules game, which also knows what the engine reads on cards the index lacks. */
   let rulesIndex: CardIndex | null = null;
+  /** Which entry of this player's card database a token is: its picture (rules/adapter.ts). */
+  let tokenEntry: ReturnType<typeof tokenEntries> | undefined;
   const banner = createNetBanner(document.body, { retry: () => client?.retry(), leave: () => leave() });
 
   function closeTable(): void {
@@ -186,8 +188,9 @@ export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServic
         rules = rulesGame;
         const game = rulesGame;
         rulesIndex ??= withEngineCards(index, () => game.view);
+        tokenEntry ??= tokenEntries(index);
         const mine = rulesView.viewer === null ? [] : [...(deck?.summary.cards ?? [])];
-        shown = adaptView(view, rulesView, { refs: deckRefs(rulesView.viewer, mine), tax: rules.tax, commanderSeats: rules.commanderSeats });
+        shown = adaptView(view, rulesView, { refs: deckRefs(rulesView.viewer, mine), tax: rules.tax, commanderSeats: rules.commanderSeats, tokenEntry });
       }
       const watchingFree = client.spectator && !rules;
       const name = info?.name ?? 'Room';

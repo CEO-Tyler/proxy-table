@@ -331,8 +331,14 @@ export interface ObjectView {
   zone: ZoneName;
   owner: Seat;
   controller: Seat;
-  /** Which card and face this is; null when the viewer may not know (face down). */
-  def: { key: DefKey; name: string; face: 'front' | 'back' } | null;
+  /**
+   * Which card and face this is; null when the viewer may not know (face down).
+   * entry: for a token, the name of the card-database entry it is ("Beast Token" for a Beast), when
+   * the room has one (tokenDefs.ts): the entry whose picture to show.
+   * made: for a token, what it was made as (CR 111.4), before any effect changed it: what a client
+   * compares with its own card database to find a picture when the room has no entry for it.
+   */
+  def: { key: DefKey; name: string; face: 'front' | 'back'; entry?: string; made?: TokenPrint } | null;
   /** The physical card, for commander bookkeeping; null for tokens and for hidden cards. */
   card: CardKey | null;
   tapped: boolean;
@@ -340,6 +346,18 @@ export interface ObjectView {
   counters: Record<string, number>;
   /** The engine's reading of the object (CardView.rules in docs section 5.2); null when def is null. */
   rules: ObjectRulesView | null;
+}
+
+/** A token as it was made (CR 111.4): its own characteristics, as card data writes them. */
+export interface TokenPrint {
+  supertypes: string[];
+  types: string[];
+  subtypes: string[];
+  colors: Color[];
+  /** "3/3"; a star where the effect computes the number ("*" + "/" + "*"); null for a token that is no creature. */
+  pt: string | null;
+  /** One entry per ability, as its text was written. */
+  text: string[];
 }
 
 export interface ObjectRulesView {

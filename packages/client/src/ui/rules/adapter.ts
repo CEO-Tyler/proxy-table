@@ -4,7 +4,8 @@
 // SeatView brings everything about the game. Rules-only details (P/T, damage, the stack, prompts)
 // are read straight from the SeatView by the rules features.
 import type { CardRef, CardView, Phase, PlayerSummary, PlayerView } from '@proxytable/shared';
-import type { ObjectRulesView, ObjectView, SeatView, Step } from '@proxytable/rules';
+import { parsePT, parseTypeLine } from '@proxytable/rules';
+import type { ObjectRulesView, ObjectView, SeatView, Step, TokenPrint } from '@proxytable/rules';
 import type { CardIndex, IndexCard } from '../../data/cardIndex.js';
 
 /** The manual table's phase for each step (CR 500.1): the turn bar and sounds read phases. */
@@ -37,6 +38,8 @@ export function deckRefs(seat: number | null, refs: readonly CardRef[]): RefBook
 
 export interface AdaptOptions {
   refs?: RefBook;
+  /** The name of the viewer's own card-database entry for a token, when it has one (tokenEntries). */
+  tokenEntry?: (obj: ObjectView) => string | null;
   /** Commander tax in mana by commander card key, when known (the view does not carry it). */
   tax?: ReadonlyMap<string, number>;
   /** The seat each commander card key belongs to, remembered across views (CR 903.10a damage). */
@@ -51,15 +54,108 @@ export function cardOf(obj: ObjectView, opts: AdaptOptions = {}): CardView {
     const tax = opts.tax?.get(obj.card) ?? 0;
     if (tax > 0) counters.tax = tax;
   }
+  // A token is shown as the card-database entry it is, when the viewer's database has one: that
+  // entry's picture, instead of a face drawn from what the engine reads.
+  const entry = obj.def && obj.kind === 'token' ? (opts.tokenEntry?.(obj) ?? null) : null;
   return {
     iid: obj.id,
-    ref: obj.def ? refs(obj.def.name, obj.owner) : null,
+    ref: obj.def ? refs(entry ?? obj.def.name, obj.owner) : null,
     owner: obj.owner,
     tapped: obj.tapped,
     faceDown: obj.faceDown || obj.def === null,
     counters,
     token: obj.kind === 'token' || obj.rules?.token === true,
     commander: obj.rules?.commander === true,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Which entry of the viewer's own card database a token is
+// ---------------------------------------------------------------------------------------------
+
+/** "Beast Token ", "Beast (Token)" and "Beast" are all the token "beast" (the rules engine's tokenBaseName). */
+const baseName = (name: string): string => name.trim().replace(/\s+/g, ' ').replace(/ token$/i, '').replace(/ \(token\)$/i, '').toLowerCase();
+
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => {
+  const x = [...new Set(a.map((s) => s.toLowerCase()))].sort();
+  const y = [...new Set(b.map((s) => s.toLowerCase()))].sort();
+  return x.length === y.length && x.every((s, i) => s === y[i]);
+};
+
+/**
+ * The abilities of a token as a list that compares: lower case, reminder text gone, a line of
+ * keywords split up, and "this token" / "this artifact" / "this creature" all the same words.
+ */
+export function abilityKey(lines: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const raw of lines.flatMap((l) => l.split('\n'))) {
+    const line = raw.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase()
+      .replace(/\bthis (token|artifact|creature|permanent|enchantment|land)\b/g, 'this').replace(/[.]+$/, '');
+    if (line === '') continue;
+    // "Flying, haste": keywords on one line. A line with a cost or a sentence stays whole.
+    if (!/[:.]/.test(line) && !/\b(when|whenever|at the|if)\b/.test(line)) out.push(...line.split(/\s*[,;]\s*/).filter((s) => s !== ''));
+    else out.push(line);
+  }
+  return out.sort();
+}
+
+function sameStats(printed: string | undefined, made: string | null): boolean {
+  const a = parsePT(printed);
+  const b = parsePT(made ?? undefined);
+  if (a === null || b === null) return a === b;
+  const same = (x: { n: number; star: boolean }, y: { n: number; star: boolean }): boolean => (x.star || y.star ? x.star === y.star : x.n === y.n);
+  return same(a.power, b.power) && same(a.toughness, b.toughness);
+}
+
+/** Whether a card-database entry is this very token: types, colours, power and toughness, abilities. */
+export function isSameToken(card: IndexCard, made: TokenPrint): boolean {
+  const type = parseTypeLine(card.typeLine, card.mainType);
+  if (!sameSet(type.types, made.types) || !sameSet(type.subtypes, made.subtypes) || !sameSet(type.supertypes, made.supertypes)) return false;
+  if (!sameSet(card.colors, made.colors) || !sameStats(card.pt, made.pt)) return false;
+  const a = abilityKey([card.text ?? '']);
+  const b = abilityKey(made.text);
+  return a.length === b.length && a.every((s, i) => s === b[i]);
+}
+
+/**
+ * Finds the viewer's own card-database entry for a token: the entry the room names, when this
+ * database has it; otherwise the token entry of this database that is the same token (name, types,
+ * colours, power and toughness, abilities). Tokens files tell tokens of one name apart by spaces
+ * after it ("Beast Token", "Beast Token "), so every entry of the name is tried. null: no entry,
+ * and the token is drawn from what the engine reads. Works with whatever token entries the
+ * database has: a tokens file, the custom sets' own tokens, or none.
+ */
+export function tokenEntries(index: Pick<CardIndex, 'byName'>): (obj: ObjectView) => string | null {
+  let byBase: Map<string, IndexCard[]> | null = null;
+  const candidates = (name: string): IndexCard[] => {
+    if (!byBase) {
+      byBase = new Map();
+      for (const card of index.byName.values()) {
+        if (!card.isToken) continue;
+        const key = baseName(card.name);
+        const list = byBase.get(key);
+        if (list) list.push(card);
+        else byBase.set(key, [card]);
+      }
+    }
+    return byBase.get(baseName(name)) ?? [];
+  };
+  const decided = new Map<string, string | null>();
+  return (obj) => {
+    const def = obj.def;
+    if (!def || obj.kind !== 'token') return null;
+    const key = [def.name, def.entry ?? '', JSON.stringify(def.made ?? null)].join('\x02');
+    const known = decided.get(key);
+    if (known !== undefined) return known;
+    let found: string | null = null;
+    const named = def.entry === undefined ? undefined : index.byName.get(def.entry);
+    if (named && (!def.made || isSameToken(named, def.made))) found = named.name;
+    else if (def.made) {
+      const made = def.made;
+      found = candidates(def.name).find((card) => isSameToken(card, made))?.name ?? null;
+    }
+    decided.set(key, found);
+    return found;
   };
 }
 
