@@ -35,7 +35,7 @@ export function amountShields(state: GameState): (PreventionShield & { left: num
   return (state.shields ?? []).filter(isAmount).filter((s) => s.turn === state.turn.number && s.left > 0);
 }
 
-function covers(s: PreventionShield, hit: ShieldHit, target: Derived | null, combat: boolean): boolean {
+export function covers(s: PreventionShield, hit: ShieldHit, target: Derived | null, combat: boolean): boolean {
   if (hit.unpreventable || (s.combat && !combat)) return false;   // CR 615.12
   if ('player' in hit.to) return (s.seats ?? []).includes(hit.to.player);
   if (!target) return false;

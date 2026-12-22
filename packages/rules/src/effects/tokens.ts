@@ -10,7 +10,9 @@ import { findObject, opponentsOf } from '../state.js';
 import * as zones from '../zones.js';
 import { attach } from './permanents.js';
 import type { Out, Run } from './context.js';
-import { MANUAL, objectsOf, players, quantity, whole } from './context.js';
+import { MANUAL, askFor, objectsOf, players, quantity, whole } from './context.js';
+import type { Answer } from '../prompts.js';
+import { markUsed, orderPrompt, tokenPlan } from '../replace.js';
 
 /** The most tokens one instruction makes, and the most permanents the engine will fill a battlefield to (docs section 7). */
 export const MAX_TOKENS = 100;
@@ -73,13 +75,37 @@ function sourceDefOf(run: Run): CardDef | undefined {
   return key ? findDef(lib, key) : undefined;
 }
 
-export function makeTokens(run: Run, step: Extract<StepIR, { op: 'token' }>): Out {
+export function makeTokens(run: Run, step: Extract<StepIR, { op: 'token' }>, answers: Answer[] | null = null): Out {
   const { state, lib, memo } = run;
   const n = whole(quantity(run, step.n));
   const def = tokenDefOf(run, step.spec);
   if (n === null || !def || run.blind) return MANUAL('Create the token' + (step.spec.name ? ' (' + step.spec.name + ')' : '') + ': the engine could not work out what it is or how many.');
+  // "If one or more tokens would be created under your control, twice that many ..." (CR 614.1a):
+  // what each player really creates, in the order that player chose when two or more effects apply
+  // (CR 616.1; the picks so far are in memo.scr). Nothing is created before every order is known.
+  const picks = Array.isArray(memo.scr) ? [...(memo.scr as number[])] : [];
+  if (answers && answers[0]?.k === 'replacement') picks.push(answers[0].choice);
+  const picker = { picks, used: 0 };
+  const seats = players(run, step.under ?? 'you', step.underRef);
+  const plans: ReturnType<typeof tokenPlan>[] = [];
+  for (const seat of seats) {
+    const plan = tokenPlan(state, lib, seat, [{ def, n }], picker, (spec, q) => {
+      const d = tokenDefOf(run, spec);
+      const k = whole(quantity(run, q));
+      const blind = run.blind;
+      run.blind = null;
+      return d && k !== null && !blind ? { def: d, n: k } : null;
+    });
+    if (plan.ask) {
+      memo.scr = picks;
+      return askFor(run, orderPrompt(state, { seat, options: plan.ask.map((o) => o + ' (tokens you would create)') }));
+    }
+    plans.push(plan);
+  }
+  for (const plan of plans) for (const c of plan.applied) markUsed(state, c);
   const made: ObjId[] = [];
-  for (const seat of players(run, step.under ?? 'you', step.underRef)) {
+  const byHand: string[] = plans.flatMap((p) => p.byHand);
+  for (const [k, seat] of seats.entries()) {
     const room = Math.max(0, MAX_BATTLEFIELD - state.zones.battlefield.length);
     let attacking: Target | null = null;
     if (step.attacking && state.turn.combat && state.turn.active === seat) {
@@ -90,7 +116,11 @@ export function makeTokens(run: Run, step: Extract<StepIR, { op: 'token' }>): Ou
       // "attacking defending player": that player, also when the source attacks one of their planeswalkers or battles (CR 506.2).
       if (step.attackingPlayer && src) attacking = { player: src.defender };
     }
-    made.push(...zones.createToken(state, lib, def, seat, { n: Math.min(n, MAX_TOKENS, room), tapped: step.tapped === true, attacking }));
+    // A token an effect added is only created: "tapped and attacking" is said of the tokens the instruction makes.
+    for (const g of plans[k]?.groups ?? []) {
+      const left = Math.max(0, MAX_BATTLEFIELD - state.zones.battlefield.length);
+      made.push(...zones.createToken(state, lib, g.def, seat, { n: Math.min(g.n, MAX_TOKENS, room, left), tapped: !g.added && step.tapped === true, attacking: g.added ? null : attacking }));
+    }
   }
   if (step.attachTo) {
     // "a token attached to target creature" (CR 303.4f, 301.5): attached as it is made, where the rules allow.
@@ -98,5 +128,5 @@ export function makeTokens(run: Run, step: Extract<StepIR, { op: 'token' }>): Ou
     if (to !== undefined) for (const id of made) attach(state, lib, id, to);
   }
   memo.them = made;
-  return 'next';
+  return byHand.length > 0 ? byHand.map((text) => ({ op: 'manual' as const, text })) : 'next';
 }

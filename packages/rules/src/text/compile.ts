@@ -4,6 +4,7 @@
 // never assumed (section 3.1): a manual step or an unread cost part makes it 'partial'; a target
 // phrase that was not understood makes it 'none' (targets are never guessed); a line nothing
 // reads is an 'unread' ability with its words kept.
+import { anchored } from './anchors.js';
 import type { Card } from '@proxytable/shared';
 import type { AbilityIR, CompiledCard, CompiledFace, Confidence, CostIR, CostPart, EffectIR, PlayerRef, Ref, Span, StepIR } from '../ir.js';
 import { minConfidence } from '../ir.js';
@@ -1023,7 +1024,8 @@ export function compileFace(printed: Card, file?: OverrideFile | null, opts: Com
       rewritten.add(p.line);
     }
     try {
-      const made = compilePiece(p, f, lo);
+      // (A line under an anchor word is not an ability that simply applies: anchors.ts.)
+      const made = anchored(compilePiece(p, f, lo), p.label, card.text);
       // On a permanent each line is an ability of its own (CR 113.2c). A line that reads as none,
       // and that begins "Then" or speaks of "that creature" without saying which, goes on from the
       // triggered or activated ability on the line above (CR 608.2c), whatever comes of reading

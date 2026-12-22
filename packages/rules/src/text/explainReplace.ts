@@ -1,0 +1,88 @@
+// Replacement effects in words (grammar/replacement.ts reads them back): "If a creature you
+// control would die, exile it instead", "If one or more tokens would be created under your
+// control, twice that many of those tokens are created instead".
+import type { Duration, ObjectFilter, Quantity, Ref, ReplacementIR, StepIR, TokenSpec } from '../ir.js';
+import { COLOR_NAMES } from './grammar/vocab.js';
+
+/** What explain.ts lends: its own words for descriptions, references, durations and tokens. */
+export interface ReplaceWords {
+  a: (f: ObjectFilter) => string;
+  many: (f: ObjectFilter) => string;
+  ref: (r: Ref) => string;
+  dur: (d: Duration) => string;
+  token: (spec: TokenSpec, n: Quantity) => string;
+}
+
+const NUMBERS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const num = (n: number): string => NUMBERS[n] ?? String(n);
+
+/** "a red source you control": a description that has nothing but a colour, a controller and "another" is a source. */
+function sourceText(f: ObjectFilter | 'self', w: ReplaceWords): string {
+  if (f === 'self') return '~';
+  const keys = Object.keys(f).filter((k) => k !== 'colors' && k !== 'controller' && k !== 'other');
+  if (keys.length > 0) return f.other ? 'another ' + w.a({ ...f, other: undefined } as ObjectFilter).replace(/^an? /, '') : w.a(f);
+  const color = f.colors && f.colors[0] ? COLOR_NAMES[f.colors[0]] + ' ' : '';
+  return (f.other ? 'another ' : color ? 'a ' : 'a ') + color + 'source' + (f.controller === 'you' ? ' you control' : f.controller === 'opponent' ? ' an opponent controls' : '');
+}
+
+const thing = (what: ObjectFilter | 'self', w: ReplaceWords): string => {
+  if (what === 'self') return '~';
+  return what.other ? 'another ' + w.a({ ...what, other: undefined } as ObjectFilter).replace(/^an? /, '') : w.a(what);
+};
+
+function damageWords(r: ReplacementIR, source: string, when: string): string | null {
+  const m = r.match;
+  if (r.apply.k !== 'change') return null;
+  const to = m.recipient === 'player' ? ' to a player' : m.recipient === 'permanent' ? ' to a permanent' : m.player === 'eachOpponent' ? ' to an opponent' : m.player === 'you' ? ' to you'
+    : m.what !== undefined ? ' to a creature' : ' to a permanent or player';
+  const how = (r.apply.times ?? 1) === 2 ? 'double that damage' : 'that much damage plus ' + (typeof r.apply.by === 'number' ? r.apply.by : 0);
+  return 'if ' + source + ' would deal ' + (m.combat === true ? 'combat ' : m.combat === false ? 'noncombat ' : '') + 'damage' + to + when + ', it deals ' + how + ' instead';
+}
+
+/** A replacement ability in words, or null when it is none of this file's. */
+export function replacementMore(r: ReplacementIR, w: ReplaceWords): string | null {
+  const a = r.apply;
+  const m = r.match;
+  const once = r.limit === 'oncePerTurn' ? 'Once each turn, if ' : 'If ';
+  if (r.event === 'zoneChange' && m.what !== undefined && (a.k === 'moveInstead' || a.k === 'returnInstead')) {
+    const head = once + thing(m.what, w) + ' would die, ';
+    if (a.k === 'moveInstead') return a.to === 'exile' ? head + 'exile it instead' : null;
+    return head + 'instead return it to the battlefield' + (a.tapped ? ' tapped' : '') + (a.counters ? ' with ' + (a.counters.n === 1 ? 'a' : num(a.counters.n)) + ' ' + a.counters.kind + ' counter' + (a.counters.n === 1 ? '' : 's') + ' on it' : '');
+  }
+  if (r.event === 'token' && (a.k === 'change' || a.k === 'also')) {
+    const head = 'If one or more ' + (m.what !== undefined && m.what !== 'self' ? w.many(m.what) : 'tokens') + ' would be created under your control, ';
+    if (a.k === 'change') return head + 'twice that many of those tokens are created instead';
+    return head + 'those tokens plus ' + w.token(a.token, a.n).replace(/^an? /, 'an additional ') + ' are created instead';
+  }
+  if (r.event === 'counters' && a.k === 'change' && m.what !== undefined && m.counter !== undefined) {
+    const n = (a.times ?? 1) === 2 ? 'twice that many' : 'that many plus ' + num(typeof a.by === 'number' ? a.by : 0);
+    return 'If one or more ' + m.counter + ' counters would be put on ' + thing(m.what, w) + ', ' + n + ' ' + m.counter + ' counters are put on it instead';
+  }
+  if (r.event === 'damage' && a.k === 'change') {
+    const s = damageWords(r, m.source === undefined ? 'a source' : sourceText(m.source, w), '');
+    return s === null ? null : 'I' + s.slice(1);
+  }
+  if (r.event === 'life' && a.k === 'change' && m.life === 'gain') {
+    return 'If you would gain life, you gain ' + ((a.times ?? 1) === 2 ? 'twice that much life' : 'that much life plus ' + (typeof a.by === 'number' ? a.by : 0)) + ' instead';
+  }
+  if (r.event === 'draw' && a.k === 'change') return 'If you would draw a card, draw ' + num(a.times ?? 1) + ' cards instead';
+  if (r.event === 'scry' && a.k === 'instead') {
+    const s = a.effect.steps[0];
+    if (!s || s.op !== 'loseLife' || typeof s.n !== 'number') return null;
+    return m.attachedController ? "If enchanted creature's controller would scry, that player loses " + s.n + ' life instead' : 'If you would scry, you lose ' + s.n + ' life instead';
+  }
+  if (r.event === 'triggerFires' && m.source !== undefined) return 'If a triggered ability of ' + thing(m.source, w) + ' triggers, that ability triggers an additional time';
+  return null;
+}
+
+/** A 'replace' instruction in words. */
+export function replaceStep(s: Extract<StepIR, { op: 'replace' }>, w: ReplaceWords): string {
+  const r = s.rep;
+  if (r.event === 'zoneChange' && s.what) return 'if ' + w.ref(s.what) + ' would die this turn, exile it instead';
+  if (r.event === 'damage') {
+    if (s.from) return damageWords(r, w.ref(s.from), ' this turn') ?? 'a replacement effect';
+    const body = damageWords(r, r.match.source === undefined ? 'a source' : sourceText(r.match.source, w), s.dur === 'untilEOT' ? ' this turn' : '') ?? 'a replacement effect';
+    return s.dur === 'untilEOT' ? body : w.dur(s.dur).trim() + ', ' + body;
+  }
+  return 'a replacement effect applies ' + w.dur(s.dur).trim();
+}
