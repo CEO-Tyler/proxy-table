@@ -2,6 +2,9 @@
 // the coverage report).
 import type { CostIR, EffectIR, StepIR } from '../ir.js';
 
+/** A combat cost the engine pays itself: mana only (rules.ts payableByEngine, kept here so this file imports no engine module). */
+const payableByEngine = (cost: CostIR): boolean => cost.parts.length === 0 && !cost.tap && !cost.untap && !(cost.mana ?? []).some((s) => s.kind === 'x');
+
 /** For the confirm prompt and tests: whether every instruction of an effect has an executor (none is manual). */
 export function fullyAutomatic(steps: readonly StepIR[]): boolean {
   const ok = (e: EffectIR | undefined): boolean => e === undefined || fullyAutomatic(e.steps);
@@ -40,6 +43,7 @@ export function isAutomatic(a: import('../ir.js').AbilityIR): boolean {
     if (s.op === 'pay' || s.op === 'if') return (s.op === 'if' ? s.cond.c !== 'manual' : costOk(s.cost)) && stepsOk(s.then?.steps ?? []) && stepsOk(s.otherwise?.steps ?? []);
     if (s.op === 'delayed') return stepsOk(s.body.steps);
     if (s.op === 'addMana') return s.restriction?.k !== 'manual';
+    if (s.op === 'combatRule') return !('cost' in s.rule) || payableByEngine(s.rule.cost);
     return true;
   });
   switch (a.kind) {
@@ -49,7 +53,7 @@ export function isAutomatic(a: import('../ir.js').AbilityIR): boolean {
     case 'triggered': return a.ifCond?.c !== 'manual' && stepsOk(a.effect.steps);
     case 'static':
       return a.cond?.c !== 'manual' && a.mods.every((m) => ('rule' in m
-        ? m.rule.k !== 'manual' && m.rule.k !== 'mustBlock' && m.rule.k !== 'castFrom'
+        ? m.rule.k !== 'manual' && m.rule.k !== 'castFrom' && !((m.rule.k === 'attackCost' || m.rule.k === 'blockCost') && !payableByEngine(m.rule.cost))
         : m.modify.k !== 'addAbilities' || nested(m.modify.abilities)));
     case 'replacement': return ['entersTapped', 'entersWithCounters', 'moveInstead', 'prevent'].includes(a.rep.apply.k) && (a.rep.event === 'enter' || a.rep.event === 'zoneChange' || a.rep.event === 'damage');
     case 'deckRule': return true;

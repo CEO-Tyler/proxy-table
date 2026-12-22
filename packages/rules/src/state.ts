@@ -654,6 +654,21 @@ export interface RuleEffect {
 }
 
 /**
+ * A combat rule made by a resolved effect for a while (CR 611.2, StepIR combatRule): objs is fixed
+ * when the effect begins (CR 611.2c). whom is the creature a mustBlock speaks of. combat: it ends
+ * with the combat phase it was made in. Ended like a RuleEffect otherwise (turn.ts).
+ */
+export interface CombatRuleEffect {
+  id: string;
+  rule: Exclude<import('./ir.js').CombatRuleIR, { k: 'mustBlock' }> | { k: 'mustBlock'; whom: ObjId | null };
+  objs: ObjId[];
+  controller: Seat;
+  duration: EffectDuration;
+  createdTurn: number;
+  combat?: true;
+}
+
+/**
  * A prevention effect from a resolved spell or ability that lasts for the turn it was made in
  * (CR 615.1): all damage, or all combat damage, to and/or by some objects, or to and by everything.
  */
@@ -876,6 +891,8 @@ export interface GameState {
   ruleEffects: RuleEffect[];
   /** "Prevent all damage that would be dealt this turn ..." from resolved effects (CR 615.1); absent until one is made. */
   shields?: PreventionShield[];
+  /** Combat rules from resolved effects (CR 611.2): blocking restrictions and requirements, attack and block costs; absent until one is made. */
+  combatRules?: CombatRuleEffect[];
   delayed: DelayedTrigger[];
   /** Triggered, not yet on the stack (CR 603.3). */
   pendingTriggers: PendingTrigger[];

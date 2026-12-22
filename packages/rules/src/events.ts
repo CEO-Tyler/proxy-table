@@ -93,6 +93,13 @@ export type EventBody =
    * 0); when it is not, this line is how the table finds out and fixes it.
    */
   | { k: 'noEffect'; obj: ObjId }
+  /**
+   * A creature that had to attack or block if able (CR 508.1d, 509.1c) was left out, and the engine
+   * let the declaration through without working out whether it could have been obeyed.
+   */
+  | { k: 'requirement'; obj: ObjId; what: 'attack' | 'block' }
+  /** An attacking creature became blocked by an effect, with no creature blocking it (CR 509.1h). */
+  | { k: 'becameBlocked'; obj: ObjId }
   /** A manual correction (docs section 5.4); always public. */
   | { k: 'fix'; seat: Seat; op: FixOp };
 

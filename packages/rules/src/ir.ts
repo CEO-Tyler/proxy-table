@@ -117,7 +117,9 @@ export const NO_COST: CostIR = { parts: [] };
 export interface EffectIR { steps: StepIR[] }
 
 export type StepIR =
-  | { op: 'damage'; n: Quantity; to: Ref; from?: Ref }                                   // CR 120
+  | { op: 'damage'; n: Quantity; to: Ref; from?: Ref;                                   // CR 120
+      /** "This damage can't be prevented" (CR 615.12): prevention effects and protection do not stop it. */
+      unpreventable?: true }
   | { op: 'destroy' | 'exile' | 'tap' | 'untap' | 'sacrifice' | 'returnToHand'; what: Ref;
       /** On tap only, "tap or untap target permanent": the controller chooses which as the effect resolves (CR 608.2d, 701.26). */
       orUntap?: true }   // CR 701
@@ -157,6 +159,15 @@ export type StepIR =
   | { op: 'rule'; what: Ref; rule: 'cantBlock' | 'cantAttack' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap'; dur: Duration | 'nextUntap' }
   /** CR 701.27. */
   | { op: 'transform'; what: Ref }
+  /**
+   * A combat rule made by a resolving effect for a while (CR 611.2): "can't be blocked by creatures
+   * with power 3 or greater this turn", "blocks this turn if able", "can't attack or block this turn
+   * unless their controller pays {2} for each of those creatures". thisCombat: it ends with the
+   * combat phase ("this combat"), not with the turn.
+   */
+  | { op: 'combatRule'; what: Ref; rule: CombatRuleIR; dur: Duration; thisCombat?: true }
+  /** "Target unblocked attacking creature becomes blocked" (CR 509.1h): blocked, with no creature blocking it. */
+  | { op: 'becomeBlocked'; what: Ref }
   /** "If <condition>, ... Otherwise, ..." inside an effect (CR 608.2c). */
   | { op: 'if'; cond: ConditionIR; then: EffectIR; otherwise?: EffectIR }
   | { op: 'counters'; kind: string; n: Quantity; on: Ref; remove?: true;
@@ -266,6 +277,8 @@ export interface ObjectFilter {
   token?: boolean;
   attacking?: boolean;
   blocking?: boolean;
+  /** An attacking creature that is blocked (true) or unblocked (false), CR 509.1h; nothing else fits either. */
+  blocked?: boolean;
   commander?: boolean;
   keyword?: KeywordId;
   power?: [Comparison, number];
@@ -383,7 +396,36 @@ export type StaticIR =
  */
 export type RuleModIR =
   | { k: 'cantAttack' | 'cantBlock' | 'cantBeBlocked' | 'mustAttack' | 'mustBlock' | 'doesntUntap'; affected: { filter: ObjectFilter } | Ref }
-  | { k: 'cantBeBlockedBy'; affected: { filter: ObjectFilter } | Ref; by: ObjectFilter }
+  | { k: 'cantBeBlockedBy'; affected: { filter: ObjectFilter } | Ref; by: ObjectFilter;
+      /**
+       * Exceptions to by: a creature that fits one of these may block all the same ("except by
+       * creatures with flying or reach": by is every creature, unlessBy the two kinds).
+       */
+      unlessBy?: ObjectFilter[];
+      /**
+       * Only blockers whose power compares so with the power of the creature they would block:
+       * '>' is "by creatures with greater power", '<=' is "except by creatures with greater power".
+       */
+      byPower?: Comparison }
+  /** "All creatures able to block ~ do so" (CR 509.1c): a blocking requirement on every creature that could block it. */
+  | { k: 'lure'; affected: { filter: ObjectFilter } | Ref }
+  /** "can block an additional creature each combat" (n more), "can block any number of creatures" (n null), CR 509.1a. */
+  | { k: 'extraBlocks'; affected: { filter: ObjectFilter } | Ref; n: number | null }
+  /**
+   * A cost to attack or to block (CR 508.1g-h, 509.1d-e): the affected creatures can't unless their
+   * controller pays cost for each of them. defender 'you': only for attacking the controller of the
+   * source ("Creatures can't attack you unless their controller pays {1} for each of those creatures").
+   * Only mana is paid by the engine; a cost with other parts is left to the players.
+   */
+  | { k: 'attackCost' | 'blockCost'; affected: { filter: ObjectFilter } | Ref; cost: CostIR; defender?: 'you' }
+  /**
+   * "can't attack unless ..." (CR 508.1c). A 'controls' condition whose filter says attacking is
+   * about the declaration being made: "unless a legendary Soldier is also attacking" holds when
+   * another creature declared with it fits.
+   */
+  | { k: 'cantAttackUnless'; affected: { filter: ObjectFilter } | Ref; cond: ConditionIR }
+  /** "assigns combat damage equal to its toughness rather than its power" (CR 510.1a). */
+  | { k: 'damageByToughness'; affected: { filter: ObjectFilter } | Ref }
   | { k: 'extraLandDrops'; who: PlayerRef; n: number }                                  // CR 305.2
   | { k: 'costChange'; spells: ObjectFilter; who: PlayerRef; delta: CostSymbol[]; reduce: boolean }   // CR 601.2f
   | { k: 'maxHandSize'; who: PlayerRef; n: number | null }                              // CR 402.2; null is no maximum
@@ -393,6 +435,20 @@ export type RuleModIR =
   /** On the spell itself: "As an additional cost to cast this spell, ..." (CR 601.2b, 601.2f). */
   | { k: 'additionalCost'; cost: CostIR }
   | { k: 'manual'; text: string };
+
+/**
+ * The combat rules a resolving effect can make for a while (StepIR combatRule), said of the
+ * objects the instruction names:
+ *  - cantBeBlockedBy: as the static rule of the same name (CR 509.1b);
+ *  - mustBlock: it blocks if able (CR 509.1c); whom: that creature in particular ("blocks ~ this combat if able");
+ *  - lure: every creature able to block it does so (CR 509.1c);
+ *  - attackCost, blockCost: it can't attack, or block, unless its controller pays cost for it (CR 508.1g, 509.1d).
+ */
+export type CombatRuleIR =
+  | { k: 'cantBeBlockedBy'; by: ObjectFilter; unlessBy?: ObjectFilter[]; byPower?: Comparison }
+  | { k: 'mustBlock'; whom?: Ref }
+  | { k: 'lure' }
+  | { k: 'attackCost' | 'blockCost'; cost: CostIR; /** "can't attack or block unless ...": the same cost to block as well. */ alsoBlock?: true };
 
 /** What mana may be spent on (CR 106.6); manual is shown to the player and not enforced. */
 export type SpendRestrictionIR =

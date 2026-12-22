@@ -28,9 +28,10 @@ export function damage(run: Run, step: StepOf<'damage'>): Out {
   const src = step.from ? derivedOf(run, step.from) : sourceDerived(run);
   if (n === null || !src) return MANUAL('Deal the damage (the engine could not work out the amount or its source).');
   const objs = objectsOf(run, step.to);
+  const fixed = step.unpreventable ? { unpreventable: true as const } : {};
   const hits: Hit[] = [
-    ...objs.map((id) => ({ src, to: { obj: id }, n })),
-    ...playersOfRef(run, step.to).map((seat) => ({ src, to: { player: seat }, n })),
+    ...objs.map((id) => ({ src, to: { obj: id }, n, ...fixed })),
+    ...playersOfRef(run, step.to).map((seat) => ({ src, to: { player: seat }, n, ...fixed })),
   ];
   dealDamage(state, lib, hits, false);
   if (objs.length > 0) memo.them = objs;
