@@ -29,7 +29,7 @@ import { conditionText, effectText } from './explain.js';
 import type { KeywordRead } from './grammar/keyword.js';
 import { keywordRead } from './grammar/keyword.js';
 import { affected, entersReplacement, entersTappedUnless, spellRule, staticAbility } from './grammar/static.js';
-import { trigger } from './grammar/trigger.js';
+import { namesPlayer, trigger } from './grammar/triggerEvents.js';
 import { KEYWORD_IDS } from '../ir.js';
 import { KEYWORDS } from '../keywords.js';
 import type { AbilityBody } from './templates/table.js';
@@ -383,10 +383,10 @@ function settleThatPlayer(body: AbilityBody): AbilityBody {
   // (A quick way out only: quoted abilities are left out step by step below.)
   if (body.kind === 'triggered') {
     const w = body.when;
-    if (NAMES_A_PLAYER.includes(w.ev) || (w.ev === 'dealsDamage' && !w.victim && w.whose !== undefined)) return body;
+    if ([w, ...(w.or ?? [])].every((e) => NAMES_A_PLAYER.includes(e.ev) || (e.ev === 'dealsDamage' && !e.victim && e.whose !== undefined) || namesPlayer(e))) return body;
   }
   // "Whenever a creature an opponent controls dies, that player ...": that opponent, its controller.
-  const theirs = body.kind === 'triggered' && body.when.filter?.controller === 'opponent' && !body.when.oneOrMore;
+  const theirs = body.kind === 'triggered' && body.when.filter?.controller === 'opponent' && !body.when.oneOrMore && !body.when.or;
   const st: { named: boolean; prev?: StepIR } = { named: false };
   const eff = (e: EffectIR | undefined): EffectIR | undefined => (e === undefined ? undefined : { steps: fix(e.steps) });
   const fix = (steps: readonly StepIR[]): StepIR[] => steps.map((s): StepIR => {
@@ -450,7 +450,7 @@ function settleResults(body: AbilityBody): AbilityBody {
   if (body.kind !== 'spell' && body.kind !== 'activated' && body.kind !== 'triggered') return body;
   const words = JSON.stringify(body.effect);
   if (!words.includes('"couldNot"') && !words.includes('"unpaid"') && !words.includes(THAT_TARGET) && !words.includes(CAST_NTH)) return body;
-  const yourCast = body.kind === 'triggered' && body.when.ev === 'cast' && body.when.whose === 'your';
+  const yourCast = body.kind === 'triggered' && body.when.ev === 'cast' && body.when.whose === 'your' && !body.when.or;
   const eff = (e: EffectIR | undefined): EffectIR | undefined => (e === undefined ? undefined : { steps: fix(e.steps) });
   const settle = (cond: Extract<StepIR, { op: 'if' }>['cond'], prev: StepIR | undefined): typeof cond => {
     if (cond.c === 'couldNot') return prev && !NOT_PLAIN.includes(prev.op) ? cond : { c: 'manual', text: "you can't" };

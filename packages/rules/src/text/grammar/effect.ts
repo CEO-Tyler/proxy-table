@@ -8,6 +8,7 @@ import { sliceText } from '../lexer.js';
 import type { P, ParseCtx } from './kit.js';
 import { alt, end, lit, longest, map, not, opt, punct, seq, tok, word } from './kit.js';
 import { counterKind, forEachCounter } from './counterWords.js';
+import { delayedThisTurn } from './triggerEvents.js';
 import { condition, effectIf } from './condition.js';
 import { cost } from './cost.js';
 import { duration } from './duration.js';
@@ -644,6 +645,9 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
       }
       return;
     }
+    // "When you sacrifice a Food this turn, ...": a delayed trigger that lasts the turn (CR 603.7b).
+    const soon = seq(delayedThisTurn, opt(punct(',')))(t, s, c);
+    if (soon && soon.i < e) { out.steps.push({ op: 'delayed', when: soon.v[0], body: body(soon.i), dur: 'untilEOT' }); return; }
     // Delayed triggers (CR 603.7): the moment first or last in the sentence.
     const first = seq(delayedWhen, opt(punct(',')))(t, s, c);
     if (first && first.i < e) { out.steps.push({ op: 'delayed', when: first.v[0], body: body(first.i) }); return; }

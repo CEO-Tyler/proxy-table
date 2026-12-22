@@ -334,7 +334,7 @@ export const payCost: CostsModule['payCost'] = (state, lib, seat, cost, source, 
     const have = getObject(state, source as ObjId);
     const left = (have.counters[c.kind] ?? 0) - c.n;
     if (left > 0) have.counters[c.kind] = left; else delete have.counters[c.kind];
-    emit(state, 'public', { k: 'counters', on: { obj: have.id }, kind: c.kind, delta: -c.n });
+    emit(state, 'public', { k: 'counters', on: { obj: have.id }, kind: c.kind, delta: -c.n, by: seat });
   }
   const moves = [] as ReturnType<typeof makeMoveRequest>[];
   for (const { part, objs } of parts.objects) {

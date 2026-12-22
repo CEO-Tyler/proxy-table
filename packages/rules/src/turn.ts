@@ -60,7 +60,7 @@ function performTurnBasedActions(state: GameState, lib: CardLibrary, step: Step)
       for (const obj of controlledBy(state, lib, active)) {
         if (!rb.byId.get(obj.id)?.subtypes.includes('Saga')) continue;
         obj.counters.lore = (obj.counters.lore ?? 0) + 1;
-        emit(state, 'public', { k: 'counters', on: { obj: obj.id }, kind: 'lore', delta: 1 });
+        emit(state, 'public', { k: 'counters', on: { obj: obj.id }, kind: 'lore', delta: 1, by: active });
       }
       return;
     }
