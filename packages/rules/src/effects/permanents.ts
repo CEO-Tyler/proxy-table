@@ -60,7 +60,10 @@ export function pump(run: Run, step: StepOf<'pump'>): Out {
 
 export function grant(run: Run, step: StepOf<'grant'>, answers: Answer[] | null): Out {
   const { state, memo } = run;
-  const ids = objectsOf(run, step.what).filter((id) => getObject(state, id).zone === 'battlefield');
+  // Permanents; and cards in a graveyard for the keywords that work there ("each creature card in
+  // your graveyard gains escape", "gains flashback": CR 702.34a, 702.138a; castWays.ts reads them).
+  const castFromYard = step.abilities.length > 0 && step.abilities.every((a) => a.kind === 'keyword' && (a.kw === 'flashback' || a.kw === 'escape'));
+  const ids = objectsOf(run, step.what).filter((id) => { const zone = getObject(state, id).zone; return zone === 'battlefield' || (castFromYard && zone === 'graveyard'); });
   let abilities = step.abilities;
   if (step.oneOf && abilities.length > 1) {
     // "Gains your choice of flying, vigilance, or lifelink" (CR 608.2d): chosen now, in front of everyone.

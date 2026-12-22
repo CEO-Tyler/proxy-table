@@ -38,6 +38,7 @@ import type { KeywordRead } from './grammar/keyword.js';
 import { keywordRead } from './grammar/keyword.js';
 import { affected, entersReplacement, entersTappedUnless, spellRule, staticAbility } from './grammar/static.js';
 import { namesPlayer, trigger } from './grammar/triggerEvents.js';
+import { thisWayTrigger } from './grammar/casts.js';
 import { ifOtherwise, takeTriggerLimit, unchosenModes } from './grammar/triggerLimits.js';
 import { KEYWORD_IDS } from '../ir.js';
 import { KEYWORDS } from '../keywords.js';
@@ -334,7 +335,7 @@ function numberEffect(effect: EffectIR): EffectIR {
       case 'draw': case 'discard': case 'mill': case 'scry': case 'surveil': case 'gainLife': case 'loseLife': case 'playerSacrifices': return who(s);
       case 'pay': { const w = who(s); return drop({ ...w, then: opt(s.then), otherwise: opt(s.otherwise) }); }
       case 'if': return drop({ ...s, then: steps(s.then), otherwise: opt(s.otherwise) });
-      case 'rule': case 'transform': return { ...s, what: ref(s.what) };
+      case 'rule': case 'transform': case 'mayCast': case 'castNow': return { ...s, what: ref(s.what) };
       case 'combatRule': { const what = ref(s.what); return s.rule.k === 'mustBlock' && s.rule.whom ? { ...s, what, rule: { ...s.rule, whom: ref(s.rule.whom) } } : { ...s, what }; }
       case 'becomeBlocked': return { ...s, what: ref(s.what) };
       case 'prevent': return s.what ? { ...s, what: ref(s.what) } : s;
@@ -642,7 +643,7 @@ const duringTurn = alt(
   map(lit('during your turn'), () => ({ c: 'yourTurn' as const })),
   map(alt(lit("during an opponent's turn"), lit("during each opponent's turn"), lit("during your opponents' turns")), () => ({ c: 'not' as const, cond: { c: 'yourTurn' as const } })),
 );
-const triggerHead = map(seq(trigger, opt(duringTurn), opt(punct(',')), opt(seq(ifCond, opt(punct(','))))), ([when, during, comma, cond]) => {
+const triggerHead = map(seq(alt(thisWayTrigger(trigger), trigger), opt(duringTurn), opt(punct(',')), opt(seq(ifCond, opt(punct(','))))), ([when, during, comma, cond]) => {
   if (during && cond) return null;
   return [when, comma, during ? [during, undefined] as [typeof during, undefined] : cond] as const;
 });

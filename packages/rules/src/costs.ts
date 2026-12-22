@@ -24,6 +24,7 @@ import type { Derived, GameState, Json, ManaUnit, ObjId, PaidRecord, Seat, TaskO
 import { emptyPaid, findObject, getObject, makeMoveRequest, playerOf, zoneList } from './state.js';
 import { moveObjects } from './zones.js';
 import { kickerNotes } from './kicker.js';
+import { wayCost, wayNotes } from './castWays.js';
 
 // ---------------------------------------------------------------------------------------------
 // The total cost (CR 601.2f)
@@ -91,10 +92,12 @@ function applyChanges(symbols: readonly CostSymbol[], x: number, changes: CostCh
  * it could be paid before it is cast (casting.playableActions). d: the card as the face to cast,
  * or null when that face is not the one that is up (then nothing is changed).
  */
-export function changedMana(state: GameState, lib: CardLibrary, seat: Seat, d: Derived | null, mana: CostSymbol[]): CostSymbol[] {
-  if (d === null || mana.some((s) => s.kind === 'x')) return mana;
-  const changes = spellCostChanges(state, lib, d, seat, 0);
-  return changes.add.length + changes.reduce.length === 0 ? mana : applyChanges(mana, 0, changes);
+export function changedMana(state: GameState, lib: CardLibrary, seat: Seat, d: Derived | null, mana: CostSymbol[], less: readonly CostSymbol[] = []): CostSymbol[] {
+  if (mana.some((s) => s.kind === 'x')) return mana;
+  // less: what the way it is cast takes off ("spells you cast this way cost {2} less", castWays.ts).
+  const changes = d === null ? { add: [], reduce: [], notes: [] } : spellCostChanges(state, lib, d, seat, 0);
+  const reduce = [...changes.reduce, ...less];
+  return changes.add.length + reduce.length === 0 ? mana : applyChanges(mana, 0, { ...changes, reduce });
 }
 
 /** Builds a cost without absent-or-undefined fields: state must stay plain JSON. */
@@ -115,15 +118,20 @@ export const totalCost: CostsModule['totalCost'] = (state, lib, id) => {
   if (sd.kind === 'spell') {
     if (obj.kind !== 'spellCopy') {
       const d = chars(state, lib, id);
-      base = { mana: d.manaCost, parts: [] };
-      // CR 702.34a, 118.9: cast from a graveyard, the flashback cost is paid rather than the mana cost.
-      const flashback = sd.castFrom === 'graveyard' ? d.abilities.find((a) => a.ir.kind === 'keyword' && a.ir.kw === 'flashback')?.ir : undefined;
+      // CR 601.2b, 118.9: the way it is cast says what is paid: the mana cost, another cost
+      // (flashback, escape, spectacle), or nothing in its place (castWays.ts).
+      base = wayCost(sd.way, d.manaCost);
+      // A spell put on the stack with no way said (a scenario, a fix): cast from a graveyard with
+      // flashback, the flashback cost is paid rather than the mana cost (CR 702.34a).
+      const flashback = sd.way === undefined && sd.castFrom === 'graveyard' ? d.abilities.find((a) => a.ir.kind === 'keyword' && a.ir.kw === 'flashback')?.ir : undefined;
       if (flashback && flashback.kind === 'keyword' && flashback.cost) base = clone(flashback.cost);
-      // CR 601.2b, 601.2f: "as an additional cost to cast this spell".
+      // CR 601.2b, 601.2f: "as an additional cost to cast this spell"; an optional one only when its caster chose it (CR 118.8).
+      let optional = 0;
       for (const a of d.abilities) {
         if (a.ir.kind !== 'static') continue;
         for (const m of a.ir.mods) {
           if (!('rule' in m) || m.rule.k !== 'additionalCost') continue;
+          if (m.rule.optional && !(sd.extras ?? []).includes(optional++)) continue;
           const extra = m.rule.cost;
           base = { ...base, mana: [...(base.mana ?? []), ...(extra.mana ?? [])], parts: [...base.parts, ...clone(extra.parts)] };
         }
@@ -148,6 +156,8 @@ export const totalCost: CostsModule['totalCost'] = (state, lib, id) => {
       if (s.kind === 'generic') sum.generic += s.n; else if (s.kind === 'x') sum.generic += x; else sum.rest.push(clone(s));
     }
     for (const s of changes.reduce) reduceBy(sum, s);
+    // "Spells you cast this way cost {2} less to cast": said by the permission it is cast with.
+    for (const s of sd.way?.less ?? []) reduceBy(sum, s);
   }
   const mana: CostSymbol[] = [...(sum.generic > 0 ? [{ kind: 'generic', n: sum.generic } as CostSymbol] : []), ...sum.rest];
   return costOf(hasMana || sd.kind === 'spell' || mana.length > 0 ? mana : null, base.tap === true, base.untap === true, clone(base.parts));
@@ -435,7 +445,7 @@ function askToPay(state: GameState, lib: CardLibrary, t: TaskOf<'pay'>, ctx: Pay
   const plan = proposal(state, lib, t, ctx, memo);
   // CR 601.2f: what made the total differ from the printed cost is said with it.
   const spell = findObject(state, t.obj);
-  const changes = [...(spell && spell.stack?.kind === 'spell' && spell.kind !== 'spellCopy' ? costChanges(state, lib, t.obj).notes : []), ...kickerNotes(state, lib, spell)];   // CR 702.33a: the kicker it includes
+  const changes = [...(spell && spell.stack?.kind === 'spell' && spell.kind !== 'spellCopy' ? costChanges(state, lib, t.obj).notes : []), ...kickerNotes(state, lib, spell), ...wayNotes(state, lib, spell)];   // CR 702.33a: the kicker it includes; CR 118.9: the way it is cast
   const prompt = makePrompt(state, {
     seat: ctx.seat, title: 'paying a cost', for: ctx.obj,
     body: { k: 'pay', cost: t.cost, plan, ...(changes.length > 0 ? { changes } : {}) }, default: { k: 'pay', plan },

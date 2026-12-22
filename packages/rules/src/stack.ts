@@ -132,12 +132,15 @@ function leaveStackResolved(state: GameState, lib: CardLibrary, obj: GameObject)
     const target = d.subtypes.includes('Aura') ? obj.stack?.targets[0]?.[0] ?? null : null;
     const face = obj.face;
     const kicked = wasKicked(obj);
+    const escaped = obj.stack?.way?.tag === 'escape';
     const moved = zones.moveObject(state, lib, makeMoveRequest(id, 'battlefield', 'resolve', { controller: obj.controller, attachTo: target }));
     const now = moved.k === 'moved' && moved.obj !== null ? findObject(state, moved.obj) : undefined;
     // CR 712.10: it enters with the face up that was up on the stack.
     if (now && face === 'back') now.face = face;
     // CR 702.33e: the permanent's own abilities may ask whether it was kicked.
     if (now && kicked) markKicked(now);
+    // CR 702.138c: a permanent "escaped" if the spell it was had been cast for its escape cost.
+    if (now && escaped && !(now.designations ?? []).includes('escaped')) now.designations = [...(now.designations ?? []), 'escaped'];
     if (now && now.attachedTo) emit(state, 'public', { k: 'attach', obj: now.id, to: { ...now.attachedTo } });
   } else {
     // CR 608.2n: an instant or sorcery is put into its owner's graveyard; CR 702.34a: one cast
@@ -161,7 +164,10 @@ export const removeFromStack: StackModule['removeFromStack'] = (state, lib, id, 
 
 /** CR 702.34a: the spell was cast from a graveyard by its flashback ability. */
 function flashedBack(state: GameState, lib: CardLibrary, obj: GameObject): boolean {
-  return obj.kind === 'card' && obj.stack?.kind === 'spell' && obj.stack.castFrom === 'graveyard' && chars(state, lib, obj.id).keywords.includes('flashback');
+  if (obj.kind !== 'card' || obj.stack?.kind !== 'spell') return false;
+  // The way it was cast says (castWays.ts): a card with flashback cast from a graveyard some other way is not exiled.
+  if (obj.stack.way !== undefined) return obj.stack.way.tag === 'flashback';
+  return obj.stack.castFrom === 'graveyard' && chars(state, lib, obj.id).keywords.includes('flashback');
 }
 
 /** Drops the work still queued for a stack object that is being taken away while it is cast. */

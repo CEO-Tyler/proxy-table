@@ -300,6 +300,7 @@ function oddLabel(s: string): RegExpExecArray | null {
   return m;
 }
 
+const RULES_LABEL = /^(?:solved|to solve|max speed|boast|exhaust|forecast)$/i;
 const KEYWORD_WITH_DASH = /^(?:ward|equip|choose|suspend|kicker|escape|cycling|flashback|crew|enchant|protection|level|channel|bestow)\b/i;
 
 /**
@@ -323,6 +324,10 @@ export function stripLabel(s: string): { text: string; label?: string } {
   }
   const label = (m[1] as string).trim();
   if (label === '' || KEYWORD_WITH_DASH.test(label) || label.split(/\s+/).length > 8) return { text: s };
+  // Words before a dash that the rules give a meaning (unlike an ability word, CR 207.2c): a Case
+  // that is solved (CR 719.3), max speed (CR 702.179), boast (CR 702.142), exhaust (CR 702.177),
+  // forecast (CR 702.57). Kept, so the line is not read as though it always applied.
+  if (RULES_LABEL.test(label)) return { text: s };
   if (/^(?:[+-]?\d+|~)$/.test(label)) return { text: s };
   return { text: m[2] as string, label };
 }
