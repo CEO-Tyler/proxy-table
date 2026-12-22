@@ -139,6 +139,32 @@ describe('playmats on the table', () => {
   });
 });
 
+describe('playmats for someone watching a rules game', () => {
+  it("never paints the watcher's own mat on the seat they watch from", async () => {
+    const t = await setup();
+    await t.seat();
+    const area = () => {
+      const outer = new FakeElement('section');
+      const bf = Object.assign(new FakeElement('div'), { className: 'bf' });
+      outer.append(bf);
+      return { outer, bf };
+    };
+    const [below, opp] = [area(), area()];
+    const feature = createPlaymatFeature(
+      { own: asElement(below.outer), opponentArea: (seat: number) => (seat === 0 ? asElement(opp.outer) : undefined) } as never,
+      t.store,
+      t.sync,
+      () => true,
+    );
+    t.store.choose(picture);
+    feature.update!({ seat: 1, players: [{ seat: 0 }, { seat: 1 }] } as PlayerView, null);
+    // The area below is the watched player's: bare until that player's own mat arrives.
+    expect(below.bf.style.backgroundImage ?? '').toBe('');
+    t.sync.onServerMessage({ t: 'playmat', seat: 1, mat: preset }, t.send);
+    expect(below.bf.style.backgroundImage).toContain('data:image/svg+xml');
+  });
+});
+
 describe('playmat upload', () => {
   const file = (type: string, size = 100) => ({ type, size }) as Blob;
   /** A decoder whose encoder writes PNG pictures of `bytes(width)` bytes. */
