@@ -6,7 +6,7 @@ import { keywordAbility } from '../../ir.js';
 import type { Token } from '../lexer.js';
 import { sliceText } from '../lexer.js';
 import type { P, ParseCtx } from './kit.js';
-import { alt, end, lit, longest, map, not, opt, punct, seq, tok, word } from './kit.js';
+import { alt, end, lit, longest, map, not, opt, punct, seq, tok, whole, word } from './kit.js';
 import { counterKind, forEachCounter } from './counterWords.js';
 import { condition, effectIf } from './condition.js';
 import { cost } from './cost.js';
@@ -21,6 +21,8 @@ import { damageRecipient, eachRef, itRef, objectRef, target } from './target.js'
 import { carriedSubject, discardsHand, playerSacrifices, search, shuffle } from './thirdPerson.js';
 import { tokenPhrase } from './token.js';
 import { zoneMoves } from './zoneMove.js';
+import { lifeOfTargets, movesThisWay } from './thisWay.js';
+import { foldInstead } from './instead.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -357,7 +359,7 @@ const preventAll: P<Steps> = alt(
 
 /** One clause; the longest reading wins. */
 export const clause: P<Steps> = longest<P<Steps>[]>(
-  actionWord, preventAll,
+  actionWord, preventAll, movesThisWay, lifeOfTargets,
   manaStep, draw, simplePlayerCards(['discard', 'discards'], 'discard'), simplePlayerCards(['mill', 'mills'], 'mill'), scry,
   life(['gain', 'gains'], 'gainLife'), life(['lose', 'loses'], 'loseLife'), damage, create, counters, pump,
   verbRef('destroy', 'destroy'), verbRef('exile', 'exile'), verbRef('tap', 'tap'), verbRef('untap', 'untap'), verbRef('counter', 'counter'), tapOrUntap,
@@ -510,6 +512,28 @@ export function sentences(toks: readonly Token[]): [number, number][] {
   return out;
 }
 
+/**
+ * Y of "... instead" said short, in the words of the instruction it replaces (CR 608.2c): "it deals
+ * 4 damage instead" (to the same), "create two instead" (of the same token), "it gains double
+ * strike instead" (for as long). null when Y is not such a phrase or prev has no one such instruction.
+ */
+function shortFor(y: readonly Token[], prev: readonly StepIR[], c: ParseCtx): StepIR[] | null {
+  const only = <K extends StepIR['op']>(op: K): Extract<StepIR, { op: K }> | null => {
+    const found = prev.filter((s) => s.op === op);
+    return found.length === 1 && prev[prev.length - 1] === found[0] ? (found[0] as Extract<StepIR, { op: K }>) : null;
+  };
+  const dmg = whole(seq(opt(alt(lit('~'), word('it'))), word('deal', 'deals'), amount, word('damage')))(y, 0, c);
+  const wasDmg = only('damage');
+  if (dmg && wasDmg) return [{ ...wasDmg, n: dmg.v[2] }];
+  const made = whole(seq(word('create'), amount, opt(alt(lit('of them'), lit('of those tokens')))))(y, 0, c);
+  const wasToken = only('token');
+  if (made && wasToken && typeof wasToken.n === 'number') return [{ ...wasToken, n: made.v[1] }];
+  const gains = whole(seq(alt(lit('~'), word('it')), word('gains', 'has'), granted))(y, 0, c);
+  const wasGrant = only('grant');
+  if (gains && wasGrant && wasGrant.dur !== 'permanent') return [{ ...wasGrant, abilities: gains.v[2] }];
+  return null;
+}
+
 /** Puts the quantity X stands for into steps read with a bare X ("where X is ...", CR 107.3). */
 function defineX(steps: StepIR[], q: Quantity): StepIR[] {
   const isX = (v: object): boolean => { const keys = Object.keys(v); return keys.length === 1 && keys[0] === 'x' && (v as { x: unknown }).x === true; };
@@ -547,8 +571,15 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
   const out: EffectRead = { steps: [] };
   const all = toks.slice(0, to);
   let skipTo = from;
+  /** Where the steps of the sentence before begin, and of this one (for "... instead"). */
+  let prevFrom = 0;
+  let thisFrom = 0;
+  const outer = c;
   /** One sentence, toks[s, e); true when it also took the sentences up to skipTo. */
   const sentence = (s: number, e: number): void => {
+    // A token the effect has just made and named can be spoken of by that name (CR 111.4, named.ts).
+    const made = out.steps.flatMap((x) => (x.op === 'token' && x.spec.name !== undefined ? [x.spec.name] : []));
+    const c: ParseCtx = made.length > 0 ? { ...outer, names: [...(outer.names ?? []), ...made] } : outer;
     const t = toks.slice(0, e);
     const whole = (p: P<unknown>): boolean => p(t, s, c)?.i === e;
     if (whole(sorceryAndOnce)) { out.sorcery = true; out.oncePerTurn = true; return; }
@@ -612,10 +643,25 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     const cnd = seq(opt(seq(word('then'), opt(punct(',')))), effectIf, opt(punct(',')))(t, s, c);
     if (cnd && cnd.i < e) {
       // "If ..., X instead": X replaces what the sentence before said (CR 608.2c).
+      // Y takes the place of the sentence before, or of the part of it that is plainly meant
+      // (instead.ts); when that is not plain the sentence stays by hand, never done on top of X.
       const instead = at(t, e - 1, word('instead'), c) !== null && e - 1 > cnd.i;
-      if (instead && last && !['if', 'may', 'pay', 'modal', 'delayed', 'manual'].includes(last.op)) {
-        const then = chain(text, toks, cnd.i, e - 1, c);
-        out.steps[out.steps.length - 1] = { op: 'if', cond: cnd.v[1], then: { steps: then }, otherwise: { steps: [last] } };
+      if (instead) {
+        const prev = out.steps.slice(prevFrom);
+        const then = shortFor(toks.slice(cnd.i, e - 1), prev, c) ?? chain(text, toks, cnd.i, e - 1, c);
+        const folded = foldInstead(prev, cnd.v[1], then);
+        if (folded) out.steps = [...out.steps.slice(0, prevFrom), ...folded];
+        else out.steps.push({ op: 'if', cond: cnd.v[1], then: { steps: [{ op: 'manual', text: sliceText(text, toks, cnd.i, e) }] } });
+        return;
+      }
+      // "If ..., draw a card at the beginning of the next end step" (CR 603.7): the condition is
+      // looked at now, the one instruction waits.
+      for (let u = cnd.i + 1; u < e; u++) {
+        const r = delayedWhen(t, u, c);
+        if (!r || r.i !== e) continue;
+        const later = chain(text, toks, cnd.i, u, c);
+        if (later.length !== 1 || later[0]?.op === 'manual') break;
+        out.steps.push({ op: 'if', cond: cnd.v[1], then: { steps: [{ op: 'delayed', when: r.v, body: { steps: later } }] } });
         return;
       }
       out.steps.push({ op: 'if', cond: cnd.v[1], then: body(cnd.i) });
@@ -695,6 +741,8 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
       if (r && r.i === e0) { e = u; x = r.v; break; }
     }
     const before = out.steps.length;
+    prevFrom = thisFrom;
+    thisFrom = before;
     sentence(s, e);
     if (x !== null) {
       const start = out.steps.length > before ? before : Math.max(0, out.steps.length - 1);
