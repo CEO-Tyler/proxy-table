@@ -402,4 +402,19 @@ describe('"Cast this spell only ..." (CR 601.3)', () => {
     t.cast(0, 'Test Ambush');
     expect(t.life(0)).toBe(42);
   });
+
+  it('"only if an opponent was dealt 3 or more damage this turn": the turn\'s log is asked (CR 120.3)', () => {
+    const jab = read('Test Jab', 'Instant', '{R}', '~ deals 3 damage to each opponent.');
+    const reprisal = read('Test Reprisal', 'Instant', '{W}', 'Cast this spell only if an opponent was dealt 3 or more damage this turn.\nYou gain 3 life.');
+    const t = playTable({ hands: [[jab, reprisal], []] });
+    expect(offered(t, 0, 'cast', 'Test Reprisal')).toBe(false);
+    const before = t.sc.state;
+    expect(refusedButFixable(t, 0, cast(t, 'Test Reprisal'))).toContain('only if');
+    expect(t.sc.state).toBe(before);
+    t.cast(0, 'Test Jab');
+    expect(t.life(1)).toBe(37);
+    expect(offered(t, 0, 'cast', 'Test Reprisal')).toBe(true);
+    t.cast(0, 'Test Reprisal');
+    expect(t.life(0)).toBe(43);
+  });
 });

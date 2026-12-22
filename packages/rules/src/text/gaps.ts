@@ -289,7 +289,7 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'activation-timing',
-    what: 'Activation and cast limits about a moment inside a step or about what happened earlier: "only before blockers are declared", "only if this creature dealt combat damage this turn", "only if an opponent was dealt damage this turn" (CR 602.5b, 601.3). (Read: sorcery speed, once or N times a turn, your turn, combat, named steps, a read condition, several joined by "and only", and who may activate: grammar/activateOnly.ts.)',
+    what: 'Activation and cast limits about a moment inside a step, or with a condition that has no words here: "only before blockers are declared", "only before attackers are declared" (CR 602.5b, 601.3). (Read: sorcery speed, once or N times a turn, your turn, combat, named steps, a read condition, also one about what happened this turn, several joined by "and only", and who may activate: grammar/activateOnly.ts.)',
     example: '{1}: ~ gains flying until end of turn. Activate only before blockers are declared.',
     survey: 2,
     compiledAs: 'partial: the limit is a manual step',
