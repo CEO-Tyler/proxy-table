@@ -16,12 +16,13 @@ import type { FixModule, Outcome, Refusal } from './contracts.js';
 import { emit } from './events.js';
 import type { KeywordId } from './ir.js';
 import { KEYWORD_IDS, keywordAbility } from './ir.js';
+import { tapsToAttack } from './keywords.js';
 import type { CardLibrary } from './library.js';
 import { findDef } from './library.js';
 import { newId } from './rng.js';
 import { removeFromStack } from './stack.js';
 import type {
-  ContinuousEffect, EffectDuration, GameObject, GameState, Layer, ManaType, Modification, ObjId, Seat, Target, TokenDef,
+  ContinuousEffect, EffectDuration, GameObject, GameState, Layer, ManaType, Modification, ObjId, Seat, Step, Target, TokenDef,
 } from './state.js';
 import { MANA_TYPES, STEPS, ZONE_NAMES, findObject, isPlaying, makeCombat, makeMoveRequest, phaseOf, stamp, zoneList } from './state.js';
 import { canSee } from './view.js';
@@ -280,6 +281,116 @@ function addBlocker(state: GameState, op: FixOf<'addBlocker'>): void {
   emit(state, 'public', { k: 'block', obj: op.obj, attacker: op.blocking });
 }
 
+/** The tasks that are the work of one step (turn.ts, combat.ts): they go when a fix leaves the step. */
+const STEP_TASKS: readonly string[] = ['turnBasedAction', 'declareAttackers', 'declareBlockers', 'combatDamage', 'cleanup', 'endStep'];
+
+/** The steps whose beginning does something once a turn: untap (CR 502.3), draw (CR 504.1), a Saga's lore counter (CR 714.3b). */
+const ONCE_A_TURN: readonly Step[] = ['untap', 'draw', 'main1'];
+
+/**
+ * "Go to a step": to any step of the turn, forwards or backwards, from any state, and to
+ * another player's turn when asked. What it does, so that the game really is where the players
+ * put it and not half in the step it left:
+ *
+ *  - The step being left stops. Its unfinished work (declaring attackers or blockers, assigning
+ *    or dealing combat damage, the cleanup) is dropped, and so is a question that work was asking.
+ *    Any other question stays open (a spell being cast or paid for, a resolving ability's choice,
+ *    the order of triggers): it is not the step's.
+ *  - The stack stays as it is. So do "until end of turn" effects, damage, mana pools and
+ *    everything else on the table: only the cleanup step ends those (CR 514.2).
+ *  - Combat (CR 506.4). Going to a step outside the combat phase, or to the beginning of combat
+ *    or the declare attackers step, removes every attacker and blocker from combat; attackers
+ *    are then declared anew. Going BACK there also untaps the attackers that are tapped and have
+ *    no vigilance (they tapped to attack, CR 508.1f), since the attack is being taken back; going
+ *    forward leaves them tapped, as after a combat. Going to the declare blockers step keeps the attackers and removes the
+ *    blockers, who are declared anew. Going to a damage step or the end of combat keeps both.
+ *  - The new step begins: its turn-based actions run and the active player gets priority
+ *    (CR 500.2, 703.4), once whatever was still going on has finished (priority.advance). The
+ *    exception is going back to a step this turn has already been through: the untap, the draw
+ *    and the Sagas' lore counters happen once a turn and are not repeated.
+ *
+ * The log says what was removed, untapped, dropped or not repeated.
+ */
+function setStep(state: GameState, lib: CardLibrary, op: FixOf<'setStep'>): void {
+  const turn = state.turn;
+  const from = turn.step;
+  const sameTurn = op.active === null || op.active === turn.active;
+  const back = sameTurn && STEPS.indexOf(op.step) <= STEPS.indexOf(from);
+  const notes: string[] = [];
+
+  // The step being left: its own work and its own question.
+  const waitingTask = state.pending ? state.agenda[state.agenda.length - 1] : undefined;
+  if (state.pending && waitingTask && STEP_TASKS.includes(waitingTask.k)) {
+    const titles = [...new Set(state.pending.prompts.map((p) => p.title))];
+    dropPending(state);
+    notes.push('The question that was open (' + titles.join(', ') + ') is dropped.');
+  }
+  state.agenda = state.agenda.filter((t) => !STEP_TASKS.includes(t.k));
+
+  // Combat (CR 506.1, 506.4).
+  const combat = turn.combat;
+  const restart = phaseOf(op.step) !== 'combat' || op.step === 'beginCombat' || op.step === 'declareAttackers';
+  if (combat && restart) {
+    const untapped: ObjId[] = [];
+    // CR 508.1f: an attacker that is tapped and has no vigilance tapped to attack (a tapped
+    // creature cannot be declared as an attacker). Nothing in the state says so itself.
+    const tappedToAttack = combat.attackers.map((a) => findObject(state, a.id))
+      .filter((o): o is GameObject => o !== undefined && o.zone === 'battlefield' && o.status.tapped && tapsToAttack(chars(state, lib, o.id).keywords));
+    if (back) {
+      for (const obj of tappedToAttack) {
+        obj.status.tapped = false;
+        untapped.push(obj.id);
+        emit(state, 'public', { k: 'untap', obj: obj.id });
+      }
+    }
+    const n = combat.attackers.length;
+    const m = combat.blockers.length;
+    if (n + m > 0) {
+      const what = [n > 0 ? n + (n === 1 ? ' attacking creature' : ' attacking creatures') : '', m > 0 ? m + (m === 1 ? ' blocking creature' : ' blocking creatures') : ''].filter((s) => s !== '').join(' and ');
+      const tapped = tappedToAttack.length;
+      notes.push(capital(what) + (n + m === 1 ? ' is' : ' are') + ' removed from combat'
+        + (untapped.length > 0 ? ', and what tapped to attack is untapped.' : tapped > 0 ? '; what tapped to attack stays tapped.' : '.'));
+    }
+    turn.combat = null;
+  } else if (combat && op.step === 'declareBlockers') {
+    if (combat.blockers.length > 0) notes.push(combat.blockers.length === 1 ? 'The blocking creature is removed from combat: blockers are declared again.' : 'The ' + combat.blockers.length + ' blocking creatures are removed from combat: blockers are declared again.');
+    combat.blockers = [];
+    for (const a of combat.attackers) { a.blockedBy = []; a.blocked = false; }
+    combat.blockersDeclared = false;
+    combat.firstStrikeStep = false;
+    combat.dealtFirstStrike = [];
+  } else if (combat && op.step === 'firstStrikeDamage') {
+    combat.dealtFirstStrike = [];
+  }
+
+  turn.step = op.step;
+  if (op.active !== null && op.active !== turn.active) {
+    turn.active = op.active;
+    // CR 302.6: this is that player's turn now, so what they already control can attack and tap.
+    const p = state.players[op.active];
+    if (p) p.lastTurn = turn.number;
+  }
+  // The step begins again: its turn-based actions run, then priority (CR 500.2, 703.4).
+  turn.tbaDone = false;
+  turn.priority = null;
+  turn.passes = [];
+  turn.extraCleanup = false;
+  if (back && op.step !== from && ONCE_A_TURN.includes(op.step)) {
+    turn.tbaDone = true;
+    const sagas = op.step === 'main1' && zoneList(state, 'battlefield').some((id) => {
+      const d = chars(state, lib, id);
+      return d.controller === turn.active && d.subtypes.includes('Saga');
+    });
+    if (op.step === 'untap') notes.push('Nothing untaps again: this turn has had its untap step.');
+    else if (op.step === 'draw') notes.push('No card is drawn again: this turn has had its draw.');
+    else if (sagas) notes.push('This turn has had its first main phase begin: Sagas get no second lore counter.');
+  }
+  emit(state, 'public', { k: 'step', step: op.step, turn: turn.number, active: turn.active });
+  for (const text of notes) emit(state, 'public', { k: 'note', text });
+}
+
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** Carries out a fix already checked. */
 function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): void {
   switch (op.op) {
@@ -411,19 +522,7 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
       if (ids.length > 0) emit(state, [seat], { k: 'reveal', to: [seat], objs: ids });
       return;
     }
-    case 'setStep': {
-      const turn = state.turn;
-      turn.step = op.step;
-      if (op.active !== null) turn.active = op.active;
-      // The step begins again: its turn-based actions run, then priority (CR 500.2, 703.4).
-      turn.tbaDone = false;
-      turn.priority = null;
-      turn.passes = [];
-      // CR 506.1: combat exists only during the combat phase.
-      if (phaseOf(op.step) !== 'combat') turn.combat = null;
-      emit(state, 'public', { k: 'step', step: op.step, turn: turn.number, active: turn.active });
-      return;
-    }
+    case 'setStep': setStep(state, lib, op); return;
     case 'setPriority':
       state.turn.priority = op.seat;
       state.turn.passes = [];

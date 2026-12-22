@@ -1,12 +1,13 @@
 // The fix tool's forms: every kind of fix the engine has, built from a filled-in form and sent to a
 // real game (the server's rules host run in the page). Each one is accepted, or refused for a reason
 // of the game (never as a malformed action).
-import type { FixKind } from '@proxytable/rules';
+import type { FixKind, FixOp } from '@proxytable/rules';
 import { describe, expect, it } from 'vitest';
 import { flush, rulesWorld } from '../../testing/rulesKit.js';
 import { useFakeDom } from '../../testing/tableKit.js';
 import type { ClientMsg } from '@proxytable/shared';
-import { buildFixOp, FIX_FORMS, FIX_KINDS, parseMana } from './fixOps.js';
+import { STEPS } from '@proxytable/rules';
+import { buildFixOp, FIX_FORMS, FIX_KINDS, parseMana, STEP_LIST } from './fixOps.js';
 import { translateManual } from './translate.js';
 
 useFakeDom();
@@ -65,6 +66,31 @@ describe('the fix forms', () => {
     await flush();
     expect(me.rules.refusal).toBeNull();
     expect(w.view(a).battlefield.length).toBe(before + 1);
+  });
+
+  it('goes back to the first main phase from the attack, by the form and by the turn bar', async () => {
+    for (const how of ['form', 'bar'] as const) {
+      const { w, a, me } = await board();
+      await w.playUntil((v) => v.turn.step === 'declareAttackers' && v.turn.active === a);
+      const before = w.view(a);
+      const op = how === 'form'
+        ? buildFixOp('setStep', { step: 'main1', active: null }, a)
+        : (translateManual({ t: 'phase', phase: 'Main1' } as ClientMsg, before) as unknown as { action: { op: FixOp } }).action.op;
+      expect(op).toEqual({ op: 'setStep', step: 'main1', active: null });
+      me.rules.refusal = null;
+      me.rules.fix(op);
+      await flush();
+      expect(me.rules.refusal).toBeNull();
+      const v = w.view(a);
+      expect(v.turn).toMatchObject({ step: 'main1', active: a, priority: a });
+      expect(v.myPrompt).toBeNull();
+      expect(v.combat).toBeNull();
+      expect(v.myActions.some((h) => h.action.t === 'pass')).toBe(true);
+    }
+  });
+
+  it('offers every step of the turn', () => {
+    expect([...STEP_LIST]).toEqual([...STEPS]);
   });
 
   it('a Treasure made by the token menu or typed in the form can be sacrificed for mana', async () => {

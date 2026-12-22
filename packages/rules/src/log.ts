@@ -145,6 +145,7 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
     case 'target': return e.targets.length === 0 ? null : capital(obj(e.obj)) + ' targets ' + e.targets.map(target).join(', ') + '.';
     case 'transform': return capital(obj(e.obj)) + ' transforms.';
     case 'loop': return 'The engine stopped a loop: fix the board by hand, or end the game.';
+    case 'note': return e.text;
     case 'fix': return who(e.seat) + ' fixes the game: ' + fixText(state, lib, e.op, who, obj, target) + '.';
   }
 };

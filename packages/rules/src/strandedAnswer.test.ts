@@ -22,8 +22,8 @@ describe('an answer whose question a fix made pointless', () => {
     // Somebody moves the game on by hand while the question is open.
     t.d.act(1, { t: 'fix', op: { op: 'setStep', step: 'main2', active: null } });
     expect(t.sc.state.turn.combat).toBeNull();
-    t.d.answerDefault(0);
-    // No damage was dealt, nothing is asked any more, and whoever is waited for can act.
+    // The question went with the step it belonged to (fix.ts setStep): no damage was dealt,
+    // nothing is asked any more, and whoever is waited for can act.
     expect(t.sc.state.pending).toBeNull();
     expect(t.sc.find('Test Bear').damage).toBe(0);
     const waiting = waitingOn(t.sc.state);

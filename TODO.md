@@ -10,8 +10,6 @@ have not been looked into yet.
 Bugs in a rules game:
 4. A trigger that adds X mana "in any combination of colors", restricted to casting spells and kept
    until end of turn, gave no mana and did not ask for it to be done by hand.
-5. Once in the attack step, the fix tool cannot take the game back to an earlier step. A fix must
-   always be able to.
 6. A token made by a real Magic card (a 3/3 Beast) was drawn by the app instead of using the
    token's own picture from the card database.
 
