@@ -129,6 +129,8 @@ export function castForbidden(state: GameState, lib: CardLibrary, seat: Seat, d:
 
 /** Why a rule stops the seat from activating an ability of this source (mana abilities too, CR 602.5, 605.1a), or null. */
 export function activateForbidden(state: GameState, lib: CardLibrary, seat: Seat, source: Derived): string | null {
+  // CR 701.35a: a detained permanent's activated abilities can't be activated (a rule a resolved effect made, state.ruleEffects).
+  if (state.ruleEffects.some((e) => e.rule === 'cantActivate' && e.objs.includes(source.id))) return 'The activated abilities of ' + source.name + " can't be activated for now.";
   for (const { f, rule } of cants(state, lib, seat, 'activate')) {
     if (fits(state, rule.filter, source, f)) return says(f) + ' says you can\'t activate that.';
   }

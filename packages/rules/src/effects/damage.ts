@@ -40,7 +40,9 @@ export function damage(run: Run, step: StepOf<'damage'>): Out {
     n = Math.max(0, (step.n.stat === 'manaValue' ? src.manaValue : step.n.stat === 'power' ? src.power : src.toughness) ?? 0);
   }
   if (n === null || !src) return MANUAL('Deal the damage (the engine could not work out the amount or its source).');
-  const objs = objectsOf(run, step.to);
+  // "Target creature deals damage to itself": with nothing spoken of before, "it" is the creature dealing the damage.
+  const itself = step.from !== undefined && step.to.t === 'it' && memo.them.length === 0 && findObject(state, src.id)?.zone === 'battlefield';
+  const objs = itself ? [src.id] : objectsOf(run, step.to);
   const fixed = step.unpreventable ? { unpreventable: true as const } : {};
   const hits: Hit[] = [
     ...objs.map((id) => ({ src, to: { obj: id }, n, ...fixed })),

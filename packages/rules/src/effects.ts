@@ -45,6 +45,7 @@ import { counter, pay } from './effects/counterspells.js';
 import { pick, splitOneOf } from './effects/pick.js';
 import { gameEnd, playerRule } from './effects/gameEnd.js';
 import { combatRule, becomeBlocked } from './effects/combat.js';
+import { designate } from './effects/designations.js';
 
 // ---------------------------------------------------------------------------------------------
 // The driver
@@ -160,6 +161,7 @@ export function fingerprint(state: GameState, self: ObjId): number {
  */
 const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   manual: byHand,
+  designate,
   draw,
   discard,
   mill,

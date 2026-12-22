@@ -23,6 +23,7 @@ import type { PaymentPlan, Prompt } from './prompts.js';
 import type { Derived, GameState, Json, ManaUnit, ObjId, PaidRecord, Seat, TaskOf, ZoneName } from './state.js';
 import { emptyPaid, findObject, getObject, makeMoveRequest, playerOf, zoneList } from './state.js';
 import { moveObjects } from './zones.js';
+import { kickerNotes } from './kicker.js';
 
 // ---------------------------------------------------------------------------------------------
 // The total cost (CR 601.2f)
@@ -434,7 +435,7 @@ function askToPay(state: GameState, lib: CardLibrary, t: TaskOf<'pay'>, ctx: Pay
   const plan = proposal(state, lib, t, ctx, memo);
   // CR 601.2f: what made the total differ from the printed cost is said with it.
   const spell = findObject(state, t.obj);
-  const changes = spell && spell.stack?.kind === 'spell' && spell.kind !== 'spellCopy' ? costChanges(state, lib, t.obj).notes : [];
+  const changes = [...(spell && spell.stack?.kind === 'spell' && spell.kind !== 'spellCopy' ? costChanges(state, lib, t.obj).notes : []), ...kickerNotes(state, lib, spell)];   // CR 702.33a: the kicker it includes
   const prompt = makePrompt(state, {
     seat: ctx.seat, title: 'paying a cost', for: ctx.obj,
     body: { k: 'pay', cost: t.cost, plan, ...(changes.length > 0 ? { changes } : {}) }, default: { k: 'pay', plan },

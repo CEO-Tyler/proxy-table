@@ -7,6 +7,7 @@ import { alt, lit, map, many, number, opt, punct, seq, tok, word } from './kit.j
 import { cost } from './cost.js';
 import { filterPhrase } from './filter.js';
 import { COLOR_WORDS, PLAIN_KEYWORDS, keywordName } from './vocab.js';
+import { moreGrantable, moreKeywordReads } from './keywordsMore.js';
 
 /** A keyword with its parameter, as the fields of a keyword AbilityIR. */
 export interface KeywordRead { kw: KeywordId; n?: number; cost?: CostIR; filter?: ObjectFilter; arg?: string }
@@ -44,6 +45,7 @@ export const keywordRead: P<KeywordRead> = alt<P<KeywordRead>[]>(
   map(seq(lit('protection from'), protectionQuality), ([, f]) => ({ kw: 'protection' as const, filter: f })),
   map(seq(word('enchant'), filterPhrase), ([, f]) => ({ kw: 'enchant' as const, filter: f.f })),
   map(seq(lit('partner with'), restOfLine), ([, name]) => ({ kw: 'partnerWith' as const, arg: name })),
+  ...moreKeywordReads,
   map(keywordName, (kw) => (PLAIN_KEYWORDS.has(kw) || kw === 'partner' ? { kw } : null)),
 );
 
@@ -51,6 +53,7 @@ export const keywordRead: P<KeywordRead> = alt<P<KeywordRead>[]>(
 const grantable: P<KeywordRead> = alt<P<KeywordRead>[]>(
   map(seq(word('ward'), dash, cost), ([, , c]) => ({ kw: 'ward' as const, cost: c })),
   map(seq(lit('protection from'), protectionQuality), ([, f]) => ({ kw: 'protection' as const, filter: f })),
+  ...moreGrantable,
   map(keywordName, (kw) => (PLAIN_KEYWORDS.has(kw) ? { kw } : null)),
 );
 

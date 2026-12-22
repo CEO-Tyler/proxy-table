@@ -27,6 +27,8 @@ import { moreClauses } from './others.js';
 import { combatClause, combatSentences, noPrevention, unpreventable } from './combatRules.js';
 import { lifeOfTargets, movesThisWay } from './thisWay.js';
 import { foldInstead } from './instead.js';
+import { keywordActions } from './keywordsMore.js';
+import { alsoDeals } from './alsoDeals.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -370,6 +372,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   map(seq(objectRef, lit('becomes tapped')), ([what]) => one({ op: 'tap', what })),
   zoneMoves, sacrifice, fight, control, search, shuffle, attach, goad, playerSacrifices, oneShotRule, transform, choices,
   ...moreClauses,
+  ...keywordActions, alsoDeals,
   lazy(() => playerSteps),
   combatClause,
 );

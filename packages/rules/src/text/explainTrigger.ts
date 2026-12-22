@@ -40,6 +40,7 @@ function eventText(w: TriggerIR, h: Words): string | null {
       if (w.whose) return 'Whenever ' + who + ' put' + s + ' ' + counters(w.oneOrMore === true) + ' on ' + thing;
       return 'Whenever ' + counters(w.oneOrMore === true) + (w.oneOrMore ? ' are' : ' is') + ' put on ' + thing;
     case 'counterRemoved':
+      if (w.last) return 'When the last ' + (w.counter ? w.counter + ' ' : '') + 'counter is removed from ' + thing;
       if (w.whose) return 'Whenever ' + who + ' remove' + s + ' ' + counters(w.oneOrMore === true) + ' from ' + thing;
       return 'Whenever ' + counters(w.oneOrMore === true) + (w.oneOrMore ? ' are' : ' is') + ' removed from ' + thing;
     case 'exiled':
