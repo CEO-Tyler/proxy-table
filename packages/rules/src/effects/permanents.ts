@@ -1,29 +1,40 @@
 // Changing a permanent where it is: tap, untap, pump, grant, gain control, goad, rule changes,
 // transform, attach (CR 613, 701.3, 701.15, 701.27).
+import { makePrompt } from '../agenda.js';
 import { chars, controllerOf } from '../characteristics.js';
 import { clone } from '../clone.js';
 import { removeFromCombat } from '../combat.js';
 import { emit } from '../events.js';
 import type { CardLibrary } from '../library.js';
 import { getDef } from '../library.js';
+import type { Answer } from '../prompts.js';
 import { protectedFrom } from '../rules.js';
 import type { GameState, ObjId } from '../state.js';
 import { findObject, getObject, hasType, stamp, untapOrUnstun } from '../state.js';
 import * as zones from '../zones.js';
 import type { Out, Run, StepOf } from './context.js';
-import { MANUAL, addEffect, addRule, durationOf, objectsOf, quantity } from './context.js';
+import { MANUAL, addEffect, addRule, askFor, durationOf, objectsOf, quantity } from './context.js';
 
-export function tapOrUntap(run: Run, step: StepOf<'tap' | 'untap'>): Out {
+export function tapOrUntap(run: Run, step: StepOf<'tap' | 'untap'>, answers: Answer[] | null): Out {
   const { state, memo } = run;
   const ids = objectsOf(run, step.what);
+  // "Tap or untap target permanent": the controller says which as the effect resolves (CR 608.2d).
+  if (step.op === 'tap' && step.orUntap && !answers && ids.length > 0) {
+    return askFor(run, makePrompt(state, {
+      seat: run.you, for: run.obj.id, title: 'choosing to tap or untap',
+      body: { k: 'modes', min: 1, max: 1, texts: ['Tap', 'Untap'] }, default: { k: 'modes', modes: [0] },
+    }));
+  }
+  const first = answers?.[0];
+  const untap = step.op === 'untap' || (step.orUntap === true && first?.k === 'modes' && first.modes[0] === 1);
   for (const id of ids) {
     const o = getObject(state, id);
-    const tapped = step.op === 'tap';
+    const tapped = !untap;
     if (o.zone !== 'battlefield' || o.status.tapped === tapped) continue;
     // CR 122.1d: a stun counter is removed instead of untapping.
     if (!tapped && !untapOrUnstun(o)) { emit(state, 'public', { k: 'counters', on: { obj: id }, kind: 'stun', delta: -1 }); continue; }
     o.status.tapped = tapped;
-    emit(state, 'public', { k: step.op, obj: id });
+    emit(state, 'public', { k: untap ? 'untap' : 'tap', obj: id });
   }
   memo.them = ids;
   return 'next';

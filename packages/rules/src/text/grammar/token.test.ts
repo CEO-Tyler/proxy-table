@@ -20,6 +20,9 @@ describe('token specs (CR 111.4, 111.10)', () => {
     ['a 1/1 white Spirit creature token with flying for each creature you control', { spec: { colors: ['W'], supertypes: [], types: ['creature'], subtypes: ['Spirit'], power: 1, toughness: 1, abilities: [kw('flying')] }, n: { count: { types: ['creature'], controller: 'you' } } }],
     ['a legendary 5/5 red Dragon creature token named Emberjaw with flying', { spec: { name: 'Emberjaw', colors: ['R'], supertypes: ['legendary'], types: ['creature'], subtypes: ['Dragon'], power: 5, toughness: 5, abilities: [kw('flying')] }, n: 1 }],
     ["a 1/1 colorless Thopter artifact creature token with flying that's tapped and attacking", { spec: { colors: [], supertypes: [], types: ['artifact', 'creature'], subtypes: ['Thopter'], power: 1, toughness: 1, abilities: [kw('flying')] }, n: 1, tapped: true, attacking: true }],
+    ["a 3/3 green Elk creature token with trample named Buck that's tapped and attacking", { spec: { name: 'Buck', colors: ['G'], supertypes: [], types: ['creature'], subtypes: ['Elk'], power: 3, toughness: 3, abilities: [kw('trample')] }, n: 1, tapped: true, attacking: true }],
+    // A token that is no creature has no power or toughness, and a predefined one is never spelled out this way (CR 111.10).
+    ['a colorless Treasure artifact token', null],
     ['a nice token', null],
   ])('%s', (text, expected) => expect(parseWith(tokenPhrase, text)).toStrictEqual(expected));
 });

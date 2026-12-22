@@ -103,7 +103,9 @@ export function readManaAbility(state: GameState, lib: CardLibrary, d: Derived, 
   let steps = 0;
   for (const step of ir.effect.steps) {
     if (step.op !== 'addMana') { bad('it does more than add mana'); continue; }
-    const n = num(step.n);
+    // "Add {R} for each charge counter on ~": counted as the ability is activated, before its cost is paid (CR 605.3b, 608.2h).
+    const counted = typeof step.n === 'object' && 'countersOn' in step.n && step.n.countersOn.t === 'self' ? d.counters[step.n.kind] ?? 0 : null;
+    const n = num(step.n) ?? counted;
     if (n === null) { bad('the amount of mana depends on the game'); continue; }
     // More ways than a list of choices can show: the players add it with a fix.
     if (step.combination && n > MAX_COMBINATION) { bad('it adds ' + n + ' mana in any combination'); continue; }

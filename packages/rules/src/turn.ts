@@ -243,7 +243,7 @@ export function expire(state: GameState, ends: (duration: EffectDuration) => boo
   state.effects = state.effects.filter((e) => !ends(e.duration));
   state.replacements = state.replacements.filter((e) => !ends(e.duration));
   state.delayed = state.delayed.filter((e) => !ends(e.duration));
-  state.ruleEffects = state.ruleEffects.filter((e) => e.duration === 'nextUntap' || !ends(e.duration));
+  state.ruleEffects = state.ruleEffects.filter((e) => e.duration === 'nextUntap' || e.duration === 'untilEndOfYourNextTurn' || !ends(e.duration));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -304,6 +304,8 @@ function cleanup(state: GameState, lib: CardLibrary, t: TaskOf<'cleanup'>): void
     obj.deathtouched = false;
   }
   expire(state, (d) => d === 'untilEOT');
+  // "Until the end of your next turn": this is that turn when it is the controller's and a later one than the effect's own.
+  state.ruleEffects = state.ruleEffects.filter((e) => !(e.duration === 'untilEndOfYourNextTurn' && e.controller === state.turn.active && e.createdTurn < state.turn.number));
   // CR 514.3a: if a state-based action is performed or a trigger is waiting, players get
   // priority in this cleanup step and another one follows. Otherwise the step just ends (514.3).
   const acted = performSBAs(state, lib);

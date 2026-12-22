@@ -5,8 +5,10 @@ import { allChars, chars, controllerOf } from '../characteristics.js';
 import type { StepIR } from '../ir.js';
 import { matchesObjectFilter } from '../layers.js';
 import type { Answer, Prompt } from '../prompts.js';
-import type { MoveRequest, ObjId, Seat } from '../state.js';
-import { findObject, getObject, hasKeyword } from '../state.js';
+import { clone } from '../clone.js';
+import { defenderFor } from '../combat.js';
+import type { MoveRequest, ObjId, Seat, Target } from '../state.js';
+import { findObject, getObject, hasKeyword, hasType, opponentsOf } from '../state.js';
 import type { Out, Run, StepOf } from './context.js';
 import { MANUAL, askFor, chosenOf, moveAll, objectsOf, players, quantity, whole } from './context.js';
 import { turnOver } from './permanents.js';
@@ -47,7 +49,8 @@ export function sacrifice(run: Run, step: StepOf<'sacrifice'>): Out {
 
 export function playerSacrifices(run: Run, step: Extract<StepIR, { op: 'playerSacrifices' }>, answers: Answer[] | null): Out {
   const { state, lib, memo } = run;
-  const n = whole(quantity(run, step.n));
+  // "sacrifices all ...": more than any battlefield holds, so every one that fits and nothing to choose.
+  const n = step.all ? Number.MAX_SAFE_INTEGER : whole(quantity(run, step.n));
   if (n === null) return MANUAL('Each of those players sacrifices (the engine could not work out how many).');
   const seats = players(run, step.who, step.whoRef);
   const options = (seat: Seat): ObjId[] => allChars(state, lib, 'battlefield')
@@ -84,6 +87,26 @@ export function playerSacrifices(run: Run, step: Extract<StepIR, { op: 'playerSa
   return 'next';
 }
 
+/**
+ * CR 508.4: a creature put onto the battlefield attacking, in its controller's combat, attacks
+ * what the source attacks, else what the first attacker attacks, else the first opponent. It was
+ * never declared as an attacker, so there is no 'attack' event. Outside that combat it just enters.
+ */
+function enterAttacking(run: Run, ids: readonly ObjId[]): void {
+  const { state, lib } = run;
+  const combat = state.turn.combat;
+  if (!combat) return;
+  for (const id of ids) {
+    const d = findObject(state, id)?.zone === 'battlefield' ? chars(state, lib, id) : null;
+    if (!d || d.controller !== state.turn.active || !hasType(d, 'creature') || combat.attackers.some((a) => a.id === id)) continue;
+    const src = combat.attackers.find((a) => a.id === (run.self ?? run.st.source)) ?? combat.attackers[0];
+    const first = opponentsOf(state, d.controller)[0];
+    const target: Target | null = src?.target ?? (first !== undefined ? { player: first } : null);
+    const defender = target === null ? null : defenderFor(state, lib, target);
+    if (target !== null && defender !== null) combat.attackers.push({ id, target: clone(target), defender, blockedBy: [], blocked: false });
+  }
+}
+
 export function returnToHand(run: Run, step: StepOf<'returnToHand'>): Out {
   const { state, memo } = run;
   memo.them = moveAll(run, objectsOf(run, step.what).filter((id) => getObject(state, id).zone !== 'stack' || id !== run.obj.id), 'hand', 'effect');
@@ -99,6 +122,7 @@ export function move(run: Run, step: StepOf<'move'>): Out {
     if (step.counters) over.counters = { [step.counters.kind]: step.counters.n };
   }
   const moved = moveAll(run, ids, step.to, 'effect', over);
+  if (step.to === 'battlefield' && step.attacking) enterAttacking(run, moved);
   if (step.transformed) for (const id of moved) turnOver(run, id);
   memo.them = moved;
   return 'next';

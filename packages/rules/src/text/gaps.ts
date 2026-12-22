@@ -26,6 +26,13 @@
 // "you mill a creature card ...", "a creature dealt combat damage by ~ this turn dies", and another
 // card of the same pool by its name ("a creature named X", "When X enters", "if you control both X
 // and Y").
+// Also closed, with the effect wordings: a card put onto the battlefield "under
+// its owner's control", "under your control" or "tapped and attacking", a card of a kind put there
+// from your own hand, counters with a name of two words, an amount "for each <kind> counter on" a
+// permanent (also the mana of a mana ability), "tap or untap", "any number of target", a discard of
+// a card of a kind or of a whole hand, a sacrifice of "all" of a kind or of two things, a search or
+// shuffle by another player, cards exiled to play "until the end of your next turn", and tokens
+// that are no creature or have their name after their abilities.
 
 export interface IrGap {
   id: string;
@@ -131,7 +138,7 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'chosen-object-ref',
-    what: 'An object a player chooses as the effect resolves without targeting ("choose a creature an opponent controls", "a creature of your choice"): Ref has no chosen-by-a-player object. Sacrifices chosen by a player are read (playerSacrifices), and so is a player choosing among their own permanents ("target opponent chooses a creature they control": the chooses step) and "choose an opponent" / "choose a player" (choosePlayer).',
+    what: 'An object a player chooses as the effect resolves without targeting ("choose a creature an opponent controls", "a creature of your choice"): Ref has no chosen-by-a-player object. Sacrifices chosen by a player are read (playerSacrifices), and so is a player choosing among their own permanents ("target opponent chooses a creature they control": the chooses step) and "choose an opponent" / "choose a player" (choosePlayer), and a card of a kind you put from your own hand onto the battlefield (chooses with the hand as its zone).',
     example: 'When ~ enters, choose a creature an opponent controls. Destroy it.',
     survey: 6,
     compiledAs: 'partial: manual step',
@@ -183,7 +190,7 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'durations-to-a-later-step',
-    what: 'Effects that last, or happen, at a later point than end of turn or your next turn: "until the beginning of your next end step", "at the beginning of your next upkeep", "until the end of your next turn" (CR 611.2b, 603.7).',
+    what: 'Effects that last, or happen, at a later point than end of turn or your next turn: "until the beginning of your next end step", "at the beginning of your next upkeep", and "until the end of your next turn" on anything but cards exiled to be played (CR 611.2b, 603.7).',
     example: 'Target creature gets +2/+2 until the beginning of your next end step.',
     survey: 17,
     compiledAs: 'partial or unread',

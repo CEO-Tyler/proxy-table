@@ -5,7 +5,7 @@ import { modalMax, modeTexts } from '../casting.js';
 import { allChars } from '../characteristics.js';
 import { emit } from '../events.js';
 import type { StepIR } from '../ir.js';
-import { matchesObjectFilter } from '../layers.js';
+import { matchBody, matchesObjectFilter } from '../layers.js';
 import type { Answer } from '../prompts.js';
 import type { Seat } from '../state.js';
 import { apnapOrder, opponentsOf } from '../state.js';
@@ -90,11 +90,13 @@ export function playerChooses(run: Run, step: Extract<StepIR, { op: 'chooses' }>
     memo.them = [];
     return 'next';
   }
-  const from = allChars(state, lib, 'battlefield')
-    .filter((d) => d.controller === seat && matchesObjectFilter(state, { ...step.filter, controller: 'any' }, d, seat, run.self)).map((d) => d.id);
+  // Among their own permanents, or (filter.zone 'hand') the cards in their hand, which nobody else sees.
+  const hand = step.filter.zone === 'hand';
+  const from = allChars(state, lib, hand ? 'hand' : 'battlefield')
+    .filter((d) => (hand ? d.owner === seat && matchBody(state, { ...step.filter, controller: 'any' }, d, seat, run.self) : d.controller === seat && matchesObjectFilter(state, { ...step.filter, controller: 'any' }, d, seat, run.self))).map((d) => d.id);
   if (!answers && from.length > n && n > 0) {
     return askFor(run, makePrompt(state, {
-      seat, for: run.obj.id, title: 'choosing for an effect',
+      seat, for: run.obj.id, title: 'choosing for an effect', ...(hand ? { private: true } : {}),
       body: { k: 'chooseObjects', from, min: n, max: n, text: 'Choose ' + (n === 1 ? 'one of these' : n + ' of these') + '.' },
       default: { k: 'chooseObjects', objs: from.slice(0, n) },
     }));
