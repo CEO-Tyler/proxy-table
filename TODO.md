@@ -64,7 +64,6 @@ Decisions for Tyler:
 - Whether name + room code should stay enough to take back a disconnected seat (it shows that hand).
 - Whether uploaded playmats break the "no art on the server" rule.
 - Whether the client should be hostable apart from the server.
-- A licence. Without one the code is all rights reserved.
 
 Data:
 - The real-data tests have only run against stand-in decks and without `tokens.xml`. Run them once

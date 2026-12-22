@@ -49,3 +49,10 @@ that folder holds, and skip when `decks/` or `tokens.xml` is missing:
 ```
 COCKATRICE_DIR="C:\Users\<you>\AppData\Local\Cockatrice\Cockatrice" npm test
 ```
+
+## Licence
+
+Proxy Table is free software under the GNU General Public License, version 2 (see [LICENSE](LICENSE)).
+The deck editor is modelled on, and in parts ported from, the deck editor of
+[Cockatrice](https://github.com/Cockatrice/Cockatrice), which is under the same licence. Files that
+carry ported code say so at the top.

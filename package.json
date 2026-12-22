@@ -2,6 +2,7 @@
   "name": "proxy-table",
   "version": "0.0.0",
   "private": true,
+  "license": "GPL-2.0-only",
   "type": "module",
   "description": "Proxy Table: a browser-based online Magic tabletop that reads Cockatrice custom sets.",
   "engines": {
