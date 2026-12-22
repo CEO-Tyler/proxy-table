@@ -8,6 +8,7 @@ import { alt, lit, map } from './kit.js';
 export const player: P<PlayerRef> = alt<P<PlayerRef>[]>(
   map(lit('each opponent'), () => 'eachOpponent' as const),
   map(lit('each of your opponents'), () => 'eachOpponent' as const),
+  map(lit('your opponents'), () => 'eachOpponent' as const),
   map(lit('each player'), () => 'eachPlayer' as const),
   map(lit('target player'), () => 'targetPlayer' as const),
   map(lit('target opponent'), () => 'targetOpponent' as const),

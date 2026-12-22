@@ -194,7 +194,9 @@ export type StepIR =
   | { op: 'shuffle'; who: PlayerRef }                                                     // CR 701.24
   | { op: 'move'; what: Ref; to: ZoneName; pos?: 'top' | 'bottom'; tapped?: true; transformed?: true; under?: 'you' | 'owner'; counters?: { kind: string; n: number };
       /** "onto the battlefield tapped and attacking": during its controller's combat it enters attacking (CR 508.4). */
-      attacking?: true }   // any other zone change
+      attacking?: true;
+      /** Of what the reference names, only n the controller chooses as the effect resolves ("a creature card discarded this way", "up to three ...": upTo), CR 608.2d. */
+      pick?: { n: Quantity; upTo?: true } }   // any other zone change
   | { op: 'addMana'; choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; restriction?: SpendRestrictionIR;
       /** "n mana in any combination of colors": each of the n is chosen on its own among the choices (CR 106.1). */
       combination?: true;
@@ -227,7 +229,10 @@ export type StepIR =
   | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR; whenYouDo?: EffectIR; ifYouDont?: EffectIR }
   | { op: 'delayed'; when: TriggerIR; body: EffectIR;
       /** "When ... this turn": it triggers every time until the turn ends, not once (CR 603.7b). */
-      dur?: 'untilEOT' }                                                                  // CR 603.7
+      /** The trigger watches only the permanents the damage instruction before it dealt damage to ("if that creature dies this way", CR 603.7c). */
+      watch?: 'damaged';
+      /** How long it waits: this turn, or ('check') only until state-based actions are next checked, which is when damage destroys (CR 704.5g, 120.6). Absent: until it triggers once. */
+      dur?: 'untilEOT' | 'check' }                                    // CR 603.7
   | { op: 'attach'; what: Ref; to: Ref }                                                  // CR 701.3
   /** One step the compiler could not read inside an otherwise read ability: makes it 'partial'. */
   | { op: 'manual'; text: string };
@@ -241,7 +246,17 @@ export type Ref =
   | { t: 'bound'; name: string }               // a StackData binding by name
   | { t: 'each'; filter: ObjectFilter }        // every object that matches when the instruction runs
   | { t: 'enchanted' | 'equipped' }            // what the source is attached to
-  | { t: 'player'; p: PlayerRef };
+  | { t: 'player'; p: PlayerRef }
+  /** What an earlier instruction of this effect did something to, where it is now: "the creatures sacrificed this way" (CR 608.2c). yours: only cards you own. */
+  | { t: 'result'; of: ResultOf; only?: ObjectFilter; yours?: true };
+
+/**
+ * What an instruction of the resolving effect really did to objects, for "this way" (CR 608.2c,
+ * 609.3): never what it attempted. died: destroyed or sacrificed and put into a graveyard (CR 700.4).
+ */
+export type ResultOf = 'destroyed' | 'sacrificed' | 'discarded' | 'countered' | 'exiled' | 'milled' | 'returned' | 'tapped' | 'untapped' | 'died';
+/** Amounts an instruction of the resolving effect really caused (CR 119, 120.10, 122). */
+export type ResultAmount = 'lifeGained' | 'lifeLost' | 'countersRemoved' | 'damage' | 'excess';
 
 export type PlayerRef = 'you' | 'eachOpponent' | 'eachPlayer' | 'targetPlayer' | 'defendingPlayer' | 'controllerOfIt' | 'ownerOfIt'
   /** The player the trigger event or the previous instruction was about (the 'player' binding). */
@@ -307,6 +322,11 @@ export type Quantity =
   | { times: number; of: Quantity }
   /** How much of it happened this turn: "the number of creatures that died this turn", "the life you gained this turn". */
   | { happened: Happening; who: 'you' | 'anyone' }                              // "2 damage for each ...": a product
+  /**
+   * What an earlier instruction of this effect did: "for each creature sacrificed this way", "the
+   * life gained this way" (CR 608.2c). paid: what was discarded or sacrificed to pay the ability's cost.
+   */
+  | { result: ResultOf | ResultAmount; filter?: ObjectFilter; paid?: true }
   /** Cards in a player's zone: "the number of cards in your hand". */
   | { cards: 'hand' | 'graveyard' | 'library'; of: PlayerRef };
 
@@ -344,6 +364,10 @@ export type ConditionIR =
    * instruction just before offered was not made (CR 118.12). Only straight after such an instruction.
    */
   | { c: 'unpaid' }
+  /** "If an artifact was destroyed this way": the instruction before did it to one or more (n) such objects (CR 608.2c). */
+  | { c: 'result'; of: ResultOf; filter?: ObjectFilter; n?: [Comparison, number]; paid?: true }
+  /** "If an opponent is dealt 6 or more damage this way": one such player was, by the damage instruction before (CR 120.3). */
+  | { c: 'dealtThisWay'; who: 'anOpponent' | 'aPlayer' | 'you'; n: [Comparison, number] }
   | { c: 'manual'; text: string };
 
 /**
@@ -419,6 +443,8 @@ export interface TriggerIR {
   counter?: string;
   /** Only an event in the controller's own turn, or in another player's; said per event of a list ("cast a spell during an opponent's turn or attack ..."). */
   turn?: 'your' | 'notYours';
+  /** For dies and leaves, in a delayed trigger an effect made: only these permanents, by the ids they had on the battlefield (CR 603.7c). */
+  objs?: string[];
 }
 
 /** What a static ability does: a characteristic change in one layer (CR 613.1), or a rule change (CR 613.11). */

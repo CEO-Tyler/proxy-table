@@ -4,6 +4,7 @@ import type { Quantity, Ref } from '../../ir.js';
 import type { P } from './kit.js';
 import { alt, lit, longest, map, number, opt, seq, tok, word } from './kit.js';
 import { filterPhrase } from './filter.js';
+import { amountThisWay, forEachThisWay } from './thisWay.js';
 
 /** A plain amount: a number, a number word, or X. */
 export const amount: P<Quantity> = alt<P<Quantity>[]>(
@@ -37,6 +38,7 @@ const counterHolder: P<Ref> = alt<P<Ref>[]>(
 
 /** A number worked out from the game: "the number of Soldiers you control", "its power", "your life total". */
 export const quantityPhrase: P<Quantity> = longest<P<Quantity>[]>(
+  amountThisWay,
   map(seq(lit('the number of'), counterKind, word('counter', 'counters'), word('on'), counterHolder), ([, kind, , , on]) => ({ countersOn: on, kind })),
   map(seq(lit('the number of cards in your'), word('hand', 'graveyard', 'library')), ([, z]) => ({ cards: z as 'hand' | 'graveyard' | 'library', of: 'you' as const })),
   map(seq(lit('the number of'), filterPhrase), ([, f]) => ({ count: f.f })),
@@ -60,7 +62,7 @@ export const equalTo: P<Quantity> = map(seq(lit('equal to'), quantityPhrase), ([
 export const whereX: P<Quantity> = map(seq(opt(tok((tk) => (tk.k === 'punct' && tk.p === ',' ? true : null))), word('where', 'were'), word('x'), word('is', 'was'), opt(lit('equal to')), quantityPhrase), ([, , , , , q]) => q);
 
 /** "for each artifact you control": a count that multiplies the amount before it. */
-export const forEach: P<Quantity> = map(seq(lit('for each'), filterPhrase), ([, f]) => ({ count: f.f }));
+export const forEach: P<Quantity> = alt(forEachThisWay, map(seq(lit('for each'), filterPhrase), ([, f]) => ({ count: f.f })));
 
 /** "that many", "that much": the amount the trigger or previous instruction carried. */
 export const thatMany: P<Quantity> = map(seq(word('that'), word('many', 'much')), () => ({ bound: 'amount' }));

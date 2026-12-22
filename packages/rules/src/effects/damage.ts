@@ -6,11 +6,16 @@ import { emit } from '../events.js';
 import { hasType } from '../state.js';
 import type { Out, Run, StepOf } from './context.js';
 import { MANUAL, derivedOf, objectsOf, players, playersOfRef, quantity, sourceDerived, whole } from './context.js';
+import { began, resultLog } from './results.js';
+import { hasDeathtouch } from '../keywords.js';
+import { countersOn, findObject } from '../state.js';
 
 export function life(run: Run, step: StepOf<'gainLife' | 'loseLife'>): Out {
   const { state } = run;
   const n = whole(quantity(run, step.n));
   if (n === null) return MANUAL('Change the life totals (the engine could not work out the amount).');
+  // After the amount is worked out: "you gain life equal to the life gained this way" speaks of the instruction before.
+  began(run, step.op === 'gainLife' ? 'lifeGained' : 'lifeLost');
   if (n === 0) return 'next';
   for (const seat of players(run, step.who, step.whoRef)) {
     const p = state.players[seat];
@@ -18,14 +23,19 @@ export function life(run: Run, step: StepOf<'gainLife' | 'loseLife'>): Out {
     // CR 119.3.
     p.life += step.op === 'gainLife' ? n : -n;
     emit(state, 'public', { k: 'life', seat, delta: step.op === 'gainLife' ? n : -n, cause: step.op === 'gainLife' ? 'gain' : 'loss' });
+    if (step.op === 'gainLife') resultLog(run).lifeGained += n; else resultLog(run).lifeLost += n;
   }
   return 'next';
 }
 
 export function damage(run: Run, step: StepOf<'damage'>): Out {
   const { state, lib, memo } = run;
-  const n = whole(quantity(run, step.n));
+  let n = whole(quantity(run, step.n));
   const src = step.from ? derivedOf(run, step.from) : sourceDerived(run);
+  // "~ deals damage equal to its power" with nothing spoken of before: "its" is the source dealing it.
+  if (n === null && src && typeof step.n === 'object' && 'stat' in step.n && step.n.of.t === 'it') {
+    n = Math.max(0, (step.n.stat === 'manaValue' ? src.manaValue : step.n.stat === 'power' ? src.power : src.toughness) ?? 0);
+  }
   if (n === null || !src) return MANUAL('Deal the damage (the engine could not work out the amount or its source).');
   const objs = objectsOf(run, step.to);
   const fixed = step.unpreventable ? { unpreventable: true as const } : {};
@@ -33,7 +43,26 @@ export function damage(run: Run, step: StepOf<'damage'>): Out {
     ...objs.map((id) => ({ src, to: { obj: id }, n, ...fixed })),
     ...playersOfRef(run, step.to).map((seat) => ({ src, to: { player: seat }, n, ...fixed })),
   ];
-  dealDamage(state, lib, hits, false);
+  // CR 120.10: what would have been enough, as each permanent is before the damage: lethal damage
+  // for a creature (1 from a source with deathtouch, CR 120.4a), the loyalty of a planeswalker; the
+  // greater excess for a permanent that is both.
+  const enough = hits.map((h): number | null => {
+    const o = 'obj' in h.to ? findObject(state, h.to.obj) : undefined;
+    if (!o) return null;
+    const d = chars(state, lib, o.id);
+    const lethal = hasType(d, 'creature') ? Math.max(0, (d.toughness ?? 0) - o.damage) : null;
+    const forCreature = lethal === null ? null : hasDeathtouch(src.keywords) ? Math.min(lethal, 1) : lethal;
+    const forWalker = hasType(d, 'planeswalker') ? countersOn(o, 'loyalty') : null;
+    return forCreature === null ? forWalker : forWalker === null ? forCreature : Math.min(forCreature, forWalker);
+  });
+  began(run, 'damage');
+  const dealt = dealDamage(state, lib, hits, false);
+  // Only damage really dealt counts for "this way" (prevented damage was not dealt, CR 615.6).
+  hits.forEach((h, i) => {
+    const n1 = dealt[i] ?? 0;
+    const need = enough[i];
+    if (n1 > 0) resultLog(run).damage.push({ to: h.to, n: n1, excess: need === null || need === undefined ? 0 : Math.max(0, n1 - need) });
+  });
   if (objs.length > 0) memo.them = objs;
   return 'next';
 }

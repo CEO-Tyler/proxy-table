@@ -44,6 +44,19 @@
 // (mana abilities too), lands played, where a spell or a permanent came from ("from exile"), attacks
 // counted ("with three or more") or told from the defending side, noncombat damage, lists of events
 // ("dies or is exiled"), and a delayed "When ... this turn" inside an effect.
+// Also closed, with the results of an effect: "this way" after an instruction that destroys,
+// exiles, sacrifices, discards, mills, returns to hand, counters, taps, untaps, changes life, deals
+// damage or removes counters ("for each creature sacrificed this way", "if an artifact was
+// destroyed this way", "life equal to the life gained this way", "return up to two creatures
+// sacrificed this way to the battlefield", "if excess damage was dealt this way, create that many
+// ..."), also of a discard or sacrifice paid as the ability's cost; "dies this way", "is destroyed
+// this way" and "dies this turn" after damage to one permanent; "If ..., Y instead" where it is
+// plain what Y replaces, with the short forms "it deals 4 damage instead", "create two instead"
+// and "it gains double strike instead"; "any number of other target players each gain 4 life";
+// a token spoken of by the name the same effect gave it. Still by hand: "this way" after two
+// instructions that could both be meant or after damage to several creatures, cards "revealed
+// this way" or "exiled this way" that are then played or cast, and "instead" after a sentence of
+// several instructions that Y does not say again.
 
 export interface IrGap {
   id: string;

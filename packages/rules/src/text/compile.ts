@@ -24,6 +24,8 @@ import { alt, end, lit, many, map, opt, punct, seq, whole, word } from './gramma
 import { cost as wholeCost, costPart, buildCost } from './grammar/cost.js';
 import { CAST_NTH, THAT_TARGET, condition, ifAttached, ifCond, unless } from './grammar/condition.js';
 import { effectBody } from './grammar/effect.js';
+import { settleThisWay } from './grammar/thisWay.js';
+import { settleInstead } from './grammar/instead.js';
 import { RULES_WORDS } from './grammar/vocab.js';
 import { conditionText, effectText } from './explain.js';
 import type { KeywordRead } from './grammar/keyword.js';
@@ -478,9 +480,14 @@ function settleResults(body: AbilityBody): AbilityBody {
   return { ...body, effect: { steps: fix(body.effect.steps) } } as AbilityBody;
 }
 
+/** "It" in "... instead" is the target of what is replaced (instead.ts), once the targets have their numbers. */
+function settleInsteadOf(body: AbilityBody): AbilityBody {
+  return body.kind === 'spell' || body.kind === 'activated' || body.kind === 'triggered' ? { ...body, effect: settleInstead(body.effect) } as AbilityBody : body;
+}
+
 function finish(unsettled: AbilityBody, span: Span, extraWhy?: string): AbilityIR {
   const body = settleThatPlayer(unsettled);
-  const numbered = settleResults(numberTargets(body));
+  const numbered = settleThisWay(settleResults(settleInsteadOf(numberTargets(body))), { conditionText, effectText });
   const draft = { ...numbered, conf: 'understood', span } as AbilityIR;
   const conf = confidenceOf(draft);
   const manual = manualTexts(draft);
