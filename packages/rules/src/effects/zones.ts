@@ -8,6 +8,7 @@ import type { Answer, Prompt } from '../prompts.js';
 import { clone } from '../clone.js';
 import { defenderFor } from '../combat.js';
 import type { MoveRequest, ObjId, Seat, Target } from '../state.js';
+import { cantBeSacrificed } from '../playerRules.js';
 import { findObject, getObject, hasKeyword, hasType, opponentsOf } from '../state.js';
 import type { Out, Run, StepOf } from './context.js';
 import { MANUAL, askFor, chosenOf, filterEnv, moveAll, objectsOf, players, quantity, whole } from './context.js';
@@ -40,7 +41,7 @@ export function sacrifice(run: Run, step: StepOf<'sacrifice'>): Out {
   // CR 701.21a: only its controller can sacrifice a permanent.
   const ids = objectsOf(run, step.what).filter((id) => {
     const o = getObject(state, id);
-    return o.zone === 'battlefield' && controllerOf(state, lib, o) === run.you;
+    return o.zone === 'battlefield' && controllerOf(state, lib, o) === run.you && !cantBeSacrificed(state, lib, id);   // CR 101.2
   });
   memo.them = moveNoted(run, 'sacrificed', ids, 'graveyard', 'sacrifice');
   return 'next';
@@ -55,7 +56,8 @@ export function playerSacrifices(run: Run, step: Extract<StepIR, { op: 'playerSa
   if (n === null) return MANUAL('Each of those players sacrifices (the engine could not work out how many).');
   const seats = players(run, step.who, step.whoRef);
   const options = (seat: Seat): ObjId[] => allChars(state, lib, 'battlefield')
-    .filter((d) => d.controller === seat && matchesObjectFilter(state, { ...step.filter, controller: 'any' }, d, seat, run.self, filterEnv(run))).map((d) => d.id);
+    .filter((d) => d.controller === seat && matchesObjectFilter(state, { ...step.filter, controller: 'any' }, d, seat, run.self, filterEnv(run))).map((d) => d.id)
+    .filter((id) => !cantBeSacrificed(state, lib, id));   // CR 101.2: what can't be sacrificed is not among the choices
   if (!answers) {
     // CR 701.21a, 101.4: each player chooses, in APNAP order, then all are sacrificed at once.
     const prompts: Prompt[] = [];

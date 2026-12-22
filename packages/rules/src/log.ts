@@ -187,6 +187,7 @@ function fixText(state: GameState, lib: CardLibrary, op: FixOp, who: (s: Seat) =
     case 'setStep': return 'moves the game to the ' + STEP_NAMES[op.step] + (op.active === null ? '' : ' of ' + who(op.active) + "'s turn");
     case 'setPriority': return op.seat === null ? 'takes priority from everyone' : 'gives ' + who(op.seat) + ' priority';
     case 'reaskPrompt': return 'asks the waiting question again';
+    case 'undoVerdict': return 'takes back the win or loss an effect gave: the question is open again';
     case 'endGame': return op.winners.length === 0 ? 'ends the game in a draw' : 'ends the game: ' + op.winners.map(who).join(' and ') + (op.winners.length === 1 ? ' wins' : ' win');
   }
 }

@@ -35,7 +35,7 @@ describe('the fix forms', () => {
     const all: FixKind[] = [
       'move', 'tap', 'counters', 'damage', 'pt', 'keyword', 'control', 'attach', 'transform', 'removeFromCombat', 'addAttacker', 'addBlocker',
       'removeStackItem', 'addStackItem', 'token', 'life', 'commanderDamage', 'commanderCasts', 'addMana', 'draw', 'mill', 'shuffle', 'reveal', 'look',
-      'setStep', 'setPriority', 'reaskPrompt', 'endGame',
+      'setStep', 'setPriority', 'reaskPrompt', 'undoVerdict', 'endGame',
     ];
     expect([...FIX_KINDS].sort()).toEqual([...all].sort());
     for (const kind of FIX_KINDS) expect(FIX_FORMS[kind]!.label).not.toBe('');
@@ -150,6 +150,7 @@ describe('the fix forms', () => {
       setStep: { step: 'main2', active: null },
       setPriority: { seat: a },
       reaskPrompt: {},
+      undoVerdict: {},
       endGame: { winners: [a] },
     };
     const outcome: Record<string, string> = {};

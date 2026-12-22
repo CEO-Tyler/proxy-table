@@ -125,8 +125,8 @@ export const IR_GAPS: readonly IrGap[] = [
   {
     id: 'one-shot-rules',
     spell: true,
-    what: 'Rule changes about players made by a resolving effect: "players can\'t gain life this turn", "you may play an additional land this turn". StepIR rule covers objects (can\'t block, can\'t be blocked, doesn\'t untap).',
-    example: "Players can't gain life this turn.",
+    what: 'Rule changes about players made by a resolving effect, beyond the ones StepIR playerRule reads ("players can\'t gain life this turn", "you may play an additional land this turn", "spells you cast this turn cost {1} less", a "can\'t cast" for a while): rules about untapping, about steps, about what a player may do with a kind of permanent. StepIR rule covers objects (can\'t block, can\'t be blocked, doesn\'t untap).',
+    example: "Players can't untap more than one land during their next untap step.",
     survey: 12,
     compiledAs: 'unread or partial: manual step',
   },
@@ -228,8 +228,8 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'cost-changes',
-    what: 'Cost changes that count something or are about abilities: "costs {1} less for each ...", "costs X less, where X is ...", "abilities cost {2} less to activate" (CR 601.2f). A fixed change for a kind of spell is read.',
-    example: '~ costs {1} less to cast for each creature you control.',
+    what: 'Cost changes about abilities ("abilities cost {2} less to activate", CR 601.2f, 602.2b), with a condition written after them ("costs {2} less to cast if ..."), or that count what the engine does not count as a cost is worked out. A change for a kind of spell, for the spell itself, for the first spell each turn and one that counts permanents, counters, targets or spells cast is read (RuleModIR costChange per, nth, self).',
+    example: 'Activated abilities of creatures you control cost {2} less to activate.',
     survey: 14,
     compiledAs: 'unread',
   },

@@ -234,6 +234,18 @@ export type StepIR =
       /** How long it waits: this turn, or ('check') only until state-based actions are next checked, which is when damage destroys (CR 704.5g, 120.6). Absent: until it triggers once. */
       dur?: 'untilEOT' | 'check' }                                    // CR 603.7
   | { op: 'attach'; what: Ref; to: Ref }                                                  // CR 701.3
+  /**
+   * "Target player loses the game", "you win the game" (CR 104.3e, 104.2b). Never applied without
+   * asking: the controller confirms with the card's words in front of the table, and saying no
+   * leaves the game as it is (effects/gameEnd.ts).
+   */
+  | { op: 'loseGame' | 'winGame'; who: PlayerRef; whoRef?: Ref }
+  /**
+   * A rule about players made by a resolving effect for a while (CR 611.2): "you may play an
+   * additional land this turn", "players can't gain life this turn", "spells cost {1} less to cast
+   * this turn". The players are those who names as the effect resolves; the rule's own who is the same word.
+   */
+  | { op: 'playerRule'; who: PlayerRef; whoRef?: Ref; rule: PlayerRuleIR; dur: Duration }
   /** One step the compiler could not read inside an otherwise read ability: makes it 'partial'. */
   | { op: 'manual'; text: string };
 export type StepOp = StepIR['op'];
@@ -356,7 +368,9 @@ export type Quantity =
   /** "the difference", "the life you gained this turn plus 1" (the second negative): the first less the second (CR 107.1b: never below 0 where it is used as an amount). */
   | { minus: [Quantity, Quantity] }
   /** "for each player being attacked": the players the controller's creatures are attacking now (CR 506.2, 508.1b). */
-  | { players: 'attacked' };
+  | { players: 'attacked' }
+  /** In a cost change on the spell itself: its targets beyond the first ("for each target beyond the first", CR 601.2f). */
+  | { targets: 'beyondFirst' };
 
 /** A condition: an intervening "if" (CR 603.4) or "as long as" (CR 611.3a). */
 /** What the turn's log counts (state.ts TurnLog). */
@@ -517,7 +531,36 @@ export type RuleModIR =
   /** "assigns combat damage equal to its toughness rather than its power" (CR 510.1a). */
   | { k: 'damageByToughness'; affected: { filter: ObjectFilter } | Ref }
   | { k: 'extraLandDrops'; who: PlayerRef; n: number }                                  // CR 305.2
-  | { k: 'costChange'; spells: ObjectFilter; who: PlayerRef; delta: CostSymbol[]; reduce: boolean }   // CR 601.2f
+  | { k: 'costChange'; spells: ObjectFilter; who: PlayerRef; delta: CostSymbol[]; reduce: boolean   // CR 601.2f
+      /** The change is made once for each of these ("for each creature you control", "costs X less, where X is ..."). */
+      per?: Quantity;
+      /** Only that player's nth spell of the turn ("the first spell you cast each turn"). */
+      nth?: number;
+      /** On the spell itself: it changes only what that spell costs, from the stack (CR 113.6d). */
+      self?: true }
+  /**
+   * Something a player can't do (CR 101.2: "can't" beats "can"). filter: for cast, the spells; for
+   * activate, the sources of the abilities. limitPerTurn: "can't cast more than one spell each
+   * turn", "can't draw more than one card each turn". from: for playLand and cast, only from those
+   * zones. counterKind: for getCounters ("can't get poison counters"). by: for beTargeted, hexproof
+   * (only opponents' spells and abilities, CR 702.11d) or shroud (anyone's, CR 702.18).
+   * owned: for gainControl, only of permanents the source's controller owns.
+   */
+  | { k: 'playerCant'; who: PlayerRef;
+      what: 'gainLife' | 'drawCards' | 'search' | 'getCounters' | 'cast' | 'activate' | 'playLand' | 'loseGame' | 'winGame' | 'beTargeted' | 'gainControl';
+      filter?: ObjectFilter; counterKind?: string; limitPerTurn?: number; from?: ZoneName[]; by?: 'opponents' | 'anyone'; owned?: true }
+  /**
+   * Something that can't happen to objects (CR 101.2, 614.17): they can't be sacrificed, can't get
+   * counters (of counterKind, any kind when absent), can't be the target of spells (by.spells) or
+   * of anything (by absent) opponents control, can't be countered (affected are then spells).
+   */
+  | { k: 'objectCant'; affected: { filter: ObjectFilter } | Ref; what: 'beSacrificed' | 'getCounters' | 'beTargeted' | 'beCountered';
+      counterKind?: string; by?: { spells?: ObjectFilter; who: 'opponents' | 'anyone' } }
+  /**
+   * "Your life total can't change" (CR 119.7, 119.8). only: just gains or just losses.
+   * exceptCombatDamage: combat damage still takes life ("can't be reduced by sources other than combat damage").
+   */
+  | { k: 'lifeCantChange'; who: PlayerRef; only?: 'gain' | 'lose'; exceptCombatDamage?: true }
   | { k: 'maxHandSize'; who: PlayerRef; n: number | null }                              // CR 402.2; null is no maximum
   | { k: 'castFrom'; zone: ZoneName; cards: ObjectFilter; who: PlayerRef }
   /** On the spell itself (the static ability's zone is 'stack'): CR 101.2, "can't be countered". */
@@ -526,6 +569,8 @@ export type RuleModIR =
   | { k: 'additionalCost'; cost: CostIR }
   | { k: 'manual'; text: string };
 
+/** The rule changes that are about players; a resolving effect can make one for a while (StepIR playerRule). */
+export type PlayerRuleIR = Extract<RuleModIR, { k: 'playerCant' | 'lifeCantChange' | 'extraLandDrops' | 'costChange' }>;
 /**
  * The combat rules a resolving effect can make for a while (StepIR combatRule), said of the
  * objects the instruction names:

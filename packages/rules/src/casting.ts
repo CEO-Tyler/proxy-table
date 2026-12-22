@@ -22,6 +22,7 @@ import { minConfidence } from './ir.js';
 import type { CardLibrary } from './library.js';
 import { faceOf, getDef, isModalDfc } from './library.js';
 import { manaSources } from './mana.js';
+import { activateForbidden, castForbidden, landDropsFromEffects, playLandForbidden, targetForbidden } from './playerRules.js';
 import { givePriority } from './priority.js';
 import { extraLandDrops, mayPlayFromExile, untargetable } from './rules.js';
 import type { CardType, CastStage, Derived, GameObject, GameState, ObjId, Seat, Target } from './state.js';
@@ -145,6 +146,10 @@ export function castProblem(state: GameState, lib: CardLibrary, seat: Seat, id: 
   if (info.types.length === 0) return noCardType(info.name);
   // CR 305.9: a land is played, never cast.
   if (info.types.includes('land')) return 'A land is played, not cast.';
+  // CR 601.3, 101.2: a rule in force that says this player can't cast it.
+  const base = chars(state, lib, id);
+  const banned = castForbidden(state, lib, seat, face === obj.face ? base : { ...base, name: info.name, types: info.types, keywords: info.keywords, manaCost: info.manaCost }, obj.zone);
+  if (banned !== null) return banned;
   if (info.noManaCost) {
     // CR 118.6, 202.1b: no mana cost is a cost nobody can pay, not a cost of nothing ({0}, CR
     // 118.5). Only another cost a rule gives the spell lets it be cast: flashback (CR 118.9, 702.34a).
@@ -172,8 +177,8 @@ export function playLandProblem(state: GameState, lib: CardLibrary, seat: Seat, 
   if (timing !== null) return timing;
   const player = state.players[seat];
   // CR 305.2: compare the lands played this turn with the number allowed.
-  if (!player || player.landsPlayed >= player.landDrops + extraLandDrops(state, lib, seat)) return 'You have already played a land this turn.';
-  return null;
+  if (!player || player.landsPlayed >= player.landDrops + extraLandDrops(state, lib, seat) + landDropsFromEffects(state, seat)) return 'You have already played a land this turn.';
+  return playLandForbidden(state, lib, seat, obj.zone);
 }
 
 /** Why the seat cannot begin activating the ability now, or null (CR 602.1-602.5, 606.3, 302.6). */
@@ -190,6 +195,9 @@ export function activateProblem(state: GameState, lib: CardLibrary, seat: Seat, 
   // CR 602.2: the controller of the source, or its owner where it has no controller.
   if ((obj.zone === 'battlefield' ? controllerOf(state, lib, obj) : obj.owner) !== seat) return 'You do not control that.';
   if (ability.cond && condition(state, lib, ability.cond, { controller: seat, source: id }) === false) return 'That ability cannot be activated now: its condition does not hold.';
+  // CR 602.5, 101.2: a rule in force that says this player can't activate it.
+  const banned = activateForbidden(state, lib, seat, d);
+  if (banned !== null) return banned;
   if (ability.timing === 'sorcery' || ability.loyalty !== undefined) {
     // CR 602.5d, 606.3.
     const timing = sorcerySpeedProblem(state, seat, 'activate that');
@@ -726,6 +734,7 @@ export function isLegalTarget(state: GameState, lib: CardLibrary, obj: GameObjec
   if ('player' in target) {
     if (!isPlaying(state, target.player)) return false;
     if (req === null) return true;
+    if (targetForbidden(state, lib, target, obj)) return false;   // CR 702.11d, 702.18: a player with hexproof or shroud
     if (req.what === 'object') return false;
     const who = req.players ?? 'any';
     return who === 'any' || (who === 'you') === (target.player === you);
@@ -749,7 +758,7 @@ export function isLegalTarget(state: GameState, lib: CardLibrary, obj: GameObjec
     if (!matchesFilter(state, d, rest, you, sourceOf(obj), targetEnv(state, lib, obj))) return false;
   } else if (!matchesFilter(state, d, filter, you, sourceOf(obj), targetEnv(state, lib, obj))) return false;
   // CR 702.11b hexproof, 702.18a shroud, 702.16b protection from the spell or the ability's source.
-  return untargetable(state, d, you, sourceDerivedOf(state, lib, obj)) === null;
+  return untargetable(state, d, you, sourceDerivedOf(state, lib, obj)) === null && !targetForbidden(state, lib, target, obj);
 }
 
 /** Everything a requirement of the stack object could target right now, objects in zone order, then players. */
@@ -843,7 +852,8 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
         } else if (castProblem(state, lib, seat, card.id, face) === null) {
           const info = faceInfo(state, lib, card, face) as FaceInfo;
           const tax = def && card.zone === 'command' ? commanderTax(state, def.key) : 0;
-          const mana: CostSymbol[] = tax > 0 ? [...info.manaCost, { kind: 'generic', n: tax }] : [...info.manaCost];
+          // CR 601.2f: with the cost changes in force (those that count targets are settled when it is cast).
+          const mana: CostSymbol[] = costs.changedMana(state, lib, seat, face === card.face ? chars(state, lib, card.id) : null, tax > 0 ? [...info.manaCost, { kind: 'generic', n: tax }] : [...info.manaCost]);
           const asSpell: GameObject = { ...card, face, controller: seat, stack: makeStackData({ kind: 'spell', text: info.text, confidence: info.confidence, castFrom: card.zone }) };
           if (costs.canPay(state, lib, seat, { mana, parts: [] }, card.id) && (face === 'back' || targetsThere(state, lib, seat, asSpell))) {
             hints.push({ action: { t: 'cast', obj: card.id, face }, obj: card.id, label: 'Cast' });

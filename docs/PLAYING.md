@@ -501,6 +501,14 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
   game to any step of the turn, back as well as forward, also in the middle of an attack: attackers and
   blockers leave the fight (and untap when you go back), what is on the stack stays, and the log says
   what was undone.
+- **A card that says a player wins or loses the game** never does it by itself. The player whose card it is
+  gets one question, with the card's words and who would win or lose: **No** (the usual answer) leaves the
+  game as it is, **Yes** does what the card says. A Yes given by mistake can be taken back by anyone: **Fix…**,
+  then **Take back a win or loss**, also when the game is already over. This works until the game goes on.
+- When a card changes what a spell costs, the payment box shows the changed cost and a line **Changed** that
+  says by how much and which card did it.
+- When a card says players can't do something (gain life, draw, cast a kind of spell, play a land), the game
+  does not offer it and says which card stops it. **Fix…** is never stopped by such a card.
 - **Undo** appears while you can take back your last action: only until someone else acts, and never after
   a draw, a shuffle, a reveal or a mulligan. A fix that drew, shuffled or showed cards cannot be undone
   either.

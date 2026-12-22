@@ -273,6 +273,14 @@ describe('the question panel', () => {
     expect(p.answer()).toEqual({ k: 'pay', plan: null });
   });
 
+  it('the pay window says what changed the cost (a cost change in force), and nothing when nothing did', () => {
+    const cost = { mana: [{ kind: 'generic', n: 1 }] as never, parts: [] };
+    const changed = panel(prompt({ k: 'pay', cost, plan: PLAN, changes: ['{1} less (Thrift Engine)', '{2} more (Toll Gate)'] }, { k: 'pay', plan: PLAN }));
+    expect(changed.root.find('changes', (el) => el.className.includes('r-pay-changes')).textContent).toBe('Changed{1} less (Thrift Engine); {2} more (Toll Gate)');
+    const plain = panel(prompt({ k: 'pay', cost, plan: PLAN }, { k: 'pay', plan: PLAN }));
+    expect(plain.root.elements().some((el) => el.className.includes('r-pay-changes'))).toBe(false);
+  });
+
   it('with no way to pay, the window says so and the big button cancels', () => {
     const p = panel(prompt({ k: 'pay', cost: { mana: [{ kind: 'generic', n: 9 }] as never, parts: [] }, plan: null }, { k: 'pay', plan: null }), {
       myActions: [{ action: { t: 'cancel' }, obj: null, label: 'Cancel' }],

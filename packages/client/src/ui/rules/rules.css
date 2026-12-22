@@ -112,6 +112,7 @@
 .r-pay-pips { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; font-size: 15px; }
 .r-pay-pips .pip.covered { opacity: 0.4; box-shadow: none; outline: 2px solid var(--pt-ok); outline-offset: 1px; }
 .r-pay-other { font-size: var(--pt-fs-sm); }
+.r-pay-changes-text { font-size: var(--pt-fs-sm); }
 .r-plan { color: var(--pt-ok); font-size: var(--pt-fs-sm); font-weight: 600; }
 .r-plan-text { flex: 1; min-width: 0; }
 .r-plan.none { color: var(--pt-warn); }

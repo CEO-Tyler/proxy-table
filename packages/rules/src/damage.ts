@@ -6,6 +6,7 @@ import { emit } from './events.js';
 import { hasDeathtouch, hasLifelink } from './keywords.js';
 import { matchBody } from './layers.js';
 import type { CardLibrary } from './library.js';
+import { countersForbidden, lifeLocked, rulesInForce } from './playerRules.js';
 import { protectedFrom } from './rules.js';
 import type { Derived, GameState, ObjId, Seat, Target } from './state.js';
 import { countersOn, findObject, hasType, isCommander, isPlaying } from './state.js';
@@ -79,6 +80,8 @@ export function dealDamage(state: GameState, lib: CardLibrary, hits: readonly Hi
   const byId = new Map(board.map((d) => [d.id, d]));
   const dealt: number[] = [];
   const bySource = new Map<ObjId, { src: Derived; n: number }>();
+  // CR 101.2, 119.7, 119.8: the rules about players and counters in force as the damage is dealt.
+  const force = rulesInForce(state, lib);
   for (const hit of hits) {
     const target = 'obj' in hit.to ? byId.get(hit.to.obj) ?? null : null;
     let n = hit.n;
@@ -99,17 +102,20 @@ export function dealDamage(state: GameState, lib: CardLibrary, hits: readonly Hi
       const srcObj = findObject(state, src.id);
       const card = combat && srcObj && isCommander(state, srcObj) ? srcObj.card : null;
       emit(state, 'public', { k: 'damage', src: src.id, to: { player: seat }, n, combat, commander: card });
+      const noPoison = countersForbidden(state, lib, { player: seat }, 'poison', force);
       if (infect) {
         // CR 702.90b, 120.3b: poison counters instead of life loss.
-        p.poison += n;
-        emit(state, 'public', { k: 'counters', on: { player: seat }, kind: 'poison', delta: n });
-      } else {
+        if (!noPoison) {
+          p.poison += n;
+          emit(state, 'public', { k: 'counters', on: { player: seat }, kind: 'poison', delta: n });
+        }
+      } else if (!lifeLocked(state, lib, seat, 'lose', combat ? 'combatDamage' : 'other', force)) {
         p.life -= n;   // CR 120.3a
         emit(state, 'public', { k: 'life', seat, delta: -n, cause: 'damage' });
       }
       if (card !== null) p.commanderDamage[card] = (p.commanderDamage[card] ?? 0) + n;   // CR 903.10a
       const toxic = combat ? toxicOf(src) : 0;
-      if (toxic > 0) {
+      if (toxic > 0 && !noPoison) {
         // CR 702.164c, 120.3g.
         p.poison += toxic;
         emit(state, 'public', { k: 'counters', on: { player: seat }, kind: 'poison', delta: toxic });
@@ -121,7 +127,7 @@ export function dealDamage(state: GameState, lib: CardLibrary, hits: readonly Hi
     emit(state, 'public', { k: 'damage', src: src.id, to: { obj: obj.id }, n, combat, commander: null });
     if (hasType(target, 'creature')) {
       // CR 702.80a wither, 702.90c infect, 120.3d: -1/-1 counters instead of marked damage.
-      if (infect || src.keywords.includes('wither')) addCounters(state, obj.id, '-1/-1', n);
+      if (infect || src.keywords.includes('wither')) { if (!countersForbidden(state, lib, { obj: obj.id }, '-1/-1', force)) addCounters(state, obj.id, '-1/-1', n); }
       else obj.damage += n;   // CR 120.3e
       if (hasDeathtouch(src.keywords)) obj.deathtouched = true;   // CR 702.2b, for sba.ts
     }
@@ -140,7 +146,7 @@ export function dealDamage(state: GameState, lib: CardLibrary, hits: readonly Hi
   for (const { src, n } of bySource.values()) {
     if (n <= 0 || !hasLifelink(src.keywords)) continue;
     const p = state.players[src.controller];
-    if (!p || !isPlaying(state, src.controller)) continue;
+    if (!p || !isPlaying(state, src.controller) || lifeLocked(state, lib, src.controller, 'gain', 'other', force)) continue;
     p.life += n;
     emit(state, 'public', { k: 'life', seat: src.controller, delta: n, cause: 'gain' });
   }

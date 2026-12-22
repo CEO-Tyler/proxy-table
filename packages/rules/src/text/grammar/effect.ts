@@ -6,7 +6,8 @@ import { keywordAbility } from '../../ir.js';
 import type { Token } from '../lexer.js';
 import { sliceText } from '../lexer.js';
 import type { P, ParseCtx } from './kit.js';
-import { alt, end, lit, longest, map, not, opt, punct, seq, tok, whole, word } from './kit.js';
+import { alt, end, lazy, lit, longest, map, not, opt, punct, seq, tok, whole, word } from './kit.js';
+import { landPermission, playerSteps } from './playerRules.js';
 import { counterKind, forEachCounter } from './counterWords.js';
 import { delayedThisTurn } from './triggerEvents.js';
 import { condition, effectIf } from './condition.js';
@@ -369,6 +370,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   map(seq(objectRef, lit('becomes tapped')), ([what]) => one({ op: 'tap', what })),
   zoneMoves, sacrifice, fight, control, search, shuffle, attach, goad, playerSacrifices, oneShotRule, transform, choices,
   ...moreClauses,
+  lazy(() => playerSteps),
   combatClause,
 );
 
@@ -441,6 +443,9 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
     }
     // "you may ...": the rest of the sentence is what may be done (CR 603.5 for triggers).
     // "you may have target creature fight ...": you decide, the other does it.
+    // "You may play an additional land this turn": a permission for the turn, not an optional instruction (CR 305.2).
+    const land = landPermission(t, i, c);
+    if (land && (land.i === to || at(t, land.i, joiner, c) !== null || at(t, land.i, end, c) !== null)) { steps.push(...land.v); i = land.i; continue; }
     const may = at(t, i, alt(lit('you may have'), lit('you may'), word('may')), c);
     if (may !== null) {
       steps.push({ op: 'may', who: 'you', body: { steps: chain(text, toks, may, to, c) } });

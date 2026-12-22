@@ -89,6 +89,8 @@ export type FixOp =
   | { op: 'setPriority'; seat: Seat | null }
   /** Throw the waiting prompt away and ask it again from the current board. */
   | { op: 'reaskPrompt' }
+  /** Take back the last "wins the game" or "loses the game" effect the table said yes to: the game is as it was when the question was asked, and the question is open again. */
+  | { op: 'undoVerdict' }
   /** End the game: a draw when winners is empty (CR 104.4). */
   | { op: 'endGame'; winners: Seat[] };
 

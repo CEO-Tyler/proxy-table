@@ -56,6 +56,8 @@ export type PromptBody =
    * prompt is up the player may activate mana abilities (CR 605.3a) or cancel (CR 734.1).
    */
   | { k: 'pay'; cost: CostIR; plan: PaymentPlan | null;
+      /** What changed the cost of the spell being paid for, each in words ("{1} less (Sky Warden)"), CR 601.2f; absent when nothing did. */
+      changes?: string[];
       /**
        * The cost is for a declaration of attackers or blockers (CR 508.1g-j, 509.1d-g), not for
        * anything on the stack: the answer may then be back, which takes the declaration back.

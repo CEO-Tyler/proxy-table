@@ -13,6 +13,7 @@ import type { TurnModule } from './contracts.js';
 import { emit } from './events.js';
 import type { CardLibrary } from './library.js';
 import { emptyPools } from './mana.js';
+import { drawCards } from './playerRules.js';
 import { givePriority } from './priority.js';
 import { performSBAs } from './sba.js';
 import type { EffectDuration, GameState, Seat, Step, TaskOf } from './state.js';
@@ -51,7 +52,7 @@ function performTurnBasedActions(state: GameState, lib: CardLibrary, step: Step)
       return;
     case 'draw':
       // CR 504.1; the player who goes first may skip their first draw (CR 103.8a, settings.skipFirstDraw).
-      if (active !== null && !(state.settings.skipFirstDraw && t.number === 1)) zones.draw(state, lib, active, 1);
+      if (active !== null && !(state.settings.skipFirstDraw && t.number === 1)) drawCards(state, lib, active, 1);
       return;
     case 'main1': {
       // CR 714.3b: as the precombat main phase begins, each Saga the active player controls gets a lore counter.
@@ -227,6 +228,7 @@ function endNextTurnEffects(state: GameState, seat: Seat): void {
   state.replacements = state.replacements.filter((e) => !(e.duration === 'untilYourNextTurn' && e.controller === seat));
   state.delayed = state.delayed.filter((e) => !(e.duration === 'untilYourNextTurn' && e.controller === seat));
   state.ruleEffects = state.ruleEffects.filter((e) => !(e.duration === 'untilYourNextTurn' && e.controller === seat));
+  if (state.playerRules) state.playerRules = state.playerRules.filter((e) => !(e.duration === 'untilYourNextTurn' && e.controller === seat));
   keepCombatRules(state, (e) => !(e.duration === 'untilYourNextTurn' && e.controller === seat));
 }
 
@@ -254,6 +256,7 @@ export function expire(state: GameState, ends: (duration: EffectDuration) => boo
   state.replacements = state.replacements.filter((e) => !ends(e.duration));
   state.delayed = state.delayed.filter((e) => !ends(e.duration));
   state.ruleEffects = state.ruleEffects.filter((e) => e.duration === 'nextUntap' || e.duration === 'untilEndOfYourNextTurn' || !ends(e.duration));
+  if (state.playerRules) state.playerRules = state.playerRules.filter((e) => !ends(e.duration));
   keepCombatRules(state, (e) => !ends(e.duration));
 }
 

@@ -16,6 +16,7 @@ import type { ObjectFilter } from './ir.js';
 import type { CardLibrary } from './library.js';
 import type { Leaving } from './multiplayer.js';
 import { eliminatePlayers } from './multiplayer.js';
+import { cantLose } from './playerRules.js';
 import type { Answer, AnswerOf, Prompt } from './prompts.js';
 import { protectedFrom } from './rules.js';
 import type { Derived, GameObject, GameState, MoveCause, MoveRequest, ObjId, Seat, Task, TaskOf, ZoneName } from './state.js';
@@ -125,7 +126,8 @@ export function findSBAs(state: GameState, lib: CardLibrary): SbaFindings {
   // Players (CR 704.5a-c, 704.6c); the first reason found is the one recorded.
   for (const p of state.players) {
     if (p.status !== 'playing') continue;
-    const lose = (why: Leaving['why'], rule: SbaRule): void => { found.losers.push({ seat: p.seat, why, rule }); };
+    // CR 101.2, 104.3: a player a rule says can't lose the game loses to none of these.
+    const lose = (why: Leaving['why'], rule: SbaRule): void => { if (!cantLose(state, lib, p.seat)) found.losers.push({ seat: p.seat, why, rule }); };
     if (p.life <= 0) lose('life', '704.5a');
     else if (p.drewFromEmpty) lose('drewFromEmpty', '704.5b');
     else if (p.poison >= 10) lose('poison', '704.5c');

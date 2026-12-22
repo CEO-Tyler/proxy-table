@@ -1,0 +1,85 @@
+// Winning and losing by an effect (CR 104.2b, 104.3e), and rules about players made for a while
+// by a resolving effect (CR 611.2).
+//
+// "Loses the game" and "wins the game" are the riskiest words the reader takes: a misreading ends
+// the game for someone. So the engine never applies them by itself. The controller is asked once,
+// with the card's words and what the game makes of them, and the answer that waits by default is
+// no, which leaves the game exactly as it is. When the answer is yes, the game as it stood with the
+// question open is kept (GameState.verdict; engine.apply takes the copy), so that a yes given by
+// mistake can be taken back with the 'undoVerdict' fix, by anyone at the table, also when the game
+// is already over.
+import { makePrompt } from '../agenda.js';
+import { clone } from '../clone.js';
+import { emit } from '../events.js';
+import type { CardLibrary } from '../library.js';
+import { eliminatePlayers } from '../multiplayer.js';
+import { cantLose, cantWin } from '../playerRules.js';
+import type { Answer } from '../prompts.js';
+import { newId } from '../rng.js';
+import type { GameState, Seat } from '../state.js';
+import { isPlaying } from '../state.js';
+import type { Out, Run, StepOf } from './context.js';
+import { askFor, durationOf, players, sourceDerived } from './context.js';
+
+const seatName = (seat: Seat): string => 'Seat ' + (seat + 1);
+const list = (seats: readonly Seat[]): string => seats.map(seatName).join(' and ');
+
+/** Makes a player win (CR 104.2b): the game is over and they are its winner. */
+export function winByEffect(state: GameState, winners: readonly Seat[]): void {
+  state.result = { winners: [...winners].sort((a, b) => a - b), draw: false };
+  state.stage = 'over';
+  state.turn.priority = null;
+  state.turn.passes = [];
+  emit(state, 'public', { k: 'gameOver', winners: [...state.result.winners], draw: false });
+}
+
+/** The players an effect would make lose or win, after "can't lose" and "can't win" (CR 101.2); blocked: those a rule protects. */
+function verdictFor(state: GameState, lib: CardLibrary, op: 'loseGame' | 'winGame', seats: readonly Seat[]): { hit: Seat[]; blocked: Seat[] } {
+  const alive = seats.filter((s) => isPlaying(state, s));
+  const blocked = alive.filter((s) => (op === 'loseGame' ? cantLose(state, lib, s) : cantWin(state, lib, s)));
+  return { hit: alive.filter((s) => !blocked.includes(s)), blocked };
+}
+
+export function gameEnd(run: Run, step: StepOf<'loseGame' | 'winGame'>, answers: Answer[] | null): Out {
+  const { state, lib } = run;
+  const word = step.op === 'loseGame' ? 'lose' : 'win';
+  const seats = players(run, step.who, step.whoRef);
+  const { hit, blocked } = verdictFor(state, lib, step.op, seats);
+  if (blocked.length > 0 && !answers) emit(state, 'public', { k: 'note', text: list(blocked) + " can't " + word + ' the game now, so that part does nothing.' });
+  if (hit.length === 0) return 'next';
+  if (!answers) {
+    const name = sourceDerived(run)?.name ?? 'This effect';
+    const text = name + ': "' + run.st.text + '" As the game reads it, ' + list(hit) + (hit.length === 1 ? ' ' + word + 's' : ' ' + word) + ' the game now. Apply that? '
+      + 'No leaves the game exactly as it is; a yes can be taken back with the fix "Take back a win or loss".';
+    state.verdict = { text, applied: false };
+    return askFor(run, makePrompt(state, {
+      seat: run.you, for: run.obj.id, title: 'confirming that a player ' + word + 's the game',
+      body: { k: 'yesNo', text }, default: { k: 'yesNo', yes: false },
+    }));
+  }
+  const a = answers[0];
+  if (!a || a.k !== 'yesNo' || !a.yes) {
+    delete state.verdict;
+    emit(state, 'public', { k: 'note', text: 'Nobody ' + word + 's the game: the table said no to "' + run.st.text + '". If someone should have, use a fix or concede.' });
+    return 'next';
+  }
+  state.verdict = { text: state.verdict?.text ?? run.st.text, applied: true };
+  if (step.op === 'loseGame') eliminatePlayers(state, lib, hit.map((seat) => ({ seat, why: 'effect' as const })));   // CR 104.3e, 104.5
+  else winByEffect(state, hit);                                                                                  // CR 104.2b
+  return 'next';
+}
+
+/** A rule about players for a while (CR 611.2): kept in GameState.playerRules, read by playerRules.ts. */
+export function playerRule(run: Run, step: StepOf<'playerRule'>): Out {
+  const { state } = run;
+  const seats = players(run, step.who, step.whoRef);
+  if (seats.length === 0) return 'next';
+  const list = state.playerRules ?? [];
+  list.push({
+    id: newId(state, 'u', (id) => list.some((e) => e.id === id)),
+    rule: clone(step.rule), seats: [...seats], controller: run.you, source: run.self, sourceName: sourceDerived(run)?.name ?? '',
+    duration: durationOf(run, step.dur), createdTurn: state.turn.number,
+  });
+  state.playerRules = list;
+  return 'next';
+}

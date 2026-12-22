@@ -23,6 +23,7 @@ import type {
   EventFilter,
   KeywordId,
   ObjectFilter,
+  PlayerRuleIR,
   Quantity,
   ReplacedEvent,
   ReplacementOutcome,
@@ -654,6 +655,35 @@ export interface RuleEffect {
 }
 
 /**
+ * A rule about players from a resolved spell or ability (CR 611.2): extra land drops, a "can't",
+ * a cost change, for as long as duration says. seats is fixed when the effect begins (CR 611.2c).
+ */
+export interface PlayerRuleEffect {
+  id: string;
+  rule: PlayerRuleIR;
+  seats: Seat[];
+  /** Who made it ("until your next turn" is theirs), and from what, as it was named then. */
+  controller: Seat;
+  source: ObjId | null;
+  sourceName: string;
+  duration: EffectDuration;
+  createdTurn: number;
+}
+
+/**
+ * A game-ending effect the table was asked to confirm (CR 104.2b, 104.3e; effects/gameEnd.ts).
+ * applied: the answer was yes; checkpoint is then the whole game as it stood with the question
+ * open (engine.apply keeps it), and the 'undoVerdict' fix goes back to it, so that a yes given by
+ * mistake can be taken back by anyone, also once the game is over. Dropped with the next action
+ * that is not a fix, and by a fix that draws, shuffles or reveals.
+ */
+export interface GameVerdict {
+  text: string;
+  applied: boolean;
+  checkpoint?: GameState;
+}
+
+/**
  * A combat rule made by a resolved effect for a while (CR 611.2, StepIR combatRule): objs is fixed
  * when the effect begins (CR 611.2c). whom is the creature a mustBlock speaks of. combat: it ends
  * with the combat phase it was made in. Ended like a RuleEffect otherwise (turn.ts).
@@ -893,6 +923,10 @@ export interface GameState {
   ruleEffects: RuleEffect[];
   /** "Prevent all damage that would be dealt this turn ..." from resolved effects (CR 615.1); absent until one is made. */
   shields?: PreventionShield[];
+  /** Rules about players from resolved effects ("you may play an additional land this turn"); absent until one is made. */
+  playerRules?: PlayerRuleEffect[];
+  /** The last "wins the game" or "loses the game" effect the table was asked about, kept so that a fix can take it back; absent when none. */
+  verdict?: GameVerdict;
   /** Combat rules from resolved effects (CR 611.2): blocking restrictions and requirements, attack and block costs; absent until one is made. */
   combatRules?: CombatRuleEffect[];
   delayed: DelayedTrigger[];

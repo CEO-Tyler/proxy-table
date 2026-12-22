@@ -3,6 +3,7 @@ import { chars } from '../characteristics.js';
 import type { Hit } from '../damage.js';
 import { dealDamage } from '../damage.js';
 import { emit } from '../events.js';
+import { lifeLocked } from '../playerRules.js';
 import { hasType } from '../state.js';
 import type { Out, Run, StepOf } from './context.js';
 import { MANUAL, derivedOf, objectsOf, players, playersOfRef, quantity, sourceDerived, whole } from './context.js';
@@ -20,6 +21,8 @@ export function life(run: Run, step: StepOf<'gainLife' | 'loseLife'>): Out {
   for (const seat of players(run, step.who, step.whoRef)) {
     const p = state.players[seat];
     if (!p) continue;
+    // CR 119.7, 119.8: a player who can't gain life, or whose life total can't change, stays where they are.
+    if (lifeLocked(state, run.lib, seat, step.op === 'gainLife' ? 'gain' : 'lose')) continue;
     // CR 119.3.
     p.life += step.op === 'gainLife' ? n : -n;
     emit(state, 'public', { k: 'life', seat, delta: step.op === 'gainLife' ? n : -n, cause: step.op === 'gainLife' ? 'gain' : 'loss' });

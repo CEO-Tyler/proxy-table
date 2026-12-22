@@ -101,6 +101,7 @@ export const apply: EngineModule['apply'] = (state, lib, seat, action, v) => {
       return no(action.t === 'answer' ? 'With that choice there is no legal target, so it cannot be cast.' : 'There is no legal target for that.');
     }
     const final = events.some(isFinal);
+    keepVerdict(state, draft, action, final);
     if (final && action.t === 'fix' && draft.casting !== null) {
       // CR 734.1: a cast can be taken back only while nothing hidden was shown since it began.
       return no('Finish or cancel the spell being cast before drawing, shuffling or revealing cards.');
@@ -111,6 +112,23 @@ export const apply: EngineModule['apply'] = (state, lib, seat, action, v) => {
     return no('That action could not be applied (' + (e instanceof Error ? e.message : 'engine error') + ').');
   }
 };
+
+/**
+ * The confirmation of a "wins the game" or "loses the game" effect (effects/gameEnd.ts). When this
+ * action answered it with yes, the game as it stood before the answer, with the question open, is
+ * kept so that the 'undoVerdict' fix can go back to it. The copy is dropped once the game has
+ * moved on: by any later action that is not a fix, and by a fix that showed hidden cards.
+ */
+function keepVerdict(state: GameState, draft: GameState, action: Action, final: boolean): void {
+  const now = draft.verdict;
+  if (!now || !now.applied) return;
+  if (!state.verdict?.applied) {
+    const { verdict: _old, ...before } = state;
+    now.checkpoint = clone({ ...before, verdict: { text: now.text, applied: false } } as GameState);
+  } else if (action.t !== 'fix' || final) {
+    delete draft.verdict;
+  }
+}
 
 /**
  * After a fix: a question the fix made unanswerable is asked again for the board as it now is.
