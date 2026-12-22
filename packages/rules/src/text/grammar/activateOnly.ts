@@ -1,0 +1,105 @@
+// When and by whom an ability may be activated, and when a spell may be cast, beyond the usual
+// timing (CR 602.5b-d, 602.2, 601.3): "Activate only during combat and only once each turn",
+// "Activate only during your turn and only if you have more life than each opponent", "Any player
+// may activate this ability", "Cast this spell only if you control a Wizard". A restriction is read
+// whole or not at all: a part with no words here leaves the sentence to the players.
+import type { ConditionIR, StaticIR } from '../../ir.js';
+import type { Step } from '../../state.js';
+import type { Token } from '../lexer.js';
+import type { P, ParseCtx } from './kit.js';
+import { alt, lit, many, map, number, opt, punct, seq, word } from './kit.js';
+import { condition } from './condition.js';
+
+/** What "Activate only ..." says: the fields of an activated ability it sets. */
+export interface ActivationRead { sorcery?: true; oncePerTurn?: true; perTurn?: number; cond?: ConditionIR; during?: Step[] }
+
+/** The steps of the combat phase (CR 506.1). */
+const COMBAT: readonly Step[] = ['beginCombat', 'declareAttackers', 'declareBlockers', 'firstStrikeDamage', 'combatDamage', 'endCombat'];
+const yourTurn = (): ConditionIR => ({ c: 'yourTurn' });
+
+/** The steps a restriction can name, in the words explain.ts writes and this file reads back. */
+const STEP_WORDS: readonly (readonly [Step, string])[] = [
+  ['upkeep', 'the upkeep'], ['draw', 'the draw step'], ['beginCombat', 'the beginning of combat'], ['declareAttackers', 'the declare attackers step'],
+  ['declareBlockers', 'the declare blockers step'], ['firstStrikeDamage', 'the first-strike damage step'], ['combatDamage', 'the combat damage step'],
+  ['endCombat', 'the end of combat'], ['end', 'the end step'], ['main1', 'the first main phase'], ['main2', 'the second main phase'],
+  ['untap', 'the untap step'], ['cleanup', 'the cleanup step'],
+];
+const stepName: P<Step> = alt<P<Step>[]>(...STEP_WORDS.map(([step, words]) => map(lit(words), () => step)));
+
+/** "combat", "combat after blockers are declared", "the declare blockers step": the steps of a restriction in words. */
+export function duringText(during: readonly Step[]): string {
+  const same = (steps: readonly Step[]): boolean => steps.length === during.length && steps.every((s) => during.includes(s));
+  if (same(COMBAT)) return 'combat';
+  if (same(COMBAT.slice(2))) return 'combat after blockers are declared';
+  return during.map((s) => STEP_WORDS.find(([step]) => step === s)?.[1] ?? s).join(' or ');
+}
+
+const part: P<ActivationRead> = alt<P<ActivationRead>[]>(
+  // "after blockers are declared": the declare blockers step and what is left of combat (CR 509, 510, 511).
+  map(lit('during combat after blockers are declared'), () => ({ during: COMBAT.slice(2) })),
+  map(lit('during combat on your turn'), () => ({ during: [...COMBAT], cond: yourTurn() })),
+  map(alt(lit('during combat'), lit('during the combat phase')), () => ({ during: [...COMBAT] })),
+  map(seq(word('during'), many(stepName, word('or'), 1)), ([, steps]) => (new Set(steps).size === steps.length ? { during: steps } : null)),
+  map(lit('during your upkeep'), () => ({ during: ['upkeep' as const], cond: yourTurn() })),
+  map(lit('during your end step'), () => ({ during: ['end' as const], cond: yourTurn() })),
+  map(lit('during your turn'), () => ({ cond: yourTurn() })),
+  map(alt(lit("during an opponent's turn"), lit("during your opponents' turns")), () => ({ cond: { c: 'not' as const, cond: yourTurn() } })),
+  map(alt(lit('as a sorcery'), lit('any time you could cast a sorcery')), () => ({ sorcery: true as const })),
+  map(seq(word('once'), alt(lit('each turn'), lit('per turn'))), () => ({ oncePerTurn: true as const })),
+  map(seq(word('twice'), alt(lit('each turn'), lit('per turn'))), () => ({ perTurn: 2 })),
+  map(seq(number, word('times'), alt(lit('each turn'), lit('per turn'))), ([n]) => (n >= 2 ? { perTurn: n } : null)),
+  map(seq(word('if'), condition), ([, cond]) => ({ cond })),
+);
+
+/** Puts the parts together; saying one kind of thing twice in ways that cannot both hold is not read. */
+function merge(parts: readonly ActivationRead[]): ActivationRead | null {
+  const out: ActivationRead = {};
+  for (const p of parts) {
+    if (p.during) { if (out.during) return null; out.during = p.during; }
+    if (p.sorcery) out.sorcery = true;
+    if (p.oncePerTurn) { if (out.perTurn !== undefined) return null; out.oncePerTurn = true; }
+    if (p.perTurn !== undefined) { if (out.perTurn !== undefined || out.oncePerTurn) return null; out.perTurn = p.perTurn; }
+    if (p.cond) out.cond = out.cond ? { c: 'all', conds: [...(out.cond.c === 'all' ? out.cond.conds : [out.cond]), p.cond] } : p.cond;
+  }
+  // "As a sorcery" already says when (CR 307.1): with steps named too, the words disagree.
+  return out.sorcery && out.during ? null : out;
+}
+
+const parts: P<ActivationRead> = map(seq(part, many(seq(opt(punct(',')), word('and'), opt(word('only')), part))), ([first, more]) => merge([first, ...more.map((m) => m[3])]));
+
+/** "Activate only ..." with its restrictions joined by "and only" (CR 602.5b). */
+export const activateOnly: P<ActivationRead> = map(seq(alt(lit('activate this ability only'), lit('activate only')), parts), ([, r]) => r);
+
+/**
+ * "Cast this spell only if ...", "Cast ~ only during combat" (CR 601.3): a rule of the card about
+ * its own casting. Only a condition and steps make sense for a spell.
+ */
+export const castOnly: P<{ mods: StaticIR[] }> = map(seq(word('cast'), alt(lit('~'), lit('this spell')), word('only'), parts), ([, , , r]) => {
+  if (r.sorcery || r.oncePerTurn || r.perTurn !== undefined || (!r.cond && !r.during)) return null;
+  return { mods: [{ rule: { k: 'castOnlyIf' as const, ...(r.cond ? { cond: r.cond } : {}), ...(r.during ? { during: r.during } : {}) } }] };
+});
+
+/**
+ * Who else may activate it (CR 602.2). "Any opponent may activate this ability" adds the opponents
+ * to the controller, who may by the rules: in a free-for-all that is every player. "Only your
+ * opponents may ..." takes the controller out.
+ */
+const whoMay: P<'anyPlayer' | 'anyOpponent'> = alt(
+  map(alt(lit('any player may activate this ability'), lit('any opponent may activate this ability'), lit('each player may activate this ability')), () => 'anyPlayer' as const),
+  map(alt(lit('only your opponents may activate this ability'), lit('only an opponent may activate this ability')), () => 'anyOpponent' as const),
+);
+
+/**
+ * The sentence toks[s, e) when it says who may activate the ability, or ends in those words after
+ * a comma: who, and where the instructions before them end (s when the sentence is nothing else).
+ */
+export function anyoneMay(toks: readonly Token[], s: number, e: number, c: ParseCtx): { who: 'anyPlayer' | 'anyOpponent'; e: number } | null {
+  const t = toks.slice(0, e);
+  const all = whoMay(t, s, c);
+  if (all && all.i === e) return { who: all.v, e: s };
+  for (let u = s + 1; u < e; u++) {
+    const r = seq(punct(','), whoMay)(t, u, c);
+    if (r && r.i === e) return { who: r.v[1], e: u };
+  }
+  return null;
+}

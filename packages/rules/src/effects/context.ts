@@ -6,6 +6,7 @@ import { effectSteps, isLegalTarget, sourceDerivedOf, targetSlots } from '../cas
 import { allChars, chars, controllerOf } from '../characteristics.js';
 import { emit } from '../events.js';
 import type { Duration, EffectIR, ObjectFilter, PlayerRef, Quantity, Ref, StepIR } from '../ir.js';
+import { isLaterWords, laterDuration } from '../later.js';
 import { matchesObjectFilter } from '../layers.js';
 import type { FilterEnv } from '../filterMore.js';
 import { countersOf } from '../filterMore.js';
@@ -165,6 +166,11 @@ export function players(run: Run, who: PlayerRef, whoRef?: Ref): Seat[] {
   const alive = (seats: Seat[]): Seat[] => seats.filter((s) => isPlaying(state, s));
   switch (who) {
     case 'you': return alive([run.you]);
+    case 'sourceController': {
+      // "~'s controller" (CR 109.4): who controls the source now, or last did; you, when nothing tells.
+      const src = run.self !== null ? findObject(state, run.self) : undefined;
+      return alive([src && src.zone === 'battlefield' ? controllerOf(state, run.lib, src) : run.st.sourceLki?.controller ?? run.you]);
+    }
     case 'eachOpponent': return opponentsOf(state, run.you);
     case 'eachOtherOpponent': {
       // Every opponent but the player the event was about; when nobody was, nothing is guessed.
@@ -339,6 +345,7 @@ export function quantity(run: Run, q: Quantity): number | null {
 export const whole = (n: number | null): number | null => (n === null ? null : Math.max(0, Math.floor(n)));
 
 export function durationOf(run: Run, dur: Duration): EffectDuration {
+  if (isLaterWords(dur)) return laterDuration(run.state, run.you, dur);
   return dur === 'whileSource' && run.self === null ? 'untilEOT' : dur;
 }
 

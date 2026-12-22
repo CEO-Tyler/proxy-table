@@ -60,6 +60,8 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `statics.ts` | The continuous effects of static abilities, derived from the permanents on the battlefield every time characteristics are asked for (nothing is stored): anthems, keyword grants, "equipped/enchanted creature", control, colour; conditions and counts are read from copiable values. Durations of one-shot effects end in `turn.ts` `expire` | 604, 611.3, 613 |
 | `rules.ts` | What rule-changing effects allow (613.11): can't attack/block/be blocked, must attack, doesn't untap, extra land drops, hand size, "may play it this turn", hexproof/shroud/protection (`untargetable`, `protectedFrom`), who may block whom (`mayBlock`), and the combat rules `combat.ts` asks about: must block, lure, how many it may block, costs to attack and block, combat damage by toughness | 613.11, 702.11, 702.16, 702.18, 508.1c-g, 509.1a-d, 510.1a |
 | `playerRules.ts` | Rules about players and the "can't" rules about objects that go with them, from static abilities (also a spell's "as long as ~ is on the stack") and from resolved effects (`GameState.playerRules`): can't gain life, draw, search, get counters, cast, activate, play lands, lose or win; can't be sacrificed, countered or targeted; life totals that can't change; cost changes that count (`spellCostChanges`). Each action asks here where it happens (`casting.ts`, `mana.ts`, `costs.ts`, `damage.ts`, `sba.ts`, the executors); a fix asks nothing, so no rule stops a correction | 101.2, 104.3, 119.7, 119.8, 121.3, 601.2f, 601.3, 602.5, 614.17 |
+| `later.ts` | Durations that end in a later turn of one player (`EffectDuration.untilTurnOf`): until the end of your next turn, until your next end step or upkeep. Asked by `layers.ts` and ended in `turn.ts` | 500.5, 611.2 |
+| `restrictions.ts` | When and by whom an ability may be activated or a spell cast, from the card's own words: steps, a number of times a turn, "any player may activate", "cast only if / only during". Asked by `casting.ts` and `mana.ts` for the legal actions and again when the action is taken; the refusal says why and carries the usual "do it anyway" | 601.3, 602.2, 602.5 |
 | `replace.ts` | The replacement effects the engine applies itself: enters tapped / with counters (also "unless ..." and other permanents' "enter tapped"), "would die, exile it instead". Damage prevention is in `damage.ts`; the commander's 903.9b choice in `zones.ts`. All applicable ones are applied in timestamp order; the 616.1 choice is not asked | 614, 615 |
 | `events.ts` | `GameEvent` union, a ring of the last 512 with per-event visibility. `seq` only ever goes up, also through a cancel. Events are never changed once emitted, so a draft shares them with the state it came from | 603.2, 603.10 |
 | `turn.ts` | Steps, turn-based actions, land drop count, skipping the first draw, cleanup discard, extra cleanup | 500-514, 703, 103.8 |
@@ -1118,6 +1120,16 @@ Rules knowingly simplified in this batch:
   of X (not yet acted on when C is looked at). Short forms take the rest from X: "it deals 4
   damage instead", "create two instead", "it gains double strike instead". Anywhere else the
   sentence is one by-hand step inside the "if", so Y is never done on top of X.
+- Later times, graveyard abilities and restrictions (`later.ts`, `restrictions.ts`,
+  `text/grammar/laterTimes.ts`, `text/grammar/activateOnly.ts`): a delayed trigger may name whose
+  step it waits for (`TriggerIR.of`, settled to a seat when it is made: the controller of the
+  permanent just exiled, "that player"); "return it ... under their control" is read only right
+  after the exile of one target. A card that returns itself "from your graveyard" has that
+  ability in the graveyard (`zone: 'graveyard'`, CR 113.6), activated or triggered; a trigger
+  about the card itself (dies, enters) is not moved there. Activation limits beyond sorcery speed
+  are `during` (steps), `perTurn` and `who`; a spell's own "cast only" is the rule `castOnlyIf`.
+  A restriction sentence is read whole or stays by hand, and a condition the engine cannot judge
+  stops nothing.
 
 Rules knowingly simplified in this batch:
 

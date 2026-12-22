@@ -12,6 +12,7 @@ import type { LayersModule } from './contracts.js';
 import type { AbilityIR, Comparison, KeywordId, ObjectFilter, Quantity } from './ir.js';
 import { BASIC_LAND_MANA, tapForMana } from './ir.js';
 import { clone } from './clone.js';
+import { laterEnds } from './later.js';
 import { manaValueOf } from './library.js';
 import type { ContinuousEffect, CopiableValues, Derived, DerivedAbility, GameState, Layer, Modification, ObjId, Seat } from './state.js';
 import { findObject, hasSubtype, LAYERS, STEPS } from './state.js';
@@ -108,6 +109,8 @@ export function applyFaceDown(d: Derived): void {
 export function effectActive(state: GameState, e: ContinuousEffect): boolean {
   const dur = e.duration;
   if (typeof dur === 'object') {
+    // A later turn of one player (later.ts); turn.ts ends it at the moment itself.
+    if ('untilTurnOf' in dur) return !laterEnds(state, dur);
     // CR 500.4: ends as that step of that turn ends.
     if (state.turn.number !== dur.turn) return state.turn.number < dur.turn;
     return STEPS.indexOf(state.turn.step) <= STEPS.indexOf(dur.untilStep);

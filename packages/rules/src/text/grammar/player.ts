@@ -2,7 +2,7 @@
 // (CR 102, 115.1, 506.2).
 import type { PlayerRef } from '../../ir.js';
 import type { P } from './kit.js';
-import { alt, lit, map } from './kit.js';
+import { alt, lit, map, self, seq, word } from './kit.js';
 
 /** A player as the subject or object of an instruction. */
 export const player: P<PlayerRef> = alt<P<PlayerRef>[]>(
@@ -19,6 +19,8 @@ export const player: P<PlayerRef> = alt<P<PlayerRef>[]>(
   map(lit('defending player'), () => 'defendingPlayer' as const),
   map(lit('the defending player'), () => 'defendingPlayer' as const),
   map(lit("its controller"), () => 'controllerOfIt' as const),
+  // The controller of the card itself, who is not "you" in an ability another player may activate (CR 602.2).
+  map(seq(self, word("'s"), word('controller')), () => 'sourceController' as const),
   map(lit("that creature's controller"), () => 'controllerOfIt' as const),
   // (Without its "'s": a slip the group makes.)
   map(lit('that creature controller'), () => 'controllerOfIt' as const),
@@ -35,7 +37,7 @@ export const PLAYER_WORDS: Readonly<Record<PlayerRef, string>> = {
   you: 'you', eachOpponent: 'each opponent', eachPlayer: 'each player', targetPlayer: 'target player',
   defendingPlayer: 'defending player', controllerOfIt: 'its controller', ownerOfIt: 'its owner',
   thatPlayer: 'that player', targetOpponent: 'target opponent',
-  eachOtherOpponent: 'each other opponent',
+  eachOtherOpponent: 'each other opponent', sourceController: "~'s controller",
 };
 
 /** True for players named in the third person singular ("each opponent loses", "you lose"). */

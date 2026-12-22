@@ -10,6 +10,7 @@ import { KEYWORDS } from '../keywords.js';
 import { moreAdjectives, moreSuffixes } from './explainMore.js';
 import type { Step } from '../state.js';
 import { DURATION_WORDS } from './grammar/duration.js';
+import { duringText } from './grammar/activateOnly.js';
 import { PLAYER_WORDS } from './grammar/player.js';
 import { COLOR_NAMES } from './grammar/vocab.js';
 
@@ -332,6 +333,11 @@ function perEach(p: Quantity, t: Quantity): { p: number; t: number; each: Object
 /** " at the beginning of the next end step" (CR 603.7): when a delayed instruction happens; '' for a moment the reader has no words for. */
 function delayedMoment(w: TriggerIR): string {
   if (w.ev !== 'step') return '';
+  // One player's step ("its controller's next end step"): grammar/laterTimes.ts.
+  if (w.of !== undefined) {
+    const whose = w.of === 'controllerOfIt' ? "its controller's" : w.of === 'ownerOfIt' ? "its owner's" : w.of === 'thatPlayer' ? "that player's" : null;
+    return whose !== null && (w.step === 'end' || w.step === 'upkeep') ? ' at the beginning of ' + whose + ' next ' + (w.step === 'end' ? 'end step' : 'upkeep') : '';
+  }
   if (w.step === 'end') return w.whose === 'your' ? ' at the beginning of your next end step' : w.whose === 'each' ? ' at the beginning of the next end step' : '';
   if (w.step === 'upkeep') return w.whose === 'your' ? ' at the beginning of your next upkeep' : w.whose === 'each' ? ' at the beginning of the next upkeep' : '';
   return w.step === 'endCombat' && w.whose === 'each' ? ' at end of combat' : '';
@@ -462,14 +468,14 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     }
     case 'shuffle': return one(s.who === 'you' ? 'shuffle your library' : PLAYER_WORDS[s.who] + ' shuffles their library');
     case 'move':
-      if (s.to === 'hand') return one('return ' + movedText(s) + " to its owner's hand");
-      if (s.to === 'battlefield') return one('return ' + movedText(s) + ' to the battlefield' + (s.transformed ? ' transformed' : '') + (s.under === 'owner' ? " under its owner's control" : s.under === 'you' ? ' under your control' : '') + (s.tapped && s.attacking ? ' tapped and attacking' : s.tapped ? ' tapped' : s.attacking ? ' attacking' : ''));
+      if (s.to === 'hand') return one('return ' + movedText(s) + (s.from === 'graveyard' ? ' from your graveyard to your hand' : " to its owner's hand"));
+      if (s.to === 'battlefield') return one('return ' + movedText(s) + (s.from === 'graveyard' ? ' from your graveyard' : '') + ' to the battlefield' + (s.transformed ? ' transformed' : '') + (s.under === 'owner' ? " under its owner's control" : s.under === 'you' ? ' under your control' : s.under === 'thatPlayer' ? " under that player's control" : '') + (s.tapped && s.attacking ? ' tapped and attacking' : s.tapped ? ' tapped' : s.attacking ? ' attacking' : ''));
       if (s.to === 'library') return one('put ' + refText(s.what) + (s.pos === 'bottom' ? " on the bottom of its owner's library" : " on top of its owner's library"));
       return one('move ' + refText(s.what));
     case 'addMana': return one(addManaText(s));
     case 'attach': return one('attach ' + refText(s.what) + ' to ' + refText(s.to));
     case 'manual': return one(s.text);
-    case 'may': return one((IMPERATIVE.test(chainText(s.body.steps)) ? 'you may ' : 'you may have ') + chainText(s.body.steps) + (s.ifYouDo ? '. If you do, ' + chainText(s.ifYouDo.steps) : '') + (s.whenYouDo ? '. When you do, ' + chainText(s.whenYouDo.steps) : '') + (s.ifYouDont ? ". If you don't, " + chainText(s.ifYouDont.steps) : ''));
+    case 'may': return one((s.who !== 'you' ? PLAYER_WORDS[s.who] + ' may ' : IMPERATIVE.test(chainText(s.body.steps)) ? 'you may ' : 'you may have ') + chainText(s.body.steps) + (s.ifYouDo ? '. If you do, ' + chainText(s.ifYouDo.steps) : '') + (s.whenYouDo ? '. When you do, ' + chainText(s.whenYouDo.steps) : '') + (s.ifYouDont ? ". If you don't, " + chainText(s.ifYouDont.steps) : ''));
     case 'modal': return one(modalHead(s) + '\n' + s.modes.map((m, i) => '• ' + (s.costs ? (s.costs[i] ? costText(s.costs[i] as CostIR) : '{0}') + ' — ' : '') + cap(effectText(m)) + '.').join('\n')
       + (s.maxIf ? '\nIf ' + conditionText(s.maxIf.cond) + ', you may choose ' + (s.maxIf.max === 2 ? 'both' : 'up to ' + s.maxIf.max) : ''));
     case 'delayed':
@@ -699,6 +705,10 @@ export function conditionText(c: ConditionIR): string {
         const { controller: _c, ...f } = k.a.count;
         return 'you control ' + (k.cmp === '>' ? 'more ' : 'fewer ') + filterText(f, true) + ' than ' + who;
       }
+      // "you have more life than each opponent" (grammar/conditionMore.ts).
+      if (k.c === 'compare' && (k.cmp === '<' || k.cmp === '>') && typeof k.a === 'object' && 'lifeOf' in k.a && k.a.lifeOf === 'you' && typeof k.b === 'object' && 'lifeOf' in k.b && k.b.lifeOf === 'thatPlayer') {
+        return 'you have ' + (k.cmp === '>' ? 'more' : 'less') + ' life than ' + who;
+      }
       return 'for ' + who + ', ' + conditionText(k);
     }
     case 'is': {
@@ -902,6 +912,7 @@ function ruleText(r: Extract<StaticIR, { rule: unknown }>['rule']): string {
     case 'manual': return r.text;
     case 'cantBeCountered': return "~ can't be countered";
     case 'additionalCost': return 'As an additional cost to cast ~, ' + costText(r.cost).replace(/^[A-Z]/, (ch) => ch.toLowerCase());
+    case 'castOnlyIf': return 'Cast ~ only ' + [...(r.during ? ['during ' + duringText(r.during)] : []), ...(r.cond ? [onlyIfText(r.cond)] : [])].join(' and only ');
     default: return r.k;
   }
 }
@@ -987,6 +998,11 @@ export function keywordText(a: Extract<AbilityIR, { kind: 'keyword' }>): string 
   return name;
 }
 
+/** "if A and only if B": the conditions of a restriction, each said on its own (grammar/activateOnly.ts reads them back). */
+function onlyIfText(c: ConditionIR): string {
+  return (c.c === 'all' ? c.conds : [c]).map((x) => 'if ' + conditionText(x)).join(' and only ');
+}
+
 /** One ability in canonical card English. */
 export function explainAbility(a: AbilityIR): string {
   switch (a.kind) {
@@ -997,7 +1013,10 @@ export function explainAbility(a: AbilityIR): string {
       let out = cost + ': ' + effectText(a.effect);
       if (a.loyalty === undefined && a.timing === 'sorcery') out += ' Activate only as a sorcery.';
       if (a.loyalty === undefined && a.limit === 'oncePerTurn') out += ' Activate only once each turn.';
-      if (a.cond) out += ' Activate only if ' + conditionText(a.cond) + '.';
+      if (a.cond) out += ' Activate only ' + onlyIfText(a.cond) + '.';
+      if (a.during) out += ' Activate only during ' + duringText(a.during) + '.';
+      if (a.perTurn !== undefined) out += ' Activate only ' + (a.perTurn === 2 ? 'twice' : (NUMBER_NAMES[a.perTurn] ?? a.perTurn) + ' times') + ' each turn.';
+      if (a.who) out += a.who === 'anyPlayer' ? ' Any player may activate this ability.' : ' Only your opponents may activate this ability.';
       return out;
     }
     case 'triggered': {

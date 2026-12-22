@@ -1,0 +1,103 @@
+// Later times and other zones (CR 603.7, 113.6, 400.7): a permanent that comes back "at the
+// beginning of its controller's next end step", "until end of turn, whenever ...", and a card that
+// returns itself "from your graveyard", which is where such an ability works from.
+import type { EffectIR, PlayerRef, StepIR, TriggerIR } from '../../ir.js';
+import type { Step, ZoneName } from '../../state.js';
+import type { P } from './kit.js';
+import { alt, lit, map, opt, punct, seq, word } from './kit.js';
+import { itRef } from './target.js';
+import { trigger } from './trigger.js';
+import { arrive, how } from './zoneMove.js';
+
+type Steps = StepIR[];
+type Move = Extract<StepIR, { op: 'move' }>;
+
+const stepWord: P<Step> = alt(map(lit('end step'), () => 'end' as const), map(word('upkeep'), () => 'upkeep' as const));
+
+/** A player named by a possessive, in words that leave no doubt who. */
+const whoseNext: P<PlayerRef> = alt<P<PlayerRef>[]>(
+  map(alt(lit("that player's"), lit("that opponent's")), () => 'thatPlayer' as const),
+  map(alt(lit("its controller's"), lit("that creature's controller's"), lit("that permanent's controller's")), () => 'controllerOfIt' as const),
+  map(alt(lit("its owner's"), lit("that creature's owner's"), lit("that card's owner's")), () => 'ownerOfIt' as const),
+);
+
+/**
+ * "at the beginning of that player's next end step", "... its controller's next upkeep" (CR 603.7):
+ * a moment of one player's turn; the instruction that makes the delayed trigger works out whose (TriggerIR of).
+ */
+export const laterDelayedWhen: P<TriggerIR> = map(seq(lit('at the beginning of'), whoseNext, word('next'), stepWord), ([, of, , step]) => ({ ev: 'step' as const, step, of }));
+
+/** "their", after a permanent was exiled: the player who controlled it. */
+const theirs = alt(word('their'), lit("that player's"), lit("that opponent's"), lit("its controller's"));
+const underTheirs = seq(word('under'), theirs, word('control'));
+const whenTheirs: P<Step> = map(seq(lit('at the beginning of'), theirs, word('next'), stepWord), ([, , , step]) => step);
+
+const comeBack = (step: Step, tapped: boolean, may: boolean): Steps => {
+  const move: Move = { op: 'move', what: { t: 'it' }, to: 'battlefield', ...(tapped ? { tapped: true as const } : {}), under: 'thatPlayer' };
+  const body: EffectIR = { steps: may ? [{ op: 'may', who: 'thatPlayer', body: { steps: [move] } }] : [move] };
+  return [{ op: 'delayed', when: { ev: 'step', step, of: 'controllerOfIt' }, body }];
+};
+
+/**
+ * After "Exile target creature.": "Return it to the battlefield under that opponent's control at
+ * the beginning of their next end step." and "Its controller may return it to the battlefield
+ * under their control at the beginning of their next end step." (CR 603.7, 610.3). The player is
+ * the one who controlled the permanent as it left (CR 608.2h), and "that player" in the body.
+ */
+export const comesBackLater: P<Steps> = alt<P<Steps>[]>(
+  map(seq(word('return'), itRef, lit('to the battlefield'), opt(word('tapped')), underTheirs, opt(word('tapped')), whenTheirs), ([, , , t1, , t2, step]) =>
+    (t1 && t2 ? null : comeBack(step, t1 !== undefined || t2 !== undefined, false))),
+  map(seq(alt(lit('its controller'), lit('that player'), lit('that opponent'), lit("that creature's controller"), word('they')), word('may'), word('return'), itRef,
+    lit('to the battlefield'), opt(word('tapped')), underTheirs, opt(word('tapped')), whenTheirs), ([, , , , , t1, , t2, step]) =>
+    (t1 && t2 ? null : comeBack(step, t1 !== undefined || t2 !== undefined, true))),
+);
+
+/** Whether "it" after this instruction is one permanent that was just exiled, so "its controller" is one player. */
+export function exiledOne(last: StepIR | undefined): boolean {
+  return last !== undefined && last.op === 'exile' && last.what.t === 'target' && last.what.req.max === 1 && last.what.req.what === 'object'
+    && (last.what.req.filter?.zone ?? 'battlefield') === 'battlefield';
+}
+
+/** "Until end of turn, whenever a player casts a spell, ...": a delayed trigger that lasts the turn (CR 603.7b). */
+export const untilEotWhenever: P<TriggerIR> = map(seq(alt(lit('until end of turn'), lit('this turn')), punct(','), trigger), ([, , when]) => when);
+
+const fromGraveyard = (m: Move): Steps => [{ ...m, from: 'graveyard' as ZoneName }];
+const SELF = { t: 'self' as const };
+
+/**
+ * "Return ~ from your graveyard to the battlefield tapped", "... to your hand" (CR 400.7): the card
+ * itself, and only while it is in the graveyard (StepIR move from).
+ */
+export const laterClauses: P<Steps>[] = [
+  map(seq(word('return'), lit('~'), lit('from your graveyard'), lit('to the battlefield'), how), ([, , , , h]) => fromGraveyard(arrive(SELF, h))),
+  map(seq(word('return'), lit('~'), lit('to the battlefield'), how, lit('from your graveyard')), ([, , , h]) => fromGraveyard(arrive(SELF, h))),
+  map(seq(word('put'), lit('~'), lit('from your graveyard'), lit('onto the battlefield'), how), ([, , , , h]) => fromGraveyard(arrive(SELF, h))),
+  map(seq(word('return'), lit('~'), lit('from your graveyard'), alt(lit('to your hand'), lit("to its owner's hand"))), () => fromGraveyard({ op: 'move', what: SELF, to: 'hand' })),
+];
+
+/** Whether an effect moves the card itself out of the graveyard, at any depth an instruction of its own can sit. */
+function returnsItself(e: EffectIR | undefined): boolean {
+  if (!e) return false;
+  return e.steps.some((s) => {
+    switch (s.op) {
+      case 'move': return s.from === 'graveyard' && s.what.t === 'self';
+      case 'may': return returnsItself(s.body);
+      case 'pay': case 'if': return returnsItself(s.then) || returnsItself(s.otherwise);
+      default: return false;
+    }
+  });
+}
+
+/**
+ * An ability that returns its own card from the graveyard works from there (CR 113.6): an activated
+ * one always, a triggered one when its event is not about the card itself ("When ~ dies" is seen
+ * from the battlefield, CR 603.10a). Anything else is left as it is.
+ */
+export function inferZone<T extends { kind: string }>(body: T): T {
+  const b = body as unknown as { kind: string; zone?: ZoneName; effect?: EffectIR; when?: TriggerIR; cost?: { tap?: true; untap?: true } };
+  if (b.zone !== undefined || !returnsItself(b.effect)) return body;
+  if (b.kind === 'activated') return b.cost?.tap || b.cost?.untap ? body : { ...body, zone: 'graveyard' };
+  if (b.kind !== 'triggered' || !b.when) return body;
+  const about = (w: TriggerIR): boolean => w.filter?.nameIsSelf === true || w.subject === 'attached' || w.ev === 'chapter';
+  return [b.when, ...(b.when.or ?? [])].some(about) ? body : { ...body, zone: 'graveyard' };
+}

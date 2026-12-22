@@ -119,6 +119,8 @@ export function returnToHand(run: Run, step: StepOf<'returnToHand'>): Out {
 export function move(run: Run, step: StepOf<'move'>, answers: Answer[] | null): Out {
   const { state, memo } = run;
   let ids = objectsOf(run, step.what).filter((id) => id !== run.obj.id);
+  // "Return ~ from your graveyard": a card that is no longer there stays where it is (CR 400.7).
+  if (step.from !== undefined) ids = ids.filter((id) => getObject(state, id).zone === step.from);
   if (step.pick) {
     // "a creature card discarded this way", "up to three ...": the controller chooses which as the
     // effect resolves (CR 608.2d); with fewer than asked for, as many as there are (CR 609.3).
@@ -141,6 +143,12 @@ export function move(run: Run, step: StepOf<'move'>, answers: Answer[] | null): 
   const over: Partial<MoveRequest> = { pos: step.pos ?? 'top', tapped: step.tapped === true };
   if (step.to === 'battlefield') {
     if (step.under === 'you') over.controller = run.you;
+    if (step.under === 'thatPlayer') {
+      // "under that player's control": the player the effect speaks of; nobody told, nothing guessed.
+      const that = players(run, 'thatPlayer')[0];
+      if (that === undefined) return MANUAL('Put it onto the battlefield under the control of the player the card speaks of.');
+      over.controller = that;
+    }
     if (step.counters) over.counters = { [step.counters.kind]: step.counters.n };
   }
   const moved = moveAll(run, ids, step.to, 'effect', over);

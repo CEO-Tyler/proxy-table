@@ -6,7 +6,7 @@ import { ahead, alt, lit, map, number, opt, punct, seq, tok, word } from './kit.
 import { filterPhrase, sortFilter } from './filter.js';
 import { keywordName } from './vocab.js';
 import { namedCondition } from './named.js';
-import { anyCounterOnIt } from './conditionMore.js';
+import { anyCounterOnIt, lifeVersus } from './conditionMore.js';
 import { conditionThisWay } from './thisWay.js';
 
 const atLeast: P<[Comparison, number]> = alt(
@@ -201,6 +201,7 @@ const aboutOthers: P<ConditionIR> = alt<P<ConditionIR>[]>(
 /** The condition itself, after "if" or "as long as". */
 export const condition: P<ConditionIR> = alt<P<ConditionIR>[]>(
   aboutOthers,
+  lifeVersus,
   aboutAttached,
   // "you control Brass Warden", "you control both Brass Warden and Tin Sentry": cards of the pool by name (named.ts).
   namedCondition,

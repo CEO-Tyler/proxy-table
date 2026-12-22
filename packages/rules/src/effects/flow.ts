@@ -11,7 +11,8 @@ import { newId, nextInt } from '../rng.js';
 import { condition } from '../triggers.js';
 import * as zones from '../zones.js';
 import type { Out, Run, StepOf } from './context.js';
-import { askFor, derivedOf, describe, filterEnv, players, quantity, sourceDerived } from './context.js';
+import { MANUAL, askFor, derivedOf, describe, filterEnv, players, quantity, sourceDerived } from './context.js';
+import { isPlaying } from '../state.js';
 import { damagedObjects, mostDealtTo, resultItems } from './results.js';
 
 export function ifStep(run: Run, step: StepOf<'if'>, answers: Answer[] | null): Out {
@@ -68,6 +69,16 @@ export function delayed(run: Run, step: StepOf<'delayed'>): Out {
   }
   const bindings = clone(run.st.bindings);
   if (memo.them[0] !== undefined) bindings.it = { obj: memo.them[0] };
+  if (when.of !== undefined) {
+    // "At the beginning of its controller's next end step": who that is, is settled now (CR 603.7c),
+    // by the permanent as it last was on the battlefield (CR 608.2h); that player is "that player" in the body.
+    const was = when.of === 'controllerOfIt' || when.of === 'ownerOfIt' ? derivedOf(run, { t: 'it' }) : null;
+    const seat = was ? (when.of === 'ownerOfIt' ? was.owner : was.controller) : players(run, when.of)[0];
+    if (seat === undefined || !isPlaying(state, seat)) return MANUAL(describe(step.body) + ' (later; the engine could not tell in whose turn)');
+    delete when.of;
+    when.seat = seat;
+    bindings.player = { player: seat };
+  }
   state.delayed.push({
     id: newId(state, 'd', (id) => state.delayed.some((d) => d.id === id)), created: state.eventSeq, controller: run.you, source: run.self,
     when, effect: clone(step.body), bindings, once: step.dur === undefined, duration: step.dur === 'untilEOT' ? 'untilEOT' : 'permanent', confidence: run.st.confidence,

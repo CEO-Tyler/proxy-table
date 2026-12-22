@@ -21,6 +21,8 @@ import type { CardLibrary, DefKey } from './library.js';
 import type { Derived, GameObject, GameState, ManaType, ManaUnit, ObjId, Seat } from './state.js';
 import { COLORS, findObject, hasKeyword, isSummoningSick, makeMoveRequest, playerOf } from './state.js';
 import { activateForbidden, cantBeSacrificed, lifeLocked } from './playerRules.js';
+import { activationLimitProblem } from './restrictions.js';
+import { condition } from './triggers.js';
 import { moveObject } from './zones.js';
 
 export function refuse(reason: string): Refusal {
@@ -95,6 +97,7 @@ export function readManaAbility(state: GameState, lib: CardLibrary, d: Derived, 
   const bad = (why: string): void => { info.unsupported ??= why; };
   if (ir.zone !== undefined && ir.zone !== 'battlefield') bad('it works from another zone');
   if ((ir.cost.mana?.length ?? 0) > 0) bad('it costs mana');
+  if (ir.who !== undefined) bad('other players may activate it');
   for (const part of ir.cost.parts) {
     if (part.k === 'sacrifice' && part.what.t === 'self') info.sacrificeSelf = true;
     else if (part.k === 'life' && num(part.n) !== null) info.life += num(part.n) as number;
@@ -217,6 +220,13 @@ export function checkActivation(state: GameState, lib: CardLibrary, seat: Seat, 
   if (info.untap && !obj.status.tapped) return refuse(d.name + ' is not tapped.');
   if ((info.tap || info.untap) && sickForTap(state, obj, d)) return refuse(d.name + ' came under your control this turn, so it cannot use {T} yet.');
   if (info.oncePerTurn && obj.usedAbilities.includes(index)) return refuse('That ability was already used this turn.');
+  // CR 602.5b: "Activate only during combat", "only twice each turn", "only if ..." hold for mana abilities too (CR 605.1a).
+  const ir = d.abilities[index]?.ir;
+  if (ir && ir.kind === 'activated') {
+    const limit = activationLimitProblem(state, ir, index, obj.usedAbilities);
+    if (limit !== null) return refuse(limit);
+    if (ir.cond && condition(state, lib, ir.cond, { controller: seat, source: id }) === false) return refuse('That ability cannot be activated now: its condition does not hold.');
+  }
   if (info.life > playerOf(state, seat).life) return refuse('You do not have enough life.');
   // CR 602.5, 605.1a, 101.2: rules in force about activating, paying life (CR 119.8) and sacrificing (CR 614.17b).
   const banned = activateForbidden(state, lib, seat, d);
@@ -261,7 +271,9 @@ export function activateNow(state: GameState, lib: CardLibrary, seat: Seat, id: 
   // Costs (CR 602.2b, 118.3), then the mana.
   if (info.tap) { obj.status.tapped = true; emit(state, 'public', { k: 'tap', obj: id }); }
   if (info.untap) { obj.status.tapped = false; emit(state, 'public', { k: 'untap', obj: id }); }
-  if (info.oncePerTurn) obj.usedAbilities.push(index);
+  const ir = d.abilities[index]?.ir;
+  // Once a turn, or so many times a turn (restrictions.ts counts the entries).
+  if (info.oncePerTurn || (ir?.kind === 'activated' && ir.perTurn !== undefined)) obj.usedAbilities.push(index);
   if (info.life > 0) {
     playerOf(state, seat).life -= info.life;
     emit(state, 'public', { k: 'life', seat, delta: -info.life, cause: 'payment' });
