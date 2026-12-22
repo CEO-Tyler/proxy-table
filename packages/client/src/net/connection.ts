@@ -1,7 +1,9 @@
-// The websocket to the game server: join, remember the seat key, and get back in after a drop.
+// The websocket to a room on the game server: create or join, remember the seat key, and get back in
+// after a drop. (The room list has its own, simpler socket: roomFeed.ts.)
 //
-// A socket is opened only when the player joins, and `join` goes out as soon as it opens (the server
-// closes sockets that do not join). A lost connection is retried with growing waits. Two things are
+// A socket is opened only when the player joins, and `join` (or `create`, for a new room) goes out as
+// soon as it opens (the server closes sockets that do not join). A join never makes a room: one that
+// is gone is refused, and the player is back at the room list. A lost connection is retried with growing waits. Two things are
 // never retried on their own: a seat taken over by another tab (4001), which would make the two tabs
 // fight, and a join the server refused.
 //
@@ -49,6 +51,7 @@ export type ConnectionStatus =
   | { state: 'closed' };
 
 export interface Connection {
+  /** The room's id. '' while a room being created has not been answered yet. */
   readonly room: string;
   readonly name: string;
   readonly status: ConnectionStatus;
@@ -76,9 +79,12 @@ export interface ConnectionDeps {
   seats?: Pick<SeatStore, 'seatKey' | 'setSeatKey'>;
   /** Calls `wake` when the computer or the network may just have come back. Returns a stop function. Default: the browser's visibility and online events. */
   watchWake?: (wake: () => void) => () => void;
-  /** How a room this join creates is played (ignored by the server for a room that exists). */
-  mode?: RoomMode;
-  /** Watch a rules room instead of taking a seat. */
+  /**
+   * Open a new room instead of joining one (`room` is then ''): how it plays and what it is called.
+   * Once the server has answered, a lost connection comes back with a join like any other.
+   */
+  create?: { mode: RoomMode; roomName?: string };
+  /** Watch the room instead of taking a seat. */
   spectate?: boolean;
 }
 
@@ -94,7 +100,7 @@ export function retryDelayMs(attempt: number, code: number): number {
 }
 
 /** The browser's signs of a wake-up: the tab shown again after a long while, and the network returning. */
-function browserWake(wake: () => void): () => void {
+export function browserWake(wake: () => void): () => void {
   const page = globalThis as unknown as {
     document?: { visibilityState?: string; addEventListener?: Function; removeEventListener?: Function };
     window?: { addEventListener?: Function; removeEventListener?: Function };
@@ -129,7 +135,8 @@ function parseMessage(data: unknown): ServerIn | null {
   }
 }
 
-export function connect(url: string, room: string, name: string, deps: ConnectionDeps = {}): Connection {
+export function connect(url: string, initialRoom: string, name: string, deps: ConnectionDeps = {}): Connection {
+  let room = initialRoom;
   const createSocket = deps.createSocket ?? ((to: string) => new WebSocket(to) as unknown as SocketLike);
   const seats = deps.seats ?? createSeatStore();
   const messageListeners = new Set<(m: ServerIn) => void>();
@@ -179,10 +186,15 @@ export function connect(url: string, room: string, name: string, deps: Connectio
         ws.send(JSON.stringify({ t: 'join', room, name: '', spectate: true } satisfies ClientMsg));
         return;
       }
+      if (room === '' && deps.create) {
+        const { mode, roomName } = deps.create;
+        keySent = undefined;
+        ws.send(JSON.stringify({ t: 'create', name, mode, ...(roomName ? { roomName } : {}) } satisfies ClientMsg));
+        return;
+      }
       const seatKey = seats.seatKey(room);
       keySent = seatKey;
-      const mode = deps.mode === undefined ? {} : { mode: deps.mode };
-      ws.send(JSON.stringify({ t: 'join', room, name, ...mode, ...(seatKey === undefined ? {} : { seatKey }) } satisfies ClientMsg));
+      ws.send(JSON.stringify({ t: 'join', room, name, create: false, ...(seatKey === undefined ? {} : { seatKey }) } satisfies ClientMsg));
     };
     ws.onmessage = (event) => {
       if (ws !== socket) return;
@@ -199,6 +211,7 @@ export function connect(url: string, room: string, name: string, deps: Connectio
   function receive(message: ServerIn, ws: SocketLike): void {
     if (message.t === 'spectator') {
       // Watching: seated without a seat key, so nothing is kept for a later visit.
+      if (message.room) room = message.room;
       clearTimeout(refusedTimer);
       refusal = null;
       seated = true;
@@ -208,6 +221,8 @@ export function connect(url: string, room: string, name: string, deps: Connectio
       clearTimeout(refusedTimer);
       refusal = null;
       replacedSeat = keySent !== undefined && keySent !== message.seatKey;
+      // The answer to a create is where the room's id comes from.
+      if (message.room) room = message.room;
       seats.setSeatKey(room, message.seatKey);
       seated = true;
       seatedAt = Date.now();
@@ -271,7 +286,9 @@ export function connect(url: string, room: string, name: string, deps: Connectio
   open();
 
   return {
-    room,
+    get room() {
+      return room;
+    },
     name,
     get status() {
       return status;

@@ -1,11 +1,11 @@
-// A rules room before the start: the choice on the join form, the mode line and the timers in the
+// A rules room before the start: the choice when the room is created, the mode line and the timers in the
 // waiting room, the report on the player's own deck, the table summary and the host's file.
 import { DEFAULT_SETTINGS, type RulesCardReport } from '@proxytable/shared';
 import { describe, expect, it } from 'vitest';
 import type { RulesRoomState } from '../../net/roomClient.js';
 import { asFake, type FakeElement } from '../../testing/fakeDom.js';
-import { deckIndex, lobbyView, settle, useFakeDom } from '../../testing/tableKit.js';
-import { createJoinForm, type JoinRequest } from '../joinForm.js';
+import { deckIndex, lobbyView, useFakeDom } from '../../testing/tableKit.js';
+import { createRoomDialog, type CreateRoomRequest } from '../createRoomDialog.js';
 import { createRoomSettings } from '../roomSettings.js';
 import { createWaitingRoom } from '../waitingRoom.js';
 import { createRulesLobby, deckWarnings, mergeLines, parseOverrideFile, reportGroup, reportList } from './lobbyPanel.js';
@@ -53,28 +53,21 @@ const STATE: RulesRoomState = {
 
 const text = (el: FakeElement): string => el.textContent;
 
-describe('choosing rules on the join form', () => {
-  it('sends mode rules when ticked, and the manual table when not', async () => {
-    const joined: JoinRequest[] = [];
-    const form = asFake(createJoinForm({ index: deckIndex(), onJoin: (r) => joined.push(r), initial: { name: 'Ann', room: 'ABCD', deckFile: null } }));
-    await settle();
-    expect(text(form)).toContain('Play with rules (the game enforces turns, mana and combat)');
+describe('choosing rules when creating a room', () => {
+  it('asks for a rules room when the Rules table card is chosen, and a free table when not', () => {
+    const made: CreateRoomRequest[] = [];
+    const dialog = asFake(createRoomDialog({ hostName: 'Ann', onCreate: (r) => made.push(r), onCancel: () => {} }));
+    expect(text(dialog)).toContain('Rules table');
+    expect(text(dialog)).toContain('The game enforces turns, mana and combat.');
+    const form = dialog.find('form', (el) => el.tagName === 'form');
     form.dispatch('submit');
-    const box = form.find('rules box', (el) => el.className === 'rules-mode');
-    box.checked = true;
+    dialog.find('free box', (el) => el.className === 'manual-mode').checked = false;
+    dialog.find('rules box', (el) => el.className === 'rules-mode').checked = true;
     form.dispatch('submit');
-    expect(joined).toEqual([
-      { room: 'ABCD', name: 'Ann', deck: null },
-      { room: 'ABCD', name: 'Ann', deck: null, mode: 'rules' },
+    expect(made).toEqual([
+      { mode: 'manual', roomName: '' },
+      { mode: 'rules', roomName: '' },
     ]);
-  });
-
-  it('has a Watch button that joins as a spectator', async () => {
-    const joined: JoinRequest[] = [];
-    const form = asFake(createJoinForm({ index: deckIndex(), onJoin: (r) => joined.push(r), initial: { name: '', room: 'ABCD', deckFile: null } }));
-    await settle();
-    form.button('Watch').click();
-    expect(joined).toEqual([{ room: 'ABCD', name: '', deck: null, spectate: true }]);
   });
 });
 
@@ -84,7 +77,7 @@ describe('the waiting room of a rules room', () => {
     const overrides: unknown[] = [];
     const w = createWaitingRoom({
       index: deckIndex(),
-      room: 'ABCD',
+      entering: 'Joining…',
       page: { origin: 'http://table', pathname: '/' } as Location,
       deck: null,
       onDeck: () => {},
@@ -100,7 +93,7 @@ describe('the waiting room of a rules room', () => {
   it('keeps the reason a deck was refused in sight until the deck is taken', () => {
     const w = createWaitingRoom({
       index: deckIndex(),
-      room: 'ABCD',
+      entering: 'Joining…',
       page: { origin: 'http://table', pathname: '/' } as Location,
       deck: null,
       onDeck: () => {},
@@ -121,18 +114,36 @@ describe('the waiting room of a rules room', () => {
     const { root } = room(1);
     expect(text(root)).toContain('This room plays with the rules engine');
     expect(text(root)).toContain('Ann');
-    expect(text(root)).toContain('100 different cards: 80 read fully, 15 partly, 5 by hand · 2 deck warnings');
+    // Another seat's deck, from the server's summary, in the report's own words.
+    expect(text(root)).toContain('100 different cards');
+    expect(text(root)).toContain('80 done for you · 15 partly by hand · 5 by hand · 2 deck warnings');
     expect(text(root)).toContain('no deck yet');
+  });
+
+  it("counts the viewer's own deck from its report, so the summary and the report agree", () => {
+    const { root } = room(0);
+    const ann = root.find('Ann line', (el) => el.className === 'ptl-seat-read' && el.textContent.startsWith('Ann'));
+    expect(text(ann)).toContain('1 done for you · 1 partly by hand · 1 by hand');
+    expect(text(root)).toContain('How the game reads your deck: 1 done for you, 1 partly by hand, 1 by hand');
+    // The bar under each line is split the same way.
+    const bar = ann.find('bar', (el) => el.className === 'ptl-meter');
+    expect(bar.elements().map((el) => el.dataset.group)).toEqual(['auto', 'part', 'hand']);
   });
 
   it('shows the owner their own deck card by card, in three parts with the explanations', () => {
     const list = asFake(reportList(REPORT));
     const parts = list.elements().filter((el) => el.className === 'r-report-part');
     expect(parts.map((p) => p.dataset.group)).toEqual(['auto', 'part', 'hand']);
-    expect(text(parts[0]!)).toContain('The game does these for you (1 card)');
-    expect(text(parts[1]!)).toContain('The game reads these, but you do part by hand (1 card)');
+    // Each part opens and closes; its heading carries the count. What needs the players starts open.
+    expect(parts.map((p) => p.tagName)).toEqual(['details', 'details', 'details']);
+    expect(parts.map((p) => p.open)).toEqual([false, true, true]);
+    const heading = (p: FakeElement) => p.find('summary', (el) => el.tagName === 'summary');
+    expect(parts.map((p) => [heading(p).find('t', (el) => el.className === 'r-part-title').textContent, heading(p).find('n', (el) => el.className === 'ptl-count').textContent])).toEqual([
+      ['The game does these for you', '1 card'],
+      ['The game reads these, but you do part by hand', '1 card'],
+      ['You do these by hand', '1 card'],
+    ]);
     expect(text(parts[1]!)).toContain('The game reads: When this enters: you resolve "scry 2" by hand.');
-    expect(text(parts[2]!)).toContain('You do these by hand (1 card)');
     expect(text(parts[2]!)).toContain('No card data: the game knows only its name.');
   });
 
@@ -143,7 +154,8 @@ describe('the waiting room of a rules room', () => {
     expect([crew, owl, token, card('Old Card', 'full')].map(reportGroup)).toEqual(['part', 'auto', 'auto', 'auto']);
     const list = asFake(reportList({ t: 'rulesReport', cards: [owl, crew, token], full: 2, partly: 0, none: 0 }));
     expect(text(list)).toContain('How the game reads your deck: 1 done for you, 1 partly by hand, 0 by hand');
-    expect(text(list)).toContain('The game does these for you (1 card, 1 token)');
+    const auto = list.find('auto part', (el) => el.dataset.group === 'auto' && el.tagName === 'details');
+    expect(auto.find('count', (el) => el.className === 'ptl-count').textContent).toBe('1 card, 1 token');
   });
 
   it('shows a line with several abilities once, with the readings together and the weakest confidence', () => {

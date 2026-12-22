@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach } from 'vitest';
 import { WebSocket, type ClientOptions } from 'ws';
-import type { AnyClientMsg, AnyServerMsg, CardRef, ClientMsg, PlayerView } from '@proxytable/shared';
+import type { AnyClientMsg, AnyServerMsg, CardRef, ClientMsg, PlayerView, RoomSummary } from '@proxytable/shared';
 import { ManualClock } from './clock.js';
 import { Game } from './game.js';
 import { RoomRegistry, type Peer, type RegistryOptions, type Room } from './rooms.js';
@@ -41,7 +41,7 @@ export function tempDir(prefix: string): string {
   return dir;
 }
 
-const isReply = (m: AnyServerMsg) => m.t === 'seat' || m.t === 'error';
+const isReply = (m: AnyServerMsg) => m.t === 'seat' || m.t === 'error' || m.t === 'spectator';
 let syncs = 0;
 
 /** A websocket client that keeps every frame it receives, raw and parsed. */
@@ -51,6 +51,8 @@ export class TestClient {
   closeInfo: { code: number; reason: string } | null = null;
   seat = -1;
   seatKey = '';
+  /** The id of the room the last `seat` or `spectator` reply named. */
+  room = '';
   private readonly waiters = new Set<() => void>();
 
   private constructor(readonly ws: WebSocket) {
@@ -107,17 +109,60 @@ export class TestClient {
   }
 
   /** Sends a join and resolves with the `seat` or `error` reply (after the first state, when seated). */
-  async join(room: unknown, name: string, seatKey?: unknown, extra: Record<string, unknown> = {}): Promise<AnyServerMsg> {
+  join(room: unknown, name: string, seatKey?: unknown, extra: Record<string, unknown> = {}): Promise<AnyServerMsg> {
+    return this.ask({ t: 'join', room, name, ...(seatKey === undefined ? {} : { seatKey }), ...extra });
+  }
+
+  /** Sends a create (a new room, this client its host) and resolves with the `seat` or `error` reply. */
+  create(name: string, extra: Record<string, unknown> = {}): Promise<AnyServerMsg> {
+    return this.ask({ t: 'create', name, ...extra });
+  }
+
+  /** Sends a join with spectate and resolves with the `spectator` or `error` reply (after the first state, when watching). */
+  watch(room: string): Promise<AnyServerMsg> {
+    return this.ask({ t: 'join', room, name: '', spectate: true });
+  }
+
+  private async ask(msg: Record<string, unknown>): Promise<AnyServerMsg> {
     const mark = this.msgs.length;
-    this.send({ t: 'join', room, name, ...(seatKey === undefined ? {} : { seatKey }), ...extra });
-    await this.until(() => this.msgs.slice(mark).some(isReply), 'a reply to join');
+    this.send(msg);
+    await this.until(() => this.msgs.slice(mark).some(isReply), `a reply to ${String(msg.t)}`);
     const reply = this.msgs.slice(mark).find(isReply)!;
     if (reply.t === 'seat') {
       this.seat = reply.seat;
       this.seatKey = reply.seatKey;
-      await this.until(() => this.msgs.slice(mark).some((m) => m.t === 'state'), 'state after seat');
+    }
+    if (reply.t === 'seat' || reply.t === 'spectator') {
+      this.room = reply.room ?? '';
+      await this.until(() => this.msgs.slice(mark).some((m) => m.t === 'state'), 'state after the reply');
     }
     return reply;
+  }
+
+  /** Asks for the room list and waits for the first one. */
+  async listen(): Promise<void> {
+    const mark = this.msgs.length;
+    this.send({ t: 'rooms' });
+    await this.until(() => this.of('roomList', mark).length > 0, 'the room list');
+  }
+
+  /** The latest room list. */
+  get rooms(): RoomSummary[] {
+    const last = this.of('roomList').at(-1);
+    if (!last) throw new Error('no room list received yet');
+    return last.rooms;
+  }
+
+  /** Waits until the latest room list holds: every change is pushed, so nothing is asked again. */
+  listed(cond: (rooms: RoomSummary[]) => boolean, what: string): Promise<void> {
+    return this.until(() => cond(this.rooms), what);
+  }
+
+  /** What the server last said about the room this client is in. */
+  get roomInfo(): Extract<AnyServerMsg, { t: 'room' }> {
+    const last = this.of('room').at(-1);
+    if (!last) throw new Error('no room message received yet');
+    return last;
   }
 
   /** The latest state. */
@@ -252,6 +297,16 @@ export function sit(room: Room, name: string, seatKey?: string) {
   room.attach(joined.seat, p);
   room.broadcast();
   return Object.assign(p, { seatKey: joined.seatKey });
+}
+
+/** A fake connection watching the room, as the server's watch does it. */
+export function spectate(room: Room) {
+  const p = peer();
+  if (!room.addSpectator(p)) throw new Error('the room takes no more spectators');
+  p.send({ t: 'spectator', room: room.code });
+  room.sendState(null, p);
+  room.broadcast(p);
+  return p;
 }
 
 /** The connection closes, as the server's onClose handles it. */

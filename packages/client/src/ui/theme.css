@@ -1,0 +1,146 @@
+/* Proxy Table theme: the design tokens every screen draws from, and the base look of the shared
+   controls (buttons, inputs, panels, menus, focus rings). Loaded before every other stylesheet.
+   A night-blue table, violet for what you can press, cyan for where things can go, gold for whose
+   move it is. */
+:root {
+  color-scheme: dark;
+
+  /* ---- colour ---- */
+  --pt-bg: #0d1017;
+  --pt-surface: #161b25;
+  --pt-surface-2: #212938;
+  --pt-border: #323d52;
+  --pt-text: #e9ecf3;
+  --pt-text-dim: #9aa6bb;
+  --pt-accent: #a493ff;
+  --pt-accent-2: #46cbe0;
+  --pt-danger: #f0605f;
+  /* The red behind white text: dark enough for 4.5:1. */
+  --pt-danger-strong: #c23b3a;
+  --pt-ok: #4fd58c;
+  --pt-gold: #f3c24f;
+  /* Text on an accent-coloured button, the table felt under a battlefield, a raised surface. */
+  --pt-accent-ink: #130d2c;
+  --pt-felt: #121a24;
+  --pt-surface-3: #2b3548;
+  --pt-warn: #ffd866;
+  --pt-shadow: 0 10px 30px rgb(0 0 0 / 55%);
+
+  /* ---- shape and rhythm ---- */
+  --pt-radius: 8px;
+  --pt-radius-sm: 5px;
+  --pt-gap: 8px;
+
+  /* ---- type: one scale ---- */
+  --pt-font: 'Inter', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --pt-fs-xs: 11px;
+  --pt-fs-sm: 12px;
+  --pt-fs-md: 13px;
+  --pt-fs-lg: 15px;
+  --pt-fs-xl: 20px;
+  --pt-fs-2xl: 34px;
+
+  /* ---- cards: the width of a battlefield card. The card size setting overrides it. ---- */
+  --pt-card-w: clamp(76px, 11.5vh, 132px);
+
+  /* ---- motion ---- */
+  --pt-fast: 0.12s;
+  --pt-move: 0.18s;
+
+  /* ---- the names used before the theme existed: other stylesheets still read them ---- */
+  --bg: var(--pt-bg);
+  --felt: var(--pt-felt);
+  --panel: var(--pt-surface);
+  --panel-2: var(--pt-surface-2);
+  --line: var(--pt-border);
+  --text: var(--pt-text);
+  --muted: var(--pt-text-dim);
+  --accent: var(--pt-accent);
+  --accent-ink: var(--pt-accent-ink);
+  --good: var(--pt-ok);
+  --warn: var(--pt-warn);
+  --bad: var(--pt-danger);
+  --card-w: var(--pt-card-w);
+  --card-h: calc(var(--pt-card-w) * 1.4);
+  --side-w: 300px;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body, #app { height: 100%; margin: 0; }
+/* Keeps the first screens' top margin inside #app instead of pushing the page into a scroll. */
+#app { display: flow-root; }
+body { background: var(--pt-bg); color: var(--pt-text); font: var(--pt-fs-md) / 1.4 var(--pt-font); -webkit-font-smoothing: antialiased; }
+button, input, select, textarea { font: inherit; color: inherit; }
+h1, h2, h3, p { margin: 0 0 6px; }
+h1 { font-size: 24px; line-height: 1.2; }
+h2 { font-size: var(--pt-fs-xl); line-height: 1.25; }
+h3 { font-size: var(--pt-fs-lg); line-height: 1.3; }
+a { color: var(--pt-accent-2); }
+.muted { color: var(--pt-text-dim); }
+.pad { padding: 6px 10px; }
+.spacer { flex: 1; }
+* { scrollbar-width: thin; scrollbar-color: var(--pt-border) transparent; }
+
+/* ---- buttons ---- */
+.btn, .mini {
+  background: var(--pt-surface-2);
+  border: 1px solid var(--pt-border);
+  border-radius: var(--pt-radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--pt-fast), border-color var(--pt-fast), box-shadow var(--pt-fast), transform var(--pt-fast);
+}
+.btn { padding: 5px 12px; font-weight: 600; }
+.btn.small { padding: 3px 9px; font-size: var(--pt-fs-sm); }
+.mini { padding: 1px 7px; font-size: var(--pt-fs-xs); font-weight: 600; }
+.btn:hover:not(:disabled), .mini:hover:not(:disabled) { background: var(--pt-surface-3); border-color: var(--pt-accent); }
+.btn:active:not(:disabled), .mini:active:not(:disabled) { transform: translateY(1px); }
+.btn:disabled, .mini:disabled { opacity: 0.42; cursor: default; }
+.btn.ghost { background: transparent; }
+.btn.ghost:hover:not(:disabled) { background: var(--pt-surface-2); }
+.btn.accent, .mini.accent { background: var(--pt-accent); border-color: var(--pt-accent); color: var(--pt-accent-ink); font-weight: 700; }
+.btn.accent:hover:not(:disabled), .mini.accent:hover:not(:disabled) { background: #b8aaff; border-color: #b8aaff; }
+
+/* ---- inputs ---- */
+input[type='text'], input[type='search'], input[type='number'], select, textarea {
+  background: var(--pt-bg);
+  border: 1px solid var(--pt-border);
+  border-radius: var(--pt-radius-sm);
+  padding: 4px 8px;
+  min-width: 0;
+  transition: border-color var(--pt-fast);
+}
+input[type='text']:hover, input[type='search']:hover, input[type='number']:hover, select:hover { border-color: var(--pt-text-dim); }
+input::placeholder { color: var(--pt-text-dim); opacity: 0.8; }
+input[type='checkbox'], input[type='radio'], input[type='range'] { accent-color: var(--pt-accent); }
+
+/* ---- focus: one ring everywhere ---- */
+:focus-visible { outline: 2px solid var(--pt-accent-2); outline-offset: 2px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: 0; border-color: var(--pt-accent-2); }
+
+/* ---- panels, menus and tooltips share one raised look ---- */
+.pt-panel, .float-panel, .menu, .pt-tip {
+  background: var(--pt-surface);
+  border: 1px solid var(--pt-border);
+  border-radius: var(--pt-radius);
+  box-shadow: var(--pt-shadow);
+}
+.pt-tip { position: fixed; z-index: 120; max-width: 320px; padding: 5px 9px; font-size: var(--pt-fs-sm); pointer-events: none; }
+
+/* ---- motion: the Animations setting (ui/motion.ts) puts a class on <body>. Off for people who ask
+   the system for less, unless they chose Full in Settings. Minimal keeps only tapping, untapping
+   and highlights moving. ---- */
+@media (prefers-reduced-motion: reduce) {
+  body:not(.pt-motion-full) *, body:not(.pt-motion-full) *::before, body:not(.pt-motion-full) *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+}
+body.pt-motion-off *, body.pt-motion-off *::before, body.pt-motion-off *::after {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+}
+body.pt-motion-minimal *, body.pt-motion-minimal *::before, body.pt-motion-minimal *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+body.pt-motion-minimal .card { transition: transform var(--pt-move) ease-out, box-shadow var(--pt-fast) !important; }
+body.pt-motion-minimal .hand-slot > .card { transition: box-shadow var(--pt-fast) !important; }
+body.pt-motion-minimal .seat-area, body.pt-motion-minimal .seat-plate { transition: box-shadow var(--pt-move), border-color var(--pt-move) !important; }

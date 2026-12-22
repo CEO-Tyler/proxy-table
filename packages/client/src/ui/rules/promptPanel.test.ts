@@ -1,9 +1,10 @@
-// Every kind of question the engine asks, drawn and answered: the exact message each control sends,
-// and the one-click default. A kind this client does not know is still shown and answerable.
+// Every kind of question the engine asks, drawn and answered: the exact message each control sends
+// (an option's own button, or the picks followed by the big button), and the one-click default. A
+// kind this client does not know is still shown and answerable.
 import type { Answer, Prompt } from '@proxytable/rules';
 import { describe, expect, it } from 'vitest';
 import { asFake, type FakeElement } from '../../testing/fakeDom.js';
-import { fakeRules, obj, prompt, rulesUi, seatView } from '../../testing/rulesKit.js';
+import { fakeRules, obj, prompt, roomOf, rulesPlayer, rulesUi, seatView } from '../../testing/rulesKit.js';
 import { useFakeDom } from '../../testing/tableKit.js';
 import { modeTexts, renderPrompt } from './promptPanel.js';
 
@@ -30,6 +31,9 @@ function panel(p: Prompt, extra: Parameters<typeof seatView>[0] = {}) {
     get root() {
       return root;
     },
+    /** The big button of the dock: it sends the picks, or the default. */
+    primary: (): boolean => f.controller.primary(null),
+    label: (): string | undefined => f.controller.primaryAction()?.label,
     /** The answer sent last. */
     answer: (): unknown => {
       const m = f.sent.at(-1) as { t: string; action: { t: string; answer?: unknown } } | undefined;
@@ -41,7 +45,8 @@ function panel(p: Prompt, extra: Parameters<typeof seatView>[0] = {}) {
 
 const startsWith = (root: FakeElement, text: string): FakeElement => root.find('button "' + text + '…"', (el) => el.tagName === 'button' && el.textContent.startsWith(text));
 const input = (root: FakeElement, n: number): FakeElement => root.elements().filter((el) => el.tagName === 'input')[n]!;
-const select = (root: FakeElement, n: number): FakeElement => root.elements().filter((el) => el.tagName === 'select')[n]!;
+const chips = (root: FakeElement, text: string): FakeElement[] => root.elements().filter((el) => el.className.includes('r-chip') && el.textContent === text);
+const titled = (root: FakeElement, title: string): FakeElement[] => root.elements().filter((el) => el.title === title);
 const type = (el: FakeElement, value: string, event = 'input'): void => {
   el.value = value;
   el.dispatch(event);
@@ -57,7 +62,8 @@ const CASES: Case[] = [
     { k: 'bottom', objs: ['h1'] },
     (p) => {
       startsWith(p.root, 'Island').click();
-      p.root.button('Confirm').click();
+      expect(startsWith(p.root, 'Island').textContent).toBe('Island #1');
+      p.primary();
     },
     { k: 'bottom', objs: ['h2'] },
   ],
@@ -68,7 +74,8 @@ const CASES: Case[] = [
     (p) => {
       p.root.button('Bob').click();
       p.root.button('Grave Whisperer').click();
-      p.root.button('Confirm').click();
+      expect(p.label()).toBe('Confirm targets');
+      p.primary();
     },
     { k: 'targets', chosen: [[{ obj: 'b1' }]] },
   ],
@@ -78,7 +85,7 @@ const CASES: Case[] = [
     { k: 'modes', modes: [0] },
     (p) => {
       p.root.button('Gain 3 life.').click();
-      p.root.button('Confirm').click();
+      p.primary();
     },
     { k: 'modes', modes: [0, 1] },
   ],
@@ -88,7 +95,8 @@ const CASES: Case[] = [
     { k: 'x', x: 0 },
     (p) => {
       type(input(p.root, 0), '3');
-      p.root.button('Confirm').click();
+      expect(p.label()).toBe('X = 3');
+      p.primary();
     },
     { k: 'x', x: 3 },
   ],
@@ -97,13 +105,15 @@ const CASES: Case[] = [
     { k: 'divide', total: 3, among: [{ player: 1 }, { obj: 'b1' }], min: 1 },
     { k: 'divide', amounts: [2, 1] },
     (p) => {
-      type(input(p.root, 0), '1');
-      type(input(p.root, 1), '2');
-      p.root.button('Confirm').click();
+      // The − and + beside each amount.
+      titled(p.root, 'One less')[0]!.click();
+      expect(p.root.textContent).toContain('1 left to give out');
+      titled(p.root, 'One more')[1]!.click();
+      p.primary();
     },
     { k: 'divide', amounts: [1, 2] },
   ],
-  ['pay', { k: 'pay', cost: { mana: [{ k: 'generic', n: 1 }] as never, parts: [] }, plan: PLAN }, { k: 'pay', plan: PLAN }, (p) => p.root.button('Pay from my pool as it is').click(), { k: 'pay', plan: null }],
+  ['pay', { k: 'pay', cost: { mana: [{ k: 'generic', n: 1 }] as never, parts: [] }, plan: PLAN }, { k: 'pay', plan: PLAN }, (p) => p.root.button('Pay from my pool').click(), { k: 'pay', plan: null }],
   [
     'orderTriggers',
     {
@@ -116,7 +126,8 @@ const CASES: Case[] = [
     { k: 'orderTriggers', order: ['t1', 't2'] },
     (p) => {
       p.root.byTitle('Later').click();
-      p.root.button('Confirm').click();
+      expect(p.label()).toBe('Confirm order');
+      p.primary();
     },
     { k: 'orderTriggers', order: ['t2', 't1'] },
   ],
@@ -125,8 +136,10 @@ const CASES: Case[] = [
     { k: 'attackers', options: [{ id: 'a1', targets: [{ player: 1 }] }, { id: 'a2', targets: [{ player: 1 }] }], must: [] },
     { k: 'attackers', attacks: [] },
     (p) => {
-      type(select(p.root, 1), '0', 'change');
-      p.root.button('Attack').click();
+      // The second of the two creatures of that name.
+      chips(p.root, 'Dawn Recruit')[1]!.click();
+      expect(p.label()).toBe('Attack with 1');
+      p.primary();
     },
     { k: 'attackers', attacks: [{ id: 'a2', target: { player: 1 } }] },
   ],
@@ -135,8 +148,9 @@ const CASES: Case[] = [
     { k: 'blockers', options: [{ id: 'a1', canBlock: ['b1'], maxBlocks: 1 }] },
     { k: 'blockers', blocks: [] },
     (p) => {
-      type(select(p.root, 0), 'b1', 'change');
-      p.root.button('Block').click();
+      chips(p.root, 'Grave Whisperer')[0]!.click();
+      expect(p.label()).toBe('Block with 1');
+      p.primary();
     },
     { k: 'blockers', blocks: [{ id: 'a1', attackers: ['b1'] }] },
   ],
@@ -147,7 +161,8 @@ const CASES: Case[] = [
     (p) => {
       type(input(p.root, 0), '3');
       type(input(p.root, 1), '0');
-      p.root.button('Confirm').click();
+      expect(p.label()).toBe('Assign damage');
+      p.primary();
     },
     { k: 'assignDamage', amounts: [3, 0] },
   ],
@@ -167,7 +182,7 @@ const CASES: Case[] = [
     (p) => {
       p.root.button('Plains').click();
       p.root.button('Island').click();
-      p.root.button('Confirm').click();
+      p.primary();
     },
     { k: 'chooseObjects', objs: ['h1', 'h2'] },
   ],
@@ -179,7 +194,8 @@ const CASES: Case[] = [
     { k: 'chooseNumber', n: 1 },
     (p) => {
       type(input(p.root, 0), '4');
-      p.root.button('Confirm').click();
+      expect(p.label()).toBe('Choose 4');
+      p.primary();
     },
     { k: 'chooseNumber', n: 4 },
   ],
@@ -189,7 +205,8 @@ const CASES: Case[] = [
     { k: 'chooseType', type: 'Elf' },
     (p) => {
       p.root.button('Goblin').click();
-      p.root.button('Confirm').click();
+      expect(p.label()).toBe('Choose Goblin');
+      p.primary();
     },
     { k: 'chooseType', type: 'Goblin' },
   ],
@@ -233,37 +250,92 @@ describe('the question panel', () => {
     expect(p.sent.at(-1)).toEqual({ t: 'rules', action: { t: 'answer', prompt: 'p1', answer: sent }, v: 5 });
   });
 
-  it.each(CASES)('%s: the default is one click (the bar\'s OK)', (_kind, body, dflt) => {
+  it.each(CASES)('%s: the default is one press of the big button', (_kind, body, dflt) => {
     const p = panel(prompt(body, dflt));
     p.controller.primary(null);
     expect(p.sent.at(-1)).toEqual({ t: 'rules', action: { t: 'answer', prompt: 'p1', answer: dflt }, v: 5 });
   });
 
-  it('shows the payment plan and cancels a spell being cast', () => {
-    const p = panel(prompt({ k: 'pay', cost: { mana: [{ k: 'generic', n: 1 }] as never, parts: [] }, plan: PLAN }, { k: 'pay', plan: PLAN }), {
-      myActions: [{ action: { t: 'cancel' }, obj: null, label: 'Cancel' }],
+  it('the pay window shows what is owed, what is floating and what Pay will do; the big button pays the plan', () => {
+    const cost = { mana: [{ kind: 'color', c: 'W' }, { kind: 'generic', n: 2 }] as never, parts: [] };
+    const p = panel(prompt({ k: 'pay', cost, plan: PLAN }, { k: 'pay', plan: PLAN }), {
+      players: [rulesPlayer(0, { pool: [{ type: 'W', snow: false, restricted: false }] }), rulesPlayer(1)],
     });
-    expect(p.root.textContent).toContain('Suggested:');
-    p.root.button('Pay').click();
+    const pips = p.root.elements().filter((el) => el.className.includes('pip') && (el.className.includes('owed') || el.className.includes('covered')));
+    expect(pips.map((el) => [el.textContent, el.className.includes('covered')])).toEqual([['W', true], ['1', false], ['1', false]]);
+    expect(p.root.find('pay window', (el) => el.className.includes('r-pay') && el.dataset.owed !== undefined).dataset.owed).toBe('2');
+    expect(p.root.find('floating', (el) => el.className.includes('r-pay-pool')).textContent).toBe('FloatingW');
+    expect(p.root.textContent).toContain('taps the card marked Auto');
+    expect(p.label()).toBe('Pay');
+    p.primary();
     expect(p.answer()).toEqual({ k: 'pay', plan: PLAN });
-    p.root.button('Cancel').click();
-    expect(p.sent.at(-1)).toEqual({ t: 'rules', action: { t: 'cancel' }, v: 5 });
+    p.root.button('Pay from my pool').click();
+    expect(p.answer()).toEqual({ k: 'pay', plan: null });
   });
 
-  it('offers only cancel and paying from the pool when no plan was found, and OK cancels', () => {
-    const p = panel(prompt({ k: 'pay', cost: { mana: [{ k: 'generic', n: 9 }] as never, parts: [] }, plan: null }, { k: 'pay', plan: null }), {
+  it('with no way to pay, the window says so and the big button cancels', () => {
+    const p = panel(prompt({ k: 'pay', cost: { mana: [{ kind: 'generic', n: 9 }] as never, parts: [] }, plan: null }, { k: 'pay', plan: null }), {
       myActions: [{ action: { t: 'cancel' }, obj: null, label: 'Cancel' }],
     });
-    expect(() => p.root.button('Pay')).toThrow();
-    p.controller.primary(null);
+    expect(p.root.textContent).toContain('No way to pay it as things stand.');
+    expect(p.label()).toBe('Cancel');
+    p.primary();
     expect(p.sent.at(-1)).toEqual({ t: 'rules', action: { t: 'cancel' }, v: 5 });
   });
 
-  it('greys out Confirm while the picks break the prompt, and says why', () => {
+  it('says why the picks cannot be sent; the big button then sends the suggestion, and says so', () => {
     const p = panel(prompt({ k: 'chooseObjects', from: ['h1', 'h2'], min: 2, max: 2, text: 'Discard two' }, { k: 'chooseObjects', objs: ['h1', 'h2'] }));
+    expect(p.label()).toBe('Confirm');
     p.root.button('Plains').click();
-    expect(p.root.button('Confirm').disabled).toBe(true);
-    expect(p.root.find('problem', (el) => el.className === 'r-problem').textContent).not.toBe('');
+    expect(p.root.find('problem', (el) => el.className === 'r-problem').textContent).toBe('Choose 2.');
+    expect(p.label()).toBe('Use the suggestion');
+    p.root.find('the suggestion', (el) => el.className.includes('r-suggest')).click();
+    expect(p.answer()).toEqual({ k: 'chooseObjects', objs: ['h1', 'h2'] });
+    p.primary();
+    expect(p.answer()).toEqual({ k: 'chooseObjects', objs: ['h1', 'h2'] });
+  });
+
+  it('numbers the options of a choice for the number keys, and marks the one the big button sends', () => {
+    const p = panel(prompt({ k: 'yesNo', text: 'You may draw a card.' }, { k: 'yesNo', yes: false }));
+    expect([p.root.button('Yes').dataset.n, p.root.button('No').dataset.n]).toEqual(['1', '2']);
+    expect(p.root.button('No').className).toContain('dflt');
+    expect(p.root.button('Yes').className).not.toContain('dflt');
+    const modes = panel(prompt({ k: 'modes', min: 1, max: 1, texts: ['Draw a card.', 'Gain 3 life.'] }, { k: 'modes', modes: [0] }));
+    expect(modes.root.button('Gain 3 life.').dataset.n).toBe('2');
+  });
+
+  it('assigns combat damage with − and +, and says what is left', () => {
+    const p = panel(prompt({ k: 'assignDamage', source: 'a1', total: 3, recipients: [{ obj: 'b1' }, { player: 1 }], lethal: [1, 0], trample: true }, { k: 'assignDamage', amounts: [1, 2] }));
+    titled(p.root, 'One more')[0]!.click();
+    expect(p.root.textContent).toContain('1 too many');
+    expect(p.label()).toBe('Use the suggestion');
+    titled(p.root, 'One less')[1]!.click();
+    expect(p.label()).toBe('Assign damage');
+    p.primary();
+    expect(p.answer()).toEqual({ k: 'assignDamage', amounts: [2, 1] });
+  });
+
+  it('attacks with everything from one button, aimed where the player aimed', () => {
+    const body = { k: 'attackers' as const, options: [{ id: 'a1', targets: [{ player: 1 }, { player: 2 }] }, { id: 'a2', targets: [{ player: 1 }, { player: 2 }] }], must: [] };
+    const f = fakeRules(seatView({ battlefield, hand, myPrompt: prompt(body, { k: 'attackers', attacks: [] }) }), { room: roomOf('Ann', 'Bob', 'Cat') });
+    let root = asFake(renderPrompt(rulesUi(f.controller), () => {})!);
+    const redraw = (): void => void (root = asFake(renderPrompt(rulesUi(f.controller), () => {})!));
+    expect(f.controller.primaryAction()?.label).toBe('No attacks');
+    // Aim at Cat, then everything attacks.
+    chips(root, 'Cat')[0]!.click();
+    redraw();
+    root.button('Attack with everything').click();
+    redraw();
+    expect(root.button('Attack with everything').dataset.key).toBe('B');
+    // "Clear" goes back to no attack: no second button offers the same.
+    expect(root.elements().some((el) => el.className.includes('r-suggest'))).toBe(false);
+    expect(f.controller.primaryAction()?.label).toBe('Attack with 2');
+    f.controller.primary(null);
+    expect(f.sent.at(-1)).toEqual({
+      t: 'rules',
+      action: { t: 'answer', prompt: 'p1', answer: { k: 'attackers', attacks: [{ id: 'a1', target: { player: 2 } }, { id: 'a2', target: { player: 2 } }] } },
+      v: 5,
+    });
   });
 
   it('asks about the commander from where it went (the engine asks after it moved, CR 704.6d), and words the title for the viewer', () => {
@@ -279,14 +351,17 @@ describe('the question panel', () => {
     p.root.button('Draw a card').click();
     expect(p.sent.at(-1)).toEqual({ t: 'rules', action: { t: 'fix', op: { op: 'draw', seat: 0, n: 1 } }, v: 5 });
     expect(p.root.button('Fix…')).toBeDefined();
+    expect(p.label()).toBe('Done');
   });
 
   it('shows a kind it does not know by its title and answers with its default', () => {
     const unknown = { id: 'p9', seat: 0, for: null, title: 'voting on a proposal', body: { k: 'vote', options: ['yes', 'no'] }, default: { k: 'vote', choice: 0 }, private: false } as unknown as Prompt;
     const p = panel(unknown);
     expect(p.root.textContent).toContain('voting on a proposal');
-    startsWith(p.root, 'OK').click();
-    expect(p.sent.at(-1)).toEqual({ t: 'rules', action: { t: 'answer', prompt: 'p9', answer: { k: 'vote', choice: 0 } }, v: 5 });
+    expect(p.root.dataset.kind).toBe('vote');
+    // Nothing in the card answers it: the big button does, with the game's own default.
+    expect(p.label()).toBe('OK');
+    expect(p.sent).toEqual([]);
     p.controller.primary(null);
     expect(p.sent.at(-1)).toEqual({ t: 'rules', action: { t: 'answer', prompt: 'p9', answer: { k: 'vote', choice: 0 } }, v: 5 });
   });

@@ -2,8 +2,10 @@
 // reads each player's deck (in numbers for everyone, card by card for the deck's owner), and the
 // host's card-reading file.
 import './rules.css';
-import type { PlayerView, RulesCardReport } from '@proxytable/shared';
+import '../lobby.css';
+import type { PlayerView, RulesCardReport, RulesSeatSummary } from '@proxytable/shared';
 import { h, setChildren, setText } from '../dom.js';
+import { heading } from '../lobbyKit.js';
 import type { RulesRoomState } from '../../net/roomClient.js';
 
 export interface RulesLobby {
@@ -13,10 +15,17 @@ export interface RulesLobby {
 
 /** The three parts of the report: what the game does by itself, what it reads but leaves partly to the players, and what it cannot read. */
 export type ReportGroup = 'auto' | 'part' | 'hand';
-const GROUP_TITLE: Record<ReportGroup, string> = {
+const GROUPS: readonly ReportGroup[] = ['auto', 'part', 'hand'];
+export const GROUP_TITLE: Record<ReportGroup, string> = {
   auto: 'The game does these for you',
   part: 'The game reads these, but you do part by hand',
   hand: 'You do these by hand',
+};
+/** The same three parts in a few words, for counts: "12 done for you". */
+export const GROUP_SHORT: Record<ReportGroup, string> = {
+  auto: 'done for you',
+  part: 'partly by hand',
+  hand: 'by hand',
 };
 const GROUP_HELP: Record<ReportGroup, string> = {
   auto: 'Every ability on these cards happens by itself when it should.',
@@ -36,6 +45,38 @@ export function reportGroup(card: RulesCardReport): ReportGroup {
 }
 
 const plural = (n: number, one: string, many = one + 's'): string => n + ' ' + (n === 1 ? one : many);
+
+/** Cards per part of the report, tokens left out (the table summary counts the same way). */
+export function reportCounts(report: NonNullable<RulesRoomState['report']>): Record<ReportGroup, number> {
+  const counts: Record<ReportGroup, number> = { auto: 0, part: 0, hand: 0 };
+  for (const card of report.cards) if (!card.token) counts[reportGroup(card)] += 1;
+  return counts;
+}
+
+/**
+ * A seat's deck in the report's three parts. The viewer's own deck is counted from its report. The
+ * server's summary of another deck says only how fully each card is read, so a fully read card
+ * counts as done for you there, as `reportGroup` does for a report without `automatic`.
+ */
+export function seatCounts(seat: RulesSeatSummary, ownReport: RulesRoomState['report'] | null): Record<ReportGroup, number> {
+  if (ownReport) return reportCounts(ownReport);
+  return { auto: seat.full, part: seat.partly, hand: seat.none };
+}
+
+/** "3 done for you · 1 partly by hand · 0 by hand": the words of the report, for any counts. */
+export function countsLine(counts: Record<ReportGroup, number>, separator = ' · '): string {
+  return GROUPS.map((g) => counts[g] + ' ' + GROUP_SHORT[g]).join(separator);
+}
+
+/** A bar split in the three parts' colours, sized by their counts. */
+export function countsBar(counts: Record<ReportGroup, number>): HTMLElement {
+  const total = GROUPS.reduce((sum, g) => sum + counts[g], 0);
+  return h(
+    'span.ptl-meter',
+    { role: 'img', 'aria-label': countsLine(counts, ', ') },
+    ...GROUPS.filter((g) => counts[g] > 0).map((g) => h('span.ptl-meter-part', { dataset: { group: g }, style: { flexGrow: String(counts[g] / Math.max(1, total)) } })),
+  );
+}
 
 const CONF_ORDER = ['none', 'partial', 'understood'] as const;
 
@@ -85,36 +126,43 @@ export function reportCard(card: RulesCardReport): HTMLElement {
 export function deckWarnings(report: NonNullable<RulesRoomState['report']>): HTMLElement | null {
   const warnings = report.warnings;
   if (warnings === undefined) return null;
-  if (warnings.length === 0) return h('p.r-deck-ok', null, 'Deck check: no problems found for Commander.');
+  if (warnings.length === 0) return h('p.r-deck-ok.ptl-alert.ok', null, 'Deck check: no problems found for Commander.');
   return h(
-    'div.r-deck-warnings',
+    'div.r-deck-warnings.ptl-alert.warn',
     { role: 'note' },
     h('p.warn-text', null, 'Deck check: ' + plural(warnings.length, 'thing') + ' to look at. The game starts anyway; this is only advice.'),
     h('ul', null, ...warnings.map((w) => h('li', null, w))),
   );
 }
 
-/** The report on the viewer's own deck, in three parts: done for you, partly by hand, by hand. */
+/**
+ * The report on the viewer's own deck: a summary bar with the counts, then the three parts (done for
+ * you, partly by hand, by hand), each one a section that opens and closes.
+ */
 export function reportList(report: NonNullable<RulesRoomState['report']>): HTMLElement {
-  const groups = (['auto', 'part', 'hand'] as const).map((group) => ({ group, cards: report.cards.filter((c) => reportGroup(c) === group) }));
-  // Counted without tokens, as the table summary counts.
-  const count = (cards: RulesCardReport[]): number => cards.filter((c) => !c.token).length;
-  const parts = groups.map(({ group, cards }) => {
+  const counts = reportCounts(report);
+  const parts = GROUPS.map((group) => {
+    const cards = report.cards.filter((c) => reportGroup(c) === group);
     if (cards.length === 0) return null;
-    const tokens = cards.length - count(cards);
+    const tokens = cards.length - counts[group];
     return h(
-      'div.r-report-part',
-      { dataset: { group } },
-      h('h4', null, GROUP_TITLE[group] + ' (' + plural(count(cards), 'card') + (tokens > 0 ? ', ' + plural(tokens, 'token') : '') + ')'),
-      h('p.muted', null, GROUP_HELP[group]),
+      'details.r-report-part',
+      { dataset: { group }, open: group !== 'auto' },
+      h(
+        'summary',
+        null,
+        h('span.ptl-group-dot', { dataset: { group }, 'aria-hidden': 'true' }),
+        h('span.r-part-title', null, GROUP_TITLE[group]),
+        h('span.ptl-count', null, plural(counts[group], 'card') + (tokens > 0 ? ', ' + plural(tokens, 'token') : '')),
+      ),
+      h('p.ptl-hint', null, GROUP_HELP[group]),
       h('ul.r-report-cards', null, ...cards.map(reportCard)),
     );
   });
-  const [auto, part, hand] = groups.map((g) => count(g.cards));
   return h(
-    'details.r-report',
-    { open: (part ?? 0) + (hand ?? 0) > 0 },
-    h('summary', null, 'How the game reads your deck: ' + auto + ' done for you, ' + part + ' partly by hand, ' + hand + ' by hand'),
+    'div.r-report',
+    null,
+    h('div.ptl-report-bar', null, h('span.r-report-sum', null, 'How the game reads your deck: ' + countsLine(counts, ', ')), countsBar(counts)),
     ...parts,
   );
 }
@@ -132,36 +180,38 @@ export function createRulesLobby(onOverrides: (file: unknown | null) => void): R
   const summary = h('ul.r-summary');
   const report = h('div.r-report-box');
   const result = h('div.r-overrides-result');
-  const overridesLine = h('p.muted.r-overrides-line');
-  const input = h('input.r-overrides-input', { type: 'file', accept: '.json,application/json' });
+  const overridesLine = h('p.ptl-hint.r-overrides-line');
+  const input = h('input.r-overrides-input', { type: 'file', accept: '.json,application/json', 'aria-label': 'Choose a card-reading file' });
   input.addEventListener('change', () => {
     const file = input.files?.[0];
     if (!file) return;
     void file.text().then((text) => {
       const parsed = parseOverrideFile(text);
       if (parsed.ok) onOverrides(parsed.file);
-      else setChildren(result, [h('p.form-error', null, parsed.error)]);
+      else setChildren(result, [h('p.form-error.ptl-alert.danger', null, parsed.error)]);
       input.value = '';
     });
   });
-  const remove = h('button.btn.small', { type: 'button', onclick: () => onOverrides(null) }, 'Remove the file');
+  const remove = h('button.ptl-btn.small', { type: 'button', onclick: () => onOverrides(null) }, 'Remove the file');
   const host = h(
     'div.r-host',
     null,
-    h('h4', null, 'Card-reading file (host only, optional)'),
-    h('p.muted', null, 'A file that tells the game how to read cards it gets wrong. It applies to every deck at this table.'),
-    h('div.field-row', null, input, remove),
+    heading('Card-reading file', 'host only, optional', 'h3'),
+    h('p.ptl-hint', null, 'A file that tells the game how to read cards it gets wrong. It applies to every deck at this table.'),
+    h('div.ptl-file-row', null, h('label.ptl-btn.ptl-file', null, input, h('span', null, 'Choose a file…')), remove),
     result,
   );
+  const yours = h('div.ptl-yours', null, heading('Your deck as the game reads it', null, 'h3'), report);
   const element = h(
-    'div.r-lobby',
+    'section.r-lobby.ptl-card.ptl-rules',
     null,
-    h('p.r-mode', null, 'This room plays with the rules engine: the game enforces turns, mana and combat. Anything it cannot do, you do by hand with the fix tool.'),
-    h('h3', null, 'Decks as the game reads them'),
-    summary,
-    overridesLine,
-    report,
-    host,
+    h(
+      'div.ptl-rules-banner',
+      null,
+      h('span.ptl-tag.rules', null, 'Rules table'),
+      h('p.r-mode', null, 'This room plays with the rules engine: the game enforces turns, mana and combat. Anything it cannot do, you do by hand with the fix tool.'),
+    ),
+    h('div.ptl-rules-grid', null, yours, h('div.ptl-seat-reads', null, heading('Decks as the game reads them', null, 'h3'), summary, overridesLine, host)),
   );
   let shownReport: unknown = null;
   let shownResult: unknown = null;
@@ -171,24 +221,37 @@ export function createRulesLobby(onOverrides: (file: unknown | null) => void): R
       const s = rules.summary;
       setChildren(
         summary,
-        (s?.seats ?? []).map((seat) =>
-          h(
-            'li',
+        (s?.seats ?? []).map((seat) => {
+          const counts = seat.hasDeck ? seatCounts(seat, seat.seat === view.seat ? rules.report : null) : null;
+          return h(
+            'li.ptl-seat-read',
             null,
-            h('span.seat-name', null, seat.name),
-            ' ',
-            seat.hasDeck ? seat.cards + ' different cards: ' + seat.full + ' read fully, ' + seat.partly + ' partly, ' + seat.none + ' by hand' : 'no deck yet',
-            seat.hasDeck && (seat.warnings ?? 0) > 0 ? h('span.warn-text', { title: 'Commander deck-building advice; the game starts anyway' }, ' · ' + plural(seat.warnings ?? 0, 'deck warning')) : null,
-          ),
-        ),
+            h('span.ptl-seat-read-top', null, h('span.seat-name', null, seat.name), counts ? h('span.ptl-dim', null, plural(seat.cards, 'different card')) : null),
+            counts ? countsBar(counts) : null,
+            h(
+              'span.ptl-seat-read-line',
+              null,
+              counts ? countsLine(counts) : 'no deck yet',
+              seat.hasDeck && (seat.warnings ?? 0) > 0
+                ? h('span.warn-text', { title: 'Commander deck-building advice; the game starts anyway' }, ' · ' + plural(seat.warnings ?? 0, 'deck warning'))
+                : null,
+            ),
+          );
+        }),
       );
       const o = s?.overrides ?? null;
       setText(overridesLine, o ? 'Card-reading file in use: ' + o.cards + ' cards, ' + o.keywords + ' keywords, ' + o.typos + ' typos.' : '');
       overridesLine.hidden = o === null;
       if (rules.report !== shownReport) {
         shownReport = rules.report;
-        setChildren(report, rules.report ? [deckWarnings(rules.report), reportList(rules.report)].filter((el): el is HTMLElement => el !== null) : []);
+        setChildren(
+          report,
+          rules.report
+            ? [reportList(rules.report), deckWarnings(rules.report)].filter((el): el is HTMLElement => el !== null)
+            : [h('p.ptl-hint', null, view.players.find((p) => p.seat === view.seat)?.hasDeck ? 'Reading your deck…' : 'Choose a deck to see how the game reads it.')],
+        );
       }
+      yours.hidden = view.seat < 0;
       host.hidden = view.seat !== 0;
       input.disabled = !connected;
       remove.disabled = !connected || o === null;
@@ -199,8 +262,8 @@ export function createRulesLobby(onOverrides: (file: unknown | null) => void): R
           result,
           r
             ? [
-                h(r.ok ? 'p.r-ok' : 'p.form-error', null, r.ok ? 'The file was accepted.' : 'The file was not accepted.'),
-                ...r.messages.map((m) => h('p.muted', null, m)),
+                h(r.ok ? 'p.r-ok.ptl-alert.ok' : 'p.form-error.ptl-alert.danger', null, r.ok ? 'The file was accepted.' : 'The file was not accepted.'),
+                ...r.messages.map((m) => h('p.ptl-hint', null, m)),
               ]
             : [],
         );

@@ -24,7 +24,7 @@ any existing product.
    Every test should pass; those that need a real Cockatrice folder are skipped.
 3. See it with no Cockatrice folder: run `npm run server` and `npm run client` in two terminals, then
    open the Vite address with `?demo` (sample table) or `?fixtures` (real multiplayer with invented
-   decks; open two tabs and join the same room code).
+   decks; open two tabs, create a room in one and press Join on its row in the other).
 4. Play for real: have Cockatrice with its card database downloaded (run Oracle), the group's custom
    sets in `customsets\`, their pictures in `pics\CUSTOM\<Set>\`, and decks in `decks\`. **The
    sets, pictures and decks are not in this repo**: get them from the group. Then follow
@@ -91,10 +91,54 @@ docs/RULES-ENGINE.md; what card text still cannot say is listed in
     `game/rules/host.test.ts`, `game/rulesGolden.test.ts` (snapshot `__snapshots__/rulesGolden.txt`,
     change it only on purpose) and `game/rulesHiddenInfo.test.ts`.
   - `src/server.ts`, `rooms.ts`, `playmats.ts`, `rateLimit.ts`: transport, rooms and limits.
+  - The room list: there are no room codes for players. A socket that is in no room sends
+    `{t:'rooms'}` and is pushed `roomList` (`RoomSummary[]` from `Room.summary()`: id, name, kind,
+    host, seat names, watcher count, started, turn, age; never a card or a deck) now and after every
+    change (`Room.onChange`, fired by every broadcast and every removal). `create` makes a room with
+    an id from the server (still four letters); `join` with `create: false` enters one and never
+    makes one; a `join` without that flag still makes the room it names, which only the tests use.
+    Tests: `server.rooms.test.ts`.
+  - Watching: both kinds of room hold up to 8 spectators (`Room.watching`). A free table's watcher
+    gets `viewFor(g, -1)`, the same filter every seat goes through with a seat nobody sits in, plus
+    the public log lines and cues (`GameState.publicOut`); it may send nothing but `leave`.
+    `game/spectatorHiddenInfo.test.ts` and the socket property test in `server.rooms.test.ts` guard
+    it, each with a test that proves the check fails when the filter is broken.
   - `src/clock.ts`: injectable timers (`realTimers`, `ManualClock`).
 - `packages/client`: Vite, plain DOM, no framework. `data/` reads the folder, `net/` is the
   connection, `ui/` the screens. New table features register through `ui/features.ts`,
   `ui/tableFeatures.ts` and `ui/settingsDialog.ts`. `testing/` has the fake DOM and file system.
+  The UI, file by file:
+  - Look: `ui/theme.css` (colours, type scale, spacing as CSS variables), `ui/styles.css` (the
+    table), `ui/lobby.css` (the screens before the table), each feature's own `.css` beside it.
+    `ui/layers.node.test.ts` reads the stylesheets and keeps the stacking order (arrows under panels,
+    menus and dialogs) and the classes the rules layer shares with the table from drifting apart.
+  - Before the table: `folderScreen.ts`, `roomList.ts` (the home screen: name, Create room, the
+    live list with Join / Rejoin / Watch, and a Deck editor button when `onDeckEditor` is given),
+    `createRoomDialog.ts` (Free or Rules table, room name), `deckPicker.ts`, `waitingRoom.ts` with
+    `lobby.ts` / `lobbyModel.ts` / `lobbyKit.ts` and `roomSettings.ts`. `net/roomFeed.ts` is the
+    list's own small connection; `net/connection.ts` is the connection to one room. `lobby.ts`
+    moves between them: `enterLobby()` returns `{ showHome }`. `?room=<id>` opens the game at a room.
+    Someone watching a free table gets the ordinary table with `TableContext.watching`; the CSS at
+    the end of `lobby.css` puts their own area and the controls away.
+  - The table: `table.ts` builds it; `playerArea.ts` (seat plates, battlefields, piles),
+    `cards.ts` and `cardFace.ts` (a card with no picture drawn as text), `hand.ts`,
+    `lifePanel.ts` (your plate), `turnBar.ts` (the free table's turn bar), `rail.ts` (the right
+    panel and its fold), `overlays.ts` (pile viewer, look and search panel, token picker),
+    `menus.ts`, `hoverZoom.ts` (the enlarged card), `layout/` (sizes of the regions, compact tiles
+    on crowded boards).
+  - Settings and polish: `settingsDialog.ts` (tabs Gameplay, Board, Display and Sound),
+    `boardSettings.ts`, `cardSize.ts`, `motion.ts` (Full, Minimal, Off), `attention.ts` (the
+    flashing tab title and the chime when the table needs you; it reads the `r-waiting` class the
+    rules layer puts on your seat), `../audio/`, `../playmat/`.
+  - Rules games (`ui/rules/`): `feature.ts` hooks the rules layer onto the table (seat classes,
+    refusal note, keys); `controller.ts` holds the rules state and sends actions; `rulesBar.ts` is
+    the dock (step dots, status, big button, pass buttons, Fix… / Stops… / More); `promptPanel.ts` and
+    `draft.ts` the questions and the answer being built; `pay.ts` the pay window; `stackPanel.ts`
+    the stack above the dock; `arrows.ts` the attack, block and target arrows; `keys.ts` the
+    keyboard; `stops.ts` the stops; `fixPanel.ts` and `fixOps.ts` the fix window; `cardRules.ts`
+    clicks on cards; `translate.ts` turns free-table moves into rules actions; `lobbyPanel.ts` the
+    waiting room's rules section. `../demo/rulesDemo.ts` is `?demo=rules` against
+    `demo/localRulesRoom.ts`.
 - `design.md`: the approved design. `docs/DECISIONS.md`: judgment calls made while building.
   `docs/superpowers/plans/`: the original plan. `START-HERE.html`: the illustrated player guide.
 

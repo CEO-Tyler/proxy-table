@@ -109,8 +109,8 @@ instructions. None of the three ways below has been tried with Proxy Table yet.
 
 **3. Port forwarding (least safe).** On your router, forward TCP port 8787 to the host computer. Friends
 open `http://` + your public IP address + `:8787`. Anyone on the internet can then reach the program,
-nothing is encrypted, and the 4-letter room code is the only lock. Remove the forwarding when you are
-done.
+nothing is encrypted, and there is no lock: whoever opens the address sees the list of rooms and can
+join or watch any of them. Remove the forwarding when you are done.
 
 ## Choose your Cockatrice folder
 
@@ -140,24 +140,51 @@ numbers of cards.
 
 - Decks come from the `decks` folder, so save your deck in Cockatrice first. Decks in sub-folders are not
   listed.
-- Pick your deck. If it has a commander zone, the commander is filled in. Otherwise choose one from the
-  list, or play without. You can have up to 4.
+- Pick your deck from the list (type in the search box to find it by its name or its commander's). Each
+  deck shows its commander (with its picture when you have one), card count and colours. If it has a commander zone, the commander
+  is filled in. Otherwise choose one from the list, or play without. You can have up to 4.
 - Side boards and token lists are not used. A deck can hold up to 400 cards. A commander that is also in the deck list is counted once.
-- Cards missing from your card database are named there, and show as placeholders.
+- Cards missing from your card database are counted on the deck ("1 missing"), named once you pick it,
+  and show as placeholders.
 
-## Join a room and start
+## Create, join or watch a room
 
-1. Type your name. No two players in a room can have the same name, and the name is how you get your seat back. If you join before the start under the name of a player who is disconnected, you take that seat. If that player is connected, you are told to pick another name.
-2. One person presses **New code** and tells the others the 4 letters. Everyone else types them.
-3. Pick your deck and press **Join**. (You can also join first and pick the deck in the waiting room.)
-4. In the waiting room anyone can change the **game settings**, and everyone sees them:
+After your folder has loaded you see the **list of rooms** on this server. It updates by itself:
+there is nothing to reload, and no code to type or pass on. Everyone who can open the game's address
+sees the same list.
+
+Each room shows its name, whether it is a **Free table** or a **Rules table**, who the host is, how many
+of the 4 seats are taken and by whom (a crossed-out name is a player who is disconnected), how many
+people are watching, whether it is **Waiting to start** or **In progress**, and how long ago it was made.
+
+1. Type **your name**. It is remembered for next time. No two players in a room can have the same name.
+2. To start a new room, press **Create room** at the top. Choose **Free table** or **Rules table**, give
+   the room a name if you like (otherwise it is called "*your name*'s room"), and press **Create room**.
+   You are now in its waiting room as the host, and your friends see the room appear in their list.
+3. To play in a friend's room, press **Join** on its row. Join is there while a seat is free and the
+   game has not started.
+4. To only look, press **Watch** on any row, started or not. You need no name and no deck. A watcher
+   sees what every player at the table can see: no hands, no library cards, no face-down cards. A
+   watcher cannot move anything or write in the chat. Up to 8 people can watch a room, and the players
+   see "2 watching" at the top.
+5. In the waiting room, pick your deck. Each player has a plate that shows **Deck chosen** or
+   **Choosing a deck…**, whether they are connected, and their commander; the line beside
+   **Start game** says whom it is waiting for. The top of the waiting room names the room and its host.
+   If the host leaves before the start, the next player becomes the host.
+6. In the waiting room anyone can change the **game settings**, and everyone sees them:
    - **Starting life:** 20, 30 or 40. It is 40 unless changed.
    - **Untap automatically** at the start of a turn, and **draw automatically** in the draw step. Both
      are on.
    - **The first player skips the first draw:** on with 2 players and off with 3 or 4, until someone
      ticks or unticks it.
-5. When everyone has a deck, anyone presses **Start game**. Rooms hold up to 4 players, and nobody new
-   can join after the start. You can start alone to try things out.
+7. When everyone has a deck, anyone presses **Start game**. Rooms hold up to 4 players, and nobody new
+   can take a seat after the start (they can still watch). The room stays in the list as
+   **In progress**. You can start alone to try things out.
+
+**Leave room** (in a game: **Leave**) always brings you back to the list of rooms.
+
+The waiting room also shows a link that opens the game straight at that room. With your name already
+known it walks right in; otherwise it marks the room in the list.
 
 If something goes wrong:
 
@@ -166,24 +193,25 @@ If something goes wrong:
 - Reloading the page brings you back to your seat. On an `http://` address you choose the folder again
   first. If you type a different name when you come back, your seat takes the new name (unless another
   player in the room already has it).
-- If a room refuses you (it is full, or the name is taken), you go back to the join form with the reason.
-- If the host restarted the program, the old game is gone. You are put in a new waiting room with the
-  same code and a note saying so.
-- After the start, if you closed the tab or the browser crashed, open the address again, type the
-  **same name** and the **room code**, and press **Join**. You don't need your deck. The log tells everyone that your seat was
-  rejoined from a new browser. Anyone who knows the room code and your name could do this while you are
-  away, so share the code only with friends.
+- If a room refuses you (it is full, or the name is taken), you go back to the list of rooms with the reason.
+- If the host restarted the program, the old rooms are gone. You are back on the list of rooms with a
+  note saying that the room is no longer open; create a new one.
+- After the start, if you closed the tab or the browser crashed, open the address again and type the
+  **same name**. Your room now has a **Rejoin** button: press it. You don't need your deck. The log tells everyone that your seat was
+  rejoined from a new browser. Anyone who can open the game's address and types your name could do this
+  while you are disconnected, so give the address only to friends.
 - If it says you are still connected, the server hasn't noticed yet that you left. Close other tabs of
   the game, wait a minute and try again.
 - Before the start, **Leave room** gives up your seat, and a seat whose player has been disconnected for
   60 seconds is freed. So if you dropped out before the start, just join again as usual (if the room
-  says it is full, wait a minute). After the start your seat is kept: press **Leave**, then join the same room code
-  with the same name to return.
+  says it is full, wait a minute). After the start your seat is kept: press **Leave**, and the room in
+  the list has a **Rejoin** button for you.
 - If the player whose turn it is has disconnected, anyone can press **Pass turn** for them. The log says it
   was done for a disconnected player.
 - A started game that everyone has disconnected from is kept for 30 minutes. If only one player was ever
   in it, it is kept for 5 minutes. If the host is full of rooms, a room nobody is in can be removed sooner.
-- To play another game, everyone leaves and joins a new room code.
+- A room that everyone has left before the start disappears from the list at once.
+- To play another game, everyone leaves and someone creates a new room.
 
 ## Playing
 
@@ -217,7 +245,38 @@ If something goes wrong:
 - **Undo** takes back your last action, only while nobody else has done anything since. It can't undo the
   start, a shuffle, a mulligan, a draw, looking at or searching your library, a mill, a reveal, or a pass
   or phase change that drew you a card. Those would take back something another player has already seen, or roll the dice again.
-- Point at any card to see it large, with its text.
+- Point at any card to see it large, with its text. The **Card** tab on the right shows the card you
+  last pointed at or clicked, with its full text.
+
+**Finding your way around the table**
+
+- Each player has a **seat plate**: name, life, cards in hand and library, their graveyard, exile and
+  command zone, and counters. A gold outline and the words **active** or **your turn** show whose turn it
+  is; **⚠ disconnected** marks a player who lost their connection. A small swatch beside the name shows
+  the player's playmat.
+- Battlefields are sorted into rows: creatures in front, other permanents, lands at the back. Identical
+  cards share one **pile** with a number (**×3**); click the number to spread them out, Shift-click the
+  pile to tap or untap all of them, or right-click for **Tap all**. Hold the pointer over the number for a
+  reminder.
+- A **tapped** card lies on its side with room of its own and a small turning-arrow mark in its corner.
+- When a battlefield gets crowded, its cards become small **tiles**: the picture (or the card's colour)
+  with its name on one line and its power and toughness. Point at a tile to read the whole card.
+- A card with no picture is drawn as a card: a frame in its colour, its name and cost, its type, its
+  text and its power and toughness. A card that is not in your card database says so quietly
+  ("Not in your card database").
+- The right side of the screen has three tabs: **Log** (with chat), **Card** and **Mana** (a rules game
+  has no **Mana** tab: the game works out your mana itself). The turn bar sits under them. The **▸** button
+  folds the side panel away; the turn bar (in a rules game, the dock and the stack) then floats in the
+  bottom right corner, and **◂ Log** brings the panel back.
+- The **log** shows a line repeated in a row once with a count ("Dan taps Island ×3"), and a divider at
+  the start of each turn ("Turn 4 · Dan").
+- **Graveyard, exile and command zone viewers** show the cards in a grid, newest first, with how many
+  there are. From six cards on, a box lets you filter them by name or type (for example "creature").
+- **Menus work with the keyboard:** the arrow keys move, **Enter** picks, **Esc** closes. Your library,
+  graveyard and exile piles can be reached with **Tab** and opened with **Enter**.
+- When it becomes your turn you hear a sound. If you are in another tab or window at that moment, the
+  tab's title flashes **Your move — Room …** until you come back. In a rules game the same happens
+  whenever the game waits for you, also on someone else's turn (with a softer chime).
 
 ## What can I cast?
 
@@ -266,14 +325,15 @@ setting too.
 
 ## Playing with rules
 
-When you make a new room you can tick **Play with rules (the game enforces turns, mana and combat)**.
-Only the first person to join a room code decides; everyone sees "This room plays with the rules engine"
-in the waiting room. Without the tick you get the normal table, where nothing is ever checked.
+When you press **Create room**, you choose between two ways to play: **Free table** (you move the cards,
+nothing is enforced) and **Rules table** (the game enforces turns, mana and combat). The person who
+creates the room decides; the list of rooms says which kind each room is, and everyone sees "This room
+plays with the rules engine" in the waiting room. With **Free table** you get the normal table, where nothing is ever checked.
 
 **In the waiting room**
 
 - Pick your deck as usual. The page also sends the rules text of your deck's cards (never the pictures),
-  so the game can read them. If the deck is not taken, the reason stays in red under the start line.
+  so the game can read them. If the deck is not taken, the reason stays in red in **Your deck**.
 - **Deck check** gives advice for Commander (deck size, colours, more than one copy). The game starts
   anyway: it is only advice. Everyone sees how many things each deck has to look at.
 - **How the game reads your deck** sorts your cards into three groups:
@@ -283,7 +343,9 @@ in the waiting room. Without the tick you get the normal table, where nothing is
     cannot do, it stops and shows you that part.
   - **You do these by hand**: the game knows the card's name, cost, type and power, but not what its
     text does. When it would do something, you do it.
-  Open a card to see what the game read on each line. "By hand" is fine, nothing is lost.
+  Each group opens and closes and shows how many cards it holds; the bar above them shows the three
+  together. Under each card is what the game read on each line. "By hand" is fine, nothing is lost.
+  **Decks as the game reads them** counts every player's deck in the same three groups.
 - The host (the first seat) can load a **card-reading file** that tells the game how to read cards it
   gets wrong. It is optional; see **When the game reads a card wrongly** below.
 - Two settings appear: **Answer for a disconnected player after** (the game gives their usual answer
@@ -291,39 +353,86 @@ in the waiting room. Without the tick you get the normal table, where nothing is
 
 **At the table**
 
-- The bar in the middle shows the turn, each step, who may act ("You have priority") and whom the game
-  is waiting for.
-- The big button is **Pass** when you have nothing to answer, and **OK** when the game asks you
-  something: OK gives the suggested answer. **Space** (or **Enter**) presses it.
-- **Pass to end of turn** keeps passing for you until the turn ends; **Pass until something happens**
-  keeps passing until something changes. **Stops…** chooses the steps where the game stops for you.
+- **The dock** is the box at the bottom right, under the log. It always tells you what the game is
+  waiting for: "You have priority", "Your move", or "Waiting on Bob and Cat". When it waits on you, the
+  big button and your own name plate get a gold ring and the plate says **⏳ waiting**; after half a minute
+  the dock says "Waiting on you".
+- **The row of dots** at the top of the dock is the turn, one dot per step, left to right; the two wider
+  dots are your main phases. The lit dot is the step you are in (hold the pointer over a dot for its
+  name). A dot with a gold ring is a **stop**: a step where the game pauses for you even when you have
+  nothing to do. Click a dot to add or remove a stop. On your own turn the rings are the stops for your
+  turns; on someone else's turn they are the stops for other players' turns. **Stops…** has the rest.
+- **The big button always says what it will do**: **Pass**, **Keep**, **Pay**, **Confirm targets**,
+  **Attack with 2**, **No blocks**, **Done** and so on. **Space** (or **Enter**) presses it.
+- Under it: **Pass to end of turn** keeps passing for you until the turn ends; **Pass until something
+  happens** keeps passing until something changes (press it again to stop). **Cancel** appears while you
+  are casting something and takes it back. **Undo** appears while you can take back your last action.
+- **Fix…**, **Stops…** and **More** (dice, coin, Concede) are in the last row. The **?** shows the keys.
 - Cards you can play glow green. Click one to play it: a land, a spell, an ability. A card with several
-  choices opens a small menu. Lands on your battlefield glow when they can make mana: click to tap them.
-- When you cast a spell the game asks you to pay and suggests which lands to tap: press **Pay**, or tap
-  lands yourself first and press **Pay from my pool as it is**. **Cancel** takes the spell back.
-- Questions (targets, attackers, blockers, choices) appear in a box over the top right of your
-  battlefield. Cards and players you can pick are outlined in blue; click them, or use the names in the box.
-- The stack is listed top first, with who controls each spell or ability and what it targets.
-- **Doing part of a card by hand.** When the game reaches text it cannot do, a box says
+  choices opens a small menu at the card. Lands on your battlefield glow when they can make mana: click
+  to tap them. Identical lands sit in one pile: a click taps one of them, **Shift-click taps the whole
+  pile**.
+- **Paying.** When you cast a spell, the dock shows the cost as mana symbols (the ones your floating mana
+  already covers are faded), and the lands the game would tap are marked **Auto** on the table.
+  Press **Pay** to let it tap them. Or click lands yourself: each click taps one and its mana floats; a
+  click on the land you tapped last takes that tap back. **Pay from my pool** pays with exactly the mana
+  that is floating. **Cancel** takes the spell back.
+- **Questions** (targets, attackers, blockers, choices) appear in the dock, just above the big button.
+  The cards and players you can pick glow on the table and everything else dims: click them, or use the
+  names in the dock. Numbered answers can also be picked with the number keys.
+- **Attacking.** Click the creatures that attack; **Attack with everything** (or **B**) picks them all.
+  With more than one opponent, the first opponent is marked **⚔ attacking here** from the start, and the
+  dock's **Aimed at** row shows the same name in red. To attack someone else, click their name plate (or
+  their name in the dock) first: the creatures you click next attack that player. Then press the big
+  button.
+- **Blocking.** Click one of your creatures, then the attacker it blocks. Then press the big button.
+- **Arrows** show what is going on: red from each attacker to the player it attacks, light blue from each
+  blocker to the creature it blocks, gold from a spell on the stack to its targets. Dashed arrows are
+  what you have picked but not confirmed yet.
+- **The stack** appears above the dock whenever something is waiting to happen, newest on top (the top
+  one happens first), with who controls each spell or ability and what it targets. Point at one to light
+  up its targets on the table; click it to read the card in the **Card** tab.
+
+**Keys** (they do nothing while you are typing in a box)
+
+| Key | What it does |
+| --- | --- |
+| **Space** or **Enter** | Presses the big button |
+| **Esc** | Backs out: closes what is open, lets go of a blocker, cancels the spell you are casting |
+| **E** | Pass to end of turn |
+| **N** | Pass until something happens; again to stop passing |
+| **B** | While choosing attackers: attack with everything |
+| **1** to **9** | Picks the answer with that number |
+| **Z** or **U** | Undo, while Undo is offered |
+| **F** | Shows the other face of the card under the pointer (only on your screen) |
+| **?** | Shows this list |
+
+**More about the table**
+
+- **Doing part of a card by hand.** When the game reaches text it cannot do, the dock says
   "the game cannot do this by itself" with the words in question. Do what they say with **Fix…** (or the
   buttons in the box, such as Draw a card or Create a token…), then press **Done**. The rest of the card
   carries on.
 - When the game lets you see cards of your library (a search, or a look you asked for), they appear in a
-  panel at the bottom left. **Done** hides it; it comes back when the cards change.
+  panel along the bottom of the table. **Done** hides it; it comes back when the cards change.
 - The log folds the steps of each turn under a heading ("Turn 5 · Ann"). Tick **Every step** above the
   log to see every step, every land tapped and every card that left the game.
-- If the game refuses something, it says why next to where you clicked. **Do it anyway** does it anyway
-  (everyone sees that in the log); **Fix by hand…** opens the fix window.
+- If the game refuses something (for example a second land dragged onto the battlefield in one turn), a
+  red note over the top of your hand says why. **Do it anyway** (when it is offered) does it anyway
+  (everyone sees that in the log); **Fix by hand…** opens the fix window. The note goes away by itself
+  after your next action that works, or with **Esc**.
 - **Fix…** (and right-click on any card or player) puts anything right: move a card anywhere, tap,
   counters, damage, power and toughness, life, poison, commander damage, mana, tokens, control, combat,
   the stack, whose turn it is. Every fix is written in the log for everyone.
 - **Undo** appears while you can take back your last action: only until someone else acts, and never after
   a draw, a shuffle, a reveal or a mulligan. A fix that drew, shuffled or showed cards cannot be undone
   either.
-- **Concede** leaves the game: you lose and the others play on. Your cards leave the game with you.
+- **Concede** (under **More**) leaves the game: you lose and the others play on. Your cards leave the game with you.
 - If a player disconnects and the game waits for them, **Answer for …** gives their usual answer so the
-  game can go on. Rejoin the same room with the same name to come back.
-- **Watch** on the join form lets someone follow a rules game without a seat; they see no hands.
+  game can go on. They press **Rejoin** on the room in the list to come back.
+- **Watch** in the list of rooms lets someone follow a rules game without a seat; they see no hands. The
+  dock then only says whom the game is waiting for: there is nothing to press, and a watcher is never
+  called with a sound or a flashing tab.
 
 **When the game reads a card wrongly**
 
@@ -334,9 +443,26 @@ in the waiting room. Without the tick you get the normal table, where nothing is
 
 ## Table extras
 
-The gear button (**Settings**) holds sound volumes and your own sound files, card magnification,
-**Reset layout**, and your playmat. Drag the borders between panels to resize them. Opponents' hands
-show as card backs, and on your turn **Attack** tells an opponent you are attacking them.
+The gear button (**Settings**) has three tabs:
+
+- **Gameplay:** in a rules game, the steps where the game stops for you. The free table has nothing to
+  set here, because it never stops or corrects a play.
+- **Board:**
+  - **Card size:** a slider that makes the cards on the table, in your hand and in the enlarged copy
+    bigger or smaller together. **Fit the window** lets the size follow the size of your window again.
+    A crowded battlefield still makes its cards smaller to fit.
+  - **Enlarged card:** turn the large copy of the card under the pointer on or off.
+  - **Animations:** **Full** (cards slide, turn, arrive and fade away as they leave), **Minimal** (only
+    tapping, untapping and highlights move) or **Off**. If your computer is set to reduce motion, it
+    starts at Off. Your browser remembers your choice.
+  - **Layout:** fold the side panel away, and **Reset layout**.
+  - **Playmat:** pick a built-in mat or use your own picture.
+- **Display and Sound:** **Fill the screen** (press Esc to come back), the volumes, and your own sound
+  files. The sounds include **Your turn starts** and, in a rules game, a softer chime for **The table
+  needs you on another turn** (when the game waits on you during someone else's turn).
+
+Drag the borders between panels to resize them. Opponents' hands show as card backs, and on your turn
+**Attack** tells an opponent you are attacking them.
 Command Tower and similar cards count your commander's colours. A token you send to exile plays the exile
 sound. Your playmat picture is held by the host only while someone in the room is connected: your browser
 sends it again each time you join. Each room may hold about 1.4 MB of playmat pictures.
@@ -357,9 +483,9 @@ sends it again each time you join. Each room may hold about 1.4 MB of playmat pi
 
 **The table**
 
-- A picture that fails to load shows as plain text and is asked for again after about 10 seconds (then
-  after longer waits). A card that is missing from your card database gets no picture lookup at all.
-- Token pictures are a best guess; some tokens show as plain text.
+- A picture that fails to load shows as a drawn card face and is asked for again after about 10 seconds
+  (then after longer waits). A card that is missing from your card database gets no picture lookup at all.
+- Token pictures are a best guess; some tokens show as a drawn card face.
 - When an opponent's token leaves the battlefield you hear the "destroyed" sound, even if it was
   exiled: the game log does not say where it went.
 

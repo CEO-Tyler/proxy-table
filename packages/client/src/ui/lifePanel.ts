@@ -1,23 +1,32 @@
-// The viewer's name, life total and player counters. Built once and updated in place, so fast clicks
-// on − and + are all counted.
+// The viewer's own seat plate: name, life total with its − and + buttons, hand and library counts and
+// player counters. Built once and updated in place, so fast clicks on − and + are all counted.
 import type { PlayerSummary } from '@proxytable/shared';
 import { h, setChildren, setText } from './dom.js';
 import { counterControl, counterRow, openMenu, type MenuEntry } from './menus.js';
 import type { Ui } from './uiTypes.js';
-import { commanderDamage, playerCounters, viewerOf } from './viewModel.js';
+import { commanderDamage, initialOf, playerCounters, viewerOf } from './viewModel.js';
 
 const PLAYER_COUNTERS = ['poison', 'energy', 'experience'];
 
 type Row = ReturnType<typeof counterControl>;
 
 export class LifePanel {
-  readonly element = h('div.me-panel');
-  private readonly name = h('span');
+  readonly element = h('div.me-panel.seat-plate.full');
+  private readonly avatar = h('span.plate-avatar');
+  private readonly name = h('span.plate-name');
   private readonly seat = h('span.seat-tag');
+  private readonly turn = h('span.active-tag', { title: 'It is your turn' }, 'your turn');
+  private readonly life: HTMLElement;
+  private readonly handCount = h('span.plate-hand-val');
+  private readonly libraryCount = h('span.plate-lib-val');
+  private shownLife: number | null = null;
+  private lifeTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly value = h('span.life-val');
   private readonly counters = h('div.p-counters');
   private readonly parts: HTMLElement[];
   private readonly none = h('div.muted', null, 'You have no seat at this table.');
+  /** The −, + and + Counter buttons: hidden from someone watching a rules game, who cannot use them. */
+  private readonly controls: HTMLElement[];
   /** By label and counter kind: a row is kept while its counter is. */
   private readonly rows = new Map<string, Row>();
 
@@ -32,27 +41,59 @@ export class LifePanel {
       },
       '+ Counter',
     );
+    const lose = h('button.life-btn', { type: 'button', onclick: step(-1), title: 'Lose 1 life (Shift: 5)', ariaLabel: 'Lose 1 life' }, '−');
+    const gain = h('button.life-btn', { type: 'button', onclick: step(1), title: 'Gain 1 life (Shift: 5)', ariaLabel: 'Gain 1 life' }, '+');
+    this.controls = [lose, gain, more];
+    this.life = h('div.life', { title: 'Life. Shift-click for 5.' }, lose, this.value, gain);
     this.parts = [
-      h('div.me-name', null, this.name, this.seat),
+      h('div.me-name', null, this.avatar, this.name, h('span.plate-mat', { hidden: true, title: 'Your playmat' }), this.turn, this.seat),
+      this.life,
       h(
-        'div.life',
-        { title: 'Life. Shift-click for 5.' },
-        h('button.life-btn', { type: 'button', onclick: step(-1), title: 'Lose 1 life (Shift: 5)' }, '−'),
-        this.value,
-        h('button.life-btn', { type: 'button', onclick: step(1), title: 'Gain 1 life (Shift: 5)' }, '+'),
+        'div.plate-stats',
+        null,
+        h('span.stat', { title: 'Cards in your hand' }, h('span.plate-icon', null, '✋'), ' ', this.handCount),
+        h('span.stat', { title: 'Cards in your library' }, h('span.plate-icon', null, '▤'), ' ', this.libraryCount),
+        more,
       ),
       this.counters,
-      more,
     ];
   }
 
   render(me: PlayerSummary | undefined): void {
     if (!me) return setChildren(this.element, [this.none]);
+    setText(this.avatar, initialOf(me.name));
+    this.avatar.dataset.seat = String(me.seat % 6);
     setText(this.name, me.name);
     setText(this.seat, `Seat ${me.seat + 1}`);
+    // Someone watching a rules game sees a player's seat from below: it is that player's turn, not theirs.
+    const watching = this.ui().rules?.spectator === true;
+    setText(this.turn, watching ? 'active' : 'your turn');
+    this.turn.title = watching ? 'It is their turn' : 'It is your turn';
+    for (const control of this.controls) control.hidden = watching;
+    this.life.classList.toggle('watching', watching);
+    this.turn.hidden = this.ui().view.turn?.activeSeat !== me.seat;
+    // The plate is narrow: while it is the viewer's turn the turn tag takes the seat number's place.
+    this.seat.hidden = !this.turn.hidden;
     setText(this.value, String(me.life));
+    this.flash(me.life);
+    setText(this.handCount, String(me.handCount));
+    setText(this.libraryCount, String(me.libraryCount));
     this.renderCounters(me);
     setChildren(this.element, this.parts);
+  }
+
+  /** A short pulse on the life total when it moves. */
+  private flash(life: number): void {
+    if (this.shownLife !== null && life !== this.shownLife) {
+      this.life.classList.toggle('life-up', life > this.shownLife);
+      this.life.classList.toggle('life-down', life < this.shownLife);
+      clearTimeout(this.lifeTimer);
+      this.lifeTimer = setTimeout(() => {
+        this.life.classList.remove('life-up');
+        this.life.classList.remove('life-down');
+      }, 700);
+    }
+    this.shownLife = life;
   }
 
   private renderCounters(me: PlayerSummary): void {

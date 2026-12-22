@@ -17,6 +17,12 @@ export function createPlaymatFeature(parts: TableParts, store: PlaymatStore, syn
       if (!battlefield) continue;
       const mat = mine ? store.mat : store.hideOthers ? null : sync.remote(seat);
       paintMat(battlefield, mat, store.dim);
+      // The same mat, small, beside the player's name on their seat plate.
+      const chip = area?.querySelector<HTMLElement>('.plate-mat');
+      if (chip) {
+        chip.hidden = mat === null;
+        paintMat(chip, mat, 0);
+      }
     }
   }
 

@@ -60,7 +60,7 @@ describe('the waiting room', () => {
     const sent: Partial<GameSettings>[] = [];
     const room = createWaitingRoom({
       index: { listDecks: async () => [] } as never,
-      room: 'ABCD',
+      entering: 'Joining…',
       page: { origin: 'http://host:8787', hostname: 'host' },
       deck: null,
       onStart: () => {},

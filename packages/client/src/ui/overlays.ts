@@ -7,7 +7,7 @@ import { h, setChildren, setText } from './dom.js';
 import { isMenuOpen } from './menus.js';
 import { isSettingsOpen } from './settingsDialog.js';
 import type { Ui } from './uiTypes.js';
-import { isNewLook, lookQuery, lookup, relatedTokenNames, tokenRefFor, viewerOf } from './viewModel.js';
+import { filterCards, isNewLook, lookQuery, lookup, relatedTokenNames, tokenRefFor, viewerOf } from './viewModel.js';
 
 const ZONE_NAME: Readonly<Record<PublicZone, string>> = { battlefield: 'battlefield', graveyard: 'graveyard', exile: 'exile', command: 'command zone' };
 
@@ -15,7 +15,7 @@ function panel(title: HTMLElement | string, onClose: (() => void) | null, ...bod
   return h(
     'div.float-panel',
     null,
-    h('div.float-head', null, typeof title === 'string' ? h('span', null, title) : title, h('span.spacer'), onClose ? h('button.mini', { type: 'button', onclick: onClose, title: 'Close' }, '✕') : null),
+    h('div.float-head', null, typeof title === 'string' ? h('span', null, title) : title, h('span.spacer'), onClose ? h('button.mini.float-close', { type: 'button', onclick: onClose, title: 'Close', ariaLabel: 'Close' }, '✕') : null),
     ...body,
   );
 }
@@ -57,8 +57,12 @@ export class Overlays {
   private pile: { seat: number; zone: PublicZone } | null = null;
   private readonly pileEl = h('div.pile-viewer');
   private readonly pileTitle = h('span');
-  private readonly pileGrid = h('div.card-grid');
+  private readonly pileCount = h('span.viewer-count');
+  private readonly pileFilter = h('input.search.viewer-filter', { type: 'search', placeholder: 'Filter by name or type', ariaLabel: 'Filter these cards by name or type' });
+  private readonly pileGrid = h('div.card-grid.viewer-grid');
   private readonly pileEmpty = h('div.muted.pad', null, 'Empty.');
+  /** The pile shown last, so the filter is cleared when another one opens. */
+  private pileKey = '';
   private readonly pileHint = h('div.muted.pad.hint', null, 'Drag cards out, double-click to put one onto the battlefield, or right-click for more.');
   private readonly lookEl = h('div.look-panel');
   private readonly lookFilter = h('input.search', { type: 'search', placeholder: 'Filter by name or type' });
@@ -103,7 +107,7 @@ export class Overlays {
     this.revealEl.append(
       this.revealText,
       h('button.mini', { type: 'button', title: 'Stop showing these cards to everyone', onclick: () => send({ t: 'hideRevealed' }) }, 'Hide'),
-      h('button.mini', { type: 'button', title: 'Close this note. Your cards stay revealed to the others.', onclick: dismiss }, '✕'),
+      h('button.mini', { type: 'button', title: 'Close this note. Your cards stay revealed to the others.', ariaLabel: 'Close this note', onclick: dismiss }, '✕'),
     );
     this.element.append(this.revealEl, this.lookEl, this.pileEl, this.tokenEl);
     // Built once: state updates change the contents, never the filter input, so typing is not interrupted.
@@ -112,7 +116,8 @@ export class Overlays {
       this.pile = null;
       this.render();
     };
-    this.pileEl.append(panel(this.pileTitle, closePile, this.pileEmpty, this.pileGrid, this.pileHint));
+    this.pileEl.append(panel(h('span.viewer-title', null, this.pileTitle, this.pileCount), closePile, this.pileFilter, this.pileEmpty, this.pileGrid, this.pileHint));
+    this.pileFilter.addEventListener('input', () => this.renderPile());
     this.revealEl.hidden = this.lookEl.hidden = this.pileEl.hidden = this.tokenEl.hidden = true;
     this.lookFilter.addEventListener('input', () => this.renderLook());
     this.tokenSearch.addEventListener('input', () => this.renderTokenResults());
@@ -182,12 +187,20 @@ export class Overlays {
       this.pileGrid.replaceChildren();
       return;
     }
+    const key = `${target.seat}:${target.zone}`;
+    if (key !== this.pileKey) this.pileFilter.value = '';
+    this.pileKey = key;
     const cards = [...p.zones[target.zone]].reverse(); // newest first
+    const shown = filterCards(cards, ui.index, this.pileFilter.value);
     const whose = p.seat === ui.view.seat ? 'Your' : `${p.name}'s`;
-    setText(this.pileTitle, `${whose} ${ZONE_NAME[target.zone]} · ${cards.length}`);
-    setChildren(this.pileGrid, cards.map((c) => ui.card('viewer', c, target.zone)));
-    this.pileEmpty.hidden = cards.length > 0;
-    this.pileGrid.hidden = cards.length === 0;
+    setText(this.pileTitle, `${whose} ${ZONE_NAME[target.zone]}`);
+    setText(this.pileCount, shown.length === cards.length ? `${cards.length} card${cards.length === 1 ? '' : 's'}` : `${shown.length} of ${cards.length} cards`);
+    setChildren(this.pileGrid, shown.map((c) => ui.card('viewer', c, target.zone)));
+    setText(this.pileEmpty, cards.length === 0 ? 'Empty.' : 'No card here matches the filter.');
+    this.pileEmpty.hidden = shown.length > 0;
+    this.pileGrid.hidden = shown.length === 0;
+    // A filter box is worth its room from a handful of cards on.
+    this.pileFilter.hidden = cards.length < 6 && this.pileFilter.value === '';
     this.pileHint.hidden = p.seat !== ui.view.seat || cards.length === 0;
     this.pileEl.hidden = false;
   }
@@ -220,13 +233,7 @@ export class Overlays {
     // After a reload there was no request to go by: the whole library means a search.
     this.searching ??= looking.length >= total && total > 1;
     const search = this.searching;
-    const query = lookQuery(search, this.lookFilter.value);
-    const shown = query
-      ? looking.filter((c) => {
-          const data = lookup(ui.index, c);
-          return `${c.ref?.name ?? ''} ${data?.typeLine ?? ''}`.toLowerCase().includes(query);
-        })
-      : looking;
+    const shown = filterCards(looking, ui.index, lookQuery(search, this.lookFilter.value));
 
     for (const iid of this.lookTiles.keys()) if (!looking.some((c) => c.iid === iid)) this.lookTiles.delete(iid);
     setChildren(this.lookGrid, shown.map((card) => this.lookTile(card, looking.indexOf(card))));
@@ -236,7 +243,11 @@ export class Overlays {
     setChildren(this.lookActions, [reveal, spacer, ...(search && !rulesGame ? [shuffle] : []), done]);
     setText(
       this.lookTitle,
-      search ? `Searching your library · ${looking.length}` : `Looking at ${looking.length} card${looking.length === 1 ? '' : 's'} of your library, top first`,
+      search
+        ? shown.length === looking.length
+          ? `Searching your library · ${looking.length} cards`
+          : `Searching your library · ${shown.length} of ${looking.length} cards`
+        : `Looking at ${looking.length} card${looking.length === 1 ? '' : 's'} of your library, top first`,
     );
     this.lookFilter.hidden = !search;
     this.lookEl.hidden = false;

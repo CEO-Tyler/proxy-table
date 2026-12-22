@@ -741,7 +741,20 @@ Actions are `pass`, `playLand`, `cast`, `activate`, `manaAbility`, `cancel`, `an
 
 Types: `packages/shared/src/rulesProtocol.ts` (`RulesClientMsg`, `RulesServerMsg`, `RulesCard`, `RULES_LIMITS`, `RULES_PROTOCOL_VERSION` = 1). It is additive: `ClientMsg` and `ServerMsg` in `protocol.ts` are unchanged except for optional fields, a manual room never sends or receives a rules message, and the manual golden and hidden-information tests pass unchanged. The engine's types are opaque to `shared` (it cannot import `@proxytable/rules`), so the message types take them as parameters: a client writes `RulesServerMsg<SeatView, GameEvent, Action>` and `RulesClientMsg<Action, OverrideFile>` with the types from `@proxytable/rules`.
 
-**Choosing the mode.** The `join` that creates a room may carry `mode: 'rules'` (anything else, or nothing, is a manual room). The mode never changes; a later join's `mode` is ignored. A rules room's `state.view.settings` has `mode: 'rules'` and two more fields, which a manual room's settings do not have at all:
+**Rooms and the room list (added after Stage 3; both kinds of room).** Players no longer type room codes. Types are in `protocol.ts`:
+
+| Message | From | Meaning |
+|---|---|---|
+| `{ t: 'rooms' }` | a socket that is in no room | Asks for the room list. The server answers `roomList` at once and pushes it again after every change, until the socket joins a room or closes. Such a socket is exempt from the 10-second join timeout. In a room it is refused: "Leave this room first." |
+| `{ t: 'create', name, mode?, roomName? }` | a socket that is in no room | Makes a room with an id the server draws (four letters, as before) and seats the sender as its host. `mode: 'rules'` makes a rules room. `roomName` (up to `LIMITS.maxRoomName` = 40 characters, trimmed; longer or not a string is ignored) names it; without one the room is called "<host>'s room" and follows the host. The room-count and creation-rate limits apply as for a creating `join`. Answer: `seat` (with `room`), `room`, `state`. |
+| `{ t: 'join', room, name, create: false, seatKey?, spectate? }` | a socket that is in no room | `create: false` (new, optional) enters a room that exists and never makes one: a room that is gone gets `error` `ROOM_GONE` ("That room is no longer open.") and the socket is closed. The client always sends it. A `join` without it still makes the room it names when there is none (the old behaviour, kept because it costs nothing; only tests use it). |
+| `{ t: 'roomList', rooms: RoomSummary[], now }` | server, to listening sockets | Every room, oldest first: `{ id, name, mode, host, seats: { name, connected }[], spectators, started, turn?, createdAt }`. `now` is the server's clock, so a client shows ages without trusting its own. `turn` is there once a started game has a turn number. A room that has not started and has no seat is left out. It carries nothing else: no deck, commander, card, hand size, life total, seat key or address. Not sent again when nothing in it changed. |
+| `{ t: 'room', id, name, mode, spectators }` | server, to every seat and spectator of a room | The room's name and how many are watching. Sent before the first `state` and again whenever it changes. |
+| `seat` gains `room?: string`; `spectator` gains `room?: string` | server | The id of the room the socket is now in: how the creator learns the id. |
+
+A room leaves the list exactly when the registry drops it (everyone left before the start, or the idle eviction of today). **Watching a manual room** is now allowed, on the same `join … spectate: true` and the same limit of 8: the watcher gets `spectator`, `room`, then `state` with `viewFor(g, -1)` (`view.seat` is -1; no hand, no library order, no face-down identity, no look or reveal panel of anyone's) and afterwards the public `log` and `cue` messages; never `seat`, a seat key, a playmat or a private message. It may send only `leave`.
+
+**Choosing the mode.** The `create` (or the `join` that creates a room) may carry `mode: 'rules'` (anything else, or nothing, is a manual room). The mode never changes; a later join's `mode` is ignored. A rules room's `state.view.settings` has `mode: 'rules'` and two more fields, which a manual room's settings do not have at all:
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -764,7 +777,7 @@ Both are changed with the ordinary `{ t: 'settings', absentSeconds?, turnTimerSe
 | `{ t: 'undo' }` | game | The manual table's message: undoes the sender's own last action (below). Refused with `error`. |
 | `{ t: 'rulesActFor', seat: number }` | game | Gives the default answer now for a **disconnected** seat the game waits on (the rules room's "pass for a disconnected player"). Refused with `error` for a connected seat, your own, or one the game is not waiting on. |
 | `{ t: 'leave' }` | game | Leaving for good: the player concedes (CR 104.3a), the server closes the socket (1000); the seat stays theirs and can rejoin to watch. In the lobby it frees the seat as before. |
-| `{ t: 'join', room, name: '', spectate: true }` | any time | Watch a rules room without a seat (8 at most). A spectator may only send `leave`; anything else but `playmat` (ignored) gets `error` "Spectators can only watch." |
+| `{ t: 'join', room, name: '', spectate: true }` | any time | Watch a room without a seat (8 at most; manual rooms too, see above). A spectator may only send `leave`; anything else but `playmat` (ignored) gets `error` "Spectators can only watch." |
 
 The manual table's game messages (`draw`, `move`, `tap`, `passTurn`, ...) are refused in a started rules room: "This room is played with the rules engine: change the table by hand with a fix." `chat` and `die` work as always.
 
@@ -779,11 +792,11 @@ The manual table's game messages (`draw`, `move`, `tap`, `passTurn`, ...) are re
 | `{ t: 'rulesRefused', reason, v, fix?, stale?, view? }` | the sender only | The action was not applied; nobody else hears of it. `fix` is a whole `Action` (`{ t: 'fix', op }`): the "Do it anyway" button sends `{ t: 'rules', action: fix, v }`. `stale: true`: the `v` sent was not the current one; `view` is the sender's view as it is now (also the latest `rulesView`). |
 | `{ t: 'rulesUndone', seat, v }` | everyone | A seat undid its last action; the `rulesView` that follows replaces everything. |
 | `{ t: 'rulesOverridesResult', ok, messages }` | the sender of `rulesOverrides` | Accepted with warnings, or rejected with the errors (at most 20). |
-| `{ t: 'spectator' }` | a spectator | Answer to a spectating join, in place of `seat` (no seat key). |
+| `{ t: 'spectator', room }` | a spectator | Answer to a spectating join, in place of `seat` (no seat key). `room` is the room's id. |
 
 **Order of messages.** Every message a room sends goes through the same fan-out as the manual table: for each connection, first what was queued for it (`log`, `error`, `rulesEvents`, `rulesRefused`, `rulesUndone`, `rulesOverridesResult`), then each standing message that changed since that connection last got it, in this order: `state`, `rulesSummary`, `rulesReport`, `rulesView`.
 - *Join or reconnect* (by seat key, or by name to a disconnected seat): `seat`, `state`, `rulesSummary`, then `rulesReport` if the seat has a deck, then `rulesView` if the game started. A reconnect gets the current view however long it was away; events it missed are not replayed.
-- *Spectating join:* `spectator`, `state`, `rulesSummary`, then `rulesView` if started.
+- *Spectating join:* `spectator`, `room`, `state`, `rulesSummary`, then `rulesView` if started. (Seats get `room` between `seat` and `state` too.)
 - *Start:* each seat gets `log` ("The game starts ..."), then one `rulesEvents` with the setup's events (`setupEvents`: shuffles, opening draws; through `eventsFor`, with their log lines), then `state` (`started: true`), `rulesView` (the mulligan question is in `myPrompt` for the seat asked first). A reconnect never gets the setup events again.
 - *Accepted action:* each seat: `rulesEvents` (when it has any), `state` (when the log changed), `rulesView`. A line the server writes itself (an away answer, a concession by leaving, an undo) comes as a `log` before them.
 - *Refusal:* only the sender: `rulesRefused`. A stale `v` is a refusal too, with `stale` and `view`.

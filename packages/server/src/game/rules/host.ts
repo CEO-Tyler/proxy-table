@@ -368,6 +368,12 @@ export class RulesRoom implements RulesHost {
     return { t: 'rulesSummary', protocol: RULES_PROTOCOL_VERSION, seats, overrides: this.overrideCounts() };
   }
 
+  turnNumber(): number | null {
+    // Turn 0 is the mulligans (CR 103.5): no turn to name yet.
+    const turn = this.game ? this.viewMsg(null).view.turn.number : 0;
+    return turn > 0 ? turn : null;
+  }
+
   takeSpectatorMessages(): RulesServerMsg[] {
     const out = this.spectatorOut;
     this.spectatorOut = [];

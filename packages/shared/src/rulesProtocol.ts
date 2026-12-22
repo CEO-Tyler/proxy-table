@@ -46,7 +46,7 @@ export const RULES_LIMITS = {
   maxCardBytesPerSeat: 512 * 1024,
   /** Size of the room's override file, as JSON. */
   maxOverrideBytes: 60_000,
-  /** Most spectators watching one room. */
+  /** Most spectators watching one room, manual or rules. */
   maxSpectators: 8,
   /** Most seconds for the away timeout and the turn timer. */
   maxTimerSeconds: 3600,
@@ -110,8 +110,12 @@ export type RulesClientMsg<Action = unknown, Overrides = unknown> =
  * `Action` its Action.
  */
 export type RulesServerMsg<View = unknown, Event = unknown, Action = unknown> =
-  /** You are watching the room (a join with spectate: true); no seat key. */
-  | { t: 'spectator' }
+  /**
+   * You are watching the room (a join with spectate: true); no seat key. Sent for a manual room
+   * too, since the room list lets either kind be watched; the `state` that follows then has seat -1,
+   * no hand and nothing looked at. room: the room's id.
+   */
+  | { t: 'spectator'; room?: string }
   /**
    * The table, as you may see it. Sent after every accepted action, on join and reconnect.
    * undo: true when you may undo your last action now (the server's one-step undo); absent or

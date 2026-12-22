@@ -83,9 +83,11 @@ describe('a rules room from the lobby to the first turns', () => {
     me.rules.act({ t: 'playLand', obj: second.id, face: 'front' });
     await flush();
     table.draw();
-    const toast = document.body as unknown as FakeElement;
-    expect(toast.textContent).toContain('You have already played a land this turn.');
-    toast.button('Do it anyway').click();
+    // The refusal is a pill above the hand.
+    const pill = table.root.find('refusal', (el) => el.className.includes('r-refusal'));
+    expect(pill.hidden).toBe(false);
+    expect(pill.textContent).toContain('You have already played a land this turn.');
+    pill.button('Do it anyway').click();
     await flush();
     expect(rulesSent(me.sent).at(-1)!.action).toEqual({ t: 'fix', op: { op: 'move', obj: second.id, to: 'battlefield', pos: 'top', controller: a, tapped: false } });
     expect(w.view(a).battlefield.filter((o) => o.controller === a)).toHaveLength(2);
@@ -123,15 +125,21 @@ describe('a rules room from the lobby to the first turns', () => {
     const prompt = w.view(a).myPrompt;
     expect(prompt?.body.k).toBe('pay');
     if (prompt?.body.k === 'pay') {
-      expect(table.root.textContent).toContain('Pay ');
-      expect(table.root.textContent).toContain('Suggested:');
+      // The pay window: what is owed, and the lands the plan would tap marked Auto on the table.
+      const pay = table.root.find('pay window', (el) => el.className.includes('r-pay') && el.dataset.owed !== undefined);
+      expect(pay.textContent).toContain('Cost');
+      const autos = table.root.elements().filter((el) => el.classList.contains('card') && el.classList.contains('r-auto'));
+      expect(autos.length).toBeGreaterThan(0);
+      expect(autos.length).toBe(prompt.body.plan?.taps.length);
       table.root.button('Pay').click();
       await flush();
       expect(rulesSent(me.sent).at(-1)!.action).toMatchObject({ t: 'answer', prompt: prompt.id, answer: { k: 'pay' } });
     }
     table.draw();
     expect(w.view(a).stack).toHaveLength(1);
-    expect(table.root.textContent).toContain('The stack');
+    const stack = table.root.find('stack', (el) => el.className.includes('r-stack') && el.tagName === 'section');
+    expect(stack.hidden).toBe(false);
+    expect(stack.textContent).toContain('Stack');
     expect(table.root.find('stack item', (el) => el.className.includes('r-stack-item')).textContent).toContain(w.view(a).stack[0]!.source!.name);
     // Both pass: it resolves.
     await w.playUntil((v) => v.stack.length === 0, 10);
@@ -148,7 +156,7 @@ describe('a rules room from the lobby to the first turns', () => {
     await flush();
     expect(me.rules.refusal?.stale).toBe(true);
     table.draw();
-    expect((document.body as unknown as FakeElement).textContent).toContain('The table changed before that arrived');
+    expect(table.root.find('refusal', (el) => el.className.includes('r-refusal')).textContent).toContain('The table changed before that arrived');
     expect(me.client.rules.view!.players[a]!.life).toBe(39);
     table.close();
   });

@@ -1,12 +1,15 @@
-// The question the game is asking this player, with a control for every kind of prompt
-// (packages/rules prompts.ts). The default answer is always one click (OK in the bar does the same);
-// a kind this client does not know yet is still shown by its title and answered with its default.
-import type { Answer, Prompt, StackItemView, Target } from '@proxytable/rules';
+// The question the game is asking this player, as a card in the dock above the big button, with a
+// control for every kind of prompt (packages/rules prompts.ts). Where the question is about things
+// on the table the table itself is the control (glowing cards, seat plates); the card says what to
+// click and shows what is picked. The big button sends the answer; a kind this client does not
+// know yet is still shown by its title and answered with its default.
+import type { Answer, Prompt, StackItemView } from '@proxytable/rules';
 import { h } from '../dom.js';
 import type { Ui } from '../uiTypes.js';
 import type { RulesController } from './controller.js';
 import { rangeText, type PromptDraft } from './draft.js';
 import { openFixPanel } from './fixPanel.js';
+import { costPips } from './pay.js';
 import { answerText, costText, forYou, objName, planText, sameTarget, seatName, targetName, type Names } from './words.js';
 
 const COLOR_NAME: Record<string, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green' };
@@ -35,16 +38,29 @@ interface Ctx {
   send(answer: Answer, el: Element): void;
   /** Redraws the panel after a pick. */
   redraw(): void;
-  /** Updates only the Confirm rows (after a typed number, so the field keeps its focus). */
+  /** After a typed number: the field keeps its focus, the rest catches up. */
   soft(): void;
-  confirmRows: { el: HTMLElement; label: string }[];
+  /** The next number key: options are numbered in the order they are drawn. */
+  key: number;
 }
 
-const btn = (label: string, onclick: (el: HTMLButtonElement) => void, cls = ''): HTMLButtonElement => {
-  const b = h('button.btn', { type: 'button', class: cls }, label);
+const btn = (label: string, onclick: (el: HTMLButtonElement) => void, cls = '', title = ''): HTMLButtonElement => {
+  const b = h('button.btn', { type: 'button', class: cls, title }, label);
   b.addEventListener('click', () => onclick(b));
   return b;
 };
+
+/** Gives a control the next number key (1 to 9): the key presses it. */
+function numbered<T extends HTMLElement>(c: Ctx, el: T): T {
+  if (c.key <= 9) el.dataset.n = String(c.key++);
+  return el;
+}
+
+/** An option that answers at once: a numbered button; the one the big button would send is marked. */
+function option(c: Ctx, label: string, answer: Answer, title = ''): HTMLButtonElement {
+  const dflt = JSON.stringify(answer) === JSON.stringify(c.prompt.default);
+  return numbered(c, btn(label, (el) => c.send(answer, el), 'r-opt' + (dflt ? ' dflt' : ''), title));
+}
 
 /** A chip that toggles a pick. */
 const chip = (label: string, on: boolean, onclick: () => void, title = ''): HTMLButtonElement => {
@@ -53,34 +69,101 @@ const chip = (label: string, on: boolean, onclick: () => void, title = ''): HTML
   return b;
 };
 
-function numberInput(value: number, min: number | null, max: number | null, change: (n: number) => void): HTMLInputElement {
+/** A number with − and + beside it; typing in it works too. */
+function stepper(c: Ctx, value: number, min: number | null, max: number | null, change: (n: number) => void): HTMLElement {
   const input = h('input.r-number', { type: 'number', value: String(value) });
   if (min !== null) input.min = String(min);
   if (max !== null) input.max = String(max);
-  input.addEventListener('input', () => change(Math.trunc(Number(input.value) || 0)));
-  return input;
+  input.addEventListener('input', () => {
+    change(Math.trunc(Number(input.value) || 0));
+    c.soft();
+  });
+  const step = (by: number) => (): void => {
+    const next = Math.trunc(Number(input.value) || 0) + by;
+    if ((min !== null && next < min) || (max !== null && next > max)) return;
+    change(next);
+    c.draft.version += 1;
+    c.redraw();
+  };
+  return h(
+    'span.r-stepper',
+    null,
+    h('button.mini.r-step-btn', { type: 'button', title: 'One less', onclick: step(-1) }, '−'),
+    input,
+    h('button.mini.r-step-btn', { type: 'button', title: 'One more', onclick: step(1) }, '+'),
+  );
 }
 
-/** Confirm (the player's own picks) and Suggested (the prompt's default). */
-function confirmRow(c: Ctx, label = 'Confirm'): HTMLElement {
-  const row = h('div.r-prompt-actions');
-  fillConfirm(c, row, label);
-  c.confirmRows.push({ el: row, label });
+/** The button that sends the game's own answer, named by what that answer is where it has a name. */
+const suggestion = (c: Ctx): string => {
+  const text = answerText(c.names, c.prompt.default);
+  return text === 'OK' ? 'Use the suggestion' : 'Suggested: ' + text;
+};
+
+const noneSuggested = (p: Prompt): boolean =>
+  (p.default.k === 'attackers' && p.default.attacks.length === 0) || (p.default.k === 'blockers' && p.default.blocks.length === 0);
+
+/** Under a question answered with picks: why the picks cannot be sent yet, and the game's own suggestion. */
+function foot(c: Ctx): HTMLElement {
+  const row = h('div.r-prompt-foot');
+  const fill = (): void => {
+    const problem = c.draft.problem();
+    const own = c.draft.answer();
+    const differs = own !== null && JSON.stringify(own) !== JSON.stringify(c.prompt.default);
+    row.replaceChildren(
+      ...(problem ? [h('span.r-problem', null, problem)] : []),
+      // In combat "Clear" already goes back to a suggestion of nothing.
+      ...((differs && !noneSuggested(c.prompt)) || problem ? [btn(suggestion(c), (el) => c.send(c.prompt.default, el), 'small ghost r-suggest', 'Send what the game suggests instead of your picks')] : []),
+    );
+  };
+  fill();
+  const soft = c.soft;
+  c.soft = () => {
+    fill();
+    soft();
+  };
   return row;
 }
 
-function fillConfirm(c: Ctx, row: HTMLElement, label: string): void {
-  const problem = c.draft.problem();
-  const confirm = btn(label, (el) => {
-    const answer = c.draft.answer();
-    if (answer) c.send(answer, el);
-  }, 'accent');
-  confirm.disabled = problem !== null;
-  row.replaceChildren(
-    confirm,
-    btn('Use the suggestion (' + answerText(c.names, c.prompt.default) + ')', (el) => c.send(c.prompt.default, el)),
-    ...(problem ? [h('span.r-problem', null, problem)] : []),
-  );
+/** A mana symbol as a round pip. */
+const pip = (text: string, colour: string, cls = ''): HTMLElement => h('span.pip', { class: cls, dataset: { c: colour } }, text);
+
+function payWindow(c: Ctx, b: Extract<Prompt['body'], { k: 'pay' }>): (HTMLElement | null)[] {
+  const { names, rules } = c;
+  const me = rules.seat;
+  const pool = me === null ? [] : (rules.view?.players[me]?.pool ?? []).map((u) => String(u.type));
+  const pips = costPips(b.cost.mana, pool);
+  const owed = pips.filter((p) => !p.covered).length;
+  const other = costText({ ...b.cost, mana: [] });
+  const auto = b.plan?.taps.length ?? 0;
+  return [
+    h(
+      'div.r-pay',
+      { dataset: { owed: String(owed) } },
+      h(
+        'div.r-pay-row.r-pay-cost',
+        null,
+        h('span.r-pay-label', null, 'Cost'),
+        h('span.r-pay-pips', null, ...pips.map((p) => pip(p.text, p.c, p.covered ? 'covered' : 'owed')), pips.length === 0 ? h('span.muted', null, 'no mana') : null),
+        other && other !== 'nothing' ? h('span.r-pay-other', null, '+ ' + other) : null,
+      ),
+      h(
+        'div.r-pay-row.r-pay-pool',
+        null,
+        h('span.r-pay-label', null, 'Floating'),
+        h('span.r-pay-pips', null, ...pool.map((m) => pip(m, /^[WUBRGC]$/.test(m) ? m : 'O')), pool.length === 0 ? h('span.muted', null, 'none') : null),
+      ),
+      b.plan === null
+        ? h('p.r-plan.none', null, planText(names, null) + ' Tap lands for mana first, or cancel.')
+        : h(
+            'div.r-pay-row.r-plan',
+            { title: 'What Pay does: ' + planText(names, b.plan) + ' Or click lands to tap them yourself; click the one you tapped last to take it back.' },
+            h('span.r-pay-label', null, 'Pay'),
+            h('span.r-plan-text', null, auto > 0 ? 'taps the ' + (auto === 1 ? 'card' : auto + ' cards') + ' marked Auto' : owed === 0 ? 'spends your floating mana' : planText(names, b.plan)),
+          ),
+    ),
+    h('div.r-prompt-actions', null, btn('Pay from my pool', (el) => c.send({ k: 'pay', plan: null }, el), 'small', 'Pay with the mana floating in your pool as it is')),
+  ];
 }
 
 function body(c: Ctx): (HTMLElement | null)[] {
@@ -90,16 +173,17 @@ function body(c: Ctx): (HTMLElement | null)[] {
     case 'mulligan':
       return [
         h('p', null, 'Keep this hand of ' + b.handSize + ' cards?' + (b.free ? ' This mulligan is free.' : '')),
-        h('div.r-prompt-actions', null, btn('Keep', (el) => c.send({ k: 'mulligan', keep: true }, el), 'accent'), btn('Mulligan', (el) => c.send({ k: 'mulligan', keep: false }, el))),
+        h('div.r-prompt-actions', null, option(c, 'Keep', { k: 'mulligan', keep: true }), option(c, 'Mulligan', { k: 'mulligan', keep: false })),
       ];
     case 'bottom':
       return [
-        h('p', null, 'Put ' + b.n + ' card' + (b.n === 1 ? '' : 's') + ' from your hand on the bottom of your library (click them here or in your hand; the first picked goes on the bottom first).'),
-        h('div.r-chips', null, ...b.from.map((id) => chip(objName(names, id) + (draft.objs.includes(id) ? ' #' + (draft.objs.indexOf(id) + 1) : ''), draft.objs.includes(id), () => (draft.toggleObj(id, b.n), c.redraw())))),
-        confirmRow(c),
+        h('p', null, 'Put ' + b.n + ' card' + (b.n === 1 ? '' : 's') + ' from your hand on the bottom of your library: click them in your hand. The first picked goes on the bottom first.'),
+        h('div.r-chips', null, ...b.from.map((id) => numbered(c, chip(objName(names, id) + (draft.objs.includes(id) ? ' #' + (draft.objs.indexOf(id) + 1) : ''), draft.objs.includes(id), () => (draft.toggleObj(id, b.n), c.redraw()))))),
+        foot(c),
       ];
     case 'targets':
       return [
+        h('p.muted', null, 'Click the glowing cards or seats on the table, or the names here.'),
         ...b.reqs.map((req, i) =>
           h(
             'div.r-req',
@@ -110,50 +194,38 @@ function body(c: Ctx): (HTMLElement | null)[] {
               null,
               ...(b.legal[i] ?? []).map((t) => {
                 const on = (draft.chosen[i] ?? []).some((x) => sameTarget(x, t));
-                return chip(targetName(names, t), on, () => {
+                const el = chip(targetName(names, t), on, () => {
                   draft.activeReq = i;
                   draft.toggleTarget(t);
                   c.redraw();
                 });
+                return i === draft.activeReq ? numbered(c, el) : el;
               }),
               (b.legal[i] ?? []).length === 0 ? h('span.muted', null, 'Nothing can be chosen.') : null,
             ),
           ),
         ),
-        h('p.muted', null, 'Click the highlighted cards or players, or the names here.'),
-        confirmRow(c),
+        foot(c),
       ];
     case 'modes':
       return [
         h('p', null, 'Choose ' + rangeText(b.min, b.max) + ':'),
-        h('div.r-list.r-modes', null, ...modeTexts(b.texts, c.rules.view?.stack ?? []).map((text, i) => chip(text, draft.modes.includes(i), () => (draft.toggleMode(i), c.redraw())))),
-        confirmRow(c),
+        h('div.r-list.r-modes', null, ...modeTexts(b.texts, c.rules.view?.stack ?? []).map((text, i) => numbered(c, chip(text, draft.modes.includes(i), () => (draft.toggleMode(i), c.redraw()))))),
+        foot(c),
       ];
     case 'x':
-      return [h('label.r-field', null, 'X = ', numberInput(draft.n, 0, b.max, (n) => ((draft.n = n), c.soft())), b.max === null ? null : h('span.muted', null, ' (at most ' + b.max + ')')), confirmRow(c)];
-    case 'divide':
+      return [h('label.r-field', null, 'X = ', stepper(c, draft.n, 0, b.max, (n) => (draft.n = n)), b.max === null ? null : h('span.muted', null, ' (at most ' + b.max + ')')), foot(c)];
+    case 'divide': {
+      const left = b.total - draft.amounts.reduce((a, n) => a + n, 0);
       return [
         h('p', null, 'Divide ' + b.total + ' among them (at least ' + b.min + ' each).'),
-        ...b.among.map((t, i) => h('label.r-field', null, targetName(names, t) + ': ', numberInput(draft.amounts[i] ?? 0, b.min, b.total, (n) => ((draft.amounts[i] = n), c.soft())))),
-        confirmRow(c),
-      ];
-    case 'pay': {
-      const casting = c.rules.view?.myActions.some((x) => x.action.t === 'cancel') === true;
-      const cancel = casting ? btn('Cancel', (el) => void c.rules.act({ t: 'cancel' }, { el })) : null;
-      if (b.plan === null) {
-        return [
-          h('p', null, 'Pay ' + costText(b.cost) + '. ' + planText(names, null)),
-          h('p.muted', null, 'Make mana first (click your lands), then pay from your pool, or cancel.'),
-          h('div.r-prompt-actions', null, cancel ? (cancel.classList.add('accent'), cancel) : null, btn('Pay from my pool as it is', (el) => c.send({ k: 'pay', plan: null }, el))),
-        ];
-      }
-      return [
-        h('p', null, 'Pay ' + costText(b.cost) + '.'),
-        h('p.r-plan', null, 'Suggested: ' + planText(names, b.plan)),
-        h('p.muted', null, 'Or tap lands yourself first (click them), then pay from your pool.'),
-        h('div.r-prompt-actions', null, btn('Pay', (el) => c.send({ k: 'pay', plan: b.plan }, el), 'accent'), btn('Pay from my pool as it is', (el) => c.send({ k: 'pay', plan: null }, el)), cancel),
+        ...b.among.map((t, i) => h('label.r-field.r-amount', null, h('span.r-amount-name', null, targetName(names, t)), stepper(c, draft.amounts[i] ?? 0, b.min, b.total, (n) => (draft.amounts[i] = n)))),
+        left === 0 ? null : h('p.r-left', null, left > 0 ? left + ' left to give out' : -left + ' too many'),
+        foot(c),
       ];
     }
+    case 'pay':
+      return payWindow(c, b);
     case 'orderTriggers':
       return [
         h('p', null, 'Order your triggered abilities. The first goes on the stack first, so it resolves last.'),
@@ -171,100 +243,95 @@ function body(c: Ctx): (HTMLElement | null)[] {
             );
           }),
         ),
-        confirmRow(c),
+        foot(c),
       ];
     case 'attackers': {
-      const defenders: Target[] = [];
-      for (const t of b.options.flatMap((o) => o.targets)) if (!defenders.some((d) => sameTarget(d, t))) defenders.push(t);
+      const defenders = draft.defenders();
+      const aiming = defenders.length > 1;
+      const all = btn('Attack with everything', () => (draft.attackAll(), c.redraw()), 'small', 'Every creature that can attack does (B)');
+      all.dataset.key = 'B';
       return [
-        h('p', null, 'Choose attackers: click your creatures, or pick here.' + (b.must.length > 0 ? ' Some must attack if able.' : '')),
+        h('p', null, 'Click the creatures that attack.' + (aiming ? ' They attack the player marked ⚔ (Aimed at, below): click another seat or name to aim the next ones there.' : '') + (b.must.length > 0 ? ' Some must attack if able.' : '')),
+        aiming
+          ? h(
+              'div.r-chips.r-aim',
+              null,
+              h('span.muted', null, 'Aimed at'),
+              ...defenders.map((t) => chip(targetName(names, t), draft.attackTarget !== null && sameTarget(draft.attackTarget, t), () => ((draft.attackTarget = t), draft.version++, c.redraw()), 'Creatures you click next attack this')),
+            )
+          : null,
         h(
-          'div.r-chips',
+          'div.r-chips.r-attackers',
           null,
-          h('span.muted', null, 'Clicked creatures attack: '),
-          ...defenders.map((t) => chip(targetName(names, t), draft.attackTarget !== null && sameTarget(draft.attackTarget, t), () => ((draft.attackTarget = t), c.redraw()))),
+          ...b.options.map((o) => {
+            const now = draft.attacks.get(o.id);
+            const label = objName(names, o.id) + (now && aiming ? ' → ' + targetName(names, now) : '') + (b.must.includes(o.id) ? ' (must)' : '');
+            return chip(label, now !== undefined, () => (draft.clickObj(o.id), c.redraw()), now ? 'Attacking ' + targetName(names, now) + ': click to take it back' : 'Click to attack');
+          }),
+          b.options.length === 0 ? h('span.muted', null, 'Nothing can attack.') : null,
         ),
-        ...b.options.map((o) => {
-          const sel = h('select', null, h('option', { value: '' }, 'does not attack'), ...o.targets.map((t, i) => h('option', { value: String(i) }, 'attacks ' + targetName(names, t))));
-          const now = draft.attacks.get(o.id);
-          sel.value = now ? String(o.targets.findIndex((t) => sameTarget(t, now))) : '';
-          sel.addEventListener('change', () => {
-            draft.setAttack(o.id, sel.value === '' ? null : (o.targets[Number(sel.value)] ?? null));
-            c.redraw();
-          });
-          return h('label.r-field', null, objName(names, o.id) + (b.must.includes(o.id) ? ' (must attack)' : '') + ': ', sel);
-        }),
-        h(
-          'div.r-prompt-actions',
-          null,
-          ...defenders.map((t) =>
-            btn('All attack ' + targetName(names, t), () => {
-              for (const o of b.options) {
-                const match = o.targets.find((x) => sameTarget(x, t));
-                if (match) draft.setAttack(o.id, match);
-              }
-              c.redraw();
-            }),
-          ),
-        ),
-        confirmRow(c, 'Attack'),
+        h('div.r-prompt-actions', null, b.options.length > 0 ? all : null, draft.attacks.size > 0 ? btn('Clear', () => (draft.clearAttacks(), c.redraw()), 'small ghost', 'Nothing attacks') : null),
+        foot(c),
       ];
     }
     case 'blockers':
       return [
-        h('p', null, 'Choose blockers: click one of your creatures, then the attacker it blocks; or pick here.'),
+        h('p', null, 'Click one of your creatures, then the attacker it blocks.'),
         ...b.options.map((o) => {
-          if (o.maxBlocks > 1) {
-            const now = draft.blocks.get(o.id) ?? [];
-            return h(
-              'div.r-field',
-              null,
-              objName(names, o.id) + ' blocks: ',
-              ...o.canBlock.map((a) => chip(objName(names, a), now.includes(a), () => (draft.setBlock(o.id, now.includes(a) ? now.filter((x) => x !== a) : [...now, a].slice(-o.maxBlocks)), c.redraw()))),
-            );
-          }
-          const sel = h('select', null, h('option', { value: '' }, 'does not block'), ...o.canBlock.map((a) => h('option', { value: a }, 'blocks ' + objName(names, a))));
-          sel.value = draft.blocks.get(o.id)?.[0] ?? '';
-          sel.addEventListener('change', () => {
-            draft.setBlock(o.id, sel.value === '' ? [] : [sel.value]);
-            c.redraw();
-          });
-          return h('label.r-field', null, objName(names, o.id) + ': ', sel);
+          const now = draft.blocks.get(o.id) ?? [];
+          return h(
+            'div.r-field.r-blocker',
+            { class: draft.activeBlocker === o.id ? 'active' : '' },
+            h('span.r-amount-name', null, objName(names, o.id)),
+            h('span.muted', null, 'blocks'),
+            ...o.canBlock.map((a) => chip(objName(names, a), now.includes(a), () => (draft.setBlock(o.id, now.includes(a) ? now.filter((x) => x !== a) : [...now, a].slice(-Math.max(1, o.maxBlocks))), c.redraw()))),
+          );
         }),
-        confirmRow(c, 'Block'),
+        b.options.length === 0 ? h('p.muted', null, 'Nothing can block.') : null,
+        foot(c),
       ];
-    case 'assignDamage':
+    case 'assignDamage': {
+      const left = b.total - draft.amounts.reduce((a, n) => a + n, 0);
       return [
         h('p', null, objName(names, b.source) + ' deals ' + b.total + ' damage' + (b.trample ? ' (trample: the rest may go to the last one)' : '') + '.'),
         ...b.recipients.map((t, i) =>
-          h('label.r-field', null, targetName(names, t) + ' (lethal ' + (b.lethal[i] ?? 0) + '): ', numberInput(draft.amounts[i] ?? 0, 0, b.total, (n) => ((draft.amounts[i] = n), c.soft()))),
+          h(
+            'label.r-field.r-amount',
+            null,
+            h('span.r-amount-name', null, targetName(names, t)),
+            h('span.muted', null, 'lethal ' + (b.lethal[i] ?? 0)),
+            stepper(c, draft.amounts[i] ?? 0, 0, b.total, (n) => (draft.amounts[i] = n)),
+          ),
         ),
-        confirmRow(c),
+        left === 0 ? null : h('p.r-left', null, left > 0 ? left + ' left to assign' : -left + ' too many'),
+        foot(c),
       ];
+    }
     case 'replacement':
-      return [h('p', null, 'Which applies first?'), h('div.r-list', null, ...b.options.map((text, i) => btn(text, (el) => c.send({ k: 'replacement', choice: i }, el))))];
+      return [h('p', null, 'Which applies first?'), h('div.r-list', null, ...b.options.map((text, i) => option(c, text, { k: 'replacement', choice: i })))];
     case 'commanderToCommand': {
       // CR 903.9: the commander is in (or on its way to) a graveyard, exile, hand or library; the question is whether it goes to the command zone instead.
       const where = ZONE_WORDS[b.from] ?? b.from;
       return [
         h('p', null, 'Your commander ' + objName(names, b.obj) + ' went to ' + where + '. Move it to the command zone?'),
-        h('div.r-prompt-actions', null, btn('Yes, to the command zone', (el) => c.send({ k: 'commanderToCommand', move: true }, el), 'accent'), btn('No, leave it in ' + where, (el) => c.send({ k: 'commanderToCommand', move: false }, el))),
+        h('div.r-prompt-actions', null, option(c, 'Yes, to the command zone', { k: 'commanderToCommand', move: true }), option(c, 'No, leave it in ' + where, { k: 'commanderToCommand', move: false })),
       ];
     }
     case 'yesNo':
-      return [h('p', null, b.text), h('div.r-prompt-actions', null, btn('Yes', (el) => c.send({ k: 'yesNo', yes: true }, el), 'accent'), btn('No', (el) => c.send({ k: 'yesNo', yes: false }, el)))];
+      return [h('p', null, b.text), h('div.r-prompt-actions', null, option(c, 'Yes', { k: 'yesNo', yes: true }), option(c, 'No', { k: 'yesNo', yes: false }))];
     case 'chooseObjects':
       return [
         h('p', null, b.text + ' (' + rangeText(b.min, b.max) + ')'),
-        h('div.r-chips', null, ...b.from.map((id) => chip(objName(names, id), draft.objs.includes(id), () => (draft.toggleObj(id, b.max), c.redraw())))),
-        confirmRow(c),
+        h('p.muted', null, 'Click the glowing cards, or the names here.'),
+        h('div.r-chips', null, ...b.from.map((id) => numbered(c, chip(objName(names, id), draft.objs.includes(id), () => (draft.toggleObj(id, b.max), c.redraw()))))),
+        foot(c),
       ];
     case 'choosePlayer':
-      return [h('p', null, b.text), h('div.r-prompt-actions', null, ...b.options.map((s) => btn(seatName(names, s), (el) => c.send({ k: 'choosePlayer', seat: s }, el))))];
+      return [h('p', null, b.text), h('div.r-prompt-actions', null, ...b.options.map((s) => option(c, seatName(names, s), { k: 'choosePlayer', seat: s })))];
     case 'chooseColor':
-      return [h('p', null, b.text), h('div.r-prompt-actions', null, ...b.options.map((col) => btn(COLOR_NAME[col] ?? col, (el) => c.send({ k: 'chooseColor', color: col }, el))))];
+      return [h('p', null, b.text), h('div.r-prompt-actions', null, ...b.options.map((col) => option(c, COLOR_NAME[col] ?? col, { k: 'chooseColor', color: col })))];
     case 'chooseNumber':
-      return [h('p', null, b.text), h('label.r-field', null, numberInput(draft.n, b.min, b.max, (n) => ((draft.n = n), c.soft())), h('span.muted', null, ' (' + b.min + ' to ' + b.max + ')')), confirmRow(c)];
+      return [h('p', null, b.text), h('label.r-field', null, stepper(c, draft.n, b.min, b.max, (n) => (draft.n = n)), h('span.muted', null, ' (' + b.min + ' to ' + b.max + ')')), foot(c)];
     case 'chooseType': {
       const free = b.free ? h('input', { type: 'text', value: draft.text, placeholder: 'or type one' }) : null;
       free?.addEventListener('input', () => {
@@ -273,18 +340,18 @@ function body(c: Ctx): (HTMLElement | null)[] {
       });
       return [
         h('p', null, b.text),
-        h('div.r-chips', null, ...b.options.map((t) => chip(t, draft.text === t, () => ((draft.text = t), c.redraw())))),
+        h('div.r-chips', null, ...b.options.map((t) => numbered(c, chip(t, draft.text === t, () => ((draft.text = t), draft.version++, c.redraw()))))),
         free,
-        confirmRow(c),
+        foot(c),
       ];
     }
     case 'legend':
-      return [h('p', null, 'Two legendary permanents with the same name: keep which one? The other goes to the graveyard.'), h('div.r-prompt-actions', null, ...b.objs.map((id) => btn('Keep ' + objName(names, id), (el) => c.send({ k: 'legend', keep: id }, el))))];
+      return [h('p', null, 'Two legendary permanents with the same name: keep which one? The other goes to the graveyard.'), h('div.r-prompt-actions', null, ...b.objs.map((id) => option(c, 'Keep ' + objName(names, id), { k: 'legend', keep: id })))];
     case 'confirmReading':
       return [
         h('p', null, 'The game reads ' + objName(names, b.obj) + ' as:'),
         h('blockquote.r-reading', null, b.explained),
-        h('div.r-prompt-actions', null, btn('Apply this reading', (el) => c.send({ k: 'confirmReading', apply: true }, el), 'accent'), btn('Resolve it by hand', (el) => c.send({ k: 'confirmReading', apply: false }, el))),
+        h('div.r-prompt-actions', null, option(c, 'Apply this reading', { k: 'confirmReading', apply: true }), option(c, 'Resolve it by hand', { k: 'confirmReading', apply: false })),
       ];
     case 'resolveByHand': {
       const name = b.obj ? objName(names, b.obj) : null;
@@ -293,16 +360,16 @@ function body(c: Ctx): (HTMLElement | null)[] {
         h('p', null, (name ? name + ': ' : '') + 'the game cannot do this by itself. Do what it says with fixes, then press Done.'),
         h('blockquote.r-reading', null, b.text || data?.text || '(no text)'),
         h(
-          'div.r-prompt-actions',
+          'div.r-prompt-actions.r-quick',
           null,
-          btn('Done', (el) => c.send({ k: 'resolveByHand', done: true }, el), 'accent'),
-          btn('Fix…', () => void openFixPanel(c.rules)),
-          btn('Draw a card', (el) => void c.rules.fix({ op: 'draw', seat: c.rules.seat ?? 0, n: 1 }, { el })),
-          btn('Create a token…', () => void openFixPanel(c.rules, { kind: 'token', values: { controller: c.rules.seat ?? 0 } })),
-          btn('Move a card…', () => void openFixPanel(c.rules, { kind: 'move' })),
-          btn('Life…', () => void openFixPanel(c.rules, { kind: 'life' })),
+          btn('Draw a card', (el) => void c.rules.fix({ op: 'draw', seat: c.rules.seat ?? 0, n: 1 }, { el }), 'small'),
+          btn('Create a token…', () => void openFixPanel(c.rules, { kind: 'token', values: { controller: c.rules.seat ?? 0 } }), 'small'),
+          btn('Move a card…', () => void openFixPanel(c.rules, { kind: 'move' }), 'small'),
+          btn('Life…', () => void openFixPanel(c.rules, { kind: 'life' }), 'small'),
+          btn('Fix…', () => void openFixPanel(c.rules), 'small'),
         ),
         h('p.muted', null, 'Right-click any card or player for quick fixes.'),
+        h('div.r-prompt-actions', null, option(c, 'Done', { k: 'resolveByHand', done: true })),
       ];
     }
     default: {
@@ -310,8 +377,8 @@ function body(c: Ctx): (HTMLElement | null)[] {
       const kind = (b as { k: string }).k;
       return [
         h('p', null, 'The game asks: ' + prompt.title + '.'),
-        h('p.muted', null, 'This kind of question (' + kind + ') is new to this page. Its suggested answer is below; reload the page to get the newest version.'),
-        h('div.r-prompt-actions', null, btn('OK (' + answerText(names, prompt.default) + ')', (el) => c.send(prompt.default, el), 'accent'), btn('Fix…', () => void openFixPanel(c.rules))),
+        h('p.muted', null, 'This kind of question (' + kind + ') is new to this page. The big button sends its suggested answer (' + answerText(names, prompt.default) + '); reload the page to get the newest version.'),
+        h('div.r-prompt-actions', null, btn('Fix…', () => void openFixPanel(c.rules), 'small')),
       ];
     }
   }
@@ -335,22 +402,19 @@ export function renderPrompt(ui: Ui, redraw: () => void): HTMLElement | null {
       redraw();
       ui.rerender();
     },
-    soft: () => {
-      for (const row of c.confirmRows) fillConfirm(c, row.el, row.label);
-    },
-    confirmRows: [],
+    soft: () => rules.touch(),
+    key: 1,
   };
   return h(
     'section.r-prompt',
     { dataset: { kind: prompt.body.k } },
-    h('div.r-prompt-head', null, h('span.r-prompt-title', null, titleFor(prompt, names)), prompt.for ? h('span.muted', null, objName(names, prompt.for)) : null),
-    ...body(c),
+    h('div.r-prompt-head', null, h('span.r-prompt-title', null, titleFor(prompt)), prompt.for ? h('span.r-prompt-for', null, objName(names, prompt.for)) : null),
+    h('div.r-prompt-body', null, ...body(c)),
   );
 }
 
-function titleFor(prompt: Prompt, names: Names): string {
+function titleFor(prompt: Prompt): string {
   const t = prompt.title;
-  void names;
   // The engine words its titles for everyone ("keep their opening hand"); this one is the viewer's own.
   return t ? forYou(t.charAt(0).toUpperCase() + t.slice(1)) : 'The game asks you';
 }

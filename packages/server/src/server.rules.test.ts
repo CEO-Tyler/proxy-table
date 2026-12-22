@@ -223,7 +223,7 @@ describe('a rules room over WebSockets', () => {
     const again = await connect(server);
     expect(await again.join('BACK', 'Bob', b!.seatKey)).toMatchObject({ t: 'seat', seat: 1 });
     await again.until(() => of(again, 'rulesView').length > 0, 'the view');
-    expect(again.msgs.map((m) => m.t)).toEqual(['seat', 'state', 'rulesSummary', 'rulesReport', 'rulesView']);
+    expect(again.msgs.map((m) => m.t)).toEqual(['seat', 'room', 'state', 'rulesSummary', 'rulesReport', 'rulesView']);
     expect(rv(again)).toMatchObject({ v, view: { viewer: 1, v } });
   });
 
@@ -242,15 +242,16 @@ describe('a rules room over WebSockets', () => {
   it('lets spectators watch a rules room, seeing what everyone sees', async () => {
     const server = await boot(fast());
     const cs = await rulesRoom(server, 2, 'WTCH');
-    const manual = await connect(server);
-    await manual.join('MANU', 'Mo');
     const nosy = await connect(server);
-    expect(await nosy.join('MANU', '', undefined, { spectate: true })).toMatchObject({ t: 'error', text: expect.stringMatching(/rules engine/) });
+    expect(await nosy.join('NONE', '', undefined, { spectate: true })).toEqual({ t: 'error', text: 'That room is no longer open.' });
+    expect(server.roomCount()).toBe(1); // watching never makes a room
 
     const watcher = await connect(server);
     watcher.send({ t: 'join', room: 'WTCH', name: '', spectate: true });
     await watcher.until(() => of(watcher, 'rulesSummary').length > 0, 'the summary');
-    expect(watcher.msgs.map((m) => m.t)).toEqual(['spectator', 'state', 'rulesSummary']);
+    expect(watcher.msgs.map((m) => m.t)).toEqual(['spectator', 'room', 'state', 'rulesSummary']);
+    expect(watcher.msgs[0]).toEqual({ t: 'spectator', room: 'WTCH' });
+    expect(watcher.msgs[1]).toEqual({ t: 'room', id: 'WTCH', name: "Ann's room", mode: 'rules', spectators: 1 });
     await start(cs);
     await watcher.until(() => of(watcher, 'rulesView').length > 0, 'the view');
     await playUntil(cs, (v) => v.turn.number >= 2);
@@ -264,6 +265,50 @@ describe('a rules room over WebSockets', () => {
     watcher.send({ t: 'chat', text: 'hi' });
     await watcher.until(() => watcher.errorsSince(mark).length > 0, 'a refusal');
     expect(watcher.errorsSince(mark)).toEqual(['Spectators can only watch.']);
+  });
+
+  it('is made from the room list, listed as a rules room with its turn, joined by three and watched', async () => {
+    const server = await boot(fast());
+    const list = await connect(server);
+    await list.listen();
+    const host = await connect(server);
+    expect(await host.create('Ann', { mode: 'rules', roomName: 'Rules night' })).toMatchObject({ t: 'seat', seat: 0 });
+    const cs = [host];
+    for (const name of ['Bob', 'Cat']) {
+      const c = await connect(server);
+      expect(await c.join(host.room, name, undefined, { create: false })).toMatchObject({ t: 'seat', room: host.room });
+      cs.push(c);
+    }
+    for (const [i, c] of cs.entries()) {
+      c.send({ t: 'rulesCards', cards: rulesCards('S' + i), reset: true });
+      c.send(rulesDeck('S' + i));
+    }
+    for (const c of cs) await c.until(() => of(c, 'rulesSummary').at(-1)?.seats.every((s) => s.hasDeck) === true, 'every deck');
+    const watcher = await connect(server);
+    expect(await watcher.watch(host.room)).toEqual({ t: 'spectator', room: host.room });
+    await list.listed((rooms) => rooms[0]?.spectators === 1, 'one watching');
+    expect(list.rooms).toMatchObject([{ id: host.room, name: 'Rules night', mode: 'rules', host: 'Ann', started: false, spectators: 1 }]);
+    expect(list.rooms[0]!.seats.map((s) => s.name)).toEqual(['Ann', 'Bob', 'Cat']);
+    expect(list.rooms[0]).not.toHaveProperty('turn');
+    for (const c of cs) expect(c.roomInfo).toEqual({ t: 'room', id: host.room, name: 'Rules night', mode: 'rules', spectators: 1 });
+
+    await start(cs);
+    await list.listed((rooms) => rooms[0]?.started === true, 'the start in the list');
+    expect(list.rooms[0]).not.toHaveProperty('turn'); // the mulligans come before turn 1
+    await playUntil(cs, (v) => v.turn.number >= 2);
+    await list.listed((rooms) => rooms[0]?.turn === 2, 'turn 2 in the list');
+    await watcher.until(() => rv(watcher).v === rv(cs[0]!).v, 'the latest view');
+    expect(rv(watcher).view.viewer).toBeNull();
+    // The list names players and counts, never a card: not a hand's, not a battlefield's.
+    const listed = list.frames.join('\n');
+    for (const c of cs) for (const o of [...rv(c).view.hand, ...rv(c).view.battlefield]) if (o.def) expect(listed).not.toContain(o.def.name);
+    expect(list.msgs.every((m) => m.t === 'roomList')).toBe(true);
+
+    // Leaving a rules game is conceding; the room stays listed, the seat shown as away.
+    cs[2]!.send({ t: 'leave' });
+    expect((await cs[2]!.closed()).code).toBe(1000);
+    await list.listed((rooms) => rooms[0]?.seats[2]?.connected === false, 'Cat shown as away');
+    expect(list.rooms[0]!.seats).toHaveLength(3);
   });
 
   it('reports to each owner how the engine reads their cards, and a summary to all', async () => {

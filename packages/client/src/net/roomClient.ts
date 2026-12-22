@@ -35,11 +35,23 @@ export interface RoomClientOptions {
   cardData?: (deck: DeckChoice) => RulesCard[];
 }
 
+/** What the server says about the room itself (its `room` message). */
+export interface RoomInfo {
+  id: string;
+  name: string;
+  mode: 'manual' | 'rules';
+  /** How many are watching without a seat. */
+  spectators: number;
+}
+
 export interface RoomClient {
+  /** The room's id; '' until the server has answered a create. */
   readonly room: string;
+  /** The room's name and how many are watching; null until the server has said. */
+  readonly info: RoomInfo | null;
   /** The last state from the server; null until the first one. */
   readonly view: PlayerView | null;
-  /** Watching a rules room without a seat. */
+  /** Watching the room without a seat. */
   readonly spectator: boolean;
   /** A rules room's own messages, as they last came. */
   readonly rules: RulesRoomState;
@@ -72,6 +84,7 @@ export function createRoomClient(
   const rules: RulesRoomState = { summary: null, report: null, view: null, overridesResult: null };
   const errorListeners = new Set<(text: string) => void>();
   let view: PlayerView | null = null;
+  let info: RoomInfo | null = null;
   let deck = initialDeck;
   /** A choice the server has not been given yet. */
   let unsent = initialDeck !== null;
@@ -140,10 +153,14 @@ export function createRoomClient(
         view = null;
         rules.view = null;
         rules.report = null;
-        notice = `The host restarted, so the old game is gone. You are in a new game in room ${conn.room}.`;
+        notice = 'Your old seat in this room was gone (the seat was given up, or the host restarted), so you have been seated as a new player.';
         changed();
       }
     } else if (message.t === 'error') failed(message.text);
+    else if (message.t === 'room') {
+      info = { id: message.id, name: message.name, mode: message.mode, spectators: message.spectators };
+      changed();
+    } else if (message.t === 'roomList') return;
     else if (message.t === 'state') {
       view = message.view;
       offerDeck();
@@ -154,7 +171,12 @@ export function createRoomClient(
   const offStatus = conn.onStatus(changed);
 
   return {
-    room: conn.room,
+    get room() {
+      return conn.room;
+    },
+    get info() {
+      return info;
+    },
     get view() {
       return view;
     },

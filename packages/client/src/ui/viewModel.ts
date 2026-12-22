@@ -28,6 +28,141 @@ export function groupBattlefield(cards: readonly CardView[], index: CardLookup):
   return { lands, others };
 }
 
+/** The battlefield lanes, front (towards the middle of the table) to back (nearest the player). */
+export type Lane = 'creatures' | 'others' | 'lands';
+export const LANES: readonly Lane[] = ['creatures', 'others', 'lands'];
+
+/** What is known about battlefield cards beyond the card database (in a rules game, from the engine). */
+export interface BattlefieldFacts {
+  /** The lane, when something knows the card's types better than the database does. */
+  lane?(card: CardView): Lane | undefined;
+  /** The iid of the permanent this one is attached to, or null. */
+  host?(card: CardView): string | null;
+  /** State that has to match before two cards may share a pile (combat, damage, what can be clicked). */
+  signature?(card: CardView): string;
+}
+
+/** One thing drawn in a lane: a card, a pile of identical cards, or a card with what is attached to it. */
+export interface BattlefieldUnit {
+  /** The same from render to render while the unit looks the same. */
+  key: string;
+  /** One card, or the members of a pile (the first is the one drawn). */
+  cards: CardView[];
+  /** Cards attached to the (single) card, tucked under it. */
+  attachments: CardView[];
+  /** The members of a pile the player fanned out, drawn side by side. */
+  fanned: boolean;
+}
+
+/** Creatures in front, lands at the back, everything else between. A hidden card counts as a creature. */
+export function laneOf(card: CardView, index: CardLookup): Lane {
+  if (card.ref === null || card.faceDown) return 'creatures';
+  const data = lookup(index, card);
+  if (!data) return 'others';
+  if (isLandCard(data)) return 'lands';
+  return /\bcreature\b/i.test(`${data.mainType} ${data.typeLine}`) ? 'creatures' : 'others';
+}
+
+/**
+ * The key two cards must share to be drawn as one pile, or null for a card that always stands
+ * alone: hidden or face-down cards, commanders, and anything with a counter on it.
+ */
+export function pileKey(card: CardView, signature = ''): string | null {
+  if (card.ref === null || card.faceDown || card.commander) return null;
+  if (Object.values(card.counters).some((n) => n !== 0)) return null;
+  return [refKey(card.ref), card.owner, card.tapped ? 'tapped' : 'untapped', card.token ? 'token' : 'card', card.transformed ? 'flipped' : '', signature].join('\x02');
+}
+
+/**
+ * Arranges one player's battlefield into lanes. Identical cards with no counters and nothing
+ * attached share a pile, placed where its first member was; an attached card goes under its host.
+ * Piles whose key is in `fanned` are kept together but drawn card by card.
+ */
+export function arrangeBattlefield(
+  cards: readonly CardView[],
+  index: CardLookup,
+  facts: BattlefieldFacts = {},
+  fanned: ReadonlySet<string> = new Set(),
+): Record<Lane, BattlefieldUnit[]> {
+  const here = new Map(cards.map((c) => [c.iid, c]));
+  /** The card at the bottom of an attachment chain; itself when it is attached to nothing here. */
+  const rootOf = (card: CardView): CardView => {
+    const seen = new Set<string>([card.iid]);
+    let at = card;
+    for (;;) {
+      const hostId = facts.host?.(at) ?? null;
+      const host = hostId === null ? undefined : here.get(hostId);
+      if (!host) return at;
+      // A loop has no bottom: the card stands alone rather than vanish.
+      if (seen.has(host.iid)) return card;
+      seen.add(host.iid);
+      at = host;
+    }
+  };
+  const attached = new Map<string, CardView[]>();
+  const roots: CardView[] = [];
+  for (const card of cards) {
+    const root = rootOf(card);
+    if (root === card) roots.push(card);
+    else attached.set(root.iid, [...(attached.get(root.iid) ?? []), card]);
+  }
+  const lanes: Record<Lane, BattlefieldUnit[]> = { creatures: [], others: [], lands: [] };
+  const piles = new Map<string, BattlefieldUnit>();
+  for (const card of roots) {
+    const lane = facts.lane?.(card) ?? laneOf(card, index);
+    const attachments = attached.get(card.iid) ?? [];
+    const key = attachments.length > 0 ? null : pileKey(card, facts.signature?.(card) ?? '');
+    const pile = key === null ? undefined : piles.get(key);
+    if (pile) {
+      pile.cards.push(card);
+      continue;
+    }
+    const unit: BattlefieldUnit = { key: key ?? `card:${card.iid}`, cards: [card], attachments, fanned: key !== null && fanned.has(key) };
+    if (key !== null) piles.set(key, unit);
+    lanes[lane].push(unit);
+  }
+  return lanes;
+}
+
+/** How wide a unit is drawn, in card widths: a tapped card lies on its side, attachments peek out. */
+export function unitSpan(unit: BattlefieldUnit): number {
+  // A tapped card's slot is its long edge plus a little air on each side (styles.css, .card.tapped).
+  const one = (card: CardView): number => (card.tapped ? 1.46 : 1);
+  if (unit.fanned && unit.cards.length > 1) return unit.cards.reduce((sum, c) => sum + one(c), 0) + 0.4;
+  return one(unit.cards[0]!) + unit.attachments.length * 0.24 + (unit.cards.length > 1 ? 0.08 : 0);
+}
+
+/** The most opponents the table draws: a table of six. */
+export const MAX_OPPONENTS = 5;
+
+/** Where one opponent's area goes in the grid above the viewer (1-based row and column, columns spanned). */
+export interface SeatSpot {
+  row: number;
+  column: number;
+  span: number;
+}
+
+export interface SeatArrangement {
+  rows: number;
+  columns: number;
+  /** One spot per opponent, in turn order starting after the viewer. */
+  spots: SeatSpot[];
+}
+
+/**
+ * The opponents' places for a table of 2 to 6 players. Up to three opponents sit across the top.
+ * Four or five take two rows, and turn order still runs clockwise: the next player is at the
+ * viewer's left in the near row, the far row runs left to right, the last player is at the right.
+ */
+export function arrangeSeats(opponents: number): SeatArrangement {
+  const spot = (row: number, column: number, span = 1): SeatSpot => ({ row, column, span });
+  if (opponents <= 3) return { rows: 1, columns: Math.max(1, opponents), spots: Array.from({ length: Math.max(0, opponents) }, (_, i) => spot(1, i + 1)) };
+  if (opponents === 4) return { rows: 2, columns: 2, spots: [spot(2, 1), spot(1, 1), spot(1, 2), spot(2, 2)] };
+  if (opponents === 5) return { rows: 2, columns: 6, spots: [spot(2, 1, 3), spot(1, 1, 2), spot(1, 3, 2), spot(1, 5, 2), spot(2, 4, 3)] };
+  // More than six players: three to a row, in order.
+  return { rows: Math.ceil(opponents / 3), columns: 3, spots: Array.from({ length: opponents }, (_, i) => spot(Math.floor(i / 3) + 1, (i % 3) + 1)) };
+}
+
 /** The phase after this one in the same turn; null after End (pass the turn instead). */
 export function nextPhase(phase: Phase): Phase | null {
   const i = PHASES.indexOf(phase);
@@ -124,6 +259,21 @@ export function isNewLook(before: readonly string[], now: readonly string[]): bo
   return now.some((iid) => !seen.has(iid));
 }
 
+/**
+ * The cards whose name or type line holds every word typed (any case, any order). Hidden cards
+ * match only an empty filter.
+ */
+export function filterCards<T extends CardView>(cards: readonly T[], index: CardLookup, typed: string): T[] {
+  const words = typed.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [...cards];
+  return cards.filter((card) => {
+    if (card.ref === null) return false;
+    const data = lookup(index, card);
+    const text = `${data?.name ?? card.ref.name} ${data?.typeLine ?? ''}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+}
+
 /** The filter text to apply to the look panel. Only a search shows the box, so only a search filters. */
 export function lookQuery(searching: boolean, typed: string): string {
   return searching ? typed.trim().toLowerCase() : '';
@@ -164,6 +314,11 @@ export function commanderDamage(p: PlayerSummary): [number, number][] {
     if (m && n !== 0) out.push([Number(m[1]), n]);
   }
   return out.sort((a, b) => a[0] - b[0]);
+}
+
+/** The first letter of a name, for the round badge on a seat plate. */
+export function initialOf(name: string): string {
+  return (Array.from(name.trim())[0] ?? '?').toUpperCase();
 }
 
 /** A stable cache key for a CardRef. */

@@ -14,6 +14,7 @@ const SLOT_LIST = [
   ['attacked', 'You are attacked', 'turn'],
   ['damage', 'You take damage', 'turn'],
   ['yourTurn', 'Your turn starts', 'turn'],
+  ['needsYou', 'The table needs you on another turn', 'turn'],
   ['lifeGain', 'You gain life', 'turn'],
   ['turnEnd', 'A turn passes', 'turn'],
   ['destroyed', 'Card destroyed', 'cards'],

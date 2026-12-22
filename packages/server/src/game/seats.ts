@@ -126,6 +126,17 @@ export function log(g: GameState, line: string): void {
   g.seats.forEach((s, i) => {
     if (s.connected) g.outbox.get(i)?.push({ t: 'log', text });
   });
+  forSpectators(g, { t: 'log', text });
+}
+
+/** Most messages kept for spectators between two takes (a game nobody drains, such as the demo's). */
+const PUBLIC_KEEP = 100;
+
+/** A message every seat is sent alike also goes to whoever watches a manual room (a rules room has its own). */
+function forSpectators(g: GameState, message: AnyServerMsg): void {
+  if (g.rules) return;
+  g.publicOut.push(message);
+  if (g.publicOut.length > PUBLIC_KEEP) g.publicOut.splice(0, g.publicOut.length - PUBLIC_KEEP);
 }
 
 /**
@@ -143,6 +154,7 @@ export function broadcastCue(g: GameState, message: ServerMsg): void {
   g.seats.forEach((s, i) => {
     if (s.connected) g.outbox.get(i)?.push(message);
   });
+  forSpectators(g, message);
 }
 
 export function error(g: GameState, seat: number, text: string): void {

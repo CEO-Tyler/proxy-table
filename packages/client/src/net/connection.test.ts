@@ -51,7 +51,7 @@ describe('joining', () => {
     expect(last().url).toBe('ws://table/ws');
     expect(last().sent).toEqual([]);
     last().open();
-    expect(last().sent).toEqual([{ t: 'join', room: 'ABCD', name: 'Ann' }]);
+    expect(last().sent).toEqual([{ t: 'join', room: 'ABCD', name: 'Ann', create: false }]);
     last().seat('secret-1');
     expect(conn.status).toEqual({ state: 'joined' });
     expect(states).toEqual(['joined']);
@@ -64,10 +64,10 @@ describe('joining', () => {
     seats.setSeatKey('WXYZ', 'other');
     open('ABCD');
     last().open();
-    expect(last().sent[0]).toEqual({ t: 'join', room: 'ABCD', name: 'Ann', seatKey: 'mine' });
+    expect(last().sent[0]).toEqual({ t: 'join', room: 'ABCD', name: 'Ann', create: false, seatKey: 'mine' });
     open('QRST');
     last().open();
-    expect(last().sent[0]).toEqual({ t: 'join', room: 'QRST', name: 'Ann' });
+    expect(last().sent[0]).toEqual({ t: 'join', room: 'QRST', name: 'Ann', create: false });
   });
 
   it('ignores frames that are not server messages, and listeners that unsubscribed', () => {
@@ -106,7 +106,7 @@ describe('joining', () => {
     expect(conn.send({ t: 'draw', n: 3 })).toBe(false);
     vi.advanceTimersByTime(500);
     seated();
-    expect(last().sent).toEqual([{ t: 'join', room: 'ABCD', name: 'Ann', seatKey: 'key-1' }]);
+    expect(last().sent).toEqual([{ t: 'join', room: 'ABCD', name: 'Ann', create: false, seatKey: 'key-1' }]);
   });
 });
 
@@ -122,7 +122,7 @@ describe('reconnecting', () => {
     expect(pool.sockets).toHaveLength(2);
     expect(conn.status).toEqual({ state: 'connecting' });
     last().open();
-    expect(last().sent).toEqual([{ t: 'join', room: 'ABCD', name: 'Ann', seatKey: 'k9' }]);
+    expect(last().sent).toEqual([{ t: 'join', room: 'ABCD', name: 'Ann', create: false, seatKey: 'k9' }]);
   });
 
   it('keeps trying with longer waits while the server is away', () => {
@@ -239,12 +239,62 @@ describe('a refused join', () => {
   });
 });
 
+describe('creating a room', () => {
+  it('sends create with the kind and the name, learns the room from the answer, and comes back to it with a join', () => {
+    const conn = open('', { create: { mode: 'rules', roomName: 'Friday pod' } });
+    expect(conn.room).toBe('');
+    last().open();
+    expect(last().sent).toEqual([{ t: 'create', name: 'Ann', mode: 'rules', roomName: 'Friday pod' }]);
+    last().receive({ t: 'seat', seatKey: 'host-key', seat: 0, room: 'QWER' });
+    expect(conn.room).toBe('QWER');
+    expect(conn.status).toEqual({ state: 'joined' });
+    expect(conn.replacedSeat).toBe(false);
+    expect(seats.seatKey('QWER')).toBe('host-key');
+    // The line drops: the room exists now, so this is a join like any other, never a second room.
+    last().drop();
+    vi.advanceTimersByTime(500);
+    last().open();
+    expect(last().sent).toEqual([{ t: 'join', room: 'QWER', name: 'Ann', create: false, seatKey: 'host-key' }]);
+  });
+
+  it('leaves the room name out when none was typed', () => {
+    open('', { create: { mode: 'manual', roomName: '' } });
+    last().open();
+    expect(last().sent).toEqual([{ t: 'create', name: 'Ann', mode: 'manual' }]);
+  });
+
+  it('a join never asks for a room to be made: one that is gone is refused, and nothing is retried', () => {
+    const conn = open('GONE');
+    last().open();
+    expect(last().sent[0]).toMatchObject({ t: 'join', room: 'GONE', create: false });
+    last().receive({ t: 'error', text: 'That room is no longer open.' });
+    vi.advanceTimersByTime(1000);
+    last().drop(1000);
+    expect(conn.status).toEqual({ state: 'refused', text: 'That room is no longer open.' });
+    vi.advanceTimersByTime(minutes(5));
+    expect(pool.sockets).toHaveLength(1);
+  });
+});
+
+describe('watching', () => {
+  it('joins with spectate and no seat key, is seated by the spectator answer and keeps no key', () => {
+    seats.setSeatKey('ABCD', 'mine');
+    const conn = open('ABCD', { spectate: true });
+    last().open();
+    expect(last().sent).toEqual([{ t: 'join', room: 'ABCD', name: '', spectate: true }]);
+    expect(conn.spectator).toBe(true);
+    last().receive({ t: 'spectator', room: 'ABCD' });
+    expect(conn.status).toEqual({ state: 'joined' });
+    expect(seats.seatKey('ABCD')).toBe('mine');
+  });
+});
+
 describe('a seat the server no longer knows', () => {
   it('is reported when the server answers a kept key with a different one', () => {
     seats.setSeatKey('ABCD', 'old-key');
     const conn = open();
     last().open();
-    expect(last().sent).toEqual([{ t: 'join', room: 'ABCD', name: 'Ann', seatKey: 'old-key' }]);
+    expect(last().sent).toEqual([{ t: 'join', room: 'ABCD', name: 'Ann', create: false, seatKey: 'old-key' }]);
     last().seat('new-key');
     expect(conn.replacedSeat).toBe(true);
     expect(seats.seatKey('ABCD')).toBe('new-key');
@@ -280,7 +330,7 @@ describe('waking up after sleep', () => {
     expect(pool.sockets).toHaveLength(2);
     expect(conn.status).toEqual({ state: 'connecting' });
     last().open();
-    expect(last().sent).toEqual([{ t: 'join', room: 'ABCD', name: 'Ann', seatKey: 'key-1' }]);
+    expect(last().sent).toEqual([{ t: 'join', room: 'ABCD', name: 'Ann', create: false, seatKey: 'key-1' }]);
     old.drop(1006); // the old socket finally reports its close: nobody listens
     expect(pool.sockets).toHaveLength(2);
     last().seat('key-1');

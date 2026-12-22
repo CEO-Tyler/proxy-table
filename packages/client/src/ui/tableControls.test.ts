@@ -134,7 +134,8 @@ describe('table controls under state updates', () => {
     unmoved();
     expect(graveyard.textContent).toBe('Graveyard 4');
     graveyard.click();
-    expect(t.root.textContent).toContain("Birch's graveyard · 4");
+    const viewer = t.root.find('pile viewer', (el) => el.className === 'pile-viewer');
+    expect(viewer.find('title', (el) => el.className === 'viewer-title').textContent).toBe("Birch's graveyard4 cards");
   });
 
   it('keeps the library look buttons, the reveal banner and the token picker', () => {

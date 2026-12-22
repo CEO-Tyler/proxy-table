@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { noteSend } from '../net/serverBus.js';
 import { asFake } from '../testing/fakeDom.js';
 import { byClass, useFakeDom } from '../testing/tableKit.js';
-import { ChatPanel } from './chat.js';
+import { ChatPanel, groupLog, logText } from './chat.js';
 import type { Ui } from './uiTypes.js';
 
 useFakeDom();
@@ -42,5 +42,48 @@ describe('sending chat', () => {
 
   it('sends nothing for an empty box', () => {
     expect(send('   ', true).sent).toEqual([]);
+  });
+});
+
+describe('the manual table\'s log', () => {
+  it('shows a line repeated in a row once, with how many times', () => {
+    const entries = groupLog(['Dan taps Island', 'Dan taps Island', 'Dan taps Island', 'Dan taps Plains', 'Dan taps Island']);
+    expect(entries.map(logText)).toEqual(['Dan taps Island ×3', 'Dan taps Plains', 'Dan taps Island']);
+  });
+
+  it('puts a divider at the start and at each new turn, naming whose it is', () => {
+    const entries = groupLog([
+      'The game starts. Ann goes first.',
+      'Ann draws a card',
+      'Ann passes the turn. Turn 2: Bob',
+      'Bob draws a card',
+      'Cat passes the turn for Bob, who is disconnected. Turn 3: Cat',
+    ]);
+    expect(entries.filter((e) => e.kind === 'turn').map((e) => e.text)).toEqual(['Turn 1 · Ann', 'Turn 2 · Bob', 'Turn 3 · Cat']);
+    // The line that passed the turn stays, with the divider after it.
+    expect(entries.map(logText)).toEqual([
+      'The game starts. Ann goes first.',
+      'Turn 1 · Ann',
+      'Ann draws a card',
+      'Ann passes the turn. Turn 2: Bob',
+      'Turn 2 · Bob',
+      'Bob draws a card',
+      'Cat passes the turn for Bob, who is disconnected. Turn 3: Cat',
+      'Turn 3 · Cat',
+    ]);
+  });
+
+  it('draws the grouped lines and the dividers in the panel', () => {
+    const ui = { view: { log: ['The game starts. Ann goes first.', 'Ann taps Forest', 'Ann taps Forest', 'Ann: gg'], players: [{ name: 'Ann' }], settings: { mode: 'manual' } } } as unknown as Ui;
+    const panel = new ChatPanel(() => ui);
+    panel.render();
+    const list = byClass(asFake(panel.element), 'log manual');
+    const lines = list.childNodes.map((n) => [(n as ReturnType<typeof asFake>).className, (n as ReturnType<typeof asFake>).textContent]);
+    expect(lines).toEqual([
+      ['log-line', 'The game starts. Ann goes first.'],
+      ['log-line log-turn', 'Turn 1 · Ann'],
+      ['log-line', 'Ann taps Forest ×2'],
+      ['log-line said', 'Ann: gg'],
+    ]);
   });
 });

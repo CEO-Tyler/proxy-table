@@ -11,7 +11,8 @@ describe('play over websockets', () => {
     expect([a.seat, b.seat]).toEqual([0, 1]);
     expect(a.seatKey).not.toBe(b.seatKey);
     expect(a.seatKey.length).toBeGreaterThan(8);
-    expect(a.msgs.slice(0, 2).map((m) => m.t)).toEqual(['seat', 'state']);
+    expect(a.msgs.slice(0, 3).map((m) => m.t)).toEqual(['seat', 'room', 'state']);
+    expect(a.msgs[0]).toMatchObject({ t: 'seat', room: 'ABCD' });
     await a.until(() => a.view.players.length === 2, 'Bob to appear in the room');
     expect(a.view.players.map((p) => p.name)).toEqual(['Ann', 'Bob']);
     b.send({ t: 'settings', startingLife: 20, autoDraw: false });
