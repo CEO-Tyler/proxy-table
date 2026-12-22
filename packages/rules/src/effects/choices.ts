@@ -5,7 +5,7 @@ import { effectSteps, modalMax, modeTexts } from '../casting.js';
 import { randomModes } from '../random.js';
 import { allChars } from '../characteristics.js';
 import { emit } from '../events.js';
-import type { StepIR } from '../ir.js';
+import type { ResultOf, StepIR } from '../ir.js';
 import { matchBody, matchesObjectFilter } from '../layers.js';
 import type { Answer } from '../prompts.js';
 import type { ObjId, Seat } from '../state.js';
@@ -37,6 +37,9 @@ export function modal(run: Run, step: StepOf<'modal'>, answers: Answer[] | null)
   return modes.flatMap((i) => step.modes[i]?.steps ?? []);
 }
 
+/** What an optional instruction must really have done for "if you do" to hold (effects/results.ts). */
+const DONE_AS: Partial<Record<StepIR['op'], ResultOf>> = { discard: 'discarded', sacrifice: 'sacrificed', playerSacrifices: 'sacrificed' };
+
 export function may(run: Run, step: StepOf<'may'>, answers: Answer[] | null): Out {
   const { state } = run;
   const seat = players(run, step.who)[0];
@@ -49,9 +52,15 @@ export function may(run: Run, step: StepOf<'may'>, answers: Answer[] | null): Ou
   }
   const a = answers[0];
   if (!a || a.k !== 'yesNo' || !a.yes) return step.ifYouDont ? [...step.ifYouDont.steps] : 'next';
-  const after: QStep[] = [...step.body.steps, ...(step.ifYouDo?.steps ?? [])];
-  if (step.whenYouDo) after.push({ op: '_reflexive', effect: step.whenYouDo, text: describe(step.whenYouDo) });
-  return after;
+  // "You may discard a card. If you do, ...": what follows happens only when a card really was
+  // discarded, a permanent really was sacrificed (CR 118.12, 608.2c): saying yes with nothing to
+  // discard does nothing. Other things that may be done are taken as done once chosen.
+  const only = step.body.steps.length === 1 ? step.body.steps[0] : undefined;
+  const done = only === undefined ? undefined : DONE_AS[only.op];
+  const gate = (steps: QStep[]): QStep[] => (done === undefined || steps.length === 0 ? steps : [{ op: 'if', cond: { c: 'result', of: done }, then: { steps: steps as StepIR[] } }]);
+  const then: QStep[] = [...(step.ifYouDo?.steps ?? [])];
+  if (step.whenYouDo) then.push({ op: '_reflexive', effect: step.whenYouDo, text: describe(step.whenYouDo) });
+  return [...step.body.steps, ...gate(then)];
 }
 
 /**
