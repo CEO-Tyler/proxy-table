@@ -10,6 +10,11 @@ export type { CastVerdict, PayInput } from './affordability.js';
 export { evaluateCast } from './affordability.js';
 export type { DeckEntry, DeckList, DeckZone } from './deck.js';
 export { buildNameIndex, parseCod, resolveDeck } from './deck.js';
+export { canonicalDeck, codFileName, COMMANDER_ZONE_NAME, writeCod } from './deckWrite.js';
+export type { NameBook, ParsedDeckText, PlainTextOptions, TextEntry } from './deckText.js';
+export type { CurveCell, CurveGroup, DeckAnalysis, DeckStats, ManaLetter } from './deckStats.js';
+export { analyzeDeck, CURVE_GROUPS, deckStats, drawProbability, isLand, MANA_LETTERS, manaProduction, manaSymbols, pipsOf } from './deckStats.js';
+export { deckToPlainText, deckToSectionText, looseName, nameBook, normaliseCardName, parseDeckText } from './deckText.js';
 export type {
   CardRef,
   CardView,
