@@ -107,6 +107,7 @@ an entry. The executors live in `effects/`, one file per group of ops:
 | `byHand.ts` | manual |
 | `context.ts` | no op: what every executor shares (`Run`, `askFor`, `objectsOf`, `players`, `quantity`, `moveAll`, ...) |
 | `automatic.ts` | no op: `fullyAutomatic` and `isAutomatic` |
+| `results.ts` | no op: what the instructions of the resolving effect really did (`Memo.res`), for "this way": `moveNoted`, `noteHere`, `began`, `resultItems`, `resultAmount` |
 
 To add an op: its member in `StepIR` (`ir.ts`); a function
 `export function myOp(run: Run, step: StepOf<'myOp'>, answers: Answer[] | null): Out` in the file of
@@ -1049,6 +1050,31 @@ Rules knowingly simplified in this batch:
   target is a creature" (the one target of the instruction before), "If it's the third spell
   you've cast this turn" in a "whenever you cast" ability (binding `castNth`, counted when the
   spell is cast).
+- "This way" (CR 608.2c, `effects/results.ts`, `text/grammar/thisWay.ts`): the executors of
+  destroy, exile, sacrifice, discard, mill, return to hand, counter, tap, untap, life, damage and
+  counter removal write into `Memo.res` what they really did, with each object as it was. An
+  indestructible permanent was not destroyed, a spell that can't be countered was not countered,
+  a commander put into the command zone was not returned to a hand, damage that was prevented
+  was not dealt, an untapped permanent was not untapped; a token that was sacrificed counts,
+  and is no card to return afterwards (CR 111.8). The IR reads it as a condition (`result`,
+  `dealtThisWay`), an amount (`{ result }`: "for each creature sacrificed this way", "the life
+  gained this way", "the excess damage dealt this way") and an object reference (`{ t: 'result' }`:
+  "return up to two creatures sacrificed this way to the battlefield", chosen with `move.pick`).
+  `settleThisWay` keeps a phrase only where one earlier instruction of the effect can be meant;
+  with none, a discard or sacrifice in the ability's own cost is meant (`paid`); anything else
+  stays by hand.
+- "Dies this way" and "is destroyed this way" after damage: damage destroys nothing while the
+  effect resolves (CR 704.5g), so these become a delayed trigger (`delayed.watch: 'damaged'`) on
+  the permanents the damage was really dealt to (`TriggerIR.objs`). It lasts until state-based
+  actions have next been checked (`DelayedTrigger.untilChecked`, dropped in `priority.ts`), or
+  until end of turn for "dies this turn". Only after damage to one object; "each creature" is
+  left by hand.
+- "X. If C, Y instead." (`text/grammar/instead.ts`): folded into "if C, Y, otherwise X" where
+  it is plain what Y replaces: X is one instruction; or Y says all of X's instructions again; or
+  Y is one instruction of the same kind as X's last and no other. "It" in C and Y is the target
+  of X (not yet acted on when C is looked at). Short forms take the rest from X: "it deals 4
+  damage instead", "create two instead", "it gains double strike instead". Anywhere else the
+  sentence is one by-hand step inside the "if", so Y is never done on top of X.
 
 Rules knowingly simplified in this batch:
 
