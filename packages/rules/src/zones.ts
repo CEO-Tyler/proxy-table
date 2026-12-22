@@ -6,14 +6,14 @@
 // every move, so nobody can link a card entering a hidden zone with what it was (rng.newObjId).
 // Each move emits one 'zone' event carrying the old object's last known information (CR 603.10)
 // and a visibility that only names seats who could see the object at one end of the move.
-import { ask, makePrompt, takeAnswer } from './agenda.js';
+import { ask, makePrompt, takeAnswer, takeAnswers } from './agenda.js';
 import { chars } from './characteristics.js';
 import { clone } from './clone.js';
 import { defenderFor, removeFromCombat } from './combat.js';
 import type { MoveResult, StackAbilityInit, ZonesModule } from './contracts.js';
 import type { Visibility } from './events.js';
 import { emit } from './events.js';
-import { enteringChanges, replaceEntering, replaceLeaving } from './replace.js';
+import { enteringChanges, enteringLoyalty, replaceEntering, replaceLeaving } from './replace.js';
 import { newId, shuffle } from './rng.js';
 import type { Derived, GameObject, GameState, Json, MoveRequest, ObjId, Seat, Task, TaskOf, ZoneName } from './state.js';
 import {
@@ -21,6 +21,7 @@ import {
   playerOf, stamp, task, zoneList,
 } from './state.js';
 import type { CardLibrary } from './library.js';
+import { printedValues } from './library.js';
 import { canSee } from './view.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -239,7 +240,70 @@ function moveOne(
   }
   // CR 614: how it enters, and where it goes instead.
   req = replaceEntering(state, lib, obj, replaceLeaving(state, lib, obj, req));
-  return carryOut(state, req, lki ?? lastKnown(state, lib, obj.id), batch, batchNo);
+  // CR 306.5b: a planeswalker enters with loyalty counters equal to its printed loyalty. This is
+  // what a planeswalker is, not an effect a fix would be overriding, so a fix move gets it too.
+  let loyalty: number | 'ask' | null = null;
+  if (req.to === 'battlefield' && obj.zone !== 'battlefield' && req.counters.loyalty === undefined && chars(state, lib, obj.id).types.includes('planeswalker')) {
+    loyalty = enteringLoyalty(printedValues(state, lib, obj)?.loyalty ?? null, obj.stack?.x ?? null);
+    if (typeof loyalty === 'number' && loyalty > 0) req = { ...req, counters: { ...req.counters, loyalty } };
+  }
+  const result = carryOut(state, req, lki ?? lastKnown(state, lib, obj.id), batch, batchNo);
+  if (loyalty === 'ask' && result.k === 'moved' && result.obj !== null && result.to === 'battlefield') askLoyalty(state, result.obj, 1);
+  return result;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Loyalty the engine cannot work out (CR 306.5b)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Queues the question "how many loyalty counters does it have?" for the controller of a
+ * planeswalker whose loyalty the engine cannot tell: one that entered with a printed loyalty of
+ * X or a star, with none, or with one that could not be read, and a permanent that turned into a
+ * planeswalker without any counters (a creature that transforms into one). The question is asked
+ * before state-based actions are next checked (the agenda runs first), so the planeswalker is
+ * not put into a graveyard for having no loyalty (CR 704.5i) before anybody said how much it has.
+ */
+export function askLoyalty(state: GameState, id: ObjId, suggest: number): void {
+  const t: Task = { k: 'custom', module: 'zones', name: 'loyalty', stage: 0, memo: { obj: id, suggest } };
+  // Beneath the task that waits for the open prompts (agenda.ts): that one must stay on top.
+  if (state.pending) state.agenda.splice(Math.max(0, state.agenda.length - 1), 0, t);
+  else state.agenda.push(t);
+}
+
+/** After a permanent turned over (CR 701.27): a planeswalker face with no loyalty counters is asked about. */
+export function loyaltyAfterTransform(state: GameState, lib: CardLibrary, id: ObjId): void {
+  const obj = findObject(state, id);
+  if (!obj || obj.zone !== 'battlefield' || (obj.counters.loyalty ?? 0) > 0) return;
+  if (!chars(state, lib, id).types.includes('planeswalker')) return;
+  const printed = printedValues(state, lib, obj)?.loyalty ?? null;
+  askLoyalty(state, id, printed && !printed.star && printed.n > 0 ? printed.n : 1);
+}
+
+/** The most loyalty counters the question accepts. */
+const MAX_LOYALTY = 100;
+
+/** The 'loyalty' task: stage 0 asks (the stage rule, agenda.ts), stage 1 takes the answer and puts the counters on. */
+function runLoyalty(state: GameState, lib: CardLibrary, t: Task): void {
+  const id = typeof t.memo.obj === 'string' ? t.memo.obj : '';
+  const obj = findObject(state, id);
+  const there = obj !== undefined && obj.zone === 'battlefield' && chars(state, lib, id).types.includes('planeswalker');
+  if (t.stage >= 1) {
+    const answer = state.pending ? takeAnswers(state).answers[0] : undefined;
+    if (!there || !obj || !answer || answer.k !== 'chooseNumber' || answer.n <= 0 || (obj.counters.loyalty ?? 0) > 0) return;
+    obj.counters.loyalty = Math.min(MAX_LOYALTY, answer.n);
+    emit(state, 'public', { k: 'counters', on: { obj: obj.id }, kind: 'loyalty', delta: obj.counters.loyalty });
+    return;
+  }
+  // Gone, no longer a planeswalker, or given counters meanwhile (a fix): nothing to ask.
+  if (!there || !obj || (obj.counters.loyalty ?? 0) > 0) return;
+  const seat = chars(state, lib, id).controller;
+  const suggest = typeof t.memo.suggest === 'number' ? Math.max(0, Math.min(MAX_LOYALTY, Math.floor(t.memo.suggest))) : 1;
+  ask(state, makePrompt(state, {
+    seat, for: obj.id, title: 'saying how much loyalty a planeswalker has',
+    body: { k: 'chooseNumber', min: 0, max: MAX_LOYALTY, text: 'How many loyalty counters does ' + (printedValues(state, lib, obj)?.name ?? 'this planeswalker') + ' have? The engine cannot tell from the card.' },
+    default: { k: 'chooseNumber', n: suggest },
+  }), { ...t, stage: 1 });
 }
 
 export const moveObject: ZonesModule['moveObject'] = (state, lib, request) =>
@@ -278,8 +342,12 @@ export const createToken: ZonesModule['createToken'] = (state, lib, def, control
     });
     obj.status.tapped = opts.tapped || entering.tapped;
     obj.counters = { ...entering.counters };
+    // CR 306.5b: a planeswalker token enters with its loyalty too.
+    const loyalty = v.types.includes('planeswalker') && obj.counters.loyalty === undefined ? enteringLoyalty(v.loyalty, null) : null;
+    if (typeof loyalty === 'number' && loyalty > 0) obj.counters.loyalty = loyalty;
     state.objects[obj.id] = obj;
     state.zones.battlefield.push(obj.id);
+    if (loyalty === 'ask') askLoyalty(state, obj.id, 1);
     // CR 508.4: put onto the battlefield attacking; it was never declared, so no 'attack' event.
     if (opts.attacking && state.turn.combat) {
       const defender = defenderFor(state, lib, opts.attacking);
@@ -385,6 +453,7 @@ function memoOf(t: Task): MoveMemo | null {
  * command zone if the owner said yes. Draws the move interrupted then go on.
  */
 export const runTask: ZonesModule['runTask'] = (state, lib, t) => {
+  if ((t as Task).k === 'custom') return runLoyalty(state, lib, t as Task);
   const memo = memoOf(t);
   let req = t.req;
   if (t.stage >= 1) {

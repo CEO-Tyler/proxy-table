@@ -25,7 +25,7 @@ import type {
 } from './state.js';
 import { MANA_TYPES, STEPS, ZONE_NAMES, findObject, isPlaying, makeCombat, makeMoveRequest, phaseOf, stamp, zoneList } from './state.js';
 import { canSee } from './view.js';
-import { createStackAbility, createToken, draw, moveObject, moveObjects, shuffleLibrary } from './zones.js';
+import { createStackAbility, createToken, draw, loyaltyAfterTransform, moveObject, moveObjects, shuffleLibrary } from './zones.js';
 
 /** Bounds on numbers a fix may carry, so a hostile message cannot make the state absurd. */
 const MAX_N = 100;
@@ -341,6 +341,7 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
       // CR 701.27: a permanent that transforms stays the same object; only the face up changes.
       const obj = findObject(state, op.obj) as GameObject;
       obj.face = obj.face === 'front' ? 'back' : 'front';
+      loyaltyAfterTransform(state, lib, obj.id);
       return;
     }
     case 'removeFromCombat': removeFromCombat(state, op.obj); return;

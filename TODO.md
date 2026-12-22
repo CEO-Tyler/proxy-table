@@ -8,8 +8,6 @@ Taken from the group's own notes. Priorities are theirs where they gave one. Cau
 have not been looked into yet.
 
 Bugs in a rules game:
-1. Planeswalkers go straight to the graveyard when they resolve. Guess: they enter without their
-   loyalty counters (CR 306.5b), so the 0-loyalty rule (CR 704.5i) removes them.
 2. "Each other creature you control that's a Fungus or Saproling gets +1/+1" gave a Saproling
    nothing. The static ability is not applied; check how the line is read.
 3. A Treasure token could not be sacrificed for mana.

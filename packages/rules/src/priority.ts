@@ -147,6 +147,7 @@ function dispatch(state: GameState, lib: CardLibrary, t: Task): void {
       // The custom task is a triggered ability's choice of modes and targets (CR 603.3c-d).
       return t.k === 'custom' ? triggers.chooseTargets(state, lib, t) : triggers.runTask(state, lib, t as TaskOf<'putTriggers'>);
     case 'sba': return sba.runTask(state, lib, t as TaskOf<'sbaChoice'>);
+    // The custom task is the question about a planeswalker's loyalty (zones.askLoyalty).
     case 'zones': return zones.runTask(state, lib, t as TaskOf<'move'>);
     case 'priority': return runTask(state, lib, t as TaskOf<'loopStopped'>);
     default: throw new Error('no module runs the task ' + t.k + (t.k === 'custom' ? ' of ' + t.module : ''));

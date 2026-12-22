@@ -66,6 +66,8 @@ export type AbilityIR = { conf: Confidence; span: Span; why?: string } & (
    * timing and once per turn. zone: where it can be activated from; the battlefield when absent.
    */
   | { kind: 'activated'; cost: CostIR; effect: EffectIR; mana: boolean; loyalty?: number;
+      /** A loyalty cost of X counters, "-X:" or "+X:" (CR 606.4, 107.3); loyalty is then 0 and X is announced. */
+      loyaltyX?: '+' | '-';
       timing: 'instant' | 'sorcery'; limit?: 'oncePerTurn'; zone?: ZoneName;
       /** "Activate only if ..." (CR 602.5): the ability cannot be activated while this does not hold. */
       cond?: ConditionIR }

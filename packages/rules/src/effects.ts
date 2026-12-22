@@ -787,6 +787,9 @@ function turnOver(run: Run, id: ObjId): void {
   if (!card || getDef(run.lib, card.def).faces.length < 2) return;
   o.face = o.face === 'front' ? 'back' : 'front';
   emit(run.state, 'public', { k: 'transform', obj: id });
+  // CR 306.5b speaks only of entering: a permanent that turns into a planeswalker has no loyalty
+  // counters, and its controller is asked rather than have it die at once (CR 704.5i).
+  zones.loyaltyAfterTransform(run.state, run.lib, id);
 }
 
 /** Adds counters to, or removes them from, a permanent or a player (CR 122). */

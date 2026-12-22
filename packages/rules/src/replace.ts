@@ -10,7 +10,7 @@ import { allChars, chars } from './characteristics.js';
 import type { AbilityIR, Quantity, ReplacementIR } from './ir.js';
 import { matchBody } from './layers.js';
 import type { CardLibrary } from './library.js';
-import type { Derived, GameObject, GameState, MoveRequest, ObjId, Seat } from './state.js';
+import type { Derived, GameObject, GameState, MoveRequest, ObjId, Seat, StatValue } from './state.js';
 import { findObject } from './state.js';
 import { condition } from './triggers.js';
 
@@ -28,6 +28,18 @@ function excused(state: GameState, lib: CardLibrary, rep: ReplacementIR, control
 }
 
 interface Entering { tapped: boolean; counters: Record<string, number> }
+
+/**
+ * The loyalty counters a planeswalker enters with (CR 306.5b): its printed loyalty. A printed X
+ * is the X announced as the spell was cast (CR 107.3m). 'ask' when the engine cannot tell: no
+ * loyalty is printed, it could not be read, or it has an X or a star nobody announced a value
+ * for. The caller then asks its controller (zones.askLoyalty) instead of guessing.
+ */
+export function enteringLoyalty(printed: StatValue | null, x: number | null): number | 'ask' {
+  if (printed === null) return 'ask';
+  if (!printed.star) return Math.max(0, printed.n);
+  return x === null ? 'ask' : Math.max(0, printed.n + x);
+}
 
 /**
  * What the replacement effects make of a permanent entering the battlefield (CR 614.1c-d,

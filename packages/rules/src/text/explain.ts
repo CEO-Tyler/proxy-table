@@ -696,7 +696,7 @@ export function explainAbility(a: AbilityIR): string {
     case 'keyword': return keywordText(a);
     case 'spell': return effectText(a.effect);
     case 'activated': {
-      const cost = a.loyalty !== undefined ? (a.loyalty > 0 ? '+' + a.loyalty : String(a.loyalty)) : costText(a.cost);
+      const cost = a.loyalty !== undefined ? (a.loyaltyX ? a.loyaltyX + 'X' : a.loyalty > 0 ? '+' + a.loyalty : String(a.loyalty)) : costText(a.cost);
       let out = cost + ': ' + effectText(a.effect);
       if (a.loyalty === undefined && a.timing === 'sorcery') out += ' Activate only as a sorcery.';
       if (a.loyalty === undefined && a.limit === 'oncePerTurn') out += ' Activate only once each turn.';
