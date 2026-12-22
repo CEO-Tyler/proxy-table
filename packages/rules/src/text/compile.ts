@@ -594,6 +594,8 @@ function readActivated(text: string, toks: readonly Token[], colon: number, c: P
   let loyaltyX: '+' | '-' | undefined;
   const second = before[1];
   if (before.length === 1 && first && first.k === 'num') {
+    // "0070:" is no loyalty cost (a mana cost that lost its symbols, most likely): not guessed.
+    if (first.to - first.from > String(first.n).length + first.sign.length) return null;
     loyalty = first.sign === '-' ? -first.n : first.n;
   } else if (before.length === 2 && first && first.k === 'punct' && first.p === '-' && second?.k === 'num') {
     loyalty = -second.n;

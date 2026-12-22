@@ -922,3 +922,16 @@ export function tapForMana(...choices: string[]): AbilityOf<'activated'> {
 export const BASIC_LAND_MANA: Readonly<Record<string, Color>> = {
   Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G',
 };
+
+/**
+ * The subtypes that are not creature types (CR 205.3g-k: artifact, enchantment, land and battle
+ * types), lower case: what stays when only the creature types are replaced. A subtype a homemade
+ * set invents for an artifact or a land is taken for a creature type.
+ */
+export const OTHER_SUBTYPES: ReadonlySet<string> = new Set([
+  'attraction', 'blood', 'bobblehead', 'clue', 'contraption', 'equipment', 'food', 'fortification', 'gold', 'incubator', 'junk', 'map',
+  'powerstone', 'treasure', 'vehicle',
+  'aura', 'background', 'cartouche', 'case', 'class', 'curse', 'role', 'room', 'rune', 'saga', 'shard', 'shrine',
+  'cave', 'desert', 'forest', 'gate', 'island', 'lair', 'locus', 'mine', 'mountain', 'plains', 'power-plant', 'sphere', 'swamp', 'tower', 'town', "urza's",
+  'siege',
+]);

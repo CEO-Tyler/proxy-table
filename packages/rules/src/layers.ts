@@ -15,7 +15,7 @@
 import type { Color } from '@proxytable/shared';
 import type { LayersModule } from './contracts.js';
 import type { AbilityIR, Comparison, KeywordId, ObjectFilter, Quantity } from './ir.js';
-import { BASIC_LAND_MANA, tapForMana } from './ir.js';
+import { BASIC_LAND_MANA, OTHER_SUBTYPES, tapForMana } from './ir.js';
 import { clone } from './clone.js';
 import { laterEnds } from './later.js';
 import type { CardLibrary } from './library.js';
@@ -375,18 +375,6 @@ function applyMod(e: ContinuousEffect, d: Derived, abilitiesAtLayer4: Set<ObjId>
   }
 }
 
-/**
- * The subtypes that are not creature types (CR 205.3g-k: artifact, enchantment, land and battle
- * types), lower case: what stays when only the creature types are replaced. A subtype a homemade
- * set invents for an artifact or a land is taken for a creature type.
- */
-const OTHER_SUBTYPES: ReadonlySet<string> = new Set([
-  'attraction', 'blood', 'bobblehead', 'clue', 'contraption', 'equipment', 'food', 'fortification', 'gold', 'incubator', 'junk', 'map',
-  'powerstone', 'treasure', 'vehicle',
-  'aura', 'background', 'cartouche', 'case', 'class', 'curse', 'role', 'room', 'rune', 'saga', 'shard', 'shrine',
-  'cave', 'desert', 'forest', 'gate', 'island', 'lair', 'locus', 'mine', 'mountain', 'plains', 'power-plant', 'sphere', 'swamp', 'tower', 'town', "urza's",
-  'siege',
-]);
 
 /** A counter named like "+1/+1" or "-2/-1" changes power and toughness (CR 613.4c, 122.1a). */
 const PT_COUNTER = /^([+-]\d+)\/([+-]\d+)$/;

@@ -32,6 +32,7 @@ export const TYPOS: readonly TypoRule[] = [
   w('dont', "don't"), w('doeant', "doesn't"), w('its controllers', "its controller's"), w('whenver', 'whenever'), w('wheneve', 'whenever'), w('ypu', 'you'), w('controler', 'controller'),
   w('an an additional cost', 'as an additional cost'), w('creautre', 'creature'), w('creatue', 'creature'), w('equiped', 'equipped'), w('abilites', 'abilities'),
   w('all-abilities', 'all abilities'),
+  re('\\breturn (it|them|that card|those cards) onto the battlefield\\b', 'return $1 to the battlefield', 'wording'),
   // "loose haste" for "lose haste": only before what can be lost, since "loose" is a word of its own (and in card names).
   re('\\bloose(s?)\\s+(?=(?:all abilities|flying|haste|trample|vigilance|reach|defender|hexproof|indestructible|deathtouch|lifelink|menace|first strike|double strike)\\b)', 'lose$1 ', 'spelling'),
   // "Creatures with haste, lose haste.": a comma between the subject and what is said of it.

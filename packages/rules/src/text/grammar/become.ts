@@ -13,7 +13,7 @@
 //  - "with base power and toughness 3/3" and "becomes a 3/3 ...": layer 7b (CR 613.4b).
 import type { Color } from '@proxytable/shared';
 import type { BecomeMod, Duration, KeywordId, Quantity, Ref, StaticIR, StepIR } from '../../ir.js';
-import { keywordAbility } from '../../ir.js';
+import { keywordAbility, OTHER_SUBTYPES } from '../../ir.js';
 import type { CardType } from '../../state.js';
 import type { Token } from '../lexer.js';
 import type { P, ParseCtx } from './kit.js';
@@ -133,7 +133,11 @@ function specMods(s: Spec, still: boolean): BecomeMod[] | null {
   // "becomes a black Zombie in addition to its other types": black as well, or black only? Not guessed.
   if (s.keeps === 'types' && s.colors.length > 0) return null;
   if (keepsTypes) out.push({ layer: '4', modify: { k: 'addTypes', supertypes: [], types: s.types, subtypes: s.subtypes } });
-  else if (s.types.length === 0) out.push({ layer: '4', modify: { k: 'setTypes', supertypes: null, types: null, subtypes: s.subtypes, creatureTypes: true } });
+  else if (s.types.length === 0) {
+    // "becomes a Treasure", "becomes a Forest": an artifact or land type, not a creature type (CR 205.3, 305.7). Not read.
+    if (s.subtypes.some((x) => OTHER_SUBTYPES.has(x.toLowerCase()))) return null;
+    if (s.subtypes.length > 0) out.push({ layer: '4', modify: { k: 'setTypes', supertypes: null, types: null, subtypes: s.subtypes, creatureTypes: true } });
+  }
   // "becomes a creature" with no creature type: which subtypes go with the old card types is not worked out.
   else if (s.subtypes.length === 0) return null;
   else out.push({ layer: '4', modify: { k: 'setTypes', supertypes: null, types: s.types, subtypes: s.subtypes } });
