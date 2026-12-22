@@ -43,6 +43,7 @@ import { modal, may, choosePlayer, playerChooses } from './effects/choices.js';
 import { ifStep, flip, reflexive, delayed } from './effects/flow.js';
 import { counter, pay } from './effects/counterspells.js';
 import { gameEnd, playerRule } from './effects/gameEnd.js';
+import { combatRule, becomeBlocked } from './effects/combat.js';
 
 // ---------------------------------------------------------------------------------------------
 // The driver
@@ -136,7 +137,7 @@ export function runEffects(state: GameState, lib: CardLibrary, t: TaskOf<'resolv
 export function fingerprint(state: GameState, self: ObjId): number {
   const text = JSON.stringify([
     Object.entries(state.objects).filter(([id]) => id !== self), { ...state.zones, stack: state.zones.stack.filter((id) => id !== self) },
-    state.players, state.effects, state.replacements, state.ruleEffects, state.shields ?? [], state.playerRules ?? [], state.delayed, state.pendingTriggers,
+    state.players, state.effects, state.replacements, state.ruleEffects, state.shields ?? [], state.playerRules ?? [], state.combatRules ?? [], state.delayed, state.pendingTriggers,
     state.turn.combat, state.turn.extraTurns, state.stage,
   ]);
   // FNV-1a, 32 bits.
@@ -201,6 +202,8 @@ const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   loseGame: gameEnd,
   winGame: gameEnd,
   playerRule,
+  combatRule,
+  becomeBlocked,
 };
 
 function exec(run: Run, step: QStep, answers: Answer[] | null): Out {

@@ -6,6 +6,7 @@ import { ahead, alt, lit, map, number, opt, punct, seq, tok, word } from './kit.
 import { filterPhrase, sortFilter } from './filter.js';
 import { keywordName } from './vocab.js';
 import { namedCondition } from './named.js';
+import { conditionThisWay } from './thisWay.js';
 
 const atLeast: P<[Comparison, number]> = alt(
   map(seq(number, lit('or more')), ([n]) => ['>=', n] as [Comparison, number]),
@@ -119,9 +120,8 @@ const aboutIt: P<ConditionIR> = alt<P<ConditionIR>[]>(
     c: 'any' as const,
     conds: [{ c: 'is' as const, what: IT, filter: { commander: true } }, { c: 'is' as const, what: IT, filter: sortFilter((({ zone: _z, ...rest }) => rest)(f.f)) }],
   })),
-  // "If you discard a nonland card this way", "if a nonland card was discarded this way": the card the instruction before moved.
-  map(seq(alt(lit('you discard'), lit('you discarded')), isA, lit('this way')), ([, filter]) => ({ c: 'is' as const, what: IT, filter })),
-  map(seq(isA, lit('was discarded this way')), ([filter]) => ({ c: 'is' as const, what: IT, filter })),
+  // "If a nonland card was discarded this way", "if excess damage was dealt this way": what the instruction before did (thisWay.ts).
+  conditionThisWay,
   map(seq(word("it's", 'its'), isA), ([, filter]) => ({ c: 'is' as const, what: IT, filter })),
   map(seq(alt(map(lit('it is'), () => IT), map(seq(itWords, word('is', 'was')), ([r]) => r)), isA), ([what, filter]) => ({ c: 'is' as const, what, filter })),
   map(seq(alt(map(lit('it has'), () => IT), map(seq(itWords, word('has', 'had')), ([r]) => r)), atLeast, counterKind, onIt),

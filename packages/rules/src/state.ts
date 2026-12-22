@@ -684,6 +684,21 @@ export interface GameVerdict {
 }
 
 /**
+ * A combat rule made by a resolved effect for a while (CR 611.2, StepIR combatRule): objs is fixed
+ * when the effect begins (CR 611.2c). whom is the creature a mustBlock speaks of. combat: it ends
+ * with the combat phase it was made in. Ended like a RuleEffect otherwise (turn.ts).
+ */
+export interface CombatRuleEffect {
+  id: string;
+  rule: Exclude<import('./ir.js').CombatRuleIR, { k: 'mustBlock' }> | { k: 'mustBlock'; whom: ObjId | null };
+  objs: ObjId[];
+  controller: Seat;
+  duration: EffectDuration;
+  createdTurn: number;
+  combat?: true;
+}
+
+/**
  * A prevention effect from a resolved spell or ability that lasts for the turn it was made in
  * (CR 615.1): all damage, or all combat damage, to and/or by some objects, or to and by everything.
  */
@@ -712,6 +727,8 @@ export interface DelayedTrigger {
   bindings: Record<string, Binding>;
   /** Triggers once and is then removed (CR 603.7b); false for "whenever ... this turn". */
   once: boolean;
+  /** Ends once state-based actions have next been checked and their triggers collected: "if it is destroyed this way" after damage (CR 704.5g). */
+  untilChecked?: true;
   duration: EffectDuration;
   confidence: Confidence;
   text: string;
@@ -910,6 +927,8 @@ export interface GameState {
   playerRules?: PlayerRuleEffect[];
   /** The last "wins the game" or "loses the game" effect the table was asked about, kept so that a fix can take it back; absent when none. */
   verdict?: GameVerdict;
+  /** Combat rules from resolved effects (CR 611.2): blocking restrictions and requirements, attack and block costs; absent until one is made. */
+  combatRules?: CombatRuleEffect[];
   delayed: DelayedTrigger[];
   /** Triggered, not yet on the stack (CR 603.3). */
   pendingTriggers: PendingTrigger[];

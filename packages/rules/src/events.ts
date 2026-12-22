@@ -43,8 +43,12 @@ export type EventBody =
   /** A player drew n cards (CR 121); the cards themselves are zone events visible to the drawer. */
   | { k: 'draw'; seat: Seat; n: number }
   | { k: 'tap' | 'untap'; obj: ObjId }
-  | { k: 'counters'; on: Target; kind: string; delta: number }
-  | { k: 'mana'; seat: Seat; source: ObjId | null; added: string[] }
+  | { k: 'counters'; on: Target; kind: string; delta: number;
+      /** The player who put them on or took them off, when a player did (CR 122.1, 122.6); absent for state-based actions, damage and fixes. */
+      by?: Seat }
+  | { k: 'mana'; seat: Seat; source: ObjId | null; added: string[];
+      /** The mana came from activating a mana ability of source (CR 605.1a, 605.3b), which is an activation though it never uses the stack. */
+      activated?: true }
   | { k: 'attack'; obj: ObjId; target: Target }
   | { k: 'block'; obj: ObjId; attacker: ObjId }
   | { k: 'attach'; obj: ObjId; to: Target | null }
@@ -93,6 +97,13 @@ export type EventBody =
    * 0); when it is not, this line is how the table finds out and fixes it.
    */
   | { k: 'noEffect'; obj: ObjId }
+  /**
+   * A creature that had to attack or block if able (CR 508.1d, 509.1c) was left out, and the engine
+   * let the declaration through without working out whether it could have been obeyed.
+   */
+  | { k: 'requirement'; obj: ObjId; what: 'attack' | 'block' }
+  /** An attacking creature became blocked by an effect, with no creature blocking it (CR 509.1h). */
+  | { k: 'becameBlocked'; obj: ObjId }
   /** A manual correction (docs section 5.4); always public. */
   | { k: 'fix'; seat: Seat; op: FixOp };
 

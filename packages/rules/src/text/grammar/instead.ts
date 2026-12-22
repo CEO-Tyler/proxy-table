@@ -1,0 +1,110 @@
+// "X. If <condition>, Y instead." (CR 608.2c): Y is done in place of X while the condition holds.
+// The reader folds the two sentences into one "if ..., Y; otherwise X" only where it is plain what
+// Y takes the place of; anywhere else the second sentence stays by hand, so that Y is never done
+// on top of X.
+import type { ConditionIR, EffectIR, Ref, StepIR } from '../../ir.js';
+
+/** The object X acts on, standing for "it" in Y until the targets are numbered (settleInstead). */
+export const INSTEAD_OF = 'insteadOf';
+
+/** Instructions with a choice or a branch of their own: what would take their place is not plain. */
+const NOT_PLAIN: readonly string[] = ['if', 'may', 'pay', 'modal', 'delayed', 'manual', 'flip', 'choosePlayer', 'chooses'];
+
+/** The object references of one instruction (not of the abilities it hands out). */
+function objectRefs(s: StepIR): Ref[] {
+  const out: Ref[] = [];
+  const walk = (v: unknown, key?: string): void => {
+    if (typeof v !== 'object' || v === null || key === 'abilities' || key === 'whoRef' || key === 'underRef') return;
+    if (Array.isArray(v)) { v.forEach((x) => walk(x)); return; }
+    const rec = v as Record<string, unknown>;
+    if (typeof rec.t === 'string' && ['self', 'target', 'it', 'bound', 'each', 'enchanted', 'equipped', 'result'].includes(rec.t)) { out.push(v as Ref); return; }
+    if (rec.t === 'player') return;
+    for (const [k, x] of Object.entries(rec)) walk(x, k);
+  };
+  walk(s);
+  return out;
+}
+
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** Puts r wherever v says "it" (or names the very same target again); abilities handed out are left alone. */
+function withIt<T>(v: T, r: Ref): T {
+  const put = (x: unknown, key?: string): unknown => {
+    if (typeof x !== 'object' || x === null || key === 'abilities') return x;
+    if (Array.isArray(x)) return x.map((y) => put(y));
+    const rec = x as Record<string, unknown>;
+    if (rec.t === 'it' || (rec.t === 'target' && r.t === 'target' && same(rec, r))) return r.t === 'target' ? { t: 'bound', name: INSTEAD_OF } : r;
+    return Object.fromEntries(Object.entries(rec).map(([k, y]) => [k, put(y, k)]));
+  };
+  return put(v) as T;
+}
+
+/**
+ * The steps that take the place of prev (the instructions of the sentence before) once "If cond,
+ * then instead." follows; null when it is not plain what is replaced:
+ *  - the sentence before is one instruction: Y takes its place;
+ *  - it is several, and Y begins by saying the first of them again and goes on: Y takes the place
+ *    of them all ("draw a card, then discard a card. If ..., draw a card and ... instead");
+ *  - it is several, and Y is as many instructions of the same kinds in the same order: Y says the
+ *    whole sentence again ("deals 1 damage to each creature and each player. If ..., deals 2 damage
+ *    to each creature and each player instead");
+ *  - it is several, Y is one instruction of the same kind as the last and as no other: Y takes the
+ *    place of the last ("gets +3/+0 and gains first strike ... If ..., it gains double strike instead").
+ * "It" in the condition and in Y is what the replaced instruction acts on, which has not happened
+ * when the condition is looked at.
+ */
+export function foldInstead(prev: readonly StepIR[], cond: ConditionIR, then: readonly StepIR[]): StepIR[] | null {
+  if (prev.length === 0 || then.length === 0) return null;
+  if (prev.some((s) => NOT_PLAIN.includes(s.op)) || then.some((s) => s.op === 'manual')) return null;
+  let keep: StepIR[];
+  let replaced: StepIR[];
+  if (prev.length === 1) { keep = []; replaced = [...prev]; }
+  else if (then.length >= 2 && same(then[0], prev[0])) { keep = []; replaced = [...prev]; }
+  else if (then.length === prev.length && then.every((s, i) => s.op === prev[i]?.op)) { keep = []; replaced = [...prev]; }
+  else if (then.length === 1 && then[0]?.op === prev[prev.length - 1]?.op && prev.filter((s) => s.op === then[0]?.op).length === 1) { keep = prev.slice(0, -1); replaced = prev.slice(-1); }
+  else return null;
+  // What "it" means: the one object the first replaced instruction acts on.
+  const head = replaced[0] as StepIR;
+  const refs = objectRefs(head);
+  // Damage is dealt to it; anything else is done to it.
+  const acted: unknown = head.op === 'damage' ? head.to : 'what' in head ? head.what : 'on' in head ? head.on : undefined;
+  const first = typeof acted === 'object' && acted !== null && refs.some((r) => r === acted) ? (acted as Ref) : refs[0];
+  const one = first !== undefined && (first === acted || refs.every((r) => same(r, first))) ? first : undefined;
+  let c = cond;
+  let y = [...then];
+  const saysIt = (v: unknown): boolean => /"t":"it"|"controllerOfIt"|"ownerOfIt"/.test(JSON.stringify(v));
+  if (one && one.t !== 'it') {
+    // "Its controller", "its owner" cannot be told before the instruction ran: not read.
+    if (/"controllerOfIt"|"ownerOfIt"/.test(JSON.stringify([c, y]))) return null;
+    c = withIt(c, one);
+    y = withIt(y, one);
+  } else if (!one && keep.length === 0 && refs.length > 0 && saysIt([c, y])) return null;
+  return [...keep, { op: 'if', cond: c, then: { steps: y }, otherwise: { steps: replaced } }];
+}
+
+/** After the targets are numbered: "it" in the condition and in Y is the one target of the instruction replaced (CR 115.1). */
+export function settleInstead(effect: EffectIR): EffectIR {
+  if (!JSON.stringify(effect).includes(INSTEAD_OF)) return effect;
+  const targetOf = (steps: readonly StepIR[]): Ref | null => {
+    const found = steps.flatMap(objectRefs).filter((r) => r.t === 'target');
+    return found[0] ?? null;
+  };
+  const put = (x: unknown, r: Ref | null): unknown => {
+    if (typeof x !== 'object' || x === null) return x;
+    if (Array.isArray(x)) return x.map((y) => put(y, r));
+    const rec = x as Record<string, unknown>;
+    if (rec.t === 'bound' && rec.name === INSTEAD_OF) return r ?? { t: 'it' };
+    return Object.fromEntries(Object.entries(rec).map(([k, y]) => [k, put(y, r)]));
+  };
+  const walk = (x: unknown): unknown => {
+    if (typeof x !== 'object' || x === null) return x;
+    if (Array.isArray(x)) return x.map(walk);
+    const rec = x as Record<string, unknown>;
+    if (rec.op === 'if' && rec.otherwise && JSON.stringify([rec.cond, rec.then]).includes(INSTEAD_OF)) {
+      const r = targetOf((rec.otherwise as EffectIR).steps);
+      return { ...rec, cond: put(rec.cond, r), then: walk(put(rec.then, r)), otherwise: walk(rec.otherwise) };
+    }
+    return Object.fromEntries(Object.entries(rec).map(([k, y]) => [k, walk(y)]));
+  };
+  return walk(effect) as EffectIR;
+}

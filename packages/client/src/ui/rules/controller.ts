@@ -316,7 +316,8 @@ export class RulesController {
     if (!view || this.spectator) return null;
     const prompt = view.myPrompt;
     if (prompt) {
-      if (prompt.body.k === 'pay' && prompt.body.plan === null) return { action: { t: 'cancel' }, label: 'Cancel' };
+      // A cost to attack or block is no cast to cancel: its default takes the declaration back.
+      if (prompt.body.k === 'pay' && prompt.body.plan === null && !prompt.body.declaring) return { action: { t: 'cancel' }, label: 'Cancel' };
       const draft = this.draft;
       const own = draft?.answer() ?? null;
       const answer = own && draft?.problem() === null ? own : prompt.default;

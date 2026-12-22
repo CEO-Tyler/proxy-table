@@ -12,7 +12,9 @@ import type { Derived, GameState, ObjId, Seat, Target } from './state.js';
 import { countersOn, findObject, hasType, isCommander, isPlaying } from './state.js';
 
 /** n damage from src (as it is, or last was) to a permanent or a player. */
-export interface Hit { src: Derived; to: Target; n: number }
+export interface Hit { src: Derived; to: Target; n: number;
+  /** CR 615.12: this damage can't be prevented (prevention effects and protection do nothing to it). */
+  unpreventable?: true }
 
 const addCounters = (state: GameState, id: ObjId, kind: string, n: number): void => {
   const obj = findObject(state, id);
@@ -85,7 +87,7 @@ export function dealDamage(state: GameState, lib: CardLibrary, hits: readonly Hi
     let n = hit.n;
     if (n <= 0 || ('obj' in hit.to && !target) || ('player' in hit.to && !isPlaying(state, hit.to.player))) { dealt.push(0); continue; }   // CR 120.8
     if (target && !(hasType(target, 'creature') || hasType(target, 'planeswalker') || hasType(target, 'battle'))) { dealt.push(0); continue; }   // CR 120.1
-    n -= prevented(state, board, hit, target, combat);
+    if (!hit.unpreventable) n -= prevented(state, board, hit, target, combat);
     if (n <= 0) { dealt.push(0); continue; }
     dealt.push(n);
     const src = hit.src;

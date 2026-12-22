@@ -33,6 +33,30 @@
 // a card of a kind or of a whole hand, a sacrifice of "all" of a kind or of two things, a search or
 // shuffle by another player, cards exiled to play "until the end of your next turn", and tokens
 // that are no creature or have their name after their abilities.
+// Also closed, with the combat rules: "blocks each combat if able" is enforced, and so are "blocks
+// (it) this turn if able", "all creatures able to block it do so", "can't be blocked except by A or
+// B" and by creatures with greater power, a cost to attack or block ("unless their controller pays
+// {1} for each of those creatures"), "can't attack unless a ... is also attacking", combat damage
+// by toughness, "can block an additional creature", "target unblocked creature becomes blocked"
+// and "this damage can't be prevented".
+// Also closed, with the new trigger events: "whenever you sacrifice", "discards", counters put
+// on or removed, cards exiled or moving to and from graveyards, life lost, abilities activated
+// (mana abilities too), lands played, where a spell or a permanent came from ("from exile"), attacks
+// counted ("with three or more") or told from the defending side, noncombat damage, lists of events
+// ("dies or is exiled"), and a delayed "When ... this turn" inside an effect.
+// Also closed, with the results of an effect: "this way" after an instruction that destroys,
+// exiles, sacrifices, discards, mills, returns to hand, counters, taps, untaps, changes life, deals
+// damage or removes counters ("for each creature sacrificed this way", "if an artifact was
+// destroyed this way", "life equal to the life gained this way", "return up to two creatures
+// sacrificed this way to the battlefield", "if excess damage was dealt this way, create that many
+// ..."), also of a discard or sacrifice paid as the ability's cost; "dies this way", "is destroyed
+// this way" and "dies this turn" after damage to one permanent; "If ..., Y instead" where it is
+// plain what Y replaces, with the short forms "it deals 4 damage instead", "create two instead"
+// and "it gains double strike instead"; "any number of other target players each gain 4 life";
+// a token spoken of by the name the same effect gave it. Still by hand: "this way" after two
+// instructions that could both be meant or after damage to several creatures, cards "revealed
+// this way" or "exiled this way" that are then played or cast, and "instead" after a sentence of
+// several instructions that Y does not say again.
 
 export interface IrGap {
   id: string;
@@ -124,10 +148,10 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'other-trigger-events',
-    what: 'Trigger events with no TriggerIR.ev ("whenever you sacrifice", "whenever a counter is put on", "whenever you discard") and two events in one sentence that are not two verbs of one subject ("enters or dies" is read; "deals combat damage to a player or blocks a creature" and "a creature named X enters or attacks", with its comma, are not). (Enters-or-attacks, blocks or becomes blocked (by a creature), attacks or blocks alone, "whenever you attack", "one or more", the attached creature as subject, a creature dealt (combat) damage by the source dying, a spell or ability targeting, "untaps" and "you mill a ... card" are read.)',
-    example: 'Whenever you sacrifice a permanent, put a +1/+1 counter on ~.',
-    survey: 14,
-    compiledAs: 'unread',
+    what: 'Trigger events still without a reading: an event on its first, second or Nth time in a turn ("loses life for the first time each turn"), an activation that is not of a mana ability ("activate an ability that isn\'t a mana ability"), a creature "activating" an ability, "enters from your hand" (a creature that is cast enters from the stack: the author says which is meant), "attacks another player", and a list of events whose effect speaks of "it", "that creature" or "they", or that ends in "during your turn". (Read: sacrifices, discards, counters put on and removed, cards exiled, leaving a graveyard or put into one from a library, life lost, abilities activated, lands played, spells and lands played from exile, "enters from exile", attacks counted or told from the defending side, noncombat damage, "X or Y" lists of events, and "When ... this turn" inside an effect: grammar/triggerEvents.ts.)',
+    example: "Whenever you activate an ability that isn't a mana ability, put a +1/+1 counter on ~.",
+    survey: 4,
+    compiledAs: 'partial: the first event is the trigger and the words after it are a manual step; unread when no event reads',
   },
   {
     id: 'named-cards',
@@ -257,7 +281,7 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'cast-permissions',
-    what: 'Casting as though it had flash, and casting or playing from a zone by a static ability that is enforced (CR 601.3). RuleModIR castFrom and mustBlock are read but not enforced.',
+    what: 'Casting as though it had flash, and casting or playing from a zone by a static ability that is enforced (CR 601.3). RuleModIR castFrom is read but not enforced.',
     example: 'You may cast creature spells as though they had flash.',
     survey: 5,
     compiledAs: 'unread',

@@ -374,3 +374,34 @@ describe('the question panel', () => {
     expect(p.sent.at(-1)).toEqual({ t: 'rules', action: { t: 'answer', prompt: 'p9', answer: { k: 'vote', choice: 0 } }, v: 5 });
   });
 });
+
+describe('costs and requirements of combat in the prompts (CR 508.1g, 509.1c-d)', () => {
+  const two = { mana: [{ kind: 'generic', n: 2 }] as never, parts: [] };
+
+  it('an attacker that costs something says so on its chip, and one that must block or costs something on its row', () => {
+    const a = panel(prompt({ k: 'attackers', options: [{ id: 'a1', targets: [{ player: 1 }], costs: [two] }, { id: 'a2', targets: [{ player: 1 }] }], must: [] }, { k: 'attackers', attacks: [] }));
+    expect(chips(a.root, 'Dawn Recruit (costs {2})')).toHaveLength(1);
+    expect(chips(a.root, 'Dawn Recruit')).toHaveLength(1);
+    const b = panel(prompt({ k: 'blockers', options: [{ id: 'a1', canBlock: ['b1'], maxBlocks: 1, must: true }, { id: 'a2', canBlock: ['b1'], maxBlocks: 1, cost: two }] }, { k: 'blockers', blocks: [] }));
+    expect(b.root.textContent).toContain('Dawn Recruit (must block)');
+    expect(b.root.textContent).toContain('Dawn Recruit (costs {2})');
+  });
+
+  it('the cost of a declaration can be refused: the declaration is taken back; the big button pays the plan', () => {
+    const p = panel(prompt({ k: 'pay', cost: two, plan: PLAN, declaring: 'attack' }, { k: 'pay', plan: PLAN }));
+    expect(p.label()).toBe('Pay');
+    p.root.button("Don't pay: choose again").click();
+    expect(p.answer()).toEqual({ k: 'pay', plan: null, back: true });
+    // A payment for a spell has no such button.
+    const cast = panel(prompt({ k: 'pay', cost: two, plan: PLAN }, { k: 'pay', plan: PLAN }));
+    expect(cast.root.elements().some((el) => el.tagName === 'button' && el.textContent.startsWith("Don't pay"))).toBe(false);
+  });
+
+  it('with no way to pay it, the big button takes the declaration back instead of cancelling a cast', () => {
+    const p = panel(prompt({ k: 'pay', cost: two, plan: null, declaring: 'block' }, { k: 'pay', plan: null, back: true }));
+    expect(p.root.textContent).toContain("or don't pay and choose again");
+    expect(p.label()).toBe("Don't pay");
+    p.primary();
+    expect(p.answer()).toEqual({ k: 'pay', plan: null, back: true });
+  });
+});
