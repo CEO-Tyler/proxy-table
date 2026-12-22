@@ -7,6 +7,7 @@ import { matchBody } from '../layers.js';
 import type { Answer, Prompt } from '../prompts.js';
 import type { MoveRequest, ObjId, Seat } from '../state.js';
 import { emit } from '../events.js';
+import { nextInt } from '../rng.js';
 import { drawCards, searchForbidden } from '../playerRules.js';
 import { findObject, zoneList } from '../state.js';
 import * as zones from '../zones.js';
@@ -62,6 +63,20 @@ export function discard(run: Run, step: CountStep, answers: Answer[] | null): Ou
   const only = step.op === 'discard' ? step.filter : undefined;
   const handOf = (seat: Seat): ObjId[] => (only === undefined ? [...zoneList(state, 'hand', seat)]
     : allChars(state, run.lib, 'hand').filter((d) => d.owner === seat && matchBody(state, { ...only, controller: 'any' }, d, seat, run.self)).map((d) => d.id));
+  if (step.op === 'discard' && step.random) {
+    // CR 701.9b: at random. The generator picks among the cards that could be discarded; the
+    // cards are seen only as they reach the graveyard, like any discard.
+    const all: ObjId[] = [];
+    for (const seat of seats) {
+      const hand = handOf(seat);
+      const take = Math.min(n, hand.length);
+      if (take === 0) continue;
+      emit(state, 'public', { k: 'random', seat, what: 'discard', obj: run.obj.id, n: take });
+      for (let k = 0; k < take; k++) all.push(...hand.splice(nextInt(state, hand.length), 1));
+    }
+    memo.them = moveNoted(run, 'discarded', all, 'graveyard', 'discard');
+    return 'next';
+  }
   if (!answers) {
     // CR 701.9a, 101.4a: each player chooses in secret, all at once.
     const prompts: Prompt[] = [];

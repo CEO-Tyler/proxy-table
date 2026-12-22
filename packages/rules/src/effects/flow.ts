@@ -11,7 +11,10 @@ import { newId, nextInt } from '../rng.js';
 import { condition } from '../triggers.js';
 import * as zones from '../zones.js';
 import type { Out, Run, StepOf } from './context.js';
-import { askFor, derivedOf, describe, filterEnv, players, quantity, sourceDerived } from './context.js';
+import { MANUAL, askFor, derivedOf, describe, filterEnv, players, quantity, sourceDerived, whole } from './context.js';
+
+/** The most coins one instruction flips: each is a line in the log. */
+const MAX_FLIPS = 100;
 import { damagedObjects, mostDealtTo, resultItems } from './results.js';
 
 export function ifStep(run: Run, step: StepOf<'if'>, answers: Answer[] | null): Out {
@@ -34,8 +37,22 @@ export function ifStep(run: Run, step: StepOf<'if'>, answers: Answer[] | null): 
 export function flip(run: Run, step: StepOf<'flip'>): Out {
   const { state } = run;
   // CR 705.2: the seeded generator flips; the player who flips wins or loses.
-  const won = nextInt(state, 2) === 1;
-  emit(state, 'public', { k: 'coin', seat: run.you, won });
+  const once = (): boolean => {
+    const won = nextInt(state, 2) === 1;
+    emit(state, 'public', { k: 'coin', seat: run.you, won });
+    return won;
+  };
+  if (step.n !== undefined) {
+    // "Flip a coin three times": each flip is its own, and the flips won are counted ("for each flip you won").
+    const n = whole(quantity(run, step.n));
+    if (n === null || n > MAX_FLIPS) return MANUAL('Flip the coins (the engine could not work out how many).');
+    let wins = 0;
+    for (let k = 0; k < n; k++) if (once()) wins += 1;
+    run.st.bindings.flipsWon = { n: wins };
+    return 'next';
+  }
+  const won = once();
+  run.st.bindings.flipsWon = { n: won ? 1 : 0 };
   return (won ? step.win : step.lose)?.steps ?? [];
 }
 

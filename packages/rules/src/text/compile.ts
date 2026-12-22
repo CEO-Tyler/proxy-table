@@ -29,6 +29,7 @@ import { settleInstead } from './grammar/instead.js';
 import { RULES_WORDS } from './grammar/vocab.js';
 import { conditionText, effectText } from './explain.js';
 import { numberOthers, settleMore } from './settleMore.js';
+import { settleChance } from './settleChance.js';
 import type { KeywordRead } from './grammar/keyword.js';
 import { keywordRead } from './grammar/keyword.js';
 import { affected, entersReplacement, entersTappedUnless, spellRule, staticAbility } from './grammar/static.js';
@@ -487,7 +488,9 @@ function settleInsteadOf(body: AbilityBody): AbilityBody {
 }
 
 function finish(unsettled: AbilityBody, span: Span, extraWhy?: string): AbilityIR {
-  const body = settleMore(settleThatPlayer(unsettled), span.text);
+  const more = settleMore(settleThatPlayer(unsettled), span.text);
+  // Dice, random picks, chosen values and divided amounts, checked as a whole (settleChance.ts).
+  const body = more === null ? null : settleChance(more);
   if (body === null) return unread(span.text, span, 'a description the engine cannot judge here');
   const numbered = settleThisWay(settleResults(settleInsteadOf(numberTargets(body))), { conditionText, effectText });
   const draft = { ...numbered, conf: 'understood', span } as AbilityIR;

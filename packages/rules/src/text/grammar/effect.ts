@@ -27,6 +27,7 @@ import { moreClauses } from './others.js';
 import { combatClause, combatSentences, noPrevention, unpreventable } from './combatRules.js';
 import { lifeOfTargets, movesThisWay } from './thisWay.js';
 import { foldInstead } from './instead.js';
+import { chanceClauses, chanceSentences, rollTable } from './chance.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -332,7 +333,7 @@ function cardFilter(f: NonNullable<Extract<StepIR, { op: 'dig' }>['filter']>): N
 }
 
 /** Instructions that run over a full stop; effectBody tries them at the start of each sentence. */
-const acrossSentences: P<Steps> = alt(impulse, dig, combatSentences);
+const acrossSentences: P<Steps> = alt(impulse, dig, combatSentences, chanceSentences);
 
 /** An invented keyword action the cards explain in reminder text: "loot", "recruit twice". */
 const actionWord: P<Steps> = (toks, i, c) => {
@@ -370,6 +371,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   map(seq(objectRef, lit('becomes tapped')), ([what]) => one({ op: 'tap', what })),
   zoneMoves, sacrifice, fight, control, search, shuffle, attach, goad, playerSacrifices, oneShotRule, transform, choices,
   ...moreClauses,
+  ...chanceClauses,
   lazy(() => playerSteps),
   combatClause,
 );
@@ -578,6 +580,9 @@ function amend(steps: readonly StepIR[], f: (last: StepIR) => StepIR | null): St
  * an Add, and activation limits. Never fails: what is not read becomes manual steps.
  */
 export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, from = 0, to = toks.length): EffectRead {
+  // A roll with its results table (CR 706.3): each row is read as an effect of its own (chance.ts).
+  const table = rollTable(toks, c, from, to, (s, e) => effectBody(text, toks, c, s, e).steps);
+  if (table) return { steps: table };
   const out: EffectRead = { steps: [] };
   const all = toks.slice(0, to);
   let skipTo = from;

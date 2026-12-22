@@ -103,6 +103,7 @@ an entry. The executors live in `effects/`, one file per group of ops:
 | `mana.ts` | addMana |
 | `damage.ts` | gainLife, loseLife, damage, fight, prevent |
 | `choices.ts` | modal, may, choosePlayer, chooses |
+| `chance.ts` | roll, chooseValue (a die from the seeded generator; a number or a word chosen as the effect resolves) |
 | `flow.ts` | if, flip, delayed, `_reflexive` (the trigger a "when you do" leaves) |
 | `pick.ts` | `_pick` (the choice a "one of them" leaves, `Ref` `oneOf`) |
 | `counterspells.ts` | counter, pay |
@@ -1172,6 +1173,38 @@ Rules knowingly simplified in this batch:
 
 Simplified on purpose: "choose another player" is "choose an opponent" (no teams, CR 102.2-3); an
 object a player chooses among somebody else's permanents is still by hand.
+
+Chance, chosen values and divided amounts (`effects/chance.ts`, `division.ts`, `random.ts`,
+`keywordCounters.ts`; reader in `text/grammar/chance.ts`, `chanceWords.ts`, `text/settleChance.ts`):
+
+- Every random number is `rng.nextInt` on the state, and every roll, flip and random pick is a
+  public event with a log line (`roll`, `coin`, `random`), so the same seed plays the same game.
+- `roll` (CR 706) rolls one die and binds `rolled`; what the card does with the result is the
+  instructions after it. A results table (CR 706.3) has no op of its own: `split.ts` joins the
+  rows to the line that rolls and each row becomes an `if` that compares `rolled`; rows that
+  leave the die, meet another row, or are not read leave the whole table unread or by hand.
+- `flip.n` flips several times (CR 705) and binds `flipsWon` ("for each flip you won").
+- `chooseValue` (CR 608.2d) asks for a number in a range or one of a list (the `chooseNumber`
+  and `chooseType` prompts), emits `choice` and binds `chosenValue` (the number, or the place
+  of the word); "create a token of the chosen type" is one `if` per word. `grant.oneOf` ("gains
+  your choice of flying, vigilance, or lifelink") and `counters.kinds` ("your choice of a
+  flying, lifelink, or indestructible counter") ask the same way.
+- `discard.random` (CR 701.9b) lets the generator pick; the cards are seen only as they reach
+  the graveyard. `modal.random` ("choose one at random —") draws among the modes that could be
+  chosen (CR 700.2a) as the spell is cast or the ability put on the stack, with nothing asked.
+- A divided amount (`damage.divide`, `counters.divide`, CR 601.2d) is announced right after the
+  targets, each target at least 1, for spells, activated and triggered abilities alike
+  (`division.ts`; `StackData.division`, event `divided`). The number of targets is capped by the
+  amount. On resolution an illegal target gets nothing and its share goes to nobody (CR 608.2b).
+  The amount must be known then (a number or X); any other divided amount stays unread.
+- Keyword counters (CR 122.1b): a flying, first strike, double strike, deathtouch, exalted, haste,
+  hexproof, indestructible, lifelink, menace, reach, shadow, trample or vigilance counter gives
+  its keyword in layer 6 (CR 613.1f), with origin rule `counter:<kind>`.
+
+Simplified on purpose: a keyword counter's ability is added as layer 6 begins, so an effect
+that removes all abilities always removes it, also when the counter came later (by timestamp it
+would stay). A roll with a modifier ("roll a d20 and add ..."), several dice at once, rerolls,
+and "a card at random" from a zone other than a hand are by hand.
 
 - The Stage 6 keyword batch (§3.4); DFC transform (712; the homemade data has 30 transform cards); planeswalker loyalty (606); sagas (715); monarch (726) if wanted.
 - Template growth driven by corpus.md.

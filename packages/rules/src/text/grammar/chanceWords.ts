@@ -1,0 +1,40 @@
+// Words about dice, coins and values chosen on resolution that other sub-grammars need: amounts
+// ("the result", "the chosen number", "for each flip you won") and conditions about them
+// (CR 705, 706, 608.2d). The instructions themselves are in chance.ts; the executors bind the
+// numbers (effects/chance.ts, effects/flow.ts) and text/settleChance.ts checks that an amount is
+// only spoken of after the instruction that makes it.
+import type { Comparison, ConditionIR, Quantity } from '../../ir.js';
+import type { P } from './kit.js';
+import { alt, lit, map, number, opt, seq, word } from './kit.js';
+
+/** The names the executors bind on the stack object. */
+export const ROLLED = 'rolled';
+export const CHOSEN_VALUE = 'chosenValue';
+export const FLIPS_WON = 'flipsWon';
+
+const result: P<Quantity> = map(alt(lit('the result'), lit('the number rolled'), lit('the roll')), () => ({ bound: ROLLED }));
+const chosen: P<Quantity> = map(alt(lit('the chosen number'), lit('the number you chose'), lit('the number chosen')), () => ({ bound: CHOSEN_VALUE }));
+
+/** "the result", "the chosen number", "the number of flips you won": numbers an earlier instruction of the effect made. */
+export const chanceAmount: P<Quantity> = alt<P<Quantity>[]>(
+  result, chosen,
+  map(alt(lit('the number of flips you won'), lit('the number of coin flips you won')), () => ({ bound: FLIPS_WON })),
+);
+
+/** "for each flip you won". */
+export const forEachFlip: P<Quantity> = map(alt(lit('for each flip you won'), lit('for each coin flip you won'), lit('for each flip won')), () => ({ bound: FLIPS_WON }));
+
+const cmpAfter: P<Comparison> = alt(
+  map(alt(lit('or greater'), lit('or more'), lit('or higher')), () => '>=' as const),
+  map(alt(lit('or less'), lit('or fewer'), lit('or lower')), () => '<=' as const),
+);
+const equals = alt(word('equals', 'matches'), lit('is equal to'), lit('is the same as'), word('is'));
+
+/** "the result equals the chosen number", "the result is 10 or greater", "you rolled a 6": inside an effect, after the roll. */
+export const chanceCondition: P<ConditionIR> = alt<P<ConditionIR>[]>(
+  map(seq(result, equals, chosen), ([a, , b]) => ({ c: 'compare' as const, a, cmp: '=' as const, b })),
+  map(seq(chosen, equals, result), ([b, , a]) => ({ c: 'compare' as const, a, cmp: '=' as const, b })),
+  map(seq(result, word('is'), number, opt(cmpAfter)), ([a, , n, cmp]) => ({ c: 'compare' as const, a, cmp: cmp ?? ('=' as const), b: n })),
+  map(seq(result, word('is'), word('greater', 'less'), word('than'), number), ([a, , how, , n]) => ({ c: 'compare' as const, a, cmp: how === 'greater' ? '>' as const : '<' as const, b: n })),
+  map(seq(lit('you rolled'), opt(word('a', 'an')), number, opt(cmpAfter)), ([, , n, cmp]) => ({ c: 'compare' as const, a: { bound: ROLLED }, cmp: cmp ?? ('=' as const), b: n })),
+);
