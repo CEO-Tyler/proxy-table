@@ -41,4 +41,9 @@ const holder: P<Ref> = alt<P<Ref>[]>(
 );
 
 /** "for each +1/+1 counter on it", "for each charge counter on ~": as many as there are when the instruction runs (CR 608.2h). */
-export const forEachCounter: P<Quantity> = map(seq(lit('for each'), counterKind, word('counter'), word('on'), holder), ([, kind, , , on]) => ({ countersOn: on, kind }));
+export const forEachCounter: P<Quantity> = alt<P<Quantity>[]>(
+  map(seq(lit('for each'), counterKind, word('counter'), word('on'), holder), ([, kind, , , on]) => ({ countersOn: on, kind })),
+  // "for each counter on it", "for each counter it had": counters of every kind together (kind '*').
+  map(seq(lit('for each counter on'), holder), ([, on]) => ({ countersOn: on, kind: '*' })),
+  map(seq(lit('for each counter'), alt(word('it'), lit('that (creature|permanent)')), word('had', 'has')), () => ({ countersOn: { t: 'it' as const }, kind: '*' })),
+);

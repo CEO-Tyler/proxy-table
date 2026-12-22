@@ -16,7 +16,8 @@ const dash = opt(alt(punct('—'), punct('-'), punct(':')));
 /** CR 702.16a: "from <quality>": a colour, or a kind of object. "everything" has no filter. */
 const protectionQuality: P<ObjectFilter> = alt<P<ObjectFilter>[]>(
   tok((tk) => (tk.k === 'word' && COLOR_WORDS[tk.w] ? { colors: [COLOR_WORDS[tk.w]] } as ObjectFilter : null)),
-  map(filterPhrase, (f) => f.f),
+  // rules.ts judges the quality with nothing to compare with and no library: counters, damage and colours only.
+  map(filterPhrase, (f) => (f.f.attached || f.f.inCombatWith || f.f.powerVs || f.f.notRef ? null : f.f)),
 );
 
 /** The rest of the line, verbatim, for "Partner with <name>" (CR 702.124j). */

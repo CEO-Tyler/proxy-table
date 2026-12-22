@@ -1,0 +1,221 @@
+// The last word on filters and amounts that speak of another object (ir.ts ObjectFilter powerVs,
+// notRef, inCombatWith, attached; Ref oneOf; Quantity minus): each is kept only where the engine
+// can judge it, and what "it", "the difference" and "the sacrificed creature" mean is settled from
+// the ability around them. Anything else goes back to the players: the ability unread, or the one
+// instruction by hand. compile.ts calls settleMore as an ability is finished.
+import type { ConditionIR, EffectIR, ObjectFilter, Quantity, Ref, StepIR, TriggerIR } from '../ir.js';
+import { effectText } from './explain.js';
+import { DIFFERENCE, SACRIFICED } from './grammar/quantity.js';
+
+type Rec = Record<string, unknown>;
+const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** "creatures other than target creature": the target inside the filter is one of the ability's targets (CR 115.1); it takes the next number. */
+export function numberOthers(r: Ref, next: () => number): Ref {
+  if (r.t !== 'each' || r.filter.notRef?.t !== 'target') return r;
+  return { ...r, filter: { ...r.filter, notRef: { ...r.filter.notRef, i: next() } } };
+}
+
+/** The filter fields that look at the game around the object, wherever they are under v. A step's counters ({kind, n: number}) are not a filter's. */
+function moreFields(v: unknown, out: Set<string> = new Set()): Set<string> {
+  if (Array.isArray(v)) { for (const x of v) moreFields(x, out); return out; }
+  if (!isRec(v)) return out;
+  for (const [k, x] of Object.entries(v)) {
+    if (x === undefined) continue;
+    if (k === 'powerVs' || k === 'notRef' || k === 'inCombatWith' || k === 'attached' || k === 'anyOf' || k === 'damaged' || k === 'colorCount') out.add(k);
+    else if (k === 'counters' && isRec(x) && typeof x.kind === 'string' && (x.n === undefined || Array.isArray(x.n))) out.add(k);
+    moreFields(x, out);
+  }
+  return out;
+}
+
+/** The references the comparing fields name, wherever they are under v. */
+function comparedWith(v: unknown, out: Ref[] = []): Ref[] {
+  if (Array.isArray(v)) { for (const x of v) comparedWith(x, out); return out; }
+  if (!isRec(v)) return out;
+  for (const [k, x] of Object.entries(v)) {
+    if (k === 'powerVs' && isRec(x)) out.push(x.of as Ref);
+    else if ((k === 'notRef' || k === 'inCombatWith') && isRec(x)) out.push(x as Ref);
+    comparedWith(x, out);
+  }
+  return out;
+}
+
+/** v with every "it" a comparing field names read as the source ("with greater power than its own" on "whenever ~ blocks a creature"). */
+function itIsSelf<T>(v: T): T {
+  if (Array.isArray(v)) return v.map(itIsSelf) as T;
+  if (!isRec(v)) return v;
+  const self = (x: unknown): unknown => (isRec(x) && x.t === 'it' ? { t: 'self' } : x);
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => {
+    if (k === 'powerVs' && isRec(x)) return [k, { ...x, of: self(x.of) }];
+    if (k === 'notRef' || k === 'inCombatWith') return [k, self(x)];
+    return [k, itIsSelf(x)];
+  })) as T;
+}
+
+/** Whether a comparison under v is of two different stats with "its": the described object's own other stat (CR 208). */
+function ownStat(v: unknown): boolean {
+  if (Array.isArray(v)) return v.some(ownStat);
+  if (!isRec(v)) return false;
+  return Object.entries(v).some(([k, x]) => (k === 'powerVs' && isRec(x) && isRec(x.of) && x.of.t === 'it' && x.ofStat !== undefined) || ownStat(x));
+}
+
+/**
+ * Whether a description under v asks a card outside the battlefield for what only a permanent has
+ * (CR 122.1, 120.3): "exile target creature card from a graveyard with a memory counter on it"
+ * puts the counter on the card, it does not look for one.
+ */
+function offBattlefield(v: unknown): boolean {
+  if (Array.isArray(v)) return v.some(offBattlefield);
+  if (!isRec(v)) return false;
+  if (typeof v.zone === 'string' && v.zone !== 'battlefield' && (v.counters !== undefined || v.damaged !== undefined || v.attached !== undefined || v.inCombatWith !== undefined)) return true;
+  return Object.values(v).some(offBattlefield);
+}
+
+/** v with "it" in the description of a target read as the source: the targets of an activated ability are chosen before anything else is "it" (CR 602.2b). */
+function itIsSelfInTargets<T>(v: T): T {
+  if (Array.isArray(v)) return v.map(itIsSelfInTargets) as T;
+  if (!isRec(v)) return v;
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'req' ? itIsSelf(x) : itIsSelfInTargets(x)])) as T;
+}
+
+/** What a trigger or a condition can look at besides the object (triggers.ts moreEnv): the source and what it is attached to. */
+const seenFromSource = (v: unknown): boolean => comparedWith(v).every((r) => r.t === 'self' || r.t === 'enchanted' || r.t === 'equipped');
+const only = (v: unknown, ...allowed: string[]): boolean => [...moreFields(v)].every((k) => allowed.includes(k));
+
+/** Trigger events that say which player "that player" is (triggers.ts binds it), as compile.ts has them. */
+const NAMES_A_PLAYER: readonly string[] = ['cast', 'draws', 'gainsLife', 'step', 'mills'];
+const namesPlayer = (w: TriggerIR | undefined): boolean =>
+  w !== undefined && (NAMES_A_PLAYER.includes(w.ev) || (w.ev === 'dealsDamage' && !w.victim && w.whose !== undefined));
+
+/** The parts of an instruction that are groups of instructions of their own. */
+const NESTED = ['body', 'ifYouDo', 'whenYouDo', 'ifYouDont', 'then', 'otherwise', 'win', 'lose'] as const;
+
+interface Around {
+  when?: TriggerIR;
+  /** Exactly one permanent is sacrificed to pay for the ability, or was by the instruction this one hangs on. */
+  sacrificed: boolean;
+  /** The instruction before made several objects "it" (it spoke of each of a kind). */
+  eachIt?: boolean;
+}
+
+const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+const byHand = (s: StepIR): StepIR => ({ op: 'manual', text: cap(effectText({ steps: [s] })) });
+
+/** One sacrifice of one permanent by the controller ("sacrifice an artifact"). */
+function oneSacrifice(e: EffectIR | undefined): boolean {
+  const s = e?.steps.length === 1 ? e.steps[0] : undefined;
+  return s !== undefined && s.op === 'playerSacrifices' && s.who === 'you' && s.n === 1 && !s.all;
+}
+
+/** "the difference" after "blocked by a creature with toughness less than its power": the greater number less the smaller (CR 107.1b). */
+function differenceOf(when: TriggerIR | undefined): Quantity | null {
+  const vs = when?.opposing?.powerVs;
+  if (!vs || vs.of.t !== 'self' || (vs.cmp !== '<' && vs.cmp !== '>')) return null;
+  const stat = vs.stat ?? 'power';
+  // "It" is the creature on the other side (triggers.ts binds it when the trigger has opposing).
+  const theirs: Quantity = { stat, of: { t: 'it' } };
+  const mine: Quantity = { stat: vs.ofStat ?? stat, of: { t: 'self' } };
+  return vs.cmp === '<' ? { minus: [mine, theirs] } : { minus: [theirs, mine] };
+}
+
+function replaceDifference<T>(v: T, q: Quantity): T {
+  if (Array.isArray(v)) return v.map((x) => replaceDifference(x, q)) as T;
+  if (!isRec(v)) return v;
+  if (v.bound === DIFFERENCE) return q as T;
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, replaceDifference(x, q)])) as T;
+}
+
+function settleSteps(steps: readonly StepIR[], around: Around): StepIR[] {
+  return steps.map((step, index): StepIR => {
+    const rec = step as unknown as Rec;
+    const before = steps[index - 1];
+    around = { ...around, eachIt: before !== undefined && before.op === 'grant' && before.what.t === 'each' };
+    // The instruction itself, without the groups of instructions it carries: those are settled one by one.
+    const own = JSON.stringify(Object.fromEntries(Object.entries(rec).filter(([k]) => !(NESTED as readonly string[]).includes(k) && k !== 'modes')));
+    let out: StepIR = step;
+    if (own.includes('"eachOtherOpponent"') && !namesPlayer(around.when)) return byHand(step);
+    // "One of them" is one of the cards of the event (effects/pick.ts finds them): only a mill event keeps them together.
+    if (own.includes('"t":"oneOf"') && !(around.when?.ev === 'mills' && around.when.oneOrMore)) return byHand(step);
+    if (own.includes('"name":"' + SACRIFICED + '"') && !around.sacrificed) return byHand(step);
+    if (own.includes('"bound":"' + DIFFERENCE + '"')) {
+      const q = differenceOf(around.when);
+      if (q === null) return byHand(step);
+      out = replaceDifference(out, q);
+    }
+    // A permanent that has left the battlefield is in combat with nothing (CR 506.4): what it "was blocking" is not known any more.
+    const gone = around.when !== undefined && (around.when.ev === 'dies' || around.when.ev === 'leaves');
+    if (gone && own.includes('"inCombatWith"')) return byHand(step);
+    // "with power greater than its toughness": its own, which no field says.
+    if (ownStat(JSON.parse(own))) return byHand(step);
+    if (offBattlefield(JSON.parse(own))) return byHand(step);
+    // "Each creature ... gets +X/+X, where X is that creature's power": a different number for each.
+    if ((step.op === 'pump' || step.op === 'counters') && around.eachIt && own.includes('"stat"') && /"of":\{"t":"it"\}/.test(own)) return byHand(step);
+    const next = { ...(out as unknown as Rec) };
+    for (const k of NESTED) {
+      const e = next[k];
+      if (!isRec(e) || !Array.isArray(e.steps)) continue;
+      const after = k === 'ifYouDo' && step.op === 'may' && oneSacrifice(step.body);
+      next[k] = { ...e, steps: settleSteps(e.steps as StepIR[], k === 'whenYouDo' ? { sacrificed: false } : { ...around, sacrificed: around.sacrificed || after }) };
+    }
+    if (Array.isArray(next.modes)) next.modes = (next.modes as EffectIR[]).map((m) => ({ ...m, steps: settleSteps(m.steps, around) }));
+    return next as unknown as StepIR;
+  });
+}
+
+const WORDS = /"(?:powerVs|notRef|inCombatWith|attached|anyOf|damaged|colorCount|counters)"|"t":"oneOf"|"eachOtherOpponent"|"bound":"difference"|"name":"sacrificed"|"op":"grant"/;
+
+/**
+ * The ability with those fields settled; null when it has one the engine could not judge where it
+ * stands, and the whole ability is then left unread.
+ */
+export function settleMore<T extends { kind: string }>(body: T, text = ''): T | null {
+  if (!WORDS.test(JSON.stringify(body))) return body;
+  const b = body as unknown as Rec;
+  // "Each other opponent" needs an event that names a player: only an instruction can have one.
+  if (body.kind !== 'triggered' && body.kind !== 'activated' && body.kind !== 'spell' && JSON.stringify(body).includes('"eachOtherOpponent"')) return null;
+  switch (body.kind) {
+    case 'static': {
+      for (const mod of (b.mods ?? []) as Rec[]) {
+        if (isRec(mod.rule)) {
+          // rules.ts and mana.ts judge these without the library or anything to compare with.
+          const k = mod.rule.k;
+          if (k === 'costChange' || k === 'castFrom' ? !only(mod, 'colorCount') : !only(mod, 'counters', 'damaged', 'colorCount', 'anyOf')) return null;
+        } else if (!only({ affected: mod.affected }, 'attached', 'counters', 'damaged', 'colorCount', 'anyOf') || !only({ modify: mod.modify }, 'attached', 'counters', 'damaged', 'colorCount', 'anyOf')) return null;
+      }
+      return only({ cond: b.cond }, 'attached', 'counters', 'damaged', 'colorCount', 'anyOf') ? body : null;
+    }
+    case 'triggered': {
+      const first = b.when as TriggerIR;
+      const cond = b.ifCond as ConditionIR | undefined;
+      const mine = first.filter?.nameIsSelf === true;
+      const hasIt = comparedWith({ when: first, cond }).some((r) => r.t === 'it');
+      if (hasIt && !mine) return null;
+      // "with toughness less than its power" is the described creature's own power, which no field
+      // says; "than his power" on a card that calls its creature "he" is the source's.
+      if (hasIt && ownStat({ when: first, cond }) && !/\bthan (?:his|her) (?:power|toughness)\b/i.test(text)) return null;
+      const when = hasIt ? itIsSelf(first) : first;
+      const ifCond = hasIt && cond ? itIsSelf(cond) : cond;
+      if (!seenFromSource({ when, ifCond }) || moreFields({ when, ifCond }).has('notRef') || offBattlefield({ when, ifCond })) return null;
+      const effect = b.effect as EffectIR;
+      return { ...b, when, ...(ifCond ? { ifCond } : {}), effect: { ...effect, steps: settleSteps(effect.steps, { when, sacrificed: false }) } } as unknown as T;
+    }
+    case 'activated': {
+      const cost = b.cost as { parts?: { k?: string; n?: unknown }[] } | undefined;
+      // costs.ts judges what may be paid with mana.ts' small matcher.
+      if (!only({ cost }, 'colorCount', 'counters', 'damaged') || !seenFromSource({ cond: b.cond })) return null;
+      const sacs = (cost?.parts ?? []).filter((p) => p.k === 'sacrifice');
+      const effect = itIsSelfInTargets(b.effect as EffectIR);
+      return { ...b, effect: { ...effect, steps: settleSteps(effect.steps, { sacrificed: sacs.length === 1 && (sacs[0]?.n === undefined || sacs[0]?.n === 1) }) } } as unknown as T;
+    }
+    case 'spell': {
+      const effect = b.effect as EffectIR;
+      return { ...b, effect: { ...effect, steps: settleSteps(effect.steps, { sacrificed: false }) } } as unknown as T;
+    }
+    // Keywords with a description (protection), replacement effects: their matchers do not know these fields.
+    default: return moreFields(body).size === 0 ? body : null;
+  }
+}
+
+/** For tests: whether a filter uses any of the fields this file settles. */
+export const usesMore = (f: ObjectFilter): boolean => moreFields({ f }).size > 0;

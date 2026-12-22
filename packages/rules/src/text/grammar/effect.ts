@@ -21,6 +21,7 @@ import { damageRecipient, eachRef, itRef, objectRef, target } from './target.js'
 import { carriedSubject, discardsHand, playerSacrifices, search, shuffle } from './thirdPerson.js';
 import { tokenPhrase } from './token.js';
 import { zoneMoves } from './zoneMove.js';
+import { moreClauses } from './others.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -363,6 +364,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   verbRef('destroy', 'destroy'), verbRef('exile', 'exile'), verbRef('tap', 'tap'), verbRef('untap', 'untap'), verbRef('counter', 'counter'), tapOrUntap,
   map(seq(objectRef, lit('becomes tapped')), ([what]) => one({ op: 'tap', what })),
   zoneMoves, sacrifice, fight, control, search, shuffle, attach, goad, playerSacrifices, oneShotRule, transform, choices,
+  ...moreClauses,
 );
 
 /** Words between clauses: ", then", "and", ",". Filler words cost nothing (docs section 3.1). */
