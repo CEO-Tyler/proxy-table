@@ -8,7 +8,10 @@
 // action and the card (docs/RULES-ENGINE.md, testing). RULES_PROPERTY_RUNS=300 for a long run.
 import { describe, expect, it } from 'vitest';
 import { play } from './testing/games.js';
+import { written } from './testing/play.js';
 import { MEDDLING } from './testing/player.js';
+import type { CardSpec } from './testing/scenario.js';
+import { secretDeck } from './testing/table.js';
 
 const RUNS = Math.max(1, Number(process.env.RULES_PROPERTY_RUNS ?? '') || 4);
 const ACTIONS = 160;
@@ -39,4 +42,57 @@ describe('no seat is ever shown a card hidden from it', () => {
     expect(failures.length).toBeGreaterThan(0);
     expect(failures.every((f) => f.includes('is sent an event holding the id of a hidden card'))).toBe(true);
   }, 120_000 + RUNS * 15_000);
+
+  // The looks, reveals and searches of effects/looks.ts and effects/cards.ts, cast again and again
+  // by the random player: two copies of each wording in every deck, each card with a secret name of
+  // its own. What each look should show to whom is stated card by card in hiddenLooks.test.ts; here
+  // the views, events and log lines of whole games must agree with what the state says was shown.
+  const LOOKS = [
+    'Look at the top three cards of your library and put them back in any order.',
+    "Look at the top two cards of target opponent's library and put them back in any order.",
+    "Look at target opponent's hand.",
+    'Target opponent reveals their hand.',
+    "Reveal the top card of your library. If it's a creature card, put it into your hand.",
+    'Reveal cards from the top of your library until you reveal a creature card. Put that card into your hand and the rest on the bottom of your library in a random order.',
+    'Search your library for a card, then shuffle and put that card on top.',
+    'Search your library for two basic land cards, reveal and put one of them into your hand and other onto the battlefield, then shuffle.',
+    'Search your hand, graveyard, and/or library for a creature card and put it onto the battlefield. If you search your library this way, shuffle.',
+    'Exile up to two cards from a graveyard.',
+    'Look at the top card of your library. You may put that card into your graveyard.',
+  ];
+  /** A small deck that is half looks: the secret deck's commander, some of its lands and plain creatures, and the cards above twice. */
+  const lookDeck = (seat: number): CardSpec[] => {
+    const stock = secretDeck(seat);
+    const lands = stock.filter((c) => c.card.typeLine.startsWith('Basic Land')).slice(0, 14);
+    const plain = stock.filter((c) => !c.commander && c.card.typeLine.startsWith('Creature') && c.card.text === '').slice(0, 8);
+    return [...stock.filter((c) => c.commander), ...lands, ...plain, ...looks(seat)];
+  };
+  const looks = (seat: number): CardSpec[] => [
+    ...[...LOOKS, ...LOOKS].map((text, i) => {
+      const card = written('S' + seat + '-C9' + String(i).padStart(2, '0'), 'Sorcery', '{1}', text);
+      if (card.extra.some((a) => a.conf !== 'understood')) throw new Error('not read: ' + text);
+      return card;
+    }),
+  ];
+
+  it('holds with the looks, reveals and searches cast over and over', () => {
+    const failures: string[] = [];
+    let reveals = 0;
+    let shuffles = 0;
+    let asked = 0;
+    const runs = RUNS;
+    for (let i = 0; i < runs; i++) {
+      const players = 2 + (i % 3);
+      const g = play({ seed: 4000 + i, actions: ACTIONS * 2, player: MEDDLING, secret: true, decks: Array.from({ length: players }, (_, seat) => lookDeck(seat)) });
+      failures.push(...g.broken.hidden, ...g.broken.invariants, ...g.broken.defaults, ...g.broken.control, ...g.broken.offered);
+      reveals += g.events.filter((e) => e.e.k === 'reveal').length;
+      shuffles += g.events.filter((e) => e.e.k === 'shuffle').length;
+      asked += g.kinds.answer ?? 0;
+    }
+    expect(failures).toStrictEqual([]);
+    // The looks did happen, to the table and in private.
+    console.log('hidden-information games with looks:', JSON.stringify({ runs, reveals, shuffles, asked }));
+    expect(reveals).toBeGreaterThan(runs * 3);
+    expect(shuffles).toBeGreaterThan(runs);
+  }, 240_000 + RUNS * 30_000);
 });
