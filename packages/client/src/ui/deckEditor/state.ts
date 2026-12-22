@@ -22,10 +22,12 @@ export interface EditorPrefs {
   /** Widths of the middle and right columns, in pixels. */
   infoWidth: number;
   deckWidth: number;
-  panels: { type: string; option: string }[];
+  panels: { type: string; option: string; hideMain?: boolean; hideRows?: boolean }[];
   includeSideboard: boolean;
   lastDeck: string | null;
   hidden: string[];
+  /** Whether the deck's comments, format, banner card and tags are unfolded; null until the player chooses (then it goes by the window's height). */
+  detailsOpen: boolean | null;
 }
 
 export const DEFAULT_PREFS: EditorPrefs = {
@@ -46,6 +48,7 @@ export const DEFAULT_PREFS: EditorPrefs = {
   includeSideboard: false,
   lastDeck: null,
   hidden: [],
+  detailsOpen: null,
 };
 
 const PREFS_KEY = 'deckeditor:prefs';

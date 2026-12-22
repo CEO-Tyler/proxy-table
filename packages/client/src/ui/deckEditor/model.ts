@@ -249,6 +249,22 @@ export function setPrinting(deck: StoredDeck, key: string, set: string, num: str
   return { deck: withEntries(deck, entries), reason: 'Added (' + zoneName(refOf(entry)) + '): ' + entry.name + printingOf(changed), focus: entryKey(changed) };
 }
 
+/** Ours: swaps a row's card for another (an import's unmatched name for the card that was meant), keeping its count and zone. */
+export function replaceCard(deck: StoredDeck, key: string, card: CardToAdd): Change | null {
+  const entry = deck.entries.find((e) => entryKey(e) === key);
+  if (!entry || entry.name === card.name) return null;
+  const entries = deck.entries.filter((e) => e !== entry);
+  const moved = put(entries, card, refOf(entry), entry.count);
+  return { deck: { ...withEntries(deck, entries), bannerCard: deck.bannerCard === entry.name ? card.name : deck.bannerCard }, reason: 'Replaced "' + entry.name + '" with "' + card.name + '"', focus: entryKey(moved) };
+}
+
+/** Ours: the whole card list at once (the deck edited as text). */
+export function replaceEntries(deck: StoredDeck, entries: readonly DeckEntry[], reason = 'Edited the deck as text'): Change | null {
+  const next = entries.filter((e) => e.count >= 1 && e.name.trim() !== '').map((e) => ({ ...e }));
+  if (JSON.stringify(next) === JSON.stringify(deck.entries)) return null;
+  return { deck: withEntries(deck, next), reason };
+}
+
 // ---- totals -----------------------------------------------------------------------------------
 
 /** Copies in a zone; for the main deck the deck's own zones inside it (the commanders) count too, as in Cockatrice. */

@@ -1,13 +1,20 @@
 // Invented cards and a small index for the deck editor's tests.
 import type { CardRef, DeckList } from '@proxytable/shared';
 import type { CardIndex, IndexCard } from '../../data/cardIndex.js';
+import { createMemoryStore, type KeyValueStore } from '../../data/kvStore.js';
+import type { FakeElement } from '../../testing/fakeDom.js';
 import { indexCard } from '../../testing/tableKit.js';
+import { ImageCache } from '../cardFace.js';
+import { RulesReader } from './rulesRead.js';
+import { EditorState } from './state.js';
 
+/** Every invented card gets its own collector number, from 101 up, unless it names its printings. */
+let nextNumber = 100;
 const c = (name: string, typeLine: string, manaCost: string, cmc: number, colors: string, text = '', extra: Partial<IndexCard> = {}): IndexCard =>
-  indexCard(name, typeLine, manaCost, text, { cmc, colors: [...colors], colorIdentity: [...colors], printings: [{ set: 'DMO', num: String(name.length), rarity: 'common' }], ...extra });
+  indexCard(name, typeLine, manaCost, text, { cmc, colors: [...colors], colorIdentity: [...colors], printings: [{ set: 'DMO', num: String((nextNumber += 1)), rarity: 'common' }], ...extra });
 
 export const CARDS: IndexCard[] = [
-  c('Dawn Recruit', 'Creature — Human Soldier', '{W}', 1, 'W', 'Vigilance', { pt: '1/2' }),
+  c('Dawn Recruit', 'Creature — Human Soldier', '{W}', 1, 'W', 'Vigilance', { pt: '1/2', printings: [{ set: 'DMO', num: '12', rarity: 'common' }] }),
   c('Tidecaller Adept', 'Creature — Merfolk Wizard', '{1}{U}{U}', 3, 'U', 'Flying\nWhen Tidecaller Adept enters, draw a card.', { pt: '2/2', printings: [{ set: 'DMO', num: '16', rarity: 'uncommon' }, { set: 'DM2', num: '4', rarity: 'rare' }] }),
   c('Captain Ilsa Vane', 'Legendary Creature — Human Soldier', '{1}{W}{U}', 3, 'WU', 'First strike', { pt: '3/3', printings: [{ set: 'DMO', num: '1', rarity: 'mythic' }] }),
   c('Old Rootmother', 'Legendary Creature — Treefolk', '{3}{G}{G}', 5, 'G', 'Reach', { pt: '4/7', colorIdentity: ['G', 'B'], printings: [{ set: 'DM2', num: '9', rarity: 'rare' }] }),
@@ -83,6 +90,25 @@ export function manualTimers(start = 1000) {
       return pending.size;
     },
   };
+}
+
+/** What a panel is handed, on the fake DOM: a memory store, no pictures, toasts kept in a list. */
+export function makeCtx(index: CardIndex = testIndex(), store: KeyValueStore = createMemoryStore()) {
+  const timers = manualTimers();
+  const state = new EditorState(index, store, timers);
+  const toasts: string[] = [];
+  const downloads: [string, string][] = [];
+  const layer = document.createElement('div');
+  const ctx = {
+    state,
+    images: new ImageCache(async () => null),
+    reader: new RulesReader(index),
+    layer,
+    toast: (text: string) => void toasts.push(text),
+    folderDecks: index,
+    download: (name: string, text: string) => void downloads.push([name, text]),
+  };
+  return { ctx, state, timers, toasts, downloads, store, layer: layer as unknown as FakeElement };
 }
 
 export const flush = async (): Promise<void> => {

@@ -197,6 +197,11 @@ export class FilterTree {
    * one OR NOT term does not.
    */
   accept(card: DbCard): boolean {
+    return this.matcher()(card);
+  }
+
+  /** The same test, prepared once for a pass over the whole database. */
+  matcher(): (card: DbCard) => boolean {
     const groups = new Map<string, FilterTerm[]>();
     for (const term of this.terms) {
       if (!term.enabled) continue;
@@ -205,26 +210,20 @@ export class FilterTree {
       if (list) list.push(term);
       else groups.set(key, [term]);
     }
-    for (const list of groups.values()) {
-      const first = list[0] as FilterTerm;
-      const hits = (t: FilterTerm): boolean => termMatches(t.attr, t.term, card);
-      let ok: boolean;
-      switch (first.type) {
-        case 'AND':
-          ok = list.every(hits);
-          break;
-        case 'AND NOT':
-          ok = !list.some(hits);
-          break;
-        case 'OR':
-          ok = list.some(hits);
-          break;
-        default:
-          ok = list.some((t) => !hits(t));
+    const lists = [...groups.values()];
+    if (lists.length === 0) return () => true;
+    return (card) => {
+      for (const list of lists) {
+        const type = (list[0] as FilterTerm).type;
+        let ok: boolean;
+        if (type === 'AND') ok = list.every((t) => termMatches(t.attr, t.term, card));
+        else if (type === 'AND NOT') ok = !list.some((t) => termMatches(t.attr, t.term, card));
+        else if (type === 'OR') ok = list.some((t) => termMatches(t.attr, t.term, card));
+        else ok = list.some((t) => !termMatches(t.attr, t.term, card));
+        if (!ok) return false;
       }
-      if (!ok) return false;
-    }
-    return true;
+      return true;
+    };
   }
 }
 

@@ -36,7 +36,7 @@ describe('EditorState', () => {
     timers.advance(1);
     await flush();
     expect(saved).toEqual(['unsaved', 'saving', 'saved']);
-    expect((await decks.load(state.deck.id))?.entries).toEqual([{ name: 'Plains', set: 'DMO', num: '6', count: 1, zone: 'main' }]);
+    expect((await decks.load(state.deck.id))?.entries).toEqual([{ name: 'Plains', set: 'DMO', num: '117', count: 1, zone: 'main' }]);
     expect(state.prefs.lastDeck).toBe(state.deck.id);
   });
 
