@@ -102,6 +102,7 @@ function suffixes(f: ObjectFilter, many: boolean): string[] {
   if (f.not?.keyword) out.push('without ' + KEYWORDS[f.not.keyword].name.toLowerCase());
   if (f.zone === 'graveyard') out.push(f.controller === 'you' ? 'in your graveyard' : 'in a graveyard');
   if (f.zone === 'hand' && f.controller === 'you') out.push('in your hand');
+  if (f.name !== undefined) out.push('named ' + f.name);
   return out;
 }
 
@@ -478,16 +479,21 @@ function triggerText(w: TriggerIR): string {
     case 'enters': return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' enters';
     case 'chapter': return (w.chapters ?? []).map((n) => ['', 'I', 'II', 'III', 'IV', 'V', 'VI'][n] ?? String(n)).join(', ');
     case 'dies':
-      if (w.damagedBy) return 'Whenever ' + subject + ' dealt damage by ' + (w.damagedBy === 'self' ? '~' : 'equipped creature') + ' this turn dies';
+      if (w.damagedBy) return 'Whenever ' + subject + (w.damagedInCombat ? ' dealt combat damage by ' : ' dealt damage by ') + (w.damagedBy === 'self' ? '~' : 'equipped creature') + ' this turn dies';
       return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' dies';
     case 'leaves': return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' leaves the battlefield';
     case 'attacks': return 'Whenever ' + subject + (w.oneOrMore ? ' attack' : ' attacks') + (w.alone ? ' alone' : '');
-    case 'blocks': return 'Whenever ' + subject + ' blocks';
+    case 'blocks': return 'Whenever ' + subject + ' blocks' + (w.opposing ? ' ' + aFilter(w.opposing) : '') + (w.alone ? ' alone' : '');
     case 'dealsDamage':
       return 'Whenever ' + subject + ' deals ' + (w.combat ? 'combat damage' : 'damage') + (w.victim ? ' to ' + aFilter(w.victim) : w.whose === 'each' ? ' to a player' : w.whose === 'opponent' ? ' to an opponent' : '');
     case 'dealtDamage': return 'Whenever ' + subject + ' is dealt damage';
-    case 'becomesTarget': return 'Whenever ' + subject + ' becomes the target of a spell or ability';
-    case 'becomesBlocked': return 'Whenever ' + subject + ' becomes blocked';
+    case 'becomesTarget': {
+      const by = w.whose === 'opponent' ? ' an opponent controls' : w.whose === 'your' ? ' you control' : '';
+      // Once for each spell or ability, told from its side.
+      if (w.oneOrMore) return 'Whenever a spell or ability' + by + ' targets ' + (f ? aFilter(f) : 'something');
+      return 'Whenever ' + subject + ' becomes the target of a spell or ability' + by;
+    }
+    case 'becomesBlocked': return 'Whenever ' + subject + ' becomes blocked' + (w.opposing ? ' by ' + aFilter(w.opposing) : '');
     case 'untapped': return 'Whenever ' + subject + ' becomes untapped';
     case 'transforms': return 'Whenever ' + subject + ' transforms';
     case 'tapped': return 'Whenever ' + subject + ' becomes tapped';
@@ -495,7 +501,7 @@ function triggerText(w: TriggerIR): string {
       if (f?.nameIsSelf) return 'When you cast ~';
       if (w.nth !== undefined) return 'Whenever ' + whoseP + ' ' + (w.whose === 'your' ? 'cast your ' : 'casts their ') + (['first', 'second', 'third', 'fourth'][w.nth - 1] ?? 'first') + ' spell each turn';
       return 'Whenever ' + whoseP + ' ' + (w.whose === 'your' ? 'cast' : 'casts') + ' ' + (f ? article(filterText({ ...f, zone: 'stack' })) : 'a spell');
-    case 'mills': return 'Whenever ' + whoseP + ' ' + (w.whose === 'your' ? 'mill' : 'mills') + ' one or more ' + filterText({ ...(f ?? {}), zone: 'library' }, true);
+    case 'mills': return 'Whenever ' + whoseP + ' ' + (w.whose === 'your' ? 'mill' : 'mills') + (w.oneOrMore ? ' one or more ' + filterText({ ...(f ?? {}), zone: 'library' }, true) : ' ' + article(filterText({ ...(f ?? {}), zone: 'library' })));
     case 'draws': return 'Whenever ' + whoseP + ' ' + (w.whose === 'your' ? 'draw' : 'draws') + ' a card';
     case 'gainsLife': return 'Whenever ' + whoseP + ' ' + (w.whose === 'your' ? 'gain' : 'gains') + ' life';
     case 'step': {
@@ -554,7 +560,7 @@ export function conditionText(c: ConditionIR): string {
         : only('power') && f.power ? 'power ' + f.power[1] + (CMP_WORDS[f.power[0]] ?? '')
         : only('toughness') && f.toughness ? 'toughness ' + f.toughness[1] + (CMP_WORDS[f.toughness[0]] ?? '')
         : only('manaValue') && f.manaValue ? 'mana value ' + f.manaValue[1] + (CMP_WORDS[f.manaValue[0]] ?? '') : null;
-      const is = only('tapped') ? (f.tapped ? 'tapped' : 'untapped') : only('attacking') ? 'attacking' : only('blocking') ? 'blocking' : only('token') && f.token ? 'a token'
+      const is = only('tapped') ? (f.tapped ? 'tapped' : 'untapped') : only('attacking') ? 'attacking' : only('blocking') ? 'blocking' : only('token') && f.token ? 'a token' : only('commander') && f.commander ? 'a commander'
         : only('supertypes') && f.supertypes?.length === 1 && f.supertypes[0] === 'legendary' ? 'legendary' : f.nameIsSelf ? '~' : article(filterText(f));
       const w = c.what;
       if (w.t === 'it') return has !== null ? 'it has ' + has : "it's " + is;
@@ -580,12 +586,18 @@ export function conditionText(c: ConditionIR): string {
       }
       return 'a condition';
     case 'all': return c.conds.map(conditionText).join(' and ');
-    case 'any':
+    case 'any': {
+      // "it's a commander or legendary creature".
+      const [x, y] = c.conds;
+      if (c.conds.length === 2 && x?.c === 'is' && y?.c === 'is' && x.what.t === 'it' && y.what.t === 'it' && Object.keys(x.filter).join() === 'commander' && x.filter.commander) {
+        return "it's a commander or " + filterText(y.filter);
+      }
       // "you control a Forest or an Island".
       if (c.conds.length === 2 && c.conds.every((x) => x.c === 'controls' && x.filter.controller !== 'opponent')) {
         return conditionText(c.conds[0] as ConditionIR) + ' or ' + conditionText(c.conds[1] as ConditionIR).replace(/^you control /, '');
       }
       return c.conds.map(conditionText).join(' or ');
+    }
     case 'manual': return c.text;
   }
 }
@@ -734,7 +746,8 @@ export function explainAbility(a: AbilityIR): string {
         const rest = a.effect.steps.slice(1);
         return head + chainText(first.then.steps) + ' if ' + conditionText(first.cond) + '.' + (rest.length > 0 ? ' ' + effectText({ steps: rest }) : '');
       }
-      const body = effectText(a.effect);
+      // After "blocks a creature" the first "it" is the creature on the other side: said outright.
+      const body = a.when.opposing ? effectText(a.effect).replace(/\b[Ii]t\b(?!')/, (m) => (m === 'It' ? 'That creature' : 'that creature')) : effectText(a.effect);
       return head + (a.effect.steps[0]?.op === 'manual' ? body : body.charAt(0).toLowerCase() + body.slice(1));
     }
     case 'static': {

@@ -322,6 +322,9 @@ export type ConditionIR =
  * What a triggered ability watches for (CR 603.2). filter describes the object the event is
  * about (nameIsSelf for "when ~ ..."); whose narrows by the player concerned; step and whose
  * together give "at the beginning of your upkeep"; combat restricts damage events to combat damage.
+ * For becomesTarget, whose is the controller of the spell or ability that targets (CR 115.1), and
+ * oneOrMore means once for each spell or ability however many matching objects it targets ("a
+ * spell or ability an opponent controls targets a permanent you control").
  */
 export interface TriggerIR {
   ev: 'enters' | 'dies' | 'leaves' | 'attacks' | 'blocks' | 'dealsDamage' | 'dealtDamage' | 'cast' | 'step'
@@ -334,8 +337,14 @@ export interface TriggerIR {
   combat?: true;
   /** "Whenever one or more ...": once for everything that happened at the same time (CR 603.2c). */
   oneOrMore?: true;
-  /** "attacks alone": no other creature was declared as an attacker with it (CR 506.5). */
+  /** "attacks alone", "blocks alone": no other creature was declared as an attacker, or as a blocker, with it (CR 506.5). */
   alone?: true;
+  /**
+   * For blocks and becomesBlocked: the creature on the other side, "blocks a creature" and
+   * "becomes blocked by a creature". The ability then triggers once for each such creature
+   * (CR 509.3b, 509.3d) and "that creature" in its effect is that one, not the source.
+   */
+  opposing?: ObjectFilter;
   /** Damage events: what was dealt the damage ("deals combat damage to a creature"). */
   victim?: ObjectFilter;
   /** For a chapter: the chapter numbers that have this ability ("II, III"). */
@@ -344,6 +353,8 @@ export interface TriggerIR {
   nth?: number;
   /** For dies: only a creature dealt damage this turn by the source, or by what the source is attached to. */
   damagedBy?: 'self' | 'attached';
+  /** With damagedBy: only combat damage counts ("a creature dealt combat damage by ~ this turn dies", CR 510.2). */
+  damagedInCombat?: true;
   /** The event is about the permanent the source is attached to ("equipped creature", "enchanted creature"). */
   subject?: 'attached';
 }

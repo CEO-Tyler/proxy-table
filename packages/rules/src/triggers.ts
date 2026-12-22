@@ -248,6 +248,8 @@ interface Fact {
   was?: ObjId;
   /** For a chapter: the lore counters went from above the first number up to the second (CR 714.2b). */
   lore?: [number, number];
+  /** For a block: the creature on the other side, the attacker for "blocks" and the blocker for "becomes blocked". */
+  opposing?: Derived | null;
 }
 
 /** Counts an event into the log of the turn (state.ts TurnLog). */
@@ -285,6 +287,11 @@ function noteForTurn(state: GameState, e: GameEvent, find: (id: ObjId) => Derive
       const log = turnLog(state);
       const by = (log.damagedBy[b.to.obj] ??= []);
       if (!by.includes(b.src)) by.push(b.src);
+      if (b.combat) {
+        // Kept apart for "dealt combat damage by ~ this turn" (CR 510.2).
+        const inCombat = ((log.combatDamagedBy ??= {})[b.to.obj] ??= []);
+        if (!inCombat.includes(b.src)) inCombat.push(b.src);
+      }
       return;
     }
     default:
@@ -334,11 +341,14 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
     }
     case 'block': {
       const out: Fact[] = [];
+      // CR 509.3a: the blocker blocks; collect keeps it to once per blocker, or, for "blocks a
+      // creature", lets it be once per attacker (CR 509.3b).
       const f = objFact('blocks', b.obj);
-      if (f) out.push(f);
-      // CR 509.3c: the attacker becomes blocked; collect keeps it to once per attacker.
+      if (f) out.push({ ...f, opposing: find(b.attacker) });
+      // CR 509.3c: the attacker becomes blocked; collect keeps it to once per attacker, or, for
+      // "becomes blocked by a creature", lets it be once per blocker (CR 509.3d).
       const blocked = objFact('becomesBlocked', b.attacker);
-      if (blocked) out.push(blocked);
+      if (blocked) out.push({ ...blocked, opposing: find(b.obj) });
       return out;
     }
     case 'counters': {
@@ -358,7 +368,8 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
       for (const t of b.targets) {
         if (!('obj' in t)) continue;
         const subject = find(t.obj);
-        if (subject) out.push({ ...base, ev: 'becomesTarget', subject, player: b.controller, bindings: { it: { obj: t.obj }, targeter: { obj: b.obj } } });
+        // "that player" is who controls the spell or ability that targets.
+        if (subject) out.push({ ...base, ev: 'becomesTarget', subject, player: b.controller, bindings: { it: { obj: t.obj }, targeter: { obj: b.obj }, player: { player: b.controller } } });
       }
       return out;
     }
@@ -397,8 +408,13 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
 export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ctx: Ctx): boolean {
   if (when.ev !== fact.ev) return false;
   if (when.combat && !fact.combat) return false;
-  // "Attacks alone" (CR 506.5): the only creature declared as an attacker.
-  if (when.alone && (state.turn.combat?.attackers.length ?? 0) !== 1) return false;
+  // "Attacks alone", "blocks alone" (CR 506.5): the only creature declared as an attacker, or as a
+  // blocker. collect runs once every defending player has declared (priority.ts), so the count is whole.
+  if (when.alone && (when.ev === 'blocks' ? state.turn.combat?.blockers.length ?? 0 : state.turn.combat?.attackers.length ?? 0) !== 1) return false;
+  // "blocks a creature", "becomes blocked by a creature" (CR 509.3b, 509.3d, 509.3f): the creature on the other side.
+  if (when.opposing) {
+    if (!fact.opposing || !matchesFilter(state, when.opposing, fact.opposing, ctx)) return false;
+  }
   if (when.subject === 'attached') {
     // "Whenever equipped creature / enchanted creature ...": what the source is attached to.
     const src = ctx.source !== null ? findObject(state, ctx.source) : undefined;
@@ -428,7 +444,9 @@ export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ct
       const to = src ? src.attachedTo : ctx.lki?.attachedTo ?? null;
       by = to && 'obj' in to ? to.obj : null;
     }
-    if (by === null || fact.was === undefined || !(readTurnLog(state)?.damagedBy[fact.was] ?? []).includes(by)) return false;
+    const log = readTurnLog(state);
+    const dealt = when.damagedInCombat ? log?.combatDamagedBy : log?.damagedBy;
+    if (by === null || fact.was === undefined || !(dealt?.[fact.was] ?? []).includes(by)) return false;
   }
   return true;
 }
@@ -510,9 +528,13 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
           const ir = a.ir;
           const ctx: Ctx = { controller: c.d.controller, source: c.d.id, lki: c.left !== null ? c.d : null };
           if (!isPlaying(state, ctx.controller) || !triggerMatches(state, ir.when, fact, ctx)) return;
-          // CR 603.2c: "one or more" and "becomes blocked" trigger once for the whole event.
-          if (ir.when.oneOrMore || fact.ev === 'becomesBlocked') {
-            const key = c.d.id + '/' + index + '/' + (fact.ev === 'becomesBlocked' ? fact.subject?.id ?? '' : e.e.k === 'zone' ? 'z' + e.e.batch : e.e.k);
+          // CR 603.2c: "one or more", "blocks" and "becomes blocked" trigger once for the whole
+          // event: once for a creature however many it blocks or is blocked by (CR 509.3a, 509.3c),
+          // unless the ability speaks of the creature on the other side (CR 509.3b, 509.3d). One
+          // spell or ability that targets is one event whatever it targets.
+          const blockOnce = (fact.ev === 'becomesBlocked' || fact.ev === 'blocks') && !ir.when.opposing;
+          if (ir.when.oneOrMore || blockOnce) {
+            const key = c.d.id + '/' + index + '/' + (blockOnce ? fact.ev + (fact.subject?.id ?? '') : e.e.k === 'zone' ? 'z' + e.e.batch : e.e.k === 'target' ? 't' + e.e.obj : e.e.k);
             if (once.has(key)) return;
             once.add(key);
           }
@@ -531,7 +553,9 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
           for (let i = 0; i < (limited || ir.when.oneOrMore ? 1 : fact.times); i++) {
             add({
               controller: ctx.controller, source: c.d.id, sourceLki: clone(c.d), ability: clone(ir), abilityIndex: index,
-              delayed: null, builtin: null, event: e.seq, bindings: castBindings(fact, ir), confidence, text: ir.span.text,
+              delayed: null, builtin: null, event: e.seq, confidence, text: ir.span.text,
+              // "that creature" after "blocks a creature" / "becomes blocked by a creature" is the other one.
+              bindings: castBindings(ir.when.opposing && fact.opposing ? { ...fact, bindings: { ...fact.bindings, it: { obj: fact.opposing.id } } } : fact, ir),
             });
           }
         });

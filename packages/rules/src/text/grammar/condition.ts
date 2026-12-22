@@ -5,6 +5,7 @@ import type { P } from './kit.js';
 import { ahead, alt, lit, map, number, opt, punct, seq, tok, word } from './kit.js';
 import { filterPhrase, sortFilter } from './filter.js';
 import { keywordName } from './vocab.js';
+import { namedCondition } from './named.js';
 
 const atLeast: P<[Comparison, number]> = alt(
   map(seq(number, lit('or more')), ([n]) => ['>=', n] as [Comparison, number]),
@@ -112,6 +113,11 @@ const aboutIt: P<ConditionIR> = alt<P<ConditionIR>[]>(
   // (The comma must follow: "If they don't have flying, ..." is another sentence.)
   map(seq(alt(lit("you can't"), lit('you cannot')), ahead(punct(','))), () => ({ c: 'couldNot' as const })),
   map(seq(alt(lit("they don't"), lit('they do not'), lit("that player doesn't"), lit("its controller doesn't")), ahead(punct(','))), () => ({ c: 'unpaid' as const })),
+  // "it's a commander or legendary creature": a commander (CR 903.3), or else what the rest says.
+  map(seq(word("it's", 'its'), lit('a commander or'), opt(word('a', 'an')), filterPhrase), ([, , , f]) => (f.plural ? null : {
+    c: 'any' as const,
+    conds: [{ c: 'is' as const, what: IT, filter: { commander: true } }, { c: 'is' as const, what: IT, filter: sortFilter((({ zone: _z, ...rest }) => rest)(f.f)) }],
+  })),
   // "If you discard a nonland card this way", "if a nonland card was discarded this way": the card the instruction before moved.
   map(seq(alt(lit('you discard'), lit('you discarded')), isA, lit('this way')), ([, filter]) => ({ c: 'is' as const, what: IT, filter })),
   map(seq(isA, lit('was discarded this way')), ([filter]) => ({ c: 'is' as const, what: IT, filter })),
@@ -192,6 +198,8 @@ const aboutOthers: P<ConditionIR> = alt<P<ConditionIR>[]>(
 export const condition: P<ConditionIR> = alt<P<ConditionIR>[]>(
   aboutOthers,
   aboutAttached,
+  // "you control Brass Warden", "you control both Brass Warden and Tin Sentry": cards of the pool by name (named.ts).
+  namedCondition,
   // "you control a Forest or an Island": either (CR 608.2c reads "or" as it is written).
   map(seq(lit('you control'), aOrN, word('or'), aOrN), ([, a, , b]) => ({ c: 'any' as const, conds: [controls(a.f, a.n), controls(b.f, b.n)] })),
   map(seq(lit('you control'), atLeast, filterPhrase), ([, n, f]) => ({ c: 'controls' as const, filter: f.f, n })),

@@ -5,7 +5,7 @@
 // families), and what the compiler does with it today. Until a gap is closed the ability compiles
 // as partial (the unread clause becomes a step the players carry out) or as unread, never as a
 // guess. About 35 more unread lines are flavour text typed into the rules box or lines that speak
-// of another card by its name or of the card by a nickname: those are for the override file.
+// of the card by a nickname: those are for the override file.
 //
 // Closed in Stage 4: payments inside an effect, enters tapped unless a condition, activation
 // conditions and limits, trigger limits, looking at the top cards, playing exiled cards, one-shot
@@ -19,6 +19,13 @@
 // sentence, "you may choose both" on a condition (modal.maxIf), conditions about other players
 // (forPlayer), about what the source is attached to, and about the instruction before ("If you
 // can't", "If they don't", "If that target is ...").
+// Also closed, with the coverage roadmap's trigger wordings (the counts below were
+// not measured again): "a spell or ability an opponent controls targets a permanent you control",
+// "becomes the target of a spell or ability an opponent controls", "blocks a creature" and "becomes
+// blocked by a creature" with "that creature" the other one, "attacks or blocks alone", "untaps",
+// "you mill a creature card ...", "a creature dealt combat damage by ~ this turn dies", and another
+// card of the same pool by its name ("a creature named X", "When X enters", "if you control both X
+// and Y").
 
 export interface IrGap {
   id: string;
@@ -110,9 +117,16 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'other-trigger-events',
-    what: 'Trigger events with no TriggerIR.ev or two at once: "blocks or becomes blocked", "enters or dies", a creature dealt damage by the source dying, "whenever you sacrifice", "whenever a counter is put on". (Enters-or-attacks, becomes blocked, attacks alone, "whenever you attack", "one or more" and the attached creature as subject are read.)',
+    what: 'Trigger events with no TriggerIR.ev ("whenever you sacrifice", "whenever a counter is put on", "whenever you discard") and two events in one sentence that are not two verbs of one subject ("enters or dies" is read; "deals combat damage to a player or blocks a creature" and "a creature named X enters or attacks", with its comma, are not). (Enters-or-attacks, blocks or becomes blocked (by a creature), attacks or blocks alone, "whenever you attack", "one or more", the attached creature as subject, a creature dealt (combat) damage by the source dying, a spell or ability targeting, "untaps" and "you mill a ... card" are read.)',
     example: 'Whenever you sacrifice a permanent, put a +1/+1 counter on ~.',
     survey: 14,
+    compiledAs: 'unread',
+  },
+  {
+    id: 'named-cards',
+    what: 'Another card spoken of by name where the reader will not say which objects are meant: a name that is no card of the same pool (the pool is the cards one player sent), a name of one word standing alone, and a bare name as what a static ability changes ("..., and Brass Warden gets +1/+1": every permanent of that name, or only yours, is a question for the group). A pool card after "named", as the subject of a trigger and in "if you control (both) X (and Y)" is read (grammar/named.ts, CompileOptions.names).',
+    example: 'As long as you control a creature named Brass Warden, ~ gets +1/+1 and Brass Warden gets +1/+1.',
+    survey: 5,
     compiledAs: 'unread',
   },
   {

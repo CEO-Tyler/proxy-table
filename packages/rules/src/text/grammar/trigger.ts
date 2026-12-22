@@ -6,12 +6,16 @@ import type { P } from './kit.js';
 import { alt, lit, map, opt, seq, word } from './kit.js';
 import { filterPhrase, sortFilter } from './filter.js';
 import { ordinal } from './condition.js';
+import { bareCardName } from './named.js';
+import { KNOWN_SUBTYPES } from './vocab.js';
 
 const SELF: ObjectFilter = { nameIsSelf: true };
 
-/** The object a trigger is about: "~", or "a(nother) <filter>". */
+/** The object a trigger is about: "~", another card of the pool by its name, or "a(nother) <filter>". */
 const subject: P<ObjectFilter> = alt<P<ObjectFilter>[]>(
   map(lit('~'), () => SELF),
+  // "When Brass Warden enters": any object with that name, whoever controls it (named.ts).
+  map(bareCardName, (name): ObjectFilter => ({ name })),
   map(seq(word('a', 'an'), filterPhrase), ([, f]) => (f.plural ? null : f.f)),
   map(seq(word('another'), filterPhrase), ([, f]) => (f.plural ? null : sortFilter({ ...f.f, other: true }))),
 );
@@ -31,6 +35,57 @@ const attachedSubject: P<About> = map(alt(lit('equipped creature'), lit('enchant
 /** "one or more creatures you control": once however many did it at the same time (CR 603.2c). */
 const groupSubject: P<About> = map(seq(lit('one or more'), filterPhrase), ([, f]) => ({ filter: f.f, oneOrMore: true as const }));
 
+/** A filter as what something is, without the zone its noun implies ("a creature card" is a creature). */
+const kindOf = (f: ObjectFilter): ObjectFilter => sortFilter((({ zone: _z, ...rest }) => rest)(f));
+
+const COMMON_SUBTYPES = new Set(KNOWN_SUBTYPES.map((s) => s.toLowerCase()));
+const IT_WORDS: readonly string[] = ['it', 'its', "it's", 'itself'];
+const THAT_NOUNS: readonly string[] = ['creature', 'permanent', 'attacking', 'blocking', 'card'];
+
+/**
+ * The creature on the other side of a block (TriggerIR.opposing) makes "that creature" in the
+ * effect mean that one. Two things keep the reading honest, and without it the words about the
+ * other creature are left for the players as before:
+ * - the effect must speak of "that creature" before it says "it": a bare "it" after "blocks a
+ *   creature" may be either of the two;
+ * - a creature type that is not one of the common ones may be a group's own word for several
+ *   types, which is the group's to say.
+ */
+function opposingEvent(p: P<TriggerIR>): P<TriggerIR> {
+  return (t, i, c) => {
+    const r = p(t, i, c);
+    const o = r?.v.opposing;
+    if (!r || !o) return r;
+    const subs = [...(o.subtypes ?? []), ...(o.allSubtypes ?? []), ...(o.not?.subtypes ?? [])];
+    if (subs.some((s) => !COMMON_SUBTYPES.has(s.toLowerCase()))) return null;
+    for (let k = r.i; k < t.length; k++) {
+      const tk = t[k];
+      if (tk?.k !== 'word') continue;
+      const next = t[k + 1];
+      if (tk.w === 'that' && next?.k === 'word' && THAT_NOUNS.includes(next.w)) break;
+      if (IT_WORDS.includes(tk.w)) return null;
+    }
+    return r;
+  };
+}
+
+/** "an opponent controls", "you control": who controls the spell or ability that targets (CR 115.1). */
+const controlledBy: P<'your' | 'opponent'> = alt(
+  map(lit('(an|each) opponent controls'), () => 'opponent' as const),
+  map(lit('your opponents control'), () => 'opponent' as const),
+  map(lit('you control'), () => 'your' as const),
+);
+
+/**
+ * "a spell or ability an opponent controls targets a permanent you control": the same event as
+ * "becomes the target" told from the other side, so it triggers once for each spell or ability
+ * however many such permanents it targets (CR 603.2c).
+ */
+const targetingEvent: P<TriggerIR> = map(
+  seq(lit('a spell or'), opt(word('an')), word('ability'), opt(controlledBy), word('targets'), alt(map(lit('~'), () => SELF), map(seq(word('a', 'an'), filterPhrase), ([, f]) => (f.plural ? null : f.f)))),
+  ([, , , by, , filter]) => ({ ev: 'becomesTarget' as const, filter, ...(by ? { whose: by } : {}), oneOrMore: true as const }),
+);
+
 /** Events whose subject is the attached permanent or a group; the verbs may be plural. */
 const aboutEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
   map(seq(alt(attachedSubject, groupSubject), word('enters', 'enter'), theBattlefield, underYourControl), ([a, , , y]) =>
@@ -38,6 +93,8 @@ const aboutEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
   map(seq(alt(attachedSubject, groupSubject), word('dies', 'die')), ([a]) => ({ ev: 'dies' as const, ...a })),
   map(seq(alt(attachedSubject, groupSubject), lit('(attacks|attack) alone')), ([a]) => (a.oneOrMore ? null : { ev: 'attacks' as const, ...a, alone: true as const })),
   map(seq(alt(attachedSubject, groupSubject), word('attacks', 'attack')), ([a]) => ({ ev: 'attacks' as const, ...a })),
+  // "blocks alone": the only creature declared as a blocker (CR 506.5).
+  map(seq(alt(attachedSubject, groupSubject), lit('(blocks|block) alone')), ([a]) => (a.oneOrMore ? null : { ev: 'blocks' as const, ...a, alone: true as const })),
   map(seq(alt(attachedSubject, groupSubject), word('blocks', 'block')), ([a]) => ({ ev: 'blocks' as const, ...a })),
   map(seq(alt(attachedSubject, groupSubject), lit('(becomes|become) blocked')), ([a]) => ({ ev: 'becomesBlocked' as const, ...a })),
   map(seq(alt(attachedSubject, groupSubject), lit('(becomes|become) tapped')), ([a]) => ({ ev: 'tapped' as const, ...a })),
@@ -53,14 +110,23 @@ const aboutEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
 /** "~ enters", "a creature dies", "another Soldier you control attacks" and the like. */
 const objectEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
   map(seq(subject, lit('attacks alone')), ([f]) => ({ ev: 'attacks' as const, filter: f, alone: true as const })),
+  // "becomes blocked by a creature": once for each creature that blocks it (CR 509.3d).
+  opposingEvent(map(seq(subject, lit('becomes blocked by'), word('a', 'an'), filterPhrase), ([f, , , o]) => (o.plural ? null : { ev: 'becomesBlocked' as const, filter: f, opposing: kindOf(o.f) }))),
   map(seq(subject, lit('becomes blocked')), ([f]) => ({ ev: 'becomesBlocked' as const, filter: f })),
-  map(seq(subject, lit('becomes untapped')), ([f]) => ({ ev: 'untapped' as const, filter: f })),
+  map(seq(subject, lit('blocks alone')), ([f]) => ({ ev: 'blocks' as const, filter: f, alone: true as const })),
+  // "blocks a creature": once for each attacking creature it blocks (CR 509.3b). "blocks by a
+  // creature" is what the reader hands on from "blocks or becomes blocked by a creature", whose
+  // two events it reads one at a time (compile.ts): the same creature on the other side.
+  opposingEvent(map(seq(subject, word('blocks'), opt(word('by')), word('a', 'an'), filterPhrase), ([f, , , , o]) => (o.plural ? null : { ev: 'blocks' as const, filter: f, opposing: kindOf(o.f) }))),
+  // "untaps" is "becomes untapped" (CR 701.26b, 603.2e).
+  map(seq(subject, alt(lit('becomes untapped'), word('untaps'))), ([f]) => ({ ev: 'untapped' as const, filter: f })),
   map(seq(subject, word('transforms')), ([f]) => ({ ev: 'transforms' as const, filter: f })),
   map(seq(subject, word('enters'), theBattlefield, underYourControl), ([f, , , y]) => ({ ev: 'enters' as const, filter: withController(f, y) })),
   map(seq(subject, word('dies')), ([f]) => ({ ev: 'dies' as const, filter: f })),
   // "a creature dealt damage by ~ this turn dies" (CR 603.10a looks back at the turn).
-  map(seq(word('a', 'an'), filterPhrase, lit('dealt damage by'), alt(map(lit('~'), () => 'self' as const), map(lit('(equipped|enchanted) creature'), () => 'attached' as const)), lit('this turn dies')),
-    ([, f, , by]) => (f.plural ? null : { ev: 'dies' as const, filter: sortFilter((({ zone: _z, ...rest }) => rest)(f.f)), damagedBy: by })),
+  // "dealt combat damage by": only the damage of the combat damage step counts (CR 510.2).
+  map(seq(word('a', 'an'), filterPhrase, word('dealt'), opt(word('combat')), lit('damage by'), alt(map(lit('~'), () => 'self' as const), map(lit('(equipped|enchanted) creature'), () => 'attached' as const)), lit('this turn dies')),
+    ([, f, , combat, , by]) => (f.plural ? null : { ev: 'dies' as const, filter: kindOf(f.f), damagedBy: by, ...(combat ? { damagedInCombat: true as const } : {}) })),
   map(seq(subject, lit('is put into a graveyard from the battlefield')), ([f]) => ({ ev: 'dies' as const, filter: f })),
   map(seq(subject, lit('is put into your graveyard from the battlefield')), ([f]) => ({ ev: 'dies' as const, filter: f })),
   map(seq(subject, lit('leaves the battlefield')), ([f]) => ({ ev: 'leaves' as const, filter: f })),
@@ -79,7 +145,8 @@ const objectEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
   map(seq(subject, lit('deals damage to an opponent')), ([f]) => ({ ev: 'dealsDamage' as const, filter: f, whose: 'opponent' as const })),
   map(seq(subject, lit('deals damage')), ([f]) => ({ ev: 'dealsDamage' as const, filter: f })),
   map(seq(subject, lit('is dealt damage')), ([f]) => ({ ev: 'dealtDamage' as const, filter: f })),
-  map(seq(subject, lit('becomes the target of a spell or ability')), ([f]) => ({ ev: 'becomesTarget' as const, filter: f })),
+  // "... of a spell or ability an opponent controls": whose is who controls what targets it.
+  map(seq(subject, lit('becomes the target of a spell or'), opt(word('an')), word('ability'), opt(controlledBy)), ([f, , , , by]) => ({ ev: 'becomesTarget' as const, filter: f, ...(by ? { whose: by } : {}) })),
   map(seq(subject, lit('becomes tapped')), ([f]) => ({ ev: 'tapped' as const, filter: f })),
 );
 
@@ -107,6 +174,12 @@ const playerEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
     if (!f.plural) return null;
     const { zone: _zone, ...kind } = f.f;
     return { ev: 'mills' as const, whose: w, oneOrMore: true as const, ...(Object.keys(kind).length > 0 ? { filter: kind } : {}) };
+  }),
+  // "you mill a creature card with power 4 or greater": once for each such card milled (CR 701.17a, 603.2c).
+  map(seq(whoseWord, word('mill', 'mills'), word('a', 'an'), filterPhrase), ([w, , , f]) => {
+    if (f.plural) return null;
+    const kind = kindOf(f.f);
+    return { ev: 'mills' as const, whose: w, ...(Object.keys(kind).length > 0 ? { filter: kind } : {}) };
   }),
   map(seq(whoseWord, word('gain', 'gains'), word('life')), ([w]) => ({ ev: 'gainsLife' as const, whose: w })),
 );
@@ -140,6 +213,6 @@ const stepEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
 
 /** The whole trigger: "When/Whenever <event>" or "At <step>", without the comma. */
 export const trigger: P<TriggerIR> = alt<P<TriggerIR>[]>(
-  map(seq(word('when', 'whenever'), alt(aboutEvent, objectEvent, playerEvent)), ([, e]) => e),
+  map(seq(word('when', 'whenever'), alt(targetingEvent, aboutEvent, objectEvent, playerEvent)), ([, e]) => e),
   map(seq(word('at'), stepEvent), ([, e]) => e),
 );
