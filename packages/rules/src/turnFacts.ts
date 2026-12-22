@@ -1,0 +1,305 @@
+// What the turn's log keeps beyond the counts of state.ts, and what is counted on a permanent for
+// the turn: cards drawn, permanents sacrificed, damage dealt to players and by what, what entered,
+// who blocked whom; how often a limited triggered ability triggered (CR 603.2h), how often an
+// ability resolved, which modes of "choose one that hasn't been chosen this turn" were chosen.
+//
+// triggers.collect notes every event here as it reads it (noteMore), next to its own counts. The
+// log is of one turn (state.turnLog starts a new one) and the counts about permanents are part of
+// it, so nothing here outlives its turn. A permanent that changes zones is a new object (CR 400.7):
+// what the log knows by its old id is no longer about it.
+import type { GameEvent } from './events.js';
+import type { AbilityIR, ObjectFilter, Ref, StepIR, TriggerLimitIR, TurnFactIR } from './ir.js';
+import type { Derived, GameState, ObjId, Seat, StackData } from './state.js';
+import { findObject, readTurnLog, turnLog } from './state.js';
+
+// ---------------------------------------------------------------------------------------------
+// Noting events
+// ---------------------------------------------------------------------------------------------
+
+/** Who controlled the source of damage: as it is, or as it last was when it has left since (a spell that resolved). */
+function controllerOfSource(state: GameState, id: ObjId, find: (id: ObjId) => Derived | null): Seat | null {
+  const d = find(id);
+  if (d) return d.controller;
+  for (let i = state.events.length - 1; i >= 0; i--) {
+    const b = state.events[i]?.e;
+    if (b && b.k === 'zone' && b.old === id) return b.lki.controller;
+  }
+  return null;
+}
+
+/** Counts an event into the parts of the turn's log this file keeps. find: an object as it is or last was. */
+export function noteMore(state: GameState, e: GameEvent, find: (id: ObjId) => Derived | null): void {
+  const b = e.e;
+  const zeros = (): number[] => Array.from({ length: state.seats }, () => 0);
+  const inRange = (seat: Seat): boolean => seat >= 0 && seat < state.seats;
+  switch (b.k) {
+    case 'draw': {
+      if (b.n <= 0 || !inRange(b.seat)) return;
+      const list = (turnLog(state).cardsDrawn ??= zeros());
+      list[b.seat] = (list[b.seat] ?? 0) + b.n;
+      return;
+    }
+    case 'life': {
+      if (b.cause === 'fix' || b.delta >= 0 || !inRange(b.seat)) return;
+      const list = (turnLog(state).lifeLossTimes ??= zeros());
+      list[b.seat] = (list[b.seat] ?? 0) + 1;
+      return;
+    }
+    case 'zone': {
+      if (b.to === 'battlefield' && b.new !== null) {
+        const entered = (turnLog(state).entered ??= []);
+        if (!entered.includes(b.new)) entered.push(b.new);
+      }
+      if (b.from === 'battlefield' && b.cause === 'sacrifice' && inRange(b.lki.controller)) {
+        // CR 701.21a: the player who controlled it sacrificed it.
+        const all = (turnLog(state).sacrificed ??= Array.from({ length: state.seats }, () => ({} as Record<string, number>)));
+        const mine = (all[b.lki.controller] ??= {});
+        for (const key of ['*', ...b.lki.types]) mine[key] = (mine[key] ?? 0) + 1;
+      }
+      return;
+    }
+    case 'created': {
+      if (b.zone !== 'battlefield') return;
+      const entered = (turnLog(state).entered ??= []);
+      if (!entered.includes(b.obj)) entered.push(b.obj);
+      return;
+    }
+    case 'damage': {
+      if (!('player' in b.to) || b.n <= 0 || !inRange(b.to.player)) return;
+      const log = turnLog(state);
+      const to = b.to.player;
+      const add = (rec: Record<ObjId, Seat[]>): void => {
+        const seats = (rec[b.src] ??= []);
+        if (!seats.includes(to)) seats.push(to);
+      };
+      add((log.dealtToPlayers ??= {}));
+      if (b.combat) add((log.combatDealtToPlayers ??= {}));
+      const by = controllerOfSource(state, b.src, find);
+      if (by === null || !inRange(by)) return;
+      const table = (log.damageToPlayers ??= Array.from({ length: state.seats }, zeros));
+      const row = (table[by] ??= zeros());
+      row[to] = (row[to] ?? 0) + b.n;
+      return;
+    }
+    case 'block': {
+      const log = turnLog(state);
+      for (const rec of [(log.blocks ??= {}), (log.combatBlocks ??= {})]) {
+        const by = (rec[b.attacker] ??= []);
+        if (!by.includes(b.obj)) by.push(b.obj);
+      }
+      return;
+    }
+    case 'becameBlocked': {
+      // CR 509.1h: blocked, with no creature blocking it.
+      const log = turnLog(state);
+      (log.blocks ??= {})[b.obj] ??= [];
+      (log.combatBlocks ??= {})[b.obj] ??= [];
+      return;
+    }
+    case 'step': {
+      // CR 506.1: another combat phase starts with nothing blocked.
+      const log = readTurnLog(state);
+      if (b.step === 'beginCombat' && log?.combatBlocks) delete log.combatBlocks;
+      return;
+    }
+    default:
+  }
+}
+
+/**
+ * For "the nth time each turn" (TriggerIR.nth): the event took that player's count for the turn
+ * from above the first number up to the second, or null for an event that is not counted so. Read
+ * after the event was noted.
+ */
+export function nthRange(state: GameState, e: GameEvent): [number, number] | null {
+  const b = e.e;
+  const log = readTurnLog(state);
+  if (b.k === 'draw' && b.n > 0) {
+    const now = log?.cardsDrawn?.[b.seat] ?? b.n;
+    return [now - b.n, now];
+  }
+  if (b.k === 'life' && b.delta < 0 && b.cause !== 'fix') {
+    const now = log?.lifeLossTimes?.[b.seat] ?? 1;
+    return [now - 1, now];
+  }
+  return null;
+}
+
+/**
+ * Whether a creature in this combat blocked, or was blocked by, a permanent that has since left
+ * the battlefield (CR 608.2h: "blocking or blocked by" it as it last was). gone: its id while it
+ * was there. Only during the combat it happened in; a creature removed from combat is no longer
+ * blocking or blocked (CR 506.4).
+ */
+export function foughtTheGone(state: GameState, here: ObjId, gone: ObjId): boolean {
+  const combat = state.turn.combat;
+  const blocks = readTurnLog(state)?.combatBlocks;
+  if (!combat || !blocks || findObject(state, gone)?.zone === 'battlefield') return false;
+  if (combat.blockers.some((x) => x.id === here) && (blocks[gone] ?? []).includes(here)) return true;
+  return combat.attackers.some((x) => x.id === here) && (blocks[here] ?? []).includes(gone);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Counts on a permanent
+// ---------------------------------------------------------------------------------------------
+
+/** A count kept for the turn about one object, by the id it has (or had) on the battlefield. */
+const countOf = (state: GameState, id: ObjId, key: string): number => readTurnLog(state)?.counts?.[id + ':' + key] ?? 0;
+function bump(state: GameState, id: ObjId, key: string, by = 1): void {
+  const counts = (turnLog(state).counts ??= {});
+  counts[id + ':' + key] = (counts[id + ':' + key] ?? 0) + by;
+}
+
+const limitKey = (index: number, limit: TriggerLimitIR, player: Seat | null): string => 't' + index + (limit.perOpponent ? '/' + (player ?? 'x') : '');
+
+/**
+ * How many more times a limited triggered ability may trigger this turn (CR 603.2h), for the
+ * player the event is about when the limit is for each opponent. source: the id of the permanent
+ * on the battlefield, also when it has just left (an ability that sees itself leave).
+ */
+export function limitLeft(state: GameState, source: ObjId, index: number, limit: TriggerLimitIR, player: Seat | null): number {
+  return Math.max(0, limit.perTurn - countOf(state, source, limitKey(index, limit, player)));
+}
+
+/** Remembers that the ability triggered n more times. */
+export function noteTriggered(state: GameState, source: ObjId, index: number, limit: TriggerLimitIR, player: Seat | null, n: number): void {
+  if (n > 0) bump(state, source, limitKey(index, limit, player), n);
+}
+
+const asksResolved = (ability: AbilityIR): boolean => JSON.stringify(ability).includes('"k":"resolved"');
+
+/**
+ * Called once as an ability starts to resolve (stack.ts): an ability that asks how often it has
+ * resolved this turn is counted for its source. Others are not counted at all.
+ */
+export function noteResolving(state: GameState, st: StackData): void {
+  if (!st.ability || st.abilityIndex === null || st.source === null || !asksResolved(st.ability)) return;
+  bump(state, st.source, 'r' + st.abilityIndex);
+}
+
+/** Which resolution of the turn this one is, for the ability on the stack; null when it cannot be told (no source, no place among its abilities). */
+export function resolvedTimes(state: GameState, st: StackData): number | null {
+  if (st.abilityIndex === null || st.source === null) return null;
+  return countOf(state, st.source, 'r' + st.abilityIndex);
+}
+
+type Modal = Extract<StepIR, { op: 'modal' }>;
+const unchosenModal = (ability: AbilityIR | null | undefined): Modal | null => {
+  if (!ability || ability.kind !== 'activated') return null;
+  const m = ability.effect.steps.find((s): s is Modal => s.op === 'modal');
+  return m && m.unchosenThisTurn ? m : null;
+};
+
+/** The modes of "choose one that hasn't been chosen this turn" already chosen this turn for this ability of the source (CR 700.2); none for any other ability. */
+export function chosenModes(state: GameState, source: ObjId | null, index: number | null, ability: AbilityIR | null | undefined): number[] {
+  const modal = unchosenModal(ability);
+  if (!modal || source === null || index === null) return [];
+  return modal.modes.map((_, i) => i).filter((i) => countOf(state, source, 'm' + index + '/' + i) > 0);
+}
+
+/** True when no mode is left to choose: the ability cannot be activated (CR 700.2, 602.2). */
+export function noModeLeft(state: GameState, source: ObjId, index: number, ability: AbilityIR): boolean {
+  const modal = unchosenModal(ability);
+  return modal !== null && chosenModes(state, source, index, ability).length >= modal.modes.length;
+}
+
+/** Remembers the modes chosen as the ability became activated (CR 602.2b). */
+export function noteModes(state: GameState, st: StackData): void {
+  if (!unchosenModal(st.ability) || st.source === null || st.abilityIndex === null) return;
+  for (const m of st.modes) bump(state, st.source, 'm' + st.abilityIndex + '/' + m);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Conditions
+// ---------------------------------------------------------------------------------------------
+
+/** What a caller knows about the game around a condition. */
+export interface FactEnv {
+  controller: Seat;
+  /** The object a reference names, by its id on the battlefield; null: nothing; undefined: the caller cannot tell. */
+  idOf: (ref: Ref) => ObjId | null | undefined;
+  /** Whether a permanent on the battlefield fits a filter, for the ability's controller; absent: the caller cannot judge filters. */
+  fits?: (f: ObjectFilter, id: ObjId) => boolean;
+}
+
+/** The players the object dealt damage to this turn, as the fact asks: combat only, opponents only. */
+function dealtTo(state: GameState, id: ObjId, fact: Extract<TurnFactIR, { k: 'dealtDamage' }>, you: Seat): Seat[] {
+  const log = readTurnLog(state);
+  const seats = (fact.combat ? log?.combatDealtToPlayers : log?.dealtToPlayers)?.[id] ?? [];
+  return fact.to === 'opponent' ? seats.filter((s) => s !== you) : seats;
+}
+
+/** Whether the object dealt damage this turn to anything at all (permanents are in the log state.ts keeps). */
+function dealtAny(state: GameState, id: ObjId, combat: boolean): boolean {
+  const log = readTurnLog(state);
+  if (!log) return false;
+  if (((combat ? log.combatDealtToPlayers : log.dealtToPlayers)?.[id] ?? []).length > 0) return true;
+  return Object.values((combat ? log.combatDamagedBy : log.damagedBy) ?? {}).some((by) => by.includes(id));
+}
+
+/**
+ * The sources a dealtDamage fact is about that did deal such damage, with the players they dealt
+ * it to; unknown: a source that dealt damage to players has left the battlefield and a filter
+ * cannot be asked of it any more.
+ */
+function dealers(state: GameState, fact: Extract<TurnFactIR, { k: 'dealtDamage' }>, env: FactEnv): { seats: Seat[]; any: boolean; unknown: boolean } | null {
+  const out = { seats: [] as Seat[], any: false, unknown: false };
+  const take = (id: ObjId): void => {
+    const seats = dealtTo(state, id, fact, env.controller);
+    if (fact.to !== undefined ? seats.length > 0 : dealtAny(state, id, fact.combat === true)) out.any = true;
+    for (const s of seats) if (!out.seats.includes(s)) out.seats.push(s);
+  };
+  if (!('filter' in fact.by)) {
+    const id = env.idOf(fact.by);
+    if (id === undefined) return null;
+    if (id !== null) take(id);
+    return out;
+  }
+  const fits = env.fits;
+  if (!fits) return null;
+  const log = readTurnLog(state);
+  const ids = new Set<ObjId>(Object.keys((fact.combat ? log?.combatDealtToPlayers : log?.dealtToPlayers) ?? {}));
+  if (fact.to === undefined) for (const by of Object.values((fact.combat ? log?.combatDamagedBy : log?.damagedBy) ?? {})) for (const id of by) ids.add(id);
+  for (const id of ids) {
+    const here = findObject(state, id);
+    if (!here || here.zone !== 'battlefield') {
+      // It left: what it was cannot be asked. It only matters when it did deal such damage.
+      if (fact.to === undefined || dealtTo(state, id, fact, env.controller).length > 0) out.unknown = true;
+      continue;
+    }
+    if (fits(fact.by.filter, id)) take(id);
+  }
+  return out;
+}
+
+/** A fact of this turn: true, false, or null when the engine cannot tell. 'resolved' is the resolving effect's to answer (effects/flow.ts). */
+export function turnFact(state: GameState, fact: TurnFactIR, env: FactEnv): boolean | null {
+  switch (fact.k) {
+    case 'dealtDamage': {
+      const d = dealers(state, fact, env);
+      if (d === null) return null;
+      return d.any ? true : d.unknown ? null : false;
+    }
+    case 'inCombat': {
+      const id = env.idOf(fact.what);
+      if (id === undefined) return null;
+      if (id === null) return false;
+      const blocks = readTurnLog(state)?.blocks ?? {};
+      const blocked = blocks[id] !== undefined;
+      const blocker = Object.values(blocks).some((by) => by.includes(id));
+      return fact.as === 'blocked' ? blocked : fact.as === 'blocker' ? blocker : blocked || blocker;
+    }
+    case 'resolved': return null;
+  }
+}
+
+/**
+ * "... dealt combat damage to a player this turn, ... that player ...": the players a dealtDamage
+ * fact that names players is about, for the ability to speak of. null: the condition is no such
+ * fact, or the players cannot be told.
+ */
+export function factPlayers(state: GameState, fact: TurnFactIR, env: FactEnv): Seat[] | null {
+  if (fact.k !== 'dealtDamage' || fact.to === undefined) return null;
+  const d = dealers(state, fact, env);
+  return d === null || d.unknown ? null : d.seats;
+}

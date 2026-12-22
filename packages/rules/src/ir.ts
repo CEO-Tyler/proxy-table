@@ -10,6 +10,9 @@ import type { Color, CostSymbol, ManaChoice } from '@proxytable/shared';
 import type { DefKey } from './library.js';
 import type { CardType, Layer, Modification, Step, Supertype, ZoneName } from './state.js';
 
+/** A triggered ability's limit of several times a turn, or of a number for each opponent (CR 603.2h). */
+export interface TriggerLimitIR { perTurn: number; perOpponent?: true }
+
 /** understood: resolves by itself. partial: the controller confirms the reading first. none: by hand. */
 export type Confidence = 'understood' | 'partial' | 'none';
 
@@ -81,7 +84,13 @@ export type AbilityIR = { conf: Confidence; span: Span; why?: string } & (
    * "When / Whenever / At" (CR 113.3c, 603). ifCond is an intervening "if" (CR 603.4). limit:
    * "This ability triggers only once each turn" (CR 603.2h).
    */
-  | { kind: 'triggered'; when: TriggerIR; ifCond?: ConditionIR; optional: boolean; effect: EffectIR; limit?: 'oncePerTurn';
+  | { kind: 'triggered'; when: TriggerIR; ifCond?: ConditionIR; optional: boolean; effect: EffectIR;
+      /**
+       * 'oncePerTurn', or a number of times each turn ("triggers only twice each turn"); perOpponent:
+       * that many times for each opponent the event is about ("For each opponent, this ability
+       * triggers only once each turn"), CR 603.2h. Counted in the turn's log (TurnLog.counts).
+       */
+      limit?: 'oncePerTurn' | TriggerLimitIR;
       /** Where it triggers from, like an activated ability's zone (CR 113.6): the battlefield when absent; 'graveyard' for "return ~ from your graveyard" on an event that is not about the card itself. */
       zone?: ZoneName }
   /** A static ability (CR 113.3d, 604). zone: where it works; the battlefield when absent. */
@@ -223,7 +232,13 @@ export type StepIR =
       /** Each mode in the words of the card, for the prompt that asks which; absent for modes given as data. */
       texts?: string[];
       /** "If you control a Plains, you may choose both": while cond holds as the modes are chosen (CR 601.2b, 700.2), up to max of them instead. */
-      maxIf?: { cond: ConditionIR; max: number } }
+      maxIf?: { cond: ConditionIR; max: number };
+      /**
+       * "Choose one that hasn't been chosen this turn": of an activated ability of a permanent, a mode
+       * chosen earlier this turn cannot be chosen again (CR 700.2); with every mode chosen the ability
+       * cannot be activated. Remembered in the turn's log (TurnLog.counts).
+       */
+      unchosenThisTurn?: true }
   /**
    * "Choose an opponent", "choose another player", "choose a player": the controller chooses as
    * the effect resolves (CR 608.2d); it is not a target (CR 115.1). The player chosen is "that
@@ -355,6 +370,8 @@ export interface ObjectFilter {
   notRef?: Ref;
   /** "with a +1/+1 counter on it or haste": besides every other field, at least one of these must hold. */
   anyOf?: ObjectFilter[];
+  /** "that entered this turn": a permanent that came onto the battlefield this turn (CR 400.7: as the object it is now), from the turn's log. */
+  enteredThisTurn?: true;
 }
 
 /** A number an instruction uses, fixed when the instruction runs (CR 608.2h) unless it sits in a static ability. */
@@ -388,7 +405,31 @@ export type Quantity =
 
 /** A condition: an intervening "if" (CR 603.4) or "as long as" (CR 611.3a). */
 /** What the turn's log counts (state.ts TurnLog). */
-export type Happening = 'spell' | 'noncreatureSpell' | 'lifeLost' | 'lifeGained' | 'creatureDied' | 'attack';
+export type Happening = 'spell' | 'noncreatureSpell' | 'lifeLost' | 'lifeGained' | 'creatureDied' | 'attack'
+  /**
+   * cardDrawn: cards the player drew (CR 121.1). sacrificed: permanents the player sacrificed (CR
+   * 701.21), of one card type when the condition names one. damageToOpponents: damage dealt to the
+   * player's opponents by sources the player controlled (CR 120.3). damageTaken: damage the player
+   * was dealt. lifeLossTimes: how many times the player lost life (CR 119.3).
+   */
+  | 'cardDrawn' | 'sacrificed' | 'damageToOpponents' | 'damageTaken' | 'lifeLossTimes';
+
+/**
+ * A fact about this turn that is about particular objects, from the turn's log (turnFacts.ts):
+ *  - dealtDamage: what by names (a reference, or any permanent that fits a filter) dealt damage
+ *    this turn; combat: combat damage only (CR 510.2); to: only damage to a player, or to an
+ *    opponent of the ability's controller. Sources that have left the battlefield are not known
+ *    by a filter: the condition is then asked.
+ *  - inCombat: the permanent blocked (as 'blocker'), became blocked (as 'blocked'), or either,
+ *    this turn (CR 509.1).
+ *  - resolved: this is the nth time this turn that this ability of its source resolves ("if this
+ *    is the second time this ability has resolved this turn", CR 608.2h). Only inside the effect
+ *    of an ability of a permanent.
+ */
+export type TurnFactIR =
+  | { k: 'dealtDamage'; by: Ref | { filter: ObjectFilter }; combat?: true; to?: 'player' | 'opponent' }
+  | { k: 'inCombat'; what: Ref; as?: 'blocker' | 'blocked' }
+  | { k: 'resolved'; nth: number };
 
 export type ConditionIR =
   | { c: 'controls'; filter: ObjectFilter; n?: [Comparison, number] }     // "if you control ..." (at least one when n is absent)
@@ -399,7 +440,11 @@ export type ConditionIR =
   /** What a reference names fits a description: "if it's an Equipment", "if that creature has flying", "as long as ~ is tapped". */
   | { c: 'is'; what: Ref; filter: ObjectFilter }
   /** Something happened earlier this turn: "if you cast a spell this turn", "if a creature died this turn". n defaults to one or more. */
-  | { c: 'happened'; what: Happening; who: 'you' | 'opponent' | 'anyone'; n?: [Comparison, number] }
+  | { c: 'happened'; what: Happening; who: 'you' | 'opponent' | 'anyone'; n?: [Comparison, number];
+      /** For sacrificed: only permanents of this card type ("if you sacrificed two or more artifacts this turn"). */
+      of?: CardType }
+  /** A fact of this turn about particular objects: "if ~ dealt combat damage to a player this turn" (turnFacts.ts). */
+  | { c: 'turnFact'; fact: TurnFactIR }
   /** "if ~ attacked this turn"; of what the source is attached to: "if equipped creature didn't attack this turn". */
   | { c: 'attacked'; what: Ref }
   /**
@@ -466,7 +511,11 @@ export interface TriggerIR {
   victim?: ObjectFilter;
   /** For a chapter: the chapter numbers that have this ability ("II, III"). */
   chapters?: number[];
-  /** For a cast: only that player's nth spell of the turn ("your second spell each turn"). */
+  /**
+   * Only the nth such event of the turn for that player (CR 603.2h): for a cast, their nth spell
+   * ("your second spell each turn"); for draws, their nth card ("you draw your first card each
+   * turn"); for losesLife, the nth time they lost life ("loses life for the first time each turn").
+   */
   nth?: number;
   /** For dies: only a creature dealt damage this turn by the source, or by what the source is attached to. */
   damagedBy?: 'self' | 'attached';
@@ -498,7 +547,8 @@ export interface TriggerIR {
   /** For countersPut and counterRemoved: only counters of this kind. */
   counter?: string;
   /** Only an event in the controller's own turn, or in another player's; said per event of a list ("cast a spell during an opponent's turn or attack ..."). */
-  turn?: 'your' | 'notYours';
+  /** theirs: only in the turn of the player the event is about ("loses life for the first time during each of their turns"). */
+  turn?: 'your' | 'notYours' | 'theirs';
   /** For dies and leaves, in a delayed trigger an effect made: only these permanents, by the ids they had on the battlefield (CR 603.7c). */
   objs?: string[];
   /**

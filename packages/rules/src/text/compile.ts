@@ -34,6 +34,7 @@ import type { KeywordRead } from './grammar/keyword.js';
 import { keywordRead } from './grammar/keyword.js';
 import { affected, entersReplacement, entersTappedUnless, spellRule, staticAbility } from './grammar/static.js';
 import { namesPlayer, trigger } from './grammar/triggerEvents.js';
+import { ifOtherwise, takeTriggerLimit, unchosenModes } from './grammar/triggerLimits.js';
 import { KEYWORD_IDS } from '../ir.js';
 import { KEYWORDS } from '../keywords.js';
 import type { AbilityBody } from './templates/table.js';
@@ -608,7 +609,7 @@ function readActivated(text: string, toks: readonly Token[], colon: number, c: P
     pieces = { ...pieces, parts: [...pieces.parts, ...unreadParts] };
   }
   const eff = effectBody(text, toks, c, colon + 1);
-  const steps = modes.length > 0 ? [...eff.steps.filter((s) => !(s.op === 'manual' && MODAL.test(s.text))), modalStep('choose one', modes, c)] : eff.steps;
+  const steps = modes.length > 0 ? unchosenModes([...eff.steps.filter((s) => !(s.op === 'manual' && MODAL.test(s.text))), modalStep('choose one', modes, c)]) : eff.steps;
   const effect: EffectIR = { steps };
   const mana = loyalty === undefined && steps.length > 0 && steps.every((s) => s.op === 'addMana') && !hasTarget(effect);
   const body: AbilityBody = { kind: 'activated', cost: pieces, effect, mana, timing: loyalty !== undefined || eff.sorcery ? 'sorcery' : 'instant' };
@@ -661,10 +662,14 @@ function readAbility(text: string, modes: readonly string[], f: FaceCtx, c: Pars
     const eff = effectBody(text, toks, c, th.i);
     let steps = eff.steps;
     if (modes.length > 0) steps = [...steps.filter((s) => !(s.op === 'manual' && MODAL.test(s.text))), modalStep('choose one', modes, c)];
+    // "triggers only twice each turn"; "if ..., A. Otherwise, B." (grammar/triggerLimits.ts).
+    const limited = takeTriggerLimit(steps);
+    const either = cond ? ifOtherwise(cond[0], limited.steps) : null;
+    steps = either ?? limited.steps;
     const optional = steps.length === 1 && steps[0]?.op === 'may' && steps[0].who === 'you';
     const plain: AbilityBody = { kind: 'triggered', when, optional, effect: { steps } };
-    const body: AbilityBody = eff.oncePerTurn ? { ...plain, limit: 'oncePerTurn' } : plain;
-    return { bodies: [cond ? { ...body, ifCond: cond[0] } : body] };
+    const body: AbilityBody = eff.oncePerTurn ? { ...plain, limit: 'oncePerTurn' } : limited.limit ? { ...plain, limit: limited.limit } : plain;
+    return { bodies: [cond && !either ? { ...body, ifCond: cond[0] } : body] };
   }
   // Activated (CR 602).
   const colon = colonAt(toks);

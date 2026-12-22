@@ -33,6 +33,7 @@ import {
 } from './state.js';
 import { effectText } from './text/explain.js';
 import { condition } from './triggers.js';
+import { chosenModes, noModeLeft, noteModes } from './turnFacts.js';
 import * as zones from './zones.js';
 
 const no = (reason: string): Refusal => ({ ok: false, reason, fix: null });
@@ -224,6 +225,8 @@ export function activateProblem(state: GameState, lib: CardLibrary, seat: Seat, 
   // CR 602.5b: "Activate only during combat", "only twice each turn".
   const limit = activationLimitProblem(state, ability, index, obj.usedAbilities);
   if (limit !== null) return limit;
+  // "Choose one that hasn't been chosen this turn" with every mode chosen (CR 700.2, 602.2; turnFacts.ts).
+  if (noModeLeft(state, id, index, ability)) return 'Every mode of that ability has already been chosen this turn.';
   if (ability.cost.tap || ability.cost.untap) {
     // CR 302.6, 602.5a.
     if (d.types.includes('creature') && isSummoningSick(state, obj) && !d.keywords.includes('haste')) {
@@ -417,6 +420,7 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
         // An ability with a number of times a turn is noted every time (restrictions.ts counts them).
         const counted = st.ability?.kind === 'activated' && st.ability.perTurn !== undefined;
         if (source && st.abilityIndex !== null && (counted || (limited && !source.usedAbilities.includes(st.abilityIndex)))) source.usedAbilities.push(st.abilityIndex);
+        noteModes(state, st);
         emit(state, 'public', { k: 'activate', obj: obj.id, controller: seat });
       }
       if (state.casting?.obj === obj.id) state.casting = null;
@@ -434,6 +438,7 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
  */
 export function modeTexts(state: GameState, lib: CardLibrary, obj: GameObject, modal: Extract<StepIR, { op: 'modal' }>): string[] {
   const name = sourceDerivedOf(state, lib, obj)?.name ?? '';
+  const spent = modal.unchosenThisTurn ? chosenModes(state, obj.stack?.source ?? null, obj.stack?.abilityIndex ?? null, obj.stack?.ability) : [];
   return modal.modes.map((mode, i) => {
     let text = modal.texts?.[i]?.trim() ?? '';
     if (text === '') {
@@ -443,8 +448,9 @@ export function modeTexts(state: GameState, lib: CardLibrary, obj: GameObject, m
         text = '';
       }
     }
-    if (text === '') return 'Mode ' + (i + 1);
-    return name === '' ? text : text.replaceAll('~', name);
+    if (text === '') text = 'Mode ' + (i + 1);
+    else if (name !== '') text = text.replaceAll('~', name);
+    return spent.includes(i) ? text + ' (already chosen this turn)' : text;
   });
 }
 
@@ -622,8 +628,11 @@ export function modalMax(state: GameState, lib: CardLibrary, obj: GameObject, mo
 export function suggestedModes(state: GameState, lib: CardLibrary, as: GameObject, steps: readonly StepIR[], modal: Extract<StepIR, { op: 'modal' }>): number[] {
   const min = Math.min(modal.min, modal.modes.length);
   const there = (mode: number): boolean => targetReqs(steps, [mode]).every((req) => req.min === 0 || targetCandidates(state, lib, as, req).length >= req.min);
-  const able = modal.modes.map((_, i) => i).filter(there);
-  return able.length >= min ? able.slice(0, min) : modal.modes.slice(0, min).map((_, i) => i);
+  const spent = modal.unchosenThisTurn ? chosenModes(state, as.stack?.source ?? null, as.stack?.abilityIndex ?? null, as.stack?.ability) : [];
+  const able = modal.modes.map((_, i) => i).filter((i) => !spent.includes(i)).filter(there);
+  if (able.length >= min) return able.slice(0, min);
+  const open = modal.modes.map((_, i) => i).filter((i) => !spent.includes(i));
+  return (open.length >= min ? open : modal.modes.map((_, i) => i)).slice(0, min);
 }
 
 /** The parts of an instruction that are abilities of another object, now or later: see targetReqs. */
@@ -808,6 +817,13 @@ function targetsThere(state: GameState, lib: CardLibrary, seat: Seat, as: GameOb
 }
 
 export const checkAnswer: CastingModule['checkAnswer'] = (state, lib, prompt, answer) => {
+  if (prompt.body.k === 'modes' && answer.k === 'modes') {
+    // CR 700.2: a mode chosen earlier this turn is not offered again by "that hasn't been chosen this turn".
+    // Only the choice made as the ability is activated (CR 602.2b): a later choice inside its effect is another matter.
+    const st = prompt.for === null || state.casting?.obj !== prompt.for ? undefined : findObject(state, prompt.for)?.stack;
+    const spent = st ? chosenModes(state, st.source, st.abilityIndex, st.ability) : [];
+    return answer.modes.some((m) => spent.includes(m)) ? 'That mode was already chosen this turn.' : null;
+  }
   if (prompt.body.k !== 'targets' || answer.k !== 'targets') return null;
   const obj = prompt.for === null ? undefined : findObject(state, prompt.for);
   if (!obj) return 'The spell or ability is no longer on the stack.';
