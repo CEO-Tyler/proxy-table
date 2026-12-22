@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<cockatrice_deck version="1">
+    <lastLoadedTimestamp></lastLoadedTimestamp>
+    <deckname>Harbor &amp; Hearth</deckname>
+    <format>commander</format>
+    <bannerCard providerId="">Captain Ilsa Vane</bannerCard>
+    <comments>Invented deck for the writer tests.
+Second line with a &quot;quote&quot; and &lt;angle&gt; brackets.</comments>
+    <tags>
+        <tag>Tokens</tag>
+        <tag>Budget</tag>
+    </tags>
+    <zone name="main">
+        <card number="1" name="Dawn Recruit" setShortName="DMO" collectorNumber="12"/>
+        <card number="1" name="Beacon Keeper_ Last Light  " setShortName="DMO" collectorNumber="7" uuid="00000000-0000-4000-8000-00000000000a"/>
+        <card number="30" name="Plains"/>
+        <zone name="Commander">
+            <card number="1" name="Captain Ilsa Vane" setShortName="DMO" collectorNumber="1"/>
+        </zone>
+    </zone>
+    <zone name="side">
+        <card number="2" name="Amber Idol" setShortName="DMO" collectorNumber="40"/>
+    </zone>
+    <zone name="tokens">
+        <card number="1" name="Spirit"/>
+    </zone>
+    <zone name="maybeboard">
+        <card number="1" name="Twin Paths // Broken Vow"/>
+    </zone>
+</cockatrice_deck>

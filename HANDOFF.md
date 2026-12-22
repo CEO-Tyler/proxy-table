@@ -120,6 +120,23 @@ docs/RULES-ENGINE.md; what card text still cannot say is listed in
     moves between them: `enterLobby()` returns `{ showHome }`. `?room=<id>` opens the game at a room.
     Someone watching a free table gets the ordinary table with `TableContext.watching`; the CSS at
     the end of `lobby.css` puts their own area and the controls away.
+  - The deck editor (`ui/deckEditor/`): `index.ts` exports `openDeckEditor(host, deps)`, which
+    mounts the editor and returns the unmount; `deps` needs only the loaded card index and
+    `onClose`. It is modelled on Cockatrice's visual deck editor (the project is GPL-2.0; files with
+    ported logic name the Cockatrice files in their header). Logic without DOM: `model.ts` (deck
+    operations and the undo history), `state.ts` (the open deck, autosave, preferences),
+    `cardDb.ts` (the card rows, indexed once, searched and sorted), `filterString.ts` and
+    `searchHelp.ts` (the search syntax), `filterTree.ts` (the filter builder), `deckGroups.ts`,
+    `rulesRead.ts` (the Commander deck check and how the rules engine reads a card),
+    `importDeck.ts`. Panels: `dbView.ts` (database, table or pictures, on `virtual.ts`),
+    `cardInfo.ts`, `deckDock.ts` (the list), `deckView.ts` (the deck as pictures),
+    `analyticsView.ts`, `sampleHand.ts`, `dialogs.ts`, `kit.ts`, `deckEditor.css`. Decks are
+    stored by `data/myDecks.ts` in the browser (never in the Cockatrice folder);
+    `withMyDecks` in `data/cardIndex.ts` adds them to `listDecks` / `loadDeck` so the deck picker
+    and the join flow treat them as folder decks. `packages/shared` has the pure parts:
+    `deckWrite.ts` (.cod as Cockatrice writes it), `deckText.ts` (text lists), `deckStats.ts`.
+    `deck-editor.html` with `src/deckEditorMain.ts` is a dev-server page that opens the editor on
+    its own (`?fixtures` for the invented cards, `?picker` for the deck picker).
   - The table: `table.ts` builds it; `playerArea.ts` (seat plates, battlefields, piles),
     `cards.ts` and `cardFace.ts` (a card with no picture drawn as text), `hand.ts`,
     `lifePanel.ts` (your plate), `turnBar.ts` (the free table's turn bar), `rail.ts` (the right

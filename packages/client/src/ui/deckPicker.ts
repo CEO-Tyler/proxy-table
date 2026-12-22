@@ -1,9 +1,11 @@
-// Choose a deck from the `decks` folder and its commander(s). Used by the join form and the waiting
+// Choose a deck and its commander(s): one built in the deck editor ("My decks", kept in this
+// browser) or one from the Cockatrice `decks` folder. Both are read and sent the same way. Used by the join form and the waiting
 // room. The decks are a searchable list; each is read in the background (on this computer only) to
 // show its commanders, picture, card count, colours and any cards missing from the card database.
 import { LIMITS, type CardRef, type Color } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
 import { imageUrl } from '../data/imageResolver.js';
+import { myDeckId } from '../data/myDecks.js';
 import { h, setChildren, setText } from './dom.js';
 import {
   commanderChoices, deckColors, deckMatches, deckProblem, missingWords, selectDeck, settleDeck, summarizeDeck,
@@ -22,6 +24,8 @@ type Preview =
 interface Row {
   file: string;
   name: string;
+  /** Built in the deck editor, not a file of the decks folder. */
+  mine: boolean;
   item: HTMLLIElement;
   button: HTMLButtonElement;
 }
@@ -63,6 +67,8 @@ export class DeckPicker {
   /** Bumped by every load, so a slow one cannot overwrite a newer choice. */
   private loads = 0;
   private warming = false;
+  /** The list has both the player's own decks and folder decks. */
+  private mixed = false;
 
   constructor(
     private readonly index: CardIndex,
@@ -124,7 +130,7 @@ export class DeckPicker {
     this.render(null);
     // The file may have gone or been renamed since it was read; it is still the deck in force.
     const files = await this.listDecks();
-    if (!files.includes(selection.file)) this.addRow(selection.file, selection.summary.name);
+    if (!files.includes(selection.file)) this.addRow(selection.file, selection.summary.name, myDeckId(selection.file) !== null);
     this.mark();
     void this.warm();
   }
@@ -137,9 +143,11 @@ export class DeckPicker {
   private async listDecks(): Promise<string[]> {
     try {
       const decks = await this.index.listDecks();
-      for (const d of decks) if (!this.rows.some((r) => r.file === d.file)) this.addRow(d.file, d.name);
+      for (const d of decks) if (!this.rows.some((r) => r.file === d.file)) this.addRow(d.file, d.name, d.source === 'mine');
+      this.mixed = this.rows.some((r) => r.mine) && this.rows.some((r) => !r.mine);
+      for (const row of this.rows) this.drawRow(row);
       if (decks.length === 0 && !this.current) {
-        this.info.replaceChildren(h('p.ptl-alert.warn', null, 'No decks in the decks folder. Save one in Cockatrice, then reload this page.'));
+        this.info.replaceChildren(h('p.ptl-alert.warn', null, 'No decks yet. Build one in the deck editor, or save one in Cockatrice and reload this page.'));
       }
       this.filter();
       return decks.map((d) => d.file);
@@ -149,10 +157,10 @@ export class DeckPicker {
     }
   }
 
-  private addRow(file: string, name: string): void {
+  private addRow(file: string, name: string, mine = false): void {
     const button = h('button.ptl-deck', { type: 'button', dataset: { file }, tabIndex: -1, onclick: () => this.choose(file) });
     const item = h('li', null, button);
-    this.rows.push({ file, name, item, button });
+    this.rows.push({ file, name, mine, item, button });
     this.list.append(item);
     this.drawRow(this.rows.at(-1)!);
   }
@@ -204,6 +212,9 @@ export class DeckPicker {
     const initials = row.name.replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
     const art = row.button.querySelector('.ptl-deck-art') ?? h('span.ptl-deck-art', { 'aria-hidden': 'true' }, initials || '?');
     const meta: (HTMLElement | null)[] = [];
+    // Where the deck lives, said on every row once the list has both kinds.
+    if (row.mine) meta.push(h('span.ptl-tag.you', { title: 'Built in the deck editor and saved in this browser' }, 'My deck'));
+    else if (this.mixed) meta.push(h('span.ptl-tag', { title: 'A file in your Cockatrice decks folder' }, 'Cockatrice folder'));
     let sub: HTMLElement;
     if (preview?.state === 'ok') {
       const { summary } = preview;

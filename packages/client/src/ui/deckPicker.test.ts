@@ -5,6 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { DeckLoadError, type CardIndex } from '../data/cardIndex.js';
 import { asFake, type FakeElement } from '../testing/fakeDom.js';
 import { byClass, deckIndex, indexCard, lookup, SOLDIERS, settle, useFakeDom } from '../testing/tableKit.js';
+import { createMemoryStore } from '../data/kvStore.js';
+import { withMyDecks } from '../data/cardIndex.js';
+import { createMyDecks, emptyDeck, myDeckFile } from '../data/myDecks.js';
 import { DeckPicker } from './deckPicker.js';
 import type { DeckSelection } from './lobbyModel.js';
 
@@ -154,5 +157,69 @@ describe('the deck list', () => {
     expect(byClass(root, 'deck-info').textContent).toContain('Still using "Birch Roots".');
     expect(row(root, 'Birch Roots.cod').className).toContain('chosen');
     expect(changes.at(-1)).toEqual([expect.objectContaining({ file: 'Birch Roots.cod' }), false]);
+  });
+});
+
+describe('My decks beside the folder decks', () => {
+  const cards = [indexCard('Plains', 'Basic Land — Plains'), indexCard('Captain Ilsa Vane', 'Legendary Creature — Human Soldier', '{1}{W}{U}')];
+  const entries: DeckList['entries'] = [
+    { name: 'Plains', set: 'TST', num: '1', count: 3, zone: 'main' },
+    { name: 'Captain Ilsa Vane', set: 'TST', num: '1', count: 1, zone: 'commander', customZone: 'Commander' },
+    { name: 'Plains', set: 'TST', num: '1', count: 2, zone: 'side' },
+    { name: 'Plains', set: 'TST', num: '1', count: 4, zone: 'maybe' },
+  ];
+  const folderDeck: DeckList = { name: 'Harbor', format: 'commander', entries };
+
+  async function setup() {
+    const store = createMemoryStore();
+    const mine = { ...emptyDeck('Harbor', 5), entries };
+    await createMyDecks(store).save(mine);
+    const base = { ...lookup(cards), warnings: [], listDecks: async () => [{ file: 'Harbor.cod', name: 'Harbor' }], loadDeck: async () => folderDeck } as unknown as CardIndex;
+    const picked: (DeckSelection | null)[] = [];
+    const picker = new DeckPicker(withMyDecks(base, store), (selection, byPlayer) => {
+      if (byPlayer) picked.push(selection);
+    });
+    await picker.open();
+    await settle();
+    return { picker, element: asFake(picker.element), picked, mineFile: myDeckFile(mine.id) };
+  }
+
+  it('lists both, My decks first, each row saying where the deck lives', async () => {
+    const { element, mineFile } = await setup();
+    expect(shownFiles(element)).toEqual([mineFile, 'Harbor.cod']);
+    expect(row(element, mineFile).textContent).toContain('My deck');
+    expect(row(element, mineFile).textContent).not.toContain('Cockatrice folder');
+    expect(row(element, 'Harbor.cod').textContent).toContain('Cockatrice folder');
+    expect(row(element, mineFile).textContent).toContain('Captain Ilsa Vane');
+    expect(row(element, mineFile).textContent).toContain('4 cards');
+  });
+
+  it('a folder-only list carries no labels', async () => {
+    const picker = new DeckPicker(deckIndex(), () => {});
+    await picker.open();
+    await settle();
+    expect(row(asFake(picker.element), 'Soldiers.cod').textContent).not.toContain('Cockatrice folder');
+  });
+
+  it('picking one of My decks gives the same cards and commanders as the same deck from the folder', async () => {
+    const { element, picked, mineFile } = await setup();
+    row(element, mineFile).click();
+    await settle();
+    row(element, 'Harbor.cod').click();
+    await settle();
+    expect(picked.length).toBe(2);
+    const [mine, folder] = picked as [DeckSelection, DeckSelection];
+    expect(mine.file).toBe(mineFile);
+    expect(mine.commanders).toEqual(folder.commanders);
+    expect(mine.commanders.map((c) => c.name)).toEqual(['Captain Ilsa Vane']);
+    expect(mine.summary.cards).toEqual(folder.summary.cards);
+    expect(mine.summary.cards.length).toBe(4);
+    expect({ ...mine.summary, file: '' }).toEqual({ ...folder.summary, file: '' });
+  });
+
+  it('says what to do when there is no deck at all', async () => {
+    const picker = new DeckPicker({ ...deckIndex(), listDecks: async () => [] } as unknown as CardIndex, () => {});
+    await picker.open();
+    expect(byClass(asFake(picker.element), 'deck-info').textContent).toContain('Build one in the deck editor');
   });
 });
