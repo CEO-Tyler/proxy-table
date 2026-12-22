@@ -506,6 +506,24 @@ describe('the questions follow the stage rule, and the rarer places counters are
   });
 });
 
+describe('a line under an anchor word is not an ability that simply applies (text/anchors.ts)', () => {
+  it('"Dusk — If one or more tokens would be created ..." on a card that says "choose Dawn or Dusk": partial, and the engine does not apply it', () => {
+    const vigil = written('Test Vigil', 'Enchantment', '{W}',
+      'As Test Vigil enters, choose Dawn or Dusk.\nDawn — Whenever a creature you control dies, you gain 1 life.\nDusk — If one or more tokens would be created under your control, twice that many of those tokens are created instead.');
+    const lines = vigil.extra.slice(-2);
+    expect(lines.map((a) => [a.kind, a.conf, isAutomatic(a)])).toStrictEqual([['triggered', 'partial', false], ['replacement', 'partial', false]]);
+    const muster = read('Test Muster', 'Sorcery', '{G}', 'Create two 2/2 green Bear creature tokens.');
+    const t = playTable({ hands: [[muster], []], battlefield: [[vigil], []] });
+    t.cast(0, 'Test Muster', payPlan);
+    expect(onField(t, 'Bear')).toBe(2);
+  });
+
+  it('an ability word that is no choice of the card is still only a label', () => {
+    const rally = written('Test Rally', 'Enchantment', '{W}', 'Muster — If one or more tokens would be created under your control, twice that many of those tokens are created instead.');
+    expect(rally.extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+  });
+});
+
 describe('what the reader takes and what it leaves (grammar/replacement.ts)', () => {
   const READ: [string, boolean][] = [
     ['If ~ would die, exile it instead.', false],
