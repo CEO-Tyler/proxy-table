@@ -138,14 +138,86 @@ numbers of cards.
 
 ## Decks and commander
 
-- Decks come from the `decks` folder, so save your deck in Cockatrice first. Decks in sub-folders are not
-  listed.
+- Decks come from two places: the `decks` folder of your Cockatrice folder (decks in sub-folders are not
+  listed), and the decks you built in this app's deck editor (see "Building decks" below). The ones you
+  built here are marked "My deck".
 - Pick your deck from the list (type in the search box to find it by its name or its commander's). Each
   deck shows its commander (with its picture when you have one), card count and colours. If it has a commander zone, the commander
   is filled in. Otherwise choose one from the list, or play without. You can have up to 4.
 - Side boards and token lists are not used. A deck can hold up to 400 cards. A commander that is also in the deck list is counted once.
 - Cards missing from your card database are counted on the deck ("1 missing"), named once you pick it,
   and show as placeholders.
+
+## Building decks
+
+The **Deck editor** button on the main menu opens a deck builder that works like Cockatrice's visual
+deck editor. It uses the cards in your Cockatrice folder: the normal card database and your group's
+custom sets.
+
+**Where your decks are kept.** Decks you build here are saved in this browser, on this computer, as
+"My decks". They save by themselves a moment after every change (the top right corner says "Saved in
+this browser"). Nothing is ever written into your Cockatrice folder. To have a deck in Cockatrice too, or
+on another computer, press **Export .cod** and move the downloaded file into your Cockatrice `decks`
+folder. Clearing the browser's site data deletes My decks, so export the ones you care about ("Open…"
+has an **Export all** button).
+
+**The screen** has three parts, with bars between them that you can drag:
+
+- On the left, four tabs: **Visual Deck View** (your deck as cards in columns), **Visual Database
+  Display** (every card you can add), **Deck Analytics** and **Sample Hand**.
+- In the middle, **Card Info**: the picture and full text of the card you are pointing at, its other
+  side if it has one, the tokens it makes, every printing of it, and whether a rules game plays the
+  card for you.
+- On the right, **Deck**: the name, the commander, and the list.
+
+In a narrow window the three parts become tabs (Cards, Card, Deck).
+
+**Finding cards.** Type part of a name in the search box. The buttons under it narrow the list by
+colour, name, type, set, and anything else ("Filters"). "Custom only" shows only your group's own
+cards, "No tokens" hides tokens, and "Fits commander" hides cards outside your commander's colours. The
+**?** button lists the search shortcuts, for example `t:creature c:rg mv<=3` for red or green creatures
+that cost three or less. The **Table** / **Visual** button switches between a list and pictures.
+
+**Adding cards.**
+
+- In the list: double-click a card, or move with the arrow keys and press **Enter**. **Ctrl+Enter** or
+  **Shift+Enter** adds to the sideboard. **+** and **-** add and remove a copy.
+- In the pictures: click adds one, right-click removes one, Ctrl+click is for the sideboard.
+- Or drag a card onto the deck.
+- In the Visual Deck View, the box at the top adds a card by name.
+
+**The commander.** Select a card and press **Commander**, or drag it onto the Commander box. A second
+box appears for a partner. The big number shows how many cards you have out of 100, counting the
+commander.
+
+**The deck list.** Each card has **−** and **+**, and you can type the number of copies. **Swap** moves
+a card between the main deck and the sideboard; right-click a card for more (maybeboard, set as
+commander, remove). The "Maybeboard" is for cards you are still thinking about: it is kept with the deck
+in this app but is not played. "Group by" and "Sort" change how the list is arranged.
+**Undo** and **Redo** (Ctrl+Z, Ctrl+Y) step through your changes, and **History** lists them.
+
+**Deck Analytics** shows the mana curve, how many coloured mana symbols your cards ask for against how
+many lands make each colour, card types, average mana value and land count. The **Commander deck check**
+tells you in plain words about a deck that is not 100 cards, has two copies of a card, or has cards
+outside your commander's colours. It is advice only: you can save and play any deck. "In a rules
+game" counts how many of your cards the rules table plays for you, partly, or leaves to you.
+
+**Sample Hand** draws seven cards from the deck so you can see what an opening hand looks like, and
+works out the chance of drawing a card.
+
+**Opening, importing and exporting.**
+
+- **Open…** lists My decks and the decks in your Cockatrice folder. Opening a Cockatrice deck makes a
+  copy in My decks; the file in the folder is never changed. Here you can also duplicate, export or
+  delete a deck.
+- **Import…** takes a pasted list (lines like `1 Card Name`, with optional headings Commander, Deck,
+  Sideboard) or a `.cod` or `.txt` file. If a name is not in your card database you are shown the
+  closest names to pick from.
+- **Export .cod** downloads the deck as a Cockatrice deck file. **Copy as text** gives the list as text
+  to paste somewhere else.
+
+**Playing a deck you built.** Nothing more to do: when you join a room, My decks are in the deck list
+next to the Cockatrice ones.
 
 ## Join a room and start
 
