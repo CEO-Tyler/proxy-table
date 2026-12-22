@@ -17,8 +17,11 @@ import { createRoomClient, type DeckChoice } from './roomClient.js';
 import { createSeatStore, memoryStrings, type StringStore } from './seatStore.js';
 
 const cleanups: (() => void | Promise<void>)[] = [];
+/** The room of the test: the first player creates it, and the id the server gave is where the others join. */
+let roomId: string | null = null;
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  roomId = null;
 });
 
 async function boot(options: { seatGraceMs?: number } = {}): Promise<RunningServer & { url: string }> {
@@ -60,8 +63,9 @@ function player(url: string, name: string, deck: DeckChoice | null, storage: Str
   const errors: string[] = [];
   let sockets = 0;
   const seats = createSeatStore(storage);
-  const conn = connect(url, 'ABCD', name, {
+  const conn = connect(url, roomId ?? '', name, {
     seats,
+    ...(roomId === null ? { create: { mode: 'manual' as const } } : {}),
     createSocket: (to) => {
       sockets += 1;
       const ws = new WebSocket(to);
@@ -73,6 +77,9 @@ function player(url: string, name: string, deck: DeckChoice | null, storage: Str
       };
       return ws as unknown as SocketLike;
     },
+  });
+  conn.onMessage((m) => {
+    if (m.t === 'seat' && m.room) roomId = m.room;
   });
   const room = createRoomClient(conn, deck, seats);
   room.onError((text) => errors.push(text));
@@ -200,7 +207,7 @@ describe('two players against the real server', () => {
     bob.room.leave();
     await until(() => ann.view.players.length === 1, 'the seat to be freed');
     // The client forgets its seat key when the server confirms; Ann may hear of the free seat first.
-    await until(() => createSeatStore(storage).seatKey('ABCD') === undefined, 'Bob to forget the freed seat');
+    await until(() => createSeatStore(storage).seatKey(roomId!) === undefined, 'Bob to forget the freed seat');
 
     const again = player(url, 'Bob', deckFor('Bob'), storage);
     await until(() => bothHaveDecks(ann), 'Bob back with a deck');
@@ -209,7 +216,7 @@ describe('two players against the real server', () => {
 
     again.room.leave();
     await until(() => ann.view.players[1]!.connected === false, 'Bob gone from the game');
-    expect(createSeatStore(storage).seatKey('ABCD')).toBeDefined();
+    expect(createSeatStore(storage).seatKey(roomId!)).toBeDefined();
     const returned = player(url, 'Bob', null, storage);
     await until(() => returned.view.started && returned.view.hand.length === 7, 'Bob back in the game');
     expect(returned.view.seat).toBe(1);
@@ -269,8 +276,8 @@ describe('two players against the real server', () => {
     await until(() => back.view.started && back.view.hand.length === 7, 'Bob back in the game');
     expect(back.view.seat).toBe(1);
     expect(back.view.hand).toEqual(hand);
-    expect(createSeatStore(newTab).seatKey('ABCD')).toBeDefined();
-    expect(createSeatStore(newTab).seatKey('ABCD')).not.toBe(createSeatStore(oldTab).seatKey('ABCD'));
+    expect(createSeatStore(newTab).seatKey(roomId!)).toBeDefined();
+    expect(createSeatStore(newTab).seatKey(roomId!)).not.toBe(createSeatStore(oldTab).seatKey(roomId!));
     expect(deckSends(back)).toEqual([]);
     expect(back.errors).toEqual([]);
   }, 20_000);

@@ -139,7 +139,22 @@ describe('what the screens get', () => {
     expect(changes).toBe(0);
   });
 
-  it('says the old game is gone and drops the old view when the seat was lost', () => {
+  it('keeps what the server says about the room: its name, kind and how many are watching', () => {
+    const fake = fakeConnection();
+    const client = createRoomClient(fake.conn, null);
+    let changes = 0;
+    client.onChange(() => (changes += 1));
+    expect(client.info).toBeNull();
+    fake.seat();
+    fake.receive({ t: 'room', id: 'ABCD', name: "Ann's room", mode: 'manual', spectators: 0 });
+    expect(client.info).toEqual({ id: 'ABCD', name: "Ann's room", mode: 'manual', spectators: 0 });
+    const before = changes;
+    fake.receive({ t: 'room', id: 'ABCD', name: "Ann's room", mode: 'manual', spectators: 2 });
+    expect(client.info?.spectators).toBe(2);
+    expect(changes).toBe(before + 1);
+  });
+
+  it('says the old seat is gone and drops the old view when the seat was lost', () => {
     const fake = fakeConnection();
     const client = createRoomClient(fake.conn, null);
     let changes = 0;
@@ -148,7 +163,7 @@ describe('what the screens get', () => {
     fake.receive(state(view(true, true)));
     expect(client.notice).toBeNull();
     fake.seat(true);
-    expect(client.notice).toBe('The host restarted, so the old game is gone. You are in a new game in room ABCD.');
+    expect(client.notice).toBe('Your old seat in this room was gone (the seat was given up, or the host restarted), so you have been seated as a new player.');
     expect(client.view).toBeNull();
     expect(changes).toBeGreaterThan(1);
   });

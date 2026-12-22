@@ -1,38 +1,33 @@
-// The waiting room: the room code and its copy button, the seat plates, and Start.
+// The waiting room: the room by name (no code), the host, who is watching, the seat plates, and Start.
 import { DEFAULT_SETTINGS, type PlayerView } from '@proxytable/shared';
-import { describe, expect, it, vi } from 'vitest';
-import { asFake, type FakeElement } from '../testing/fakeDom.js';
+import { describe, expect, it } from 'vitest';
+import { asFake, FakeElement, type FakeText } from '../testing/fakeDom.js';
 import { deckIndex, makeView, playerSummary, useFakeDom } from '../testing/tableKit.js';
-import { copyElementText, type CopyEnv } from './copyText.js';
+import type { RoomInfo } from '../net/roomClient.js';
 import { createWaitingRoom } from './waitingRoom.js';
 
 useFakeDom({ toFake: ['setTimeout', 'clearTimeout'] });
 
-/** A copy environment that records what it was asked to do. */
-function fakeCopy(select: boolean, copy: boolean) {
-  const selected: unknown[] = [];
-  const env: CopyEnv = {
-    select: (el) => (selected.push(el), select),
-    copy: () => copy,
-  };
-  return { env, selected };
-}
-
-function room(copy?: CopyEnv) {
+function room(options: { spectator?: boolean; entering?: string; hostname?: string } = {}) {
   const starts: number[] = [];
+  const hostname = options.hostname ?? 'table';
   const w = createWaitingRoom({
     index: deckIndex(),
-    room: 'QWER',
-    page: { origin: 'http://table:8787', hostname: 'table' },
+    entering: options.entering ?? 'Creating your room…',
+    page: { origin: `http://${hostname}:8787`, hostname },
     deck: null,
     onStart: () => starts.push(1),
     onDeck: () => {},
     onSettings: () => {},
     onLeave: () => {},
-    ...(copy ? { copy } : {}),
+    ...(options.spectator ? { spectator: true } : {}),
   });
   return { w, root: asFake(w.element), starts };
 }
+
+const INFO: RoomInfo = { id: 'QWER', name: 'Friday pod', mode: 'manual', spectators: 0 };
+/** What a player can read: text under a hidden element is left out. */
+const visible = (el: FakeElement): string => (el.hidden ? '' : el.childNodes.map((n) => (n instanceof FakeElement ? visible(n) : (n as FakeText).data)).join(''));
 
 const view = (seats: [string, boolean, boolean?][], seat = 0): PlayerView =>
   makeView({
@@ -46,32 +41,69 @@ const view = (seats: [string, boolean, boolean?][], seat = 0): PlayerView =>
   });
 const plates = (root: FakeElement): FakeElement[] => root.elements().filter((el) => el.tagName === 'li' && el.className.includes('ptl-plate'));
 
-describe('the room code', () => {
-  it('is shown large with a copy button that copies over plain http', () => {
-    const { env, selected } = fakeCopy(true, true);
-    const { root } = room(env);
-    const code = root.find('code', (el) => el.className === 'room-code-big');
-    expect(code.textContent).toBe('QWER');
-    root.button('Copy code').click();
-    expect(selected).toEqual([code]);
-    expect(root.find('note', (el) => el.className === 'ptl-copied').textContent).toBe('Copied');
-    vi.advanceTimersByTime(3000);
-    expect(root.find('note', (el) => el.className === 'ptl-copied').textContent).toBe('');
+describe('the room, by name', () => {
+  it('says what is happening until the server answers, then shows the name, the kind and that friends will see it', () => {
+    const { w, root } = room();
+    w.update(null, false);
+    expect(visible(root)).toContain('Creating your room…');
+    expect(visible(root)).not.toContain('Friends will see this room');
+
+    w.update(view([['Ann', false]]), true, undefined, INFO);
+    expect(visible(root)).not.toContain('Creating your room…');
+    expect(root.find('name', (el) => el.className === 'ptl-room-title').textContent).toBe('Friday pod');
+    expect(root.find('kind', (el) => el.className.includes('ptl-room-kind')).textContent).toBe('Free table');
+    expect(visible(root)).toContain('Friends will see this room in the list when they open http://table:8787.');
+    expect(visible(root)).toContain('http://table:8787/?room=QWER');
   });
 
-  it('is left selected for Ctrl+C when the browser will not copy', () => {
-    const { root } = room(fakeCopy(true, false).env);
-    root.button('Copy code').click();
-    expect(root.find('note', (el) => el.className === 'ptl-copied').textContent).toBe('Selected: press Ctrl+C');
+  it('has no room code to type or copy any more', () => {
+    const { w, root } = room();
+    w.update(view([['Ann', false]]), true, undefined, INFO);
+    expect(visible(root)).not.toMatch(/room code|copy/i);
+    expect(root.elements().filter((el) => el.tagName === 'button').map((b) => b.textContent)).not.toContain('Copy code');
+    // The id is in the link only, never shown as something to type.
+    expect(visible(root).split('QWER')).toHaveLength(2);
   });
-});
 
-describe('copyElementText', () => {
-  it('selects first, then copies; says what happened', () => {
-    const el = {} as HTMLElement;
-    expect(copyElementText(el, fakeCopy(true, true).env)).toBe('copied');
-    expect(copyElementText(el, fakeCopy(true, false).env)).toBe('selected');
-    expect(copyElementText(el, fakeCopy(false, true).env)).toBe('failed');
+  it('names the host, to the host as "you", and follows it when the first seat changes hands', () => {
+    const { w, root } = room();
+    const host = () => root.find('host', (el) => el.className === 'ptl-room-hostline').textContent;
+    w.update(view([['Ann', true], ['Bob', false]], 1), true, undefined, INFO);
+    expect(host()).toBe('Host: Ann');
+    // Ann left: the seats moved down, and Bob is the first seat now.
+    w.update(view([['Bob', false]], 0), true, undefined, { ...INFO, name: "Bob's room" });
+    expect(host()).toBe('You are the host');
+    expect(root.find('name', (el) => el.className === 'ptl-room-title').textContent).toBe("Bob's room");
+  });
+
+  it('tells the players how many are watching', () => {
+    const { w, root } = room();
+    const watching = () => root.find('watching', (el) => el.className.includes('ptl-room-watching'));
+    w.update(view([['Ann', true]]), true, undefined, INFO);
+    expect(watching().textContent).toBe('Nobody watching');
+    w.update(view([['Ann', true]]), true, undefined, { ...INFO, spectators: 2 });
+    expect(watching().textContent).toBe('2 watching');
+    expect(watching().className).toContain('some');
+  });
+
+  it('marks a rules room, and says localhost will not do for friends', () => {
+    const { w, root } = room({ hostname: 'localhost' });
+    w.update(view([['Ann', true]]), true, undefined, { ...INFO, mode: 'rules' });
+    expect(root.find('kind', (el) => el.className.includes('ptl-room-kind')).textContent).toBe('Rules table');
+    expect(visible(root)).toContain('"On your network" address');
+  });
+
+  it('gives someone watching no deck, no Start and no settings to change', () => {
+    const { w, root } = room({ spectator: true, entering: 'Opening Friday pod…' });
+    w.update(null, false);
+    expect(visible(root)).toContain('Opening Friday pod…');
+    w.update({ ...view([['Ann', true], ['Bob', true]]), seat: -1 }, true, undefined, { ...INFO, spectators: 1 });
+    expect(visible(root)).toContain('You are watching this room. The game appears here when it starts.');
+    expect(visible(root)).toContain('Host: Ann');
+    expect(visible(root)).not.toContain('Start game');
+    expect(visible(root)).not.toContain('Your deck');
+    expect(plates(root).map((p) => p.className.includes('you'))).toEqual([false, false, false, false]);
+    expect(root.button('Leave room').disabled).toBe(false);
   });
 });
 

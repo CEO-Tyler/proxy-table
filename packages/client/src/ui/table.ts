@@ -48,6 +48,11 @@ export interface TableContext {
    * the turn bar is the rules bar, and the table's controls become engine actions and fixes.
    */
   rules?: RulesController;
+  /**
+   * Watching a free table without a seat: the view is the public one (seat -1, no hand), so there
+   * is no area of one's own to draw. Every player's area fills the table instead.
+   */
+  watching?: boolean;
 }
 
 const COUNTER_KINDS = ['+1/+1', '-1/-1', 'charge', 'loyalty', 'shield', 'stun', 'oil', 'time', 'lore', 'flood'];
@@ -153,6 +158,7 @@ class Table {
     const main = h('main.table', null, this.oppRow, this.own.element);
     this.main = main;
     main.classList.toggle('rules-game', ctx.rules !== undefined);
+    main.classList.toggle('watching', ctx.watching === true);
     const ptRoot = h('div.pt-root', null, main, side, this.overlays.element, datalist);
     this.rail.attach(ptRoot);
     root.replaceChildren(ptRoot);

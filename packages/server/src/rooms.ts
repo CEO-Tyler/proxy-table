@@ -1,8 +1,9 @@
-// Room registry: one Game per 4-letter code, the live connection of each seat, and the clocks that
+// Room registry: one Game per room id (four letters), the live connection of each seat, and the clocks that
 // free an abandoned lobby seat and delete a room nobody has been connected to for a while. No
 // sockets here: a Peer is anything that can be sent a ServerMsg.
 import { createHash } from 'node:crypto';
-import type { AnyServerMsg, RoomMode } from '@proxytable/shared';
+import { randomInt } from 'node:crypto';
+import type { AnyServerMsg, RoomMode, RoomSummary } from '@proxytable/shared';
 import { RULES_LIMITS } from '@proxytable/shared';
 import { realTimers, type TimerId, type Timers } from './clock.js';
 import type { Game } from './game.js';
@@ -27,7 +28,7 @@ export class Room {
    * the rulesView, rulesReport and rulesSummary), so an unchanged one is not sent again.
    */
   private readonly sent = new WeakMap<Peer, Map<string, { msg: AnyServerMsg; digest: string }>>();
-  /** Rules rooms: connections watching without a seat. */
+  /** Connections watching without a seat. They are sent the spectator's view only and never count as a seat. */
   private readonly spectators = new Set<Peer>();
   /** When each seat lost its connection, for the away timer. */
   private readonly awaySince = new Map<number, number>();
@@ -41,6 +42,12 @@ export class Room {
 
   readonly playmats: RoomPlaymats;
   private readonly now: () => number;
+  /** When the room was created, for the room list. */
+  readonly createdAt: number;
+  /** The name its host gave it; null: it is called after whoever is host now. */
+  label: string | null = null;
+  /** Called after every change to the room (the registry sets it): the room list may differ now. */
+  onChange: () => void = () => {};
 
   constructor(
     readonly code: string,
@@ -56,6 +63,7 @@ export class Room {
       else this.syncRulesClock();
     });
     this.now = now;
+    this.createdAt = now();
     this.grace = new LobbyGrace(
       seatGraceMs,
       (seatKey) => {
@@ -77,6 +85,42 @@ export class Room {
   /** Seats taken, connected or not. */
   get seats(): number {
     return this.game.seatStatus().length;
+  }
+
+  get watching(): number {
+    return this.spectators.size;
+  }
+
+  /** What the room is called: the name it was given, else after its host (the first seat). */
+  get name(): string {
+    if (this.label !== null) return this.label;
+    const host = this.game.roster()[0]?.name;
+    return host === undefined ? 'Empty room' : `${host}'s room`;
+  }
+
+  /**
+   * The room as the room list shows it. Built from names, flags and counts only: nothing of a deck,
+   * a hand or a card can be in it, whoever asks.
+   */
+  summary(): RoomSummary {
+    const seats = this.game.roster();
+    const turn = this.game.turnNumber();
+    return {
+      id: this.code,
+      name: this.name,
+      mode: this.game.mode,
+      host: seats[0]?.name ?? '',
+      seats,
+      spectators: this.spectators.size,
+      started: this.game.started,
+      ...(turn === null ? {} : { turn }),
+      createdAt: this.createdAt,
+    };
+  }
+
+  /** The standing `room` message: what everyone in the room is told about it. */
+  private info(): AnyServerMsg {
+    return { t: 'room', id: this.code, name: this.name, mode: this.game.mode, spectators: this.spectators.size };
   }
 
   /** The seat this connection holds, or -1. Ask each time: seats move when one is freed. */
@@ -108,7 +152,7 @@ export class Room {
     this.spectators.clear();
   }
 
-  /** Adds a spectator to a rules room; false when it has as many as it may. */
+  /** Adds a spectator; false when the room has as many as it may. Follow it with broadcast(). */
   addSpectator(peer: Peer): boolean {
     if (this.spectators.size >= RULES_LIMITS.maxSpectators) return false;
     this.spectators.add(peer);
@@ -159,6 +203,7 @@ export class Room {
       this.sendState(null, peer);
     }
     this.syncRulesClock();
+    this.onChange();
   }
 
   /**
@@ -167,6 +212,7 @@ export class Room {
    * message costs nobody a full update: the sender gets its error, everyone else nothing.
    */
   sendState(seat: number | null, peer: Peer): void {
+    this.sendIfChanged(peer, this.info());
     this.sendIfChanged(peer, { t: 'state', view: seat === null ? this.game.spectatorView() : this.game.viewFor(seat) });
     for (const msg of this.game.standing(seat)) this.sendIfChanged(peer, msg);
   }
@@ -217,7 +263,11 @@ export interface RegistryOptions {
   playmatBudget?: PlaymatBudget;
   /** Default: the real timers. */
   timers?: Timers;
+  /** Called whenever the room list may have changed: a room came, went or changed. */
+  onChange?: () => void;
 }
+
+const ID_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
@@ -249,11 +299,31 @@ export class RoomRegistry {
    * A fresh room under this code. At the room limit it first evicts one room that nobody is
    * connected to (see evictOne); null when every room has someone connected.
    */
-  create(code: string, mode: RoomMode = 'manual'): Room | null {
+  create(code: string, mode: RoomMode = 'manual', label: string | null = null): Room | null {
     if (this.rooms.size >= this.opts.maxRooms && !this.evictOne()) return null;
     const room = new Room(code, this.opts.makeGame(mode), this.opts.seatGraceMs, this.opts.playmatBudget, this.timers, this.opts.now ?? Date.now);
+    room.label = label;
+    room.onChange = () => this.opts.onChange?.();
     this.rooms.set(code, room);
     return room;
+  }
+
+  /** An id no open room has: four letters, as the room codes players once typed were. */
+  newId(): string {
+    for (;;) {
+      const id = Array.from({ length: 4 }, () => ID_LETTERS[randomInt(ID_LETTERS.length)]).join('');
+      if (!this.rooms.has(id)) return id;
+    }
+  }
+
+  /**
+   * The room list, oldest room first. A lobby everyone has left (no seat taken) is not listed: it
+   * has no host and nothing to join, and goes away by itself.
+   */
+  list(): RoomSummary[] {
+    const out: RoomSummary[] = [];
+    for (const room of this.rooms.values()) if (room.seats > 0 || room.started) out.push(room.summary());
+    return out;
   }
 
   /** Drops a room now (a join to a brand-new room failed). */
@@ -261,6 +331,7 @@ export class RoomRegistry {
     this.cancelIdle(room);
     room.dispose();
     if (this.rooms.get(room.code) === room) this.rooms.delete(room.code);
+    if (!this.disposed) this.opts.onChange?.();
   }
 
   /** A connection arrived: the room is in use again. */

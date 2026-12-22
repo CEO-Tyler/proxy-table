@@ -61,7 +61,10 @@ Decisions for Tyler:
 - Pass turn: the design says anyone may pass with the active player's confirmation; the code lets
   only the active player pass (anyone, if that player is disconnected).
 - What a bare `{P}` cost means. Today: any one mana, or 2 life.
-- Whether name + room code should stay enough to take back a disconnected seat (it shows that hand).
+- Whether a name alone should stay enough to take back a disconnected seat (it shows that hand). With the
+  room list, anyone who can open the address sees every room and its players' names.
+- Watching a free table: the watcher's table is the ordinary one with the own area and the controls
+  hidden by CSS; a rules table watched in a 480-pixel window is cramped.
 - Whether uploaded playmats break the "no art on the server" rule.
 - Whether the client should be hostable apart from the server.
 

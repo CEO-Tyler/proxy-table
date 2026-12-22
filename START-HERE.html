@@ -152,7 +152,7 @@
   <pre>cloudflared tunnel --url http://localhost:8787</pre>
   <p>Wait a minute, then open the <code>https://&hellip;.trycloudflare.com</code> link it prints <b>yourself</b> (don't use localhost) and send it to friends. <span class="key">Ctrl</span> + <span class="key">C</span> ends it.</p>
 
-  <div class="note warn"><b>A public link has one lock: the 4-letter room code.</b> Send it only to friends, and stop the tunnel after playing.</div>
+  <div class="note warn"><b>A public link has no lock.</b> Whoever opens it sees every room and can join or watch. Send it only to friends, and stop the tunnel after playing.</div>
 </section>
 
 <section id="join">
@@ -168,11 +168,14 @@
   <ol class="steps">
     <li>Open the link.</li>
     <li>Click <span class="key">Choose Cockatrice folder</span>, paste this into the address bar of the window that opens, and select the folder:<pre>%LOCALAPPDATA%\Cockatrice\Cockatrice</pre>If Chrome refuses the folder, use <span class="key">Choose folder another way</span>. The browser may call it an "upload"; your files stay on your computer.</li>
-    <li>Type <b>Your name</b>, pick your deck from <b>Your deck</b> (the search box finds it by name or commander), and check the <b>Commander</b>.</li>
-    <li><b>Room code:</b> the first person clicks <span class="key">Make a new code</span>. Everyone else types those same 4 letters. A typo quietly makes a new, empty room.</li>
-    <li>Click <span class="key">Join</span>.</li>
-    <li>When every player shows <b>Deck chosen</b>, set the options and click <span class="key">Start game</span>. Nobody can join after that.</li>
+    <li>Type <b>Your name</b>. Below it is the <b>list of rooms</b>. It updates by itself; there are no codes.</li>
+    <li><b>To start a room:</b> click <span class="key">Create room</span>, choose <b>Free table</b> or <b>Rules table</b>, and click <span class="key">Create room</span> again. Your friends see it appear in their list.</li>
+    <li><b>To play in a friend's room:</b> click <span class="key">Join</span> on its row.</li>
+    <li><b>To only look:</b> click <span class="key">Watch</span> on its row. You see the table but nobody's hand, and you cannot move anything.</li>
+    <li>In the room, pick your deck from <b>Your deck</b> (the search box finds it by name or commander) and check the <b>Commander</b>.</li>
+    <li>When every player shows <b>Deck chosen</b>, set the options and click <span class="key">Start game</span>. Nobody can take a seat after that, but friends can still watch.</li>
   </ol>
+  <p>Each row of the list shows the room's name, the kind of game, the host, the players, how many are watching and whether the game has started. <span class="key">Leave room</span> always brings you back to the list.</p>
   <table>
     <tr><th>Game setting</th><th>Normally</th></tr>
     <tr><td>Starting life (20, 30 or 40)</td><td>40</td></tr>
@@ -183,7 +186,7 @@
   <ul>
     <li><b>Internet blip, or the computer slept:</b> wait. It reconnects by itself.</li>
     <li><b>Reloaded the page:</b> pick your folder again if asked. You go back to your seat.</li>
-    <li><b>Closed the tab or crashed:</b> open the link, pick the folder, type the <b>same name</b> and room code, and click <span class="key">Join</span>.</li>
+    <li><b>Closed the tab or crashed:</b> open the link, pick the folder, type the <b>same name</b>, and click <span class="key">Rejoin</span> on your room in the list.</li>
   </ul>
 </section>
 
@@ -206,7 +209,7 @@
     <li>The log shows a repeated line once with a count (&ldquo;Dan taps Island &times;3&rdquo;) and a divider at each new turn.</li>
     <li>You can pass another player's turn only if they have disconnected.</li>
     <li>After using a Treasure, move it to the graveyard, or it counts again when it untaps.</li>
-    <li>For a new game, everyone leaves and joins a <b>new</b> room code.</li>
+    <li>For a new game, everyone leaves and someone creates a <b>new</b> room.</li>
   </ul>
 </section>
 
@@ -224,8 +227,8 @@
     <li><b>Something wrong?</b> <span class="key">Fix…</span> in the dock, or right-click any card or player, puts anything right: move a card, life, counters, tokens, mana, whose turn it is. Everyone sees each fix in the log. <span class="key">Undo</span> appears while your last action can still be taken back (not after a draw, a shuffle or a reveal).</li>
     <li><b>The game read a card wrongly?</b> Fix it at the table and play on. Then tell the host which card it was: the host can load a <i>card-reading file</i> in the waiting room of the next game so the game reads it right.</li>
     <li><b>Giving up:</b> <span class="key">Concede</span> leaves the game; the others play on.</li>
-    <li><b>Someone dropped out?</b> When the game waits for them, press <span class="key">Answer for …</span> to keep going. They rejoin the same room with the same name.</li>
-    <li><b>Just watching:</b> type the room code and press <span class="key">Watch</span>. You see the table but no hands, and there is nothing to press.</li>
+    <li><b>Someone dropped out?</b> When the game waits for them, press <span class="key">Answer for …</span> to keep going. They come back with <span class="key">Rejoin</span> on the room in the list.</li>
+    <li><b>Just watching:</b> press <span class="key">Watch</span> on the room in the list. You see the table but no hands, and there is nothing to press.</li>
   </ul>
 </section>
 
@@ -307,7 +310,7 @@ npm.cmd run package</pre></li>
   <table>
     <tr><th>What you see</th><th>Do this</th></tr>
     <tr><td>Chrome won't accept the folder</td><td>Use <b>Choose folder another way</b>.</td></tr>
-    <tr><td>You're alone in the room</td><td>Check the 4 letters. Leave, and join with the right code.</td></tr>
+    <tr><td>You don't see your friend's room in the list</td><td>Check that you both opened the same link. The list says <b>Live</b> when it is connected.</td></tr>
     <tr><td>"The room is full" after dropping out before the start</td><td>Wait one minute and join again.</td></tr>
     <tr><td>"Missing in your database", or the wrong card</td><td>Install or update that custom set, reload.</td></tr>
     <tr><td>A custom card has no picture</td><td>Check the sub-folder and file name, reload.</td></tr>

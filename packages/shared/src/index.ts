@@ -19,11 +19,12 @@ export type {
   PlayerSummary,
   PlayerView,
   PublicZone,
+  RoomSummary,
   ServerMsg,
   TurnInfo,
   Zone,
 } from './protocol.js';
-export { DEFAULT_SETTINGS, LIMITS, PHASES, PUBLIC_ZONES, ZONES } from './protocol.js';
+export { DEFAULT_SETTINGS, LIMITS, PHASES, PUBLIC_ZONES, ROOM_GONE, ZONES } from './protocol.js';
 export type {
   AbilityConfidence,
   AnyClientMsg,
