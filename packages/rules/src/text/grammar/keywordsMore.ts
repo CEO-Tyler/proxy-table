@@ -1,0 +1,83 @@
+// More keywords and keyword actions as cards write them:
+//  - keyword abilities with a parameter: "Rampage 2" (CR 702.23), "Renown 1" (CR 702.112),
+//    "Vanishing 3" or "Vanishing" (CR 702.63), "Kicker {1}{R}", "Kicker—Sacrifice a creature"
+//    (CR 702.33); riot and melee have none and are read with the plain keywords (vocab.ts);
+//  - the keyword actions connive (CR 701.50) and detain (CR 701.35), written out as the
+//    instructions the rules give them, which the engine already carries out;
+//  - "if ~ was kicked" (CR 702.33d).
+// keyword.ts, effect.ts and condition.ts list them among their own.
+import type { ConditionIR, ObjectFilter, Ref, StepIR } from '../../ir.js';
+import type { P } from './kit.js';
+import { alt, lit, map, number, opt, punct, seq, word } from './kit.js';
+import { cost } from './cost.js';
+import type { KeywordRead } from './keyword.js';
+import { objectRef, target } from './target.js';
+
+const dash = opt(alt(punct('—'), punct('-'), punct(':')));
+const atLeastOne: P<number> = map(number, (n) => (Number.isInteger(n) && n >= 1 ? n : null));
+
+/** Keywords a static ability or an effect can grant with their number: "gains rampage 2 until end of turn". */
+export const moreGrantable: P<KeywordRead>[] = [
+  map(seq(word('rampage'), atLeastOne), ([, n]) => ({ kw: 'rampage' as const, n })),
+  map(seq(word('renown'), atLeastOne), ([, n]) => ({ kw: 'renown' as const, n })),
+];
+
+/** Keyword lines of a card. Vanishing with no number has no counters of its own (CR 702.63b). */
+export const moreKeywordReads: P<KeywordRead>[] = [
+  ...moreGrantable,
+  map(seq(word('vanishing'), opt(atLeastOne)), ([, n]) => (n === undefined ? { kw: 'vanishing' as const } : { kw: 'vanishing' as const, n })),
+  // A cost of mana only, or one with other parts after a dash; "{1} and/or {2}" (CR 702.33b) does not read and stays by hand.
+  map(seq(word('kicker'), dash, cost), ([, , c]) => ({ kw: 'kicker' as const, cost: c })),
+];
+
+type Steps = StepIR[];
+const NONLAND: ObjectFilter = { not: { types: ['land'] } };
+
+/**
+ * Who connives, where the engine can tell who draws and discards: the permanent's controller does
+ * (CR 701.50a), which is "you" for the source of your own ability and for "target creature you
+ * control". Anything else ("target creature", "it") is left by hand.
+ */
+const conniver: P<Ref> = alt<P<Ref>[]>(
+  map(lit('~'), () => ({ t: 'self' as const })),
+  map(target, (r) => (r.t === 'target' && r.req.what === 'object' && r.req.min === 1 && r.req.max === 1 && r.req.filter?.controller === 'you' ? r : null)),
+);
+
+/**
+ * "~ connives", "target creature you control connives 2" (CR 701.50a, 701.50d): draw, discard,
+ * then a +1/+1 counter for each nonland card discarded this way. The cards are drawn and
+ * discarded even when the permanent has gone; the counters then go nowhere (CR 701.50b).
+ */
+const connive: P<Steps> = map(seq(conniver, word('connives', 'connive'), opt(atLeastOne)), ([what, , n]): Steps => [
+  { op: 'draw', who: 'you', n: n ?? 1 },
+  { op: 'discard', who: 'you', n: n ?? 1 },
+  { op: 'counters', kind: '+1/+1', n: { result: 'discarded', filter: NONLAND }, on: what },
+]);
+
+/**
+ * "Detain target creature an opponent controls" (CR 701.35a): until the next turn of the
+ * controller of the spell or ability, it can't attack or block and its activated abilities can't
+ * be activated. The three rules are about the same permanents: the target is named once.
+ */
+const detain: P<Steps> = map(seq(word('detain'), objectRef), ([, what]): Steps | null => {
+  if (what.t === 'target' && what.req.what !== 'object') return null;
+  if (what.t !== 'target' && what.t !== 'self' && what.t !== 'each' && what.t !== 'it') return null;
+  const again: Ref = what.t === 'target' ? { t: 'it' } : what;
+  return [
+    { op: 'rule', what, rule: 'cantAttack', dur: 'untilYourNextTurn' },
+    { op: 'rule', what: again, rule: 'cantBlock', dur: 'untilYourNextTurn' },
+    { op: 'rule', what: again, rule: 'cantActivate', dur: 'untilYourNextTurn' },
+  ];
+});
+
+export const keywordActions: P<Steps>[] = [connive, detain];
+
+/**
+ * "~ was kicked", "this spell was kicked", and "wasn't" (CR 702.33d). Only said of the card
+ * itself: "it" could be another spell ("whenever you cast a spell, if it was kicked"), which the
+ * engine does not judge.
+ */
+export const kickedCondition: P<ConditionIR> = alt<P<ConditionIR>[]>(
+  map(seq(alt(lit('~'), lit('this spell')), alt(lit("wasn't kicked"), lit('was not kicked'))), () => ({ c: 'not' as const, cond: { c: 'kicked' as const } })),
+  map(seq(alt(lit('~'), lit('this spell')), lit('was kicked')), () => ({ c: 'kicked' as const })),
+);

@@ -182,6 +182,7 @@ describe("the owning module's check", () => {
     ['mulligan', { k: 'mulligan', keep: false }, mulligan.checkAnswer],
     ['bottom', { k: 'bottom', objs: ['a', 'b'] }, mulligan.checkAnswer],
     ['targets', { k: 'targets', chosen: [[A], []] }, casting.checkAnswer],
+    ['modes', { k: 'modes', modes: [0] }, casting.checkAnswer],
     ['pay', { k: 'pay', plan: null }, costs.checkAnswer],
     ['attackers', { k: 'attackers', attacks: [] }, combat.checkAnswer],
     ['blockers', { k: 'blockers', blocks: [] }, combat.checkAnswer],

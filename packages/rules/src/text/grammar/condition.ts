@@ -2,12 +2,15 @@
 // effect (CR 608.2c).
 import type { Comparison, ConditionIR, Happening, ObjectFilter, Ref } from '../../ir.js';
 import type { P } from './kit.js';
-import { ahead, alt, lit, map, number, opt, punct, seq, tok, word } from './kit.js';
+import { ahead, alt, lazy, lit, map, number, opt, punct, seq, tok, word } from './kit.js';
 import { filterPhrase, sortFilter } from './filter.js';
 import { keywordName } from './vocab.js';
 import { namedCondition } from './named.js';
 import { anyCounterOnIt } from './conditionMore.js';
+import { chanceCondition } from './chanceWords.js';
 import { conditionThisWay } from './thisWay.js';
+import { kickedCondition } from './keywordsMore.js';
+import { turnFactCondition } from './turnFacts.js';
 
 const atLeast: P<[Comparison, number]> = alt(
   map(seq(number, lit('or more')), ([n]) => ['>=', n] as [Comparison, number]),
@@ -26,6 +29,7 @@ const isA: P<ObjectFilter> = alt<P<ObjectFilter>[]>(
   map(word('untapped'), () => ({ tapped: false })),
   map(word('attacking'), () => ({ attacking: true })),
   map(word('blocking'), () => ({ blocking: true })),
+  map(word('renowned'), () => ({ designation: 'renowned' as const })),   // CR 702.112b
   map(lit('a token'), () => ({ token: true })),
   map(word('legendary'), () => ({ supertypes: ['legendary' as const] })),
   // "if that creature is ~": the card itself (CR 201.5).
@@ -106,6 +110,8 @@ const itWords: P<Ref> = alt<P<Ref>[]>(
 const aboutIt: P<ConditionIR> = alt<P<ConditionIR>[]>(
   // "If that creature had a counter on it": counters of any kind (conditionMore.ts).
   anyCounterOnIt,
+  // "If the result equals the chosen number", "if the result is 10 or greater": after a roll (chanceWords.ts).
+  chanceCondition,
   // "If that target is a creature": the one target of the instruction before. The reader puts that
   // target in (compile.ts settleResults) or, when it cannot tell which, leaves the words by hand.
   map(seq(lit('that target is'), isA), ([, filter]) => ({ c: 'is' as const, what: { t: 'bound' as const, name: THAT_TARGET }, filter })),
@@ -200,6 +206,8 @@ const aboutOthers: P<ConditionIR> = alt<P<ConditionIR>[]>(
 
 /** The condition itself, after "if" or "as long as". */
 export const condition: P<ConditionIR> = alt<P<ConditionIR>[]>(
+  // What the turn's log keeps besides (turnFacts.ts), and several such facts joined by "or".
+  lazy(() => turnFactCondition),
   aboutOthers,
   aboutAttached,
   // "you control Brass Warden", "you control both Brass Warden and Tin Sentry": cards of the pool by name (named.ts).
@@ -227,6 +235,7 @@ export const condition: P<ConditionIR> = alt<P<ConditionIR>[]>(
   map(seq(lit('there are'), atLeast, word('cards'), opt(word('are')), lit('in your graveyard')), ([, n]) => ({ c: 'compare' as const, a: { cards: 'graveyard' as const, of: 'you' as const }, cmp: n[0], b: n[1] })),
   aboutSelf,
   thisTurn,
+  kickedCondition,
 );
 
 /** A condition inside an effect, which may also speak of "it" (CR 608.2c). */

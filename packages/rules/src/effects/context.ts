@@ -14,6 +14,7 @@ import type { Answer, Prompt, PromptGroup } from '../prompts.js';
 import { newId } from '../rng.js';
 import type { Binding, ContinuousEffect, Derived, EffectDuration, GameObject, GameState, Json, Modification, MoveRequest, ObjId, RuleEffect, Seat, StackData, Target, TaskOf, ZoneName } from '../state.js';
 import { apnapOrder, findObject, getObject, isPlaying, makeMoveRequest, opponentsOf, happened, stamp, zoneList } from '../state.js';
+import { syncTurnLog } from '../triggers.js';
 import * as zones from '../zones.js';
 import type { ResultLog } from './results.js';
 import { resultAmount, resultObjects } from './results.js';
@@ -153,6 +154,8 @@ export function playersOfRef(run: Run, ref: Ref): Seat[] {
     case 'target': return legalTargets(run, ref.i).flatMap((t) => ('player' in t ? [t.player] : []));
     case 'bound': {
       const b = run.st.bindings[ref.name];
+      // "... deals 3 damage to that player" with no event that named one: the player an earlier instruction targeted, as for "that player loses 2 life".
+      if (!b && ref.name === 'player') return players(run, 'thatPlayer');
       return b && 'player' in b && isPlaying(run.state, b.player) ? [b.player] : [];
     }
     case 'player': return players(run, ref.p);
@@ -296,7 +299,8 @@ export function quantity(run: Run, q: Quantity): number | null {
     const n = quantity(run, q.of);
     return n === null ? null : n * q.times;
   }
-  if ('happened' in q) return happened(run.state, q.happened, q.who, run.you);
+  // What this very effect has done so far counts (CR 608.2h): the log is brought up to date first.
+  if ('happened' in q) { syncTurnLog(run.state, run.lib); return happened(run.state, q.happened, q.who, run.you); }
   if ('result' in q) return resultAmount(run, q);
   if ('total' in q) {
     const seen = spokenOf(run, q.of);
@@ -391,11 +395,11 @@ export function describe(e: EffectIR): string {
     draw: 'draw', discard: 'discard', mill: 'mill', scry: 'scry', surveil: 'surveil', gainLife: 'gain life', loseLife: 'lose life',
     damage: 'deal damage', destroy: 'destroy', exile: 'exile', sacrifice: 'sacrifice', playerSacrifices: 'sacrifice', returnToHand: 'return to hand',
     move: 'move a card', tap: 'tap', untap: 'untap', counters: 'put or remove counters', token: 'create a token', pump: 'change power and toughness',
-    grant: 'grant an ability', control: 'gain control', fight: 'fight', flip: 'flip a coin', proliferate: 'proliferate', prevent: 'prevent damage', goad: 'goad', search: 'search a library', shuffle: 'shuffle', addMana: 'add mana',
+    grant: 'grant an ability', control: 'gain control', fight: 'fight', flip: 'flip a coin', roll: 'roll a die', chooseValue: 'make a choice', proliferate: 'proliferate', prevent: 'prevent damage', goad: 'goad', search: 'search a library', shuffle: 'shuffle', addMana: 'add mana',
     modal: 'choose a mode', choosePlayer: 'choose a player', chooses: 'have a player choose', may: 'an optional part', delayed: 'something later', attach: 'attach', counter: 'counter a spell', pay: 'pay a cost',
     loseGame: 'a player loses the game', winGame: 'a player wins the game', playerRule: 'change what players may do',
     combatRule: 'change how a creature may attack or block', becomeBlocked: 'make an attacker blocked',
-    dig: 'look at the top cards of a library', look: 'look at cards', revealUntil: 'reveal cards from the top of a library', impulse: 'exile the top cards of a library', rule: 'change what a permanent may do', transform: 'transform', if: 'check a condition',
+    dig: 'look at the top cards of a library', look: 'look at cards', revealUntil: 'reveal cards from the top of a library', impulse: 'exile the top cards of a library', rule: 'change what a permanent may do', designate: 'mark a permanent', transform: 'transform', if: 'check a condition',
   };
   const parts = e.steps.map((s) => (s.op === 'manual' ? s.text : words[s.op] ?? s.op));
   return parts.join(', then ') || 'do nothing';

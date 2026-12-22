@@ -3,11 +3,13 @@
 // (spans aside) for everything the compiler produces. "~" stands for the card.
 import type { Color, CostSymbol, ManaChoice } from '@proxytable/shared';
 import { triggerWords } from './explainTrigger.js';
+import { happenedMoreAmount, happenedMoreText, limitSentence, statCompareText, turnFactText } from './explainTurn.js';
 import type {
   AbilityIR, ConditionIR, CostIR, CostPart, EffectIR, ObjectFilter, PlayerRef, Quantity, Ref, ReplacementIR, RuleModIR, StaticIR, StepIR, TokenSpec, TriggerIR,
 } from '../ir.js';
 import { KEYWORDS } from '../keywords.js';
 import { moreAdjectives, moreSuffixes } from './explainMore.js';
+import { chanceCondition, chanceEach, chanceQuantity, chanceStep } from './explainChance.js';
 import { chosenVerbText, lookText, revealUntilText, wideChoiceText, wideSearchText } from './explainLibrary.js';
 import type { Step } from '../state.js';
 import { DURATION_WORDS } from './grammar/duration.js';
@@ -168,7 +170,7 @@ let pendingX: Quantity | null = null;
 function quantityText(q: Quantity): string {
   if (isNum(q)) return String(q);
   if ('x' in q) return 'X';
-  if ('bound' in q) return 'that many';
+  if ('bound' in q) return chanceQuantity(q) ?? 'that many';
   if ('count' in q) return 'the number of ' + filterText(q.count, true);
   if ('stat' in q) {
     const owner = q.of.t === 'self' ? "~'s" : q.of.t === 'enchanted' ? "enchanted creature's" : q.of.t === 'equipped' ? "equipped creature's" : q.of.t === 'bound' && q.of.name === 'sacrificed' ? "the sacrificed permanent's" : 'its';
@@ -182,6 +184,8 @@ function quantityText(q: Quantity): string {
   if ('cards' in q) return 'the number of cards in your ' + q.cards;
   if ('result' in q) return resultAmountText(q.result) ?? 'the number of ' + resultNoun(q.result, q.filter, true) + ' this way';
   if ('happened' in q) {
+    const moreWords = happenedMoreAmount(q);
+    if (moreWords !== null) return moreWords;
     return q.happened === 'creatureDied' ? (q.who === 'you' ? 'the number of creatures you controlled that died this turn' : 'the number of creatures that died this turn')
       : q.happened === 'lifeGained' ? 'the life you gained this turn' : q.happened === 'lifeLost' ? 'the life you lost this turn' : "the number of spells you've cast this turn";
   }
@@ -192,6 +196,8 @@ function quantityText(q: Quantity): string {
 function amountText(q: Quantity): string {
   if (isNum(q)) return String(q);
   if ('x' in q) return 'X';
+  const flips = chanceEach(q);
+  if (flips) return flips.n;
   if ('bound' in q) return 'that many';
   if ('count' in q || 'players' in q) return '1';
   if ('times' in q && !isNum(q.of) && 'count' in q.of && q.times > 0) return String(q.times);
@@ -203,6 +209,8 @@ function amountText(q: Quantity): string {
 
 /** What follows the amount: " for each Soldier you control", " equal to ~'s power". */
 function amountTail(q: Quantity): string {
+  const flips = chanceEach(q);
+  if (flips) return flips.tail;
   if (isNum(q) || 'x' in q || 'bound' in q) return '';
   if ('count' in q) return ' for each ' + filterText(q.count);
   if ('players' in q) return ' for each player being attacked';
@@ -220,6 +228,9 @@ function forEachResult(q: Extract<Quantity, { result: unknown }>): string | null
 }
 
 function equalTo(q: Quantity): string | null {
+  // "equal to the result", "equal to the chosen number" (explainChance.ts).
+  const made = chanceEach(q) === null ? chanceQuantity(q) : null;
+  if (made !== null) return 'equal to ' + made;
   if (isNum(q) || 'x' in q || 'bound' in q || 'count' in q || 'times' in q || 'players' in q) return null;
   if ('result' in q && forEachResult(q) !== null) return null;
   return 'equal to ' + quantityText(q);
@@ -396,7 +407,11 @@ const IMPERATIVE = /^(?:add|attach|cast|choose|copy|counter|create|destroy|disca
 
 function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
   const one = (text: string): { text: string; used: number } => ({ text, used: 1 });
+  // Dice, coins, random picks, chosen values and divided amounts (explainChance.ts).
+  const chance = chanceStep(s, { ref: refText, amount: amountText, dur: durText, who });
+  if (chance !== null) return one(chance);
   switch (s.op) {
+    case 'roll': case 'chooseValue': return one(s.op);
     case 'damage': {
       const src = s.from ? refText(s.from) + ' deals' : '~ deals';
       const eq = equalTo(s.n);
@@ -521,10 +536,11 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     }
     case 'impulse': return one('exile the top ' + (s.n === 1 ? 'card' : cardsText(s.n)) + ' of your library, you may play ' + (s.n === 1 ? 'it' : 'them') + (s.dur === 'untilEOT' ? ' this turn' : s.dur === 'untilYourNextTurn' ? ' until your next turn' : ' until the end of your next turn'));
     case 'rule': {
-      const words = { cantBlock: "can't block", cantAttack: "can't attack", cantBeBlocked: "can't be blocked", mustAttack: 'attacks if able', doesntUntap: "doesn't untap" }[s.rule];
+      const words = { cantBlock: "can't block", cantAttack: "can't attack", cantBeBlocked: "can't be blocked", mustAttack: 'attacks if able', doesntUntap: "doesn't untap", cantActivate: "can't have its activated abilities activated" }[s.rule];
       return one(refText(s.what) + ' ' + words + (s.dur === 'nextUntap' ? " during its controller's next untap step" : s.dur === 'untilEOT' ? ' this turn' : durText(s.dur)));
     }
     case 'transform': return one('transform ' + refText(s.what));
+    case 'designate': return one(refText(s.what) + ' becomes ' + s.as);
     case 'loseGame': return one(PLAYER_WORDS[s.who] + (s.who === 'you' ? ' lose' : ' loses') + ' the game');
     case 'winGame': return one(PLAYER_WORDS[s.who] + (s.who === 'you' ? ' win' : ' wins') + ' the game');
     case 'playerRule': {
@@ -557,7 +573,7 @@ function modalHead(s: Extract<StepIR, { op: 'modal' }>): string {
   const how = s.min === 1 && s.max === 1 ? 'one' : s.min === 2 && s.max === 2 ? 'two' : s.min === 3 && s.max === 3 ? 'three'
     : s.min === 1 && s.max === 2 && n === 2 ? 'one or both' : s.min === 1 && s.max === n ? 'one or more' : 'any number';
   if (s.costs) return 'choose ' + how + ' and pay the additional cost.' + (s.freeIf ? ' If ' + conditionText(s.freeIf) + ', cast it without paying the additional cost.' : '');
-  return 'choose ' + how + ' —';
+  return 'choose ' + how + (s.random ? ' at random' : '') + (s.unchosenThisTurn ? " that hasn't been chosen this turn" : '') + ' —';
 }
 
 /** Steps in one sentence, joined by ", then". */
@@ -676,7 +692,10 @@ export function conditionText(c: ConditionIR): string {
       if (c.n) return head + c.n[1] + (c.n[0] === '<=' ? ' or fewer ' : ' or more ') + filterText(f, true);
       return head + aFilter(f);
     }
+    case 'turnFact': return turnFactText(c.fact, refText, aFilter);
     case 'happened': {
+      const moreWords = happenedMoreText(c);
+      if (moreWords !== null) return moreWords;
       const spell = c.what === 'noncreatureSpell' ? 'noncreature spell' : 'spell';
       const more = c.n ? c.n[1] + (c.n[0] === '<=' ? ' or fewer ' : ' or more ') : null;
       switch (c.what) {
@@ -697,6 +716,7 @@ export function conditionText(c: ConditionIR): string {
       return more !== null ? more + resultNoun(c.of, c.filter, true).replace(/ (\S+)$/, ' were $1') + tail : article(resultNoun(c.of, c.filter, false)).replace(/ (\S+)$/, ' was $1') + tail;
     }
     case 'dealtThisWay': return (c.who === 'you' ? 'you were' : c.who === 'anOpponent' ? 'an opponent was' : 'a player was') + ' dealt ' + c.n[1] + ' or more damage this way';
+    case 'kicked': return '~ was kicked';
     case 'couldNot': return "you can't";
     case 'unpaid': return "they don't";
     case 'forPlayer': {
@@ -715,12 +735,13 @@ export function conditionText(c: ConditionIR): string {
     case 'is': {
       const f = c.filter;
       const keys = Object.keys(f);
+      if (keys.join() === 'enteredThisTurn') return (c.what.t === 'self' ? '~' : c.what.t === 'it' ? 'it' : refText(c.what)) + ' entered the battlefield this turn';
       const only = (k: keyof ObjectFilter): boolean => keys.length === 1 && keys[0] === k;
       const has = only('keyword') ? KEYWORDS[f.keyword as keyof typeof KEYWORDS].name.toLowerCase()
         : only('power') && f.power ? 'power ' + f.power[1] + (CMP_WORDS[f.power[0]] ?? '')
         : only('toughness') && f.toughness ? 'toughness ' + f.toughness[1] + (CMP_WORDS[f.toughness[0]] ?? '')
         : only('manaValue') && f.manaValue ? 'mana value ' + f.manaValue[1] + (CMP_WORDS[f.manaValue[0]] ?? '') : null;
-      const is = only('tapped') ? (f.tapped ? 'tapped' : 'untapped') : only('attacking') ? 'attacking' : only('blocking') ? 'blocking' : only('token') && f.token ? 'a token' : only('commander') && f.commander ? 'a commander'
+      const is = only('designation') ? String(f.designation) : only('tapped') ? (f.tapped ? 'tapped' : 'untapped') : only('attacking') ? 'attacking' : only('blocking') ? 'blocking' : only('token') && f.token ? 'a token' : only('commander') && f.commander ? 'a commander'
         : only('supertypes') && f.supertypes?.length === 1 && f.supertypes[0] === 'legendary' ? 'legendary' : f.nameIsSelf ? '~' : article(filterText(f));
       const w = c.what;
       if (w.t === 'it') return has !== null ? 'it has ' + has : "it's " + is;
@@ -737,6 +758,7 @@ export function conditionText(c: ConditionIR): string {
       return 'not ' + conditionText(c.cond);
     case 'yourTurn': return "it's your turn";
     case 'compare':
+      { const chance = chanceCondition(c); if (chance !== null) return chance; }
       if (typeof c.a === 'object' && 'bound' in c.a && c.a.bound === 'castNth' && c.cmp === '=' && typeof c.b === 'number') return "it's the " + (['first', 'second', 'third', 'fourth'][c.b - 1] ?? c.b + 'th') + " spell you've cast this turn";
       if (typeof c.a === 'object' && 'result' in c.a && c.cmp === '>=' && c.b === 1) return c.a.result === 'excess' ? 'excess damage was dealt this way' : quantityText(c.a) + ' is 1 or more';
       if (typeof c.a === 'object' && 'bound' in c.a && c.a.bound === 'amount' && typeof c.b === 'number') return 'you gained ' + c.b + (c.cmp === '<=' ? ' or less life' : ' or more life');
@@ -746,7 +768,7 @@ export function conditionText(c: ConditionIR): string {
         const n = c.b + (c.cmp === '<=' ? ' or fewer' : ' or more');
         return c.a.cards === 'hand' ? 'you have ' + n + ' cards in hand' : 'there are ' + n + ' cards in your graveyard';
       }
-      return 'a condition';
+      return statCompareText(c, quantityText) ?? 'a condition';
     case 'all': return c.conds.map(conditionText).join(' and ');
     case 'any': {
       // "it's a commander or legendary creature".
@@ -987,6 +1009,7 @@ export function keywordText(a: Extract<AbilityIR, { kind: 'keyword' }>): string 
   const name = KEYWORDS[a.kw].name;
   if (a.kw === 'partnerWith') return 'Partner with ' + (a.arg ?? '');
   if (a.kw === 'crew') return 'Crew ' + (a.n ?? 0);
+  if ((a.kw === 'rampage' || a.kw === 'renown' || a.kw === 'vanishing') && a.n !== undefined) return name + ' ' + a.n;
   if (a.cost) {
     const onlyMana = a.cost.parts.length === 0 && !a.cost.tap && !a.cost.untap;
     return name + (onlyMana ? ' ' : '—') + costText(a.cost);
@@ -1020,11 +1043,11 @@ export function explainAbility(a: AbilityIR): string {
       const plain = (s: StepIR): boolean => !['if', 'may', 'pay', 'modal', 'delayed', 'manual'].includes(s.op);
       if (!a.ifCond && first && first.op === 'if' && !first.otherwise && first.then.steps.every(plain)) {
         const rest = a.effect.steps.slice(1);
-        return head + chainText(first.then.steps) + ' if ' + conditionText(first.cond) + '.' + (rest.length > 0 ? ' ' + effectText({ steps: rest }) : '');
+        return head + chainText(first.then.steps) + ' if ' + conditionText(first.cond) + '.' + (rest.length > 0 ? ' ' + effectText({ steps: rest }) : '') + limitSentence(a.limit);
       }
       // After "blocks a creature" the first "it" is the creature on the other side: said outright.
       const body = a.when.opposing ? effectText(a.effect).replace(/\b[Ii]t\b(?!')/, (m) => (m === 'It' ? 'That creature' : 'that creature')) : effectText(a.effect);
-      return head + (a.effect.steps[0]?.op === 'manual' ? body : body.charAt(0).toLowerCase() + body.slice(1));
+      return head + (a.effect.steps[0]?.op === 'manual' ? body : body.charAt(0).toLowerCase() + body.slice(1)) + limitSentence(a.limit);
     }
     case 'static': {
       const body = staticText(a.mods);

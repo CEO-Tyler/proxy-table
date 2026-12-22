@@ -1,6 +1,7 @@
 // Instructions that decide what happens next: "if", a coin flip, reflexive and delayed triggers
 // (CR 603.7, 603.12, 705).
 import { makePrompt, pushTask } from '../agenda.js';
+import { chars } from '../characteristics.js';
 import { clone } from '../clone.js';
 import { emit } from '../events.js';
 import type { AbilityOf, ConditionIR } from '../ir.js';
@@ -8,11 +9,15 @@ import { dataSpan } from '../ir.js';
 import { matchBody } from '../layers.js';
 import type { Answer } from '../prompts.js';
 import { newId, nextInt } from '../rng.js';
-import { condition } from '../triggers.js';
+import { condition, syncTurnLog } from '../triggers.js';
 import * as zones from '../zones.js';
 import type { Out, Run, StepOf } from './context.js';
-import { askFor, derivedOf, describe, filterEnv, players, quantity, sourceDerived } from './context.js';
+import { MANUAL, askFor, derivedOf, describe, filterEnv, players, quantity, sourceDerived, whole } from './context.js';
+
+/** The most coins one instruction flips: each is a line in the log. */
+const MAX_FLIPS = 100;
 import { damagedObjects, mostDealtTo, resultItems } from './results.js';
+import { resolvedTimes, turnFact } from '../turnFacts.js';
 
 export function ifStep(run: Run, step: StepOf<'if'>, answers: Answer[] | null): Out {
   const { state } = run;
@@ -34,8 +39,22 @@ export function ifStep(run: Run, step: StepOf<'if'>, answers: Answer[] | null): 
 export function flip(run: Run, step: StepOf<'flip'>): Out {
   const { state } = run;
   // CR 705.2: the seeded generator flips; the player who flips wins or loses.
-  const won = nextInt(state, 2) === 1;
-  emit(state, 'public', { k: 'coin', seat: run.you, won });
+  const once = (): boolean => {
+    const won = nextInt(state, 2) === 1;
+    emit(state, 'public', { k: 'coin', seat: run.you, won });
+    return won;
+  };
+  if (step.n !== undefined) {
+    // "Flip a coin three times": each flip is its own, and the flips won are counted ("for each flip you won").
+    const n = whole(quantity(run, step.n));
+    if (n === null || n > MAX_FLIPS) return MANUAL('Flip the coins (the engine could not work out how many).');
+    let wins = 0;
+    for (let k = 0; k < n; k++) if (once()) wins += 1;
+    run.st.bindings.flipsWon = { n: wins };
+    return 'next';
+  }
+  const won = once();
+  run.st.bindings.flipsWon = { n: won ? 1 : 0 };
   return (won ? step.win : step.lose)?.steps ?? [];
 }
 
@@ -77,6 +96,8 @@ export function delayed(run: Run, step: StepOf<'delayed'>): Out {
 }
 
 function holdsNow(run: Run, cond: ConditionIR): boolean | null {
+  // What this very effect has done so far this turn counts (CR 608.2h): the log is brought up to date first.
+  if (cond.c === 'happened' || cond.c === 'turnFact' || (cond.c === 'is' && cond.filter.enteredThisTurn)) syncTurnLog(run.state, run.lib);
   switch (cond.c) {
     case 'is': {
       // What the instruction speaks of, as it is now or last was (CR 608.2h); nothing there, nothing true.
@@ -117,6 +138,18 @@ function holdsNow(run: Run, cond: ConditionIR): boolean | null {
       const [cmp, n] = cond.n;
       // "an opponent was dealt 4 or more": true of one of them; the other comparisons are not written on cards.
       return cmp === '>=' ? most >= n : cmp === '>' ? most > n : null;
+    }
+    // Facts of this turn (turnFacts.ts): how often this ability has resolved, and of what the effect speaks of.
+    case 'turnFact': {
+      if (cond.fact.k === 'resolved') {
+        const n = resolvedTimes(run.state, run.st);
+        return n === null ? null : n === cond.fact.nth;
+      }
+      return turnFact(run.state, cond.fact, {
+        controller: run.you,
+        idOf: (ref) => (ref.t === 'self' ? run.self : derivedOf(run, ref)?.id ?? null),
+        fits: (f, id) => matchBody(run.state, f, chars(run.state, run.lib, id), run.you, run.self, filterEnv(run)),
+      });
     }
     default: {
       const def = run.st.bindings.defender;

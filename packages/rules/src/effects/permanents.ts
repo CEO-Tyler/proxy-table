@@ -5,6 +5,7 @@ import { chars, controllerOf } from '../characteristics.js';
 import { clone } from '../clone.js';
 import { removeFromCombat } from '../combat.js';
 import { emit } from '../events.js';
+import { KEYWORDS } from '../keywords.js';
 import type { CardLibrary } from '../library.js';
 import { getDef } from '../library.js';
 import { controlForbidden } from '../playerRules.js';
@@ -57,10 +58,25 @@ export function pump(run: Run, step: StepOf<'pump'>): Out {
   return 'next';
 }
 
-export function grant(run: Run, step: StepOf<'grant'>): Out {
+export function grant(run: Run, step: StepOf<'grant'>, answers: Answer[] | null): Out {
   const { state, memo } = run;
   const ids = objectsOf(run, step.what).filter((id) => getObject(state, id).zone === 'battlefield');
-  addEffect(run, '6', ids, { k: 'addAbilities', abilities: clone(step.abilities) }, step.dur);
+  let abilities = step.abilities;
+  if (step.oneOf && abilities.length > 1) {
+    // "Gains your choice of flying, vigilance, or lifelink" (CR 608.2d): chosen now, in front of everyone.
+    const names = abilities.map((a) => (a.kind === 'keyword' ? KEYWORDS[a.kw].name.toLowerCase() : a.span.text));
+    if (!answers && ids.length > 0) {
+      return askFor(run, makePrompt(state, {
+        seat: run.you, for: run.obj.id, title: 'choosing an ability',
+        body: { k: 'chooseType', options: names, free: false, text: 'Choose which one it gains.' }, default: { k: 'chooseType', type: names[0] as string },
+      }));
+    }
+    const a = answers?.[0];
+    const at = Math.max(0, a && a.k === 'chooseType' ? names.indexOf(a.type) : 0);
+    abilities = abilities.slice(at, at + 1);
+    if (ids.length > 0) emit(state, 'public', { k: 'choice', seat: run.you, text: names[at] as string });
+  }
+  addEffect(run, '6', ids, { k: 'addAbilities', abilities: clone(abilities) }, step.dur);
   memo.them = ids;
   return 'next';
 }

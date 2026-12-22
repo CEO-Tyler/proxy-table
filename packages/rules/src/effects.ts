@@ -44,7 +44,9 @@ import { ifStep, flip, reflexive, delayed } from './effects/flow.js';
 import { counter, pay } from './effects/counterspells.js';
 import { pick, splitOneOf } from './effects/pick.js';
 import { gameEnd, playerRule } from './effects/gameEnd.js';
+import { chooseValue, roll } from './effects/chance.js';
 import { combatRule, becomeBlocked } from './effects/combat.js';
+import { designate } from './effects/designations.js';
 import { endLooks, look, revealUntil } from './effects/looks.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -165,6 +167,7 @@ export function fingerprint(state: GameState, self: ObjId): number {
  */
 const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   manual: byHand,
+  designate,
   draw,
   discard,
   mill,
@@ -179,6 +182,8 @@ const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   playerSacrifices,
   proliferate: (run, _step, answers) => proliferate(run, answers),
   flip,
+  roll,
+  chooseValue,
   prevent,
   returnToHand,
   move,

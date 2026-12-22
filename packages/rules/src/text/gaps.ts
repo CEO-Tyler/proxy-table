@@ -118,8 +118,8 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'trigger-limit',
-    what: 'A trigger on the first, second or Nth event of a turn ("your first card each turn", "your second spell each turn", CR 603.2h). The sentence "This ability triggers only once each turn" is read.',
-    example: 'Whenever you draw your first card each turn, scry 1.',
+    what: 'A trigger on the Nth event of a turn other than a spell cast, a card drawn or a loss of life ("becomes the target of a spell for the second time each turn", CR 603.2h), and "the second time this ability resolves" without "this turn". The nth spell, card and loss of life, "triggers only twice each turn" and "for each opponent ... only once each turn" are read.',
+    example: 'Whenever ~ becomes the target of a spell for the second time each turn, draw a card.',
     survey: 4,
     compiledAs: 'unread',
   },
@@ -156,8 +156,8 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'other-cr-keywords',
-    what: 'CR keyword abilities not in KeywordId (crew is read as a keyword but is not automatic: 3 abilities): riot, melee, storm, kicker, suspend, escape, renown, vanishing, spectacle, ascend, crew, cascade and others (CR 702).',
-    example: 'Riot',
+    what: 'CR keyword abilities not in KeywordId (crew is read as a keyword but is not automatic: 3 abilities): storm, multikicker, suspend, escape, spectacle, ascend, crew, cascade and others (CR 702). (Carried out: riot, melee, rampage, renown, vanishing and kicker with one or several costs, and the keyword actions connive and detain: keywordAbilities.ts, keywordEnters.ts, kicker.ts, grammar/keywordsMore.ts. Not read: "Kicker A and/or B", "target creature connives" for a creature that may be another player\'s, "it was kicked".)',
+    example: 'Storm',
     survey: 27,
     compiledAs: 'unread, with why naming the keyword',
   },
@@ -215,8 +215,8 @@ export const IR_GAPS: readonly IrGap[] = [
   {
     id: 'random-and-choice',
     spell: true,
-    what: 'Random results other than a coin flip (dice, "at random") and "your choice of" grants. "Flip a coin. If you win the flip, ..." is read.',
-    example: 'Roll a six-sided die. Draw that many cards.',
+    what: 'Random results the reader has no words for: a roll with something added or subtracted, several dice at once, rerolls, a card or permanent picked at random from anywhere but a hand, a target "chosen at random". One die (also with a results table), coins flipped several times, "discard a card at random", "choose one at random —", a number or a listed token chosen on resolution and "your choice of" keywords or keyword counters are read (grammar/chance.ts).',
+    example: 'Return a card at random from your graveyard to your hand.',
     survey: 11,
     compiledAs: 'partial or unread',
   },

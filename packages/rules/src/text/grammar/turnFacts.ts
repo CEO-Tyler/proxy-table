@@ -1,0 +1,137 @@
+// Conditions and amounts about what happened this turn that the turn's log keeps (turnFacts.ts in
+// the engine): cards drawn, permanents sacrificed, damage dealt to players, what dealt damage, what
+// blocked or was blocked, what entered, how often an ability has resolved; and a stat of "it"
+// against another amount ("if its mana value is less than the toughness of equipped creature").
+// condition.ts and quantity.ts each list this file's parser once.
+import type { CardType } from '../../state.js';
+import type { Comparison, ConditionIR, Happening, ObjectFilter, Quantity, Ref, TurnFactIR } from '../../ir.js';
+import type { P } from './kit.js';
+import { alt, lazy, lit, many, map, number, opt, seq, word } from './kit.js';
+import { filterPhrase } from './filter.js';
+import { quantityPhrase } from './quantity.js';
+
+const youHave = alt(lit("you've"), lit('you have'), word('you'));
+const atLeast: P<[Comparison, number]> = alt(
+  map(seq(number, lit('or more')), ([n]) => ['>=', n] as [Comparison, number]),
+  map(seq(lit('at least'), number), ([, n]) => ['>=', n] as [Comparison, number]),
+);
+const ordinal: P<number> = alt(map(word('first'), () => 1), map(word('second'), () => 2), map(word('third'), () => 3), map(word('fourth'), () => 4), map(word('fifth'), () => 5));
+const thisTurn = lit('this turn');
+
+type Happened = Extract<ConditionIR, { c: 'happened' }>;
+const did = (what: Happening, who: Happened['who'], n?: [Comparison, number], of?: CardType): Happened =>
+  ({ c: 'happened', what, who, ...(n ? { n } : {}), ...(of ? { of } : {}) });
+
+/** The one card type a sacrifice is counted by ("artifacts"); undefined for "permanents"; null for anything the log does not count by. */
+function sacrificedKind(f: ObjectFilter): CardType | undefined | null {
+  const { zone: _z, ...rest } = f;
+  const keys = Object.keys(rest);
+  if (keys.length === 0) return undefined;
+  return keys.length === 1 && rest.types?.length === 1 ? rest.types[0] as CardType : null;
+}
+
+const spellKind: P<'spell' | 'noncreatureSpell'> = alt(map(lit('noncreature (spell|spells)'), () => 'noncreatureSpell' as const), map(word('spell', 'spells'), () => 'spell' as const));
+
+/**
+ * What "you" did this turn, after "you've": the new facts, and the old ones a sentence may join
+ * them to with "or" ("you've cast two or more spells this turn or dealt 5 or more damage to
+ * opponents this turn"). new: the log of this file is asked.
+ */
+const deed: P<{ cond: ConditionIR; fresh: boolean }> = alt<P<{ cond: ConditionIR; fresh: boolean }>[]>(
+  map(seq(word('drawn', 'drew'), atLeast, word('cards'), opt(thisTurn)), ([, n]) => ({ cond: did('cardDrawn', 'you', n), fresh: true })),
+  map(seq(word('drawn', 'drew'), lit('a card'), opt(thisTurn)), () => ({ cond: did('cardDrawn', 'you'), fresh: true })),
+  map(seq(word('sacrificed'), atLeast, filterPhrase, opt(thisTurn)), ([, n, f]) => {
+    const of = sacrificedKind(f.f);
+    return of === null || !f.plural ? null : { cond: did('sacrificed', 'you', n, of), fresh: true };
+  }),
+  map(seq(word('sacrificed'), word('a', 'an'), filterPhrase, opt(thisTurn)), ([, , f]) => {
+    const of = sacrificedKind(f.f);
+    return of === null || f.plural ? null : { cond: did('sacrificed', 'you', undefined, of), fresh: true };
+  }),
+  map(seq(word('dealt'), atLeast, lit('damage to'), opt(word('your')), word('opponents'), opt(thisTurn)), ([, n]) => ({ cond: did('damageToOpponents', 'you', n), fresh: true })),
+  map(seq(lit('dealt damage to'), alt(lit('an opponent'), seq(opt(word('your')), word('opponents'))), opt(thisTurn)), () => ({ cond: did('damageToOpponents', 'you'), fresh: true })),
+  map(seq(word('cast'), atLeast, spellKind, opt(thisTurn)), ([, n, what]) => ({ cond: did(what, 'you', n), fresh: false })),
+  map(seq(word('cast'), word('a', 'an'), spellKind, opt(thisTurn)), ([, , what]) => ({ cond: did(what, 'you'), fresh: false })),
+  map(seq(lit('gained life'), opt(thisTurn)), () => ({ cond: did('lifeGained', 'you'), fresh: false })),
+  map(seq(word('gained'), atLeast, word('life'), opt(thisTurn)), ([, n]) => ({ cond: did('lifeGained', 'you', n), fresh: false })),
+  map(seq(lit('lost life'), opt(thisTurn)), () => ({ cond: did('lifeLost', 'you'), fresh: false })),
+  map(seq(word('attacked'), opt(lit('with a creature')), opt(thisTurn)), () => ({ cond: did('attack', 'you'), fresh: false })),
+);
+
+/**
+ * "you've drawn three or more cards this turn", "you sacrificed two or more artifacts this turn",
+ * and several joined by "or". "this turn" must close the list. A sentence of old facts only, with
+ * no "or", is condition.ts's to read as before.
+ */
+const youDid: P<ConditionIR> = (t, i, c) => {
+  const r = seq(youHave, many(deed, word('or'), 1))(t, i, c);
+  if (!r) return null;
+  const deeds = r.v[1];
+  if (deeds.length === 1 && !deeds[0]?.fresh) return null;
+  // The last one must have said "this turn": that is what the others borrow.
+  const last = t[r.i - 1];
+  const before = t[r.i - 2];
+  if (!(last && last.k === 'word' && last.w === 'turn' && before && before.k === 'word' && before.w === 'this')) return null;
+  const conds = deeds.map((d) => d.cond);
+  return { v: conds.length === 1 ? conds[0] as ConditionIR : { c: 'any', conds }, i: r.i };
+};
+
+const dealtN: P<[Comparison, number] | undefined> = alt(map(seq(word('dealt'), atLeast, word('damage')), ([, n]) => n), map(lit('dealt damage'), () => undefined));
+/** "an opponent was dealt 3 or more damage this turn", "you were dealt damage this turn" (CR 120.3). */
+const wasDealt: P<ConditionIR> = alt<P<ConditionIR>[]>(
+  map(seq(lit('an opponent was'), dealtN, thisTurn), ([, n]) => did('damageTaken', 'opponent', n)),
+  map(seq(alt(lit('you were'), lit("you've been"), lit('you have been')), dealtN, thisTurn), ([, n]) => did('damageTaken', 'you', n)),
+);
+
+const SELF: Ref = { t: 'self' };
+const IT: Ref = { t: 'it' };
+const attached: P<Ref> = alt<P<Ref>[]>(
+  map(seq(opt(word('the')), lit('enchanted (creature|permanent)')), () => ({ t: 'enchanted' as const })),
+  map(seq(opt(word('the')), lit('equipped creature')), () => ({ t: 'equipped' as const })),
+);
+const fact = (f: TurnFactIR): ConditionIR => ({ c: 'turnFact', fact: f });
+
+/** What dealt the damage: "~", what the source is attached to, or any permanent of a kind ("an Athlete creature you control"). */
+const dealer: P<Ref | { filter: ObjectFilter }> = alt<P<Ref | { filter: ObjectFilter }>[]>(
+  map(lit('~'), () => SELF),
+  attached,
+  map(seq(word('a', 'an'), filterPhrase), ([, f]) => (f.plural || (f.f.zone !== undefined && f.f.zone !== 'battlefield') ? null : { filter: f.f })),
+);
+const dealtTo: P<'player' | 'opponent' | undefined> = opt(alt(map(lit('to a player'), () => 'player' as const), map(lit('to an opponent'), () => 'opponent' as const)));
+
+/** "~ dealt combat damage to a player this turn", "equipped creature dealt combat damage this turn" (CR 120, 510.2). */
+const dealtDamage: P<ConditionIR> = map(seq(dealer, word('dealt'), opt(word('combat')), word('damage'), dealtTo, thisTurn), ([by, , combat, , to]) =>
+  fact({ k: 'dealtDamage', by, ...(combat ? { combat: true as const } : {}), ...(to ? { to } : {}) }));
+
+/** "~ was blocking or blocked this turn", "~ blocked this turn", "~ was blocked this turn" (CR 509.1). */
+const inCombat: P<ConditionIR> = alt<P<ConditionIR>[]>(
+  map(seq(lit('~'), alt(lit('was blocking or blocked'), lit('blocked or was blocked'), lit('was blocking or was blocked')), thisTurn), () => fact({ k: 'inCombat', what: SELF })),
+  map(seq(lit('~ was blocked'), thisTurn), () => fact({ k: 'inCombat', what: SELF, as: 'blocked' })),
+  map(seq(lit('~ blocked'), thisTurn), () => fact({ k: 'inCombat', what: SELF, as: 'blocker' })),
+);
+
+/** "this is the second time this ability has resolved this turn" (CR 608.2h). Without "this turn" the words are left unread: over which time is the card's author's to say. */
+const resolved: P<ConditionIR> = map(seq(lit('this is the'), ordinal, lit('time this ability'), alt(lit('has resolved'), word('resolved', 'resolves')), thisTurn), ([, nth]) => fact({ k: 'resolved', nth }));
+
+/** "it entered the battlefield this turn", "~ entered this turn" (CR 400.7). */
+const entered: P<ConditionIR> = map(
+  seq(alt(map(lit('~'), () => SELF), map(alt(word('it'), lit('that (creature|permanent|artifact|land|token)')), () => IT)), word('entered'), opt(lit('the battlefield')), thisTurn),
+  ([what]) => ({ c: 'is' as const, what, filter: { enteredThisTurn: true as const } }));
+
+const stat: P<'power' | 'toughness' | 'manaValue'> = alt(map(word('power'), () => 'power' as const), map(word('toughness'), () => 'toughness' as const), map(lit('mana value'), () => 'manaValue' as const));
+const than: P<Comparison> = alt<P<Comparison>[]>(
+  map(lit('is less than or equal to'), () => '<=' as const),
+  map(lit('is greater than or equal to'), () => '>=' as const),
+  map(lit('is less than'), () => '<' as const),
+  map(lit('is greater than'), () => '>' as const),
+);
+/** "the toughness of the equipped creature": the same as "equipped creature's toughness". */
+const statOf: P<Quantity> = map(seq(word('the'), stat, word('of'), alt(attached, map(lit('~'), () => SELF))), ([, s, , of]) => ({ stat: s, of }));
+/** "its mana value is less than the toughness of the equipped creature": a stat of what the event or the instruction before was about. */
+const itsStat: P<ConditionIR> = map(seq(word('its'), stat, than, alt(statOf, lazy(() => quantityPhrase))), ([, s, cmp, b]) => ({ c: 'compare' as const, a: { stat: s, of: IT }, cmp, b }));
+
+/** Every condition of this file; condition.ts tries it before its own "this turn" conditions. */
+export const turnFactCondition: P<ConditionIR> = alt<P<ConditionIR>[]>(youDid, wasDealt, dealtDamage, inCombat, resolved, entered, itsStat);
+
+/** "the number of cards you drew this turn", "the number of cards you've drawn this turn". */
+export const turnFactAmount: P<Quantity> = map(seq(lit('the number of cards'), youHave, word('drew', 'drawn'), thisTurn), () => ({ happened: 'cardDrawn' as const, who: 'you' as const }));

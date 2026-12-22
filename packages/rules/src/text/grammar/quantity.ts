@@ -2,10 +2,12 @@
 // (CR 107.1, 107.3, 608.2h).
 import type { Quantity, Ref } from '../../ir.js';
 import type { P } from './kit.js';
-import { alt, lit, longest, map, number, opt, seq, tok, word } from './kit.js';
+import { alt, lazy, lit, longest, map, number, opt, seq, tok, word } from './kit.js';
 import { filterPhrase } from './filter.js';
 import { forEachCounter } from './counterWords.js';
 import { amountThisWay, forEachThisWay } from './thisWay.js';
+import { turnFactAmount } from './turnFacts.js';
+import { chanceAmount, forEachFlip } from './chanceWords.js';
 
 /** A plain amount: a number, a number word, or X. */
 export const amount: P<Quantity> = alt<P<Quantity>[]>(
@@ -45,6 +47,8 @@ const counterHolder: P<Ref> = alt<P<Ref>[]>(
 /** A number worked out from the game: "the number of Soldiers you control", "its power", "your life total". */
 const plainQuantity: P<Quantity> = longest<P<Quantity>[]>(
   amountThisWay,
+  lazy(() => turnFactAmount),
+  chanceAmount,
   // "the difference": between the two numbers the sentence compared (settleMore.ts says which).
   map(lit('the difference'), () => ({ bound: DIFFERENCE })),
   map(seq(lit('the number of counters on'), counterHolder), ([, on]) => ({ countersOn: on, kind: '*' })),
@@ -81,6 +85,7 @@ export const forEach: P<Quantity> = alt<P<Quantity>[]>(
   // "for each charge counter on ~", "for each counter it had" (counterWords.ts).
   forEachCounter,
   forEachThisWay,
+  forEachFlip,
   map(seq(lit('for each'), filterPhrase), ([, f]) => ({ count: f.f })),
 );
 

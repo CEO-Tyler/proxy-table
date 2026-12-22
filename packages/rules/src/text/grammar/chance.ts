@@ -1,0 +1,253 @@
+// Dice, coins flipped several times, random picks, values chosen on resolution, divided amounts
+// and choices among keywords (CR 705, 706, 701.9b, 608.2d, 601.2d, 122.1b). effect.ts lists the
+// clauses among its own and asks rollTable before it reads an effect; chanceWords.ts has the
+// amounts and conditions; text/settleChance.ts checks the readings as a whole.
+//
+//  - "roll a d20", "roll a six-sided die"; "roll a d6: destroy target ... with mana value less
+//    than or equal to the result" (the target is chosen before the roll, CR 601.2c, so the roll
+//    decides whether it is destroyed);
+//  - a results table under a roll (CR 706.3), which split.ts joins to the roll's line;
+//  - "flip a coin three times" (then "for each flip you won");
+//  - "discard a card at random";
+//  - "choose a number from 1 to 10", "choose 8 or 24";
+//  - "choose Blood, Food, or Treasure. Create a token of the chosen type.";
+//  - "gains your choice of flying, vigilance, or lifelink until end of turn";
+//  - "put a +1/+1 counter and your choice of a flying, lifelink, or indestructible counter on ~";
+//  - "deals 5 damage divided as you choose among any number of targets", "distribute three +1/+1
+//    counters among one, two, or three target creatures".
+import type { AbilityIR, Comparison, ConditionIR, Quantity, Ref, StepIR, TargetReq } from '../../ir.js';
+import { KEYWORDS } from '../../keywords.js';
+import type { Token } from '../lexer.js';
+import { NUMBER_WORDS } from '../lexer.js';
+import type { P, ParseCtx } from './kit.js';
+import { alt, lazy, lit, many, map, number, opt, punct, seq, tok, whole, word } from './kit.js';
+import { CHOSEN_VALUE, ROLLED } from './chanceWords.js';
+import { counterKind } from './counterWords.js';
+import { duration } from './duration.js';
+import { clause, granted, kwAbility } from './effect.js';
+import { filterPhrase } from './filter.js';
+import { player } from './player.js';
+import { amount, count } from './quantity.js';
+import { objectRef, target, ANY_NUMBER } from './target.js';
+import { PREDEFINED_TOKENS } from './token.js';
+import { PLAIN_KEYWORDS, RULES_WORDS, keywordName, singular, titleCase } from './vocab.js';
+
+type Steps = StepIR[];
+const digits: P<number> = tok((tk) => (tk.k === 'num' && tk.sign === '' ? tk.n : null));
+
+// ---------------------------------------------------------------------------------------------
+// Dice (CR 706)
+// ---------------------------------------------------------------------------------------------
+
+/** "d20", "D6", "20-sided die", "six-sided die" (CR 706.1a). */
+const die: P<number> = alt<P<number>[]>(
+  map(seq(word('d'), digits), ([, n]) => n),
+  map(seq(digits, punct('-'), word('sided'), word('die', 'dice')), ([n]) => n),
+  map(seq(tok((tk) => { const m = tk.k === 'word' ? /^([a-z]+)-sided$/.exec(tk.w) : null; return m ? NUMBER_WORDS[m[1] as string] ?? null : null; }), word('die', 'dice')), ([n]) => n),
+);
+
+/** "roll a d20": one die; several dice at once are not read. */
+const rollHead: P<number> = map(seq(opt(word('you')), word('roll'), word('a', 'an', 'one'), die), ([, , , sides]) => (sides >= 2 ? sides : null));
+const rollStep = (sides: number): StepIR => ({ op: 'roll', sides });
+
+const atMost: P<Comparison> = alt(
+  map(alt(lit('less than or equal to'), lit('less or equal to'), lit('equal to or less than'), lit('lower than or equal to')), () => '<=' as const),
+  map(alt(lit('greater than or equal to'), lit('greater or equal to'), lit('equal to or greater than')), () => '>=' as const),
+  map(lit('less than'), () => '<' as const),
+  map(lit('greater than'), () => '>' as const),
+  map(lit('equal to'), () => '=' as const),
+);
+
+/**
+ * "destroy target nonland permanent with mana value less than or equal to the result": the result
+ * is not known as the target is chosen, so any such permanent may be targeted and the comparison
+ * is made as the instruction is carried out (CR 608.2h).
+ */
+const byResult: P<Steps> = map(seq(word('destroy', 'exile'), target, lit('with mana value'), atMost, lit('the result')), ([verb, what, , cmp]): Steps => [{
+  op: 'if', cond: { c: 'compare', a: { stat: 'manaValue', of: what }, cmp, b: { bound: ROLLED } }, then: { steps: [{ op: verb as 'destroy' | 'exile', what }] },
+}]);
+
+/** "roll a d6", and "roll a d6: <what the result decides>" written as one sentence. */
+const roll: P<Steps> = alt<P<Steps>[]>(
+  map(seq(rollHead, punct(':'), alt(byResult, lazy(() => clause))), ([sides, , then]): Steps => [rollStep(sides), ...then]),
+  map(rollHead, (sides): Steps => [rollStep(sides)]),
+);
+
+/** One row mark of a results table as split.ts writes it: "| 1-13 |", "| 20 |", "| 15+ |". */
+function rowMark(toks: readonly Token[], i: number): { from: number; to: number | null; next: number } | null {
+  const bar = (k: number): boolean => { const tk = toks[k]; return tk !== undefined && tk.k === 'punct' && tk.p === '|'; };
+  const num = (k: number): number | null => { const tk = toks[k]; return tk !== undefined && tk.k === 'num' && tk.sign === '' ? tk.n : null; };
+  const a = num(i + 1);
+  if (!bar(i) || a === null) return null;
+  if (bar(i + 2)) return { from: a, to: a, next: i + 3 };
+  const mid = toks[i + 2];
+  if (mid === undefined || mid.k !== 'punct') return null;
+  if (mid.p === '+' && bar(i + 3)) return { from: a, to: null, next: i + 4 };
+  const b = num(i + 3);
+  if (['-', '–', '—'].includes(mid.p) && b !== null && bar(i + 4)) return { from: a, to: b, next: i + 5 };
+  return null;
+}
+
+/**
+ * A roll with its results table (CR 706.3): "roll a d20: | 1-13 | ... | 14-19 | ... | 20 | ...".
+ * Each row is read as an effect of its own (read) and becomes an "if" about the result; null when
+ * toks[from, to) is not such a table, or a row's numbers do not fit the die or meet another row's.
+ */
+export function rollTable(toks: readonly Token[], c: ParseCtx, from: number, to: number, read: (s: number, e: number) => StepIR[]): StepIR[] | null {
+  const marks: { at: number; from: number; to: number | null; next: number }[] = [];
+  for (let i = from; i < to; i++) {
+    const m = rowMark(toks, i);
+    if (m && m.next <= to) { marks.push({ at: i, ...m }); i = m.next - 1; }
+  }
+  const first = marks[0];
+  if (!first) return null;
+  const head = whole(seq(rollHead, opt(punct(':', '.', '—'))))(toks.slice(0, first.at), from, c);
+  if (!head) return null;
+  const sides = head.v[0];
+  const steps: StepIR[] = [rollStep(sides)];
+  const taken = new Set<number>();
+  for (const [k, m] of marks.entries()) {
+    const hi = m.to ?? sides;
+    if (m.from < 1 || hi > sides || hi < m.from) return null;
+    for (let n = m.from; n <= hi; n++) { if (taken.has(n)) return null; taken.add(n); }
+    const end = marks[k + 1]?.at ?? to;
+    const then = m.next < end ? read(m.next, end) : [];
+    if (then.length === 0) return null;
+    const r: Quantity = { bound: ROLLED };
+    const cond: ConditionIR = m.from === hi ? { c: 'compare', a: r, cmp: '=', b: hi }
+      : m.from === 1 ? { c: 'compare', a: r, cmp: '<=', b: hi }
+        : hi === sides ? { c: 'compare', a: r, cmp: '>=', b: m.from }
+          : { c: 'all', conds: [{ c: 'compare', a: r, cmp: '>=', b: m.from }, { c: 'compare', a: r, cmp: '<=', b: hi }] };
+    steps.push({ op: 'if', cond, then: { steps: then } });
+  }
+  return steps;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Coins, random discards, chosen values
+// ---------------------------------------------------------------------------------------------
+
+const times: P<Quantity> = alt<P<Quantity>[]>(map(word('twice'), () => 2 as Quantity), map(seq(amount, word('times')), ([n]) => n));
+/** "flip a coin three times", "flip two coins": each flip is its own (CR 705). */
+const flips: P<Steps> = alt<P<Steps>[]>(
+  map(seq(opt(word('you')), lit('flip a coin'), times), ([, , n]): Steps => [{ op: 'flip', n }]),
+  map(seq(opt(word('you')), word('flip'), amount, word('coins')), ([, , n]): Steps | null => (n === 1 ? null : [{ op: 'flip', n }])),
+);
+
+/** "discard a card at random", "target opponent discards two cards at random" (CR 701.9b). */
+const randomDiscard: P<Steps> = map(seq(opt(player), word('discard', 'discards'), count, word('card', 'cards'), lit('at random')), ([p, , n]): Steps =>
+  [{ op: 'discard', who: p ?? 'you', n, random: true }]);
+
+const listSep = alt(seq(punct(','), word('or')), punct(','), word('or'));
+/** "choose a number from 1 to 10", "choose a number between 1 and 6", "choose 8 or 24" (CR 608.2d). */
+const chooseNumber: P<Steps> = alt<P<Steps>[]>(
+  map(seq(opt(word('you')), word('choose'), lit('a number'), alt(seq(word('from'), number, word('to'), number), seq(word('between'), number, word('and'), number))), ([, , , [, lo, , hi]]): Steps | null =>
+    (hi < lo ? null : [{ op: 'chooseValue', of: 'number', min: lo, max: hi }])),
+  map(seq(opt(word('you')), word('choose'), many(digits, listSep, 2)), ([, , values]): Steps | null =>
+    (new Set(values).size !== values.length ? null : [{ op: 'chooseValue', of: 'number', values }])),
+);
+
+/** "chosen = i" for the i-th word of a choice. */
+const choseWord = (i: number): ConditionIR => ({ c: 'compare', a: { bound: CHOSEN_VALUE }, cmp: '=', b: i });
+
+const tokenName: P<string> = tok((tk) => {
+  if (tk.k !== 'word' || !/^[A-Z]/.test(tk.raw) || RULES_WORDS.has(tk.w)) return null;
+  const s = titleCase(singular(tk.w).w);
+  return PREDEFINED_TOKENS.includes(s) ? s : null;
+});
+/**
+ * "Choose Blood, Food, or Treasure. Create a token of the chosen type." (CR 608.2d, 111.10): the
+ * words must all be tokens the rules define; what is created follows the choice.
+ */
+const chooseToken: P<Steps> = map(
+  seq(opt(word('you')), word('choose'), many(tokenName, listSep, 2), punct('.'), opt(word('you')), lit('create a token of the chosen'), word('type', 'kind')),
+  ([, , names]): Steps | null => (new Set(names).size !== names.length ? null : [
+    { op: 'chooseValue', of: 'word', options: names },
+    ...names.map((name, i): StepIR => ({ op: 'if', cond: choseWord(i), then: { steps: [{ op: 'token', spec: { colors: [], supertypes: [], types: ['artifact'], subtypes: [name], abilities: [], predefined: name }, n: 1 }] } })),
+  ]),
+);
+
+/** Instructions of this file that run over a full stop; effect.ts tries them at the start of a sentence. */
+export const chanceSentences: P<Steps> = chooseToken;
+
+// ---------------------------------------------------------------------------------------------
+// "Your choice of": keywords and keyword counters (CR 608.2d, 122.1b)
+// ---------------------------------------------------------------------------------------------
+
+const plainKeyword: P<AbilityIR> = map(keywordName, (kw) => (PLAIN_KEYWORDS.has(kw) ? kwAbility({ kw }) : null));
+/** "target creature you control gains your choice of flying, vigilance, or lifelink until end of turn". */
+const gainsChoice: P<Steps> = alt<P<Steps>[]>(
+  map(seq(objectRef, opt(word('each')), word('gain', 'gains'), lit('your choice of'), many(plainKeyword, listSep, 2), duration), ([what, , , , abilities, dur]): Steps =>
+    [{ op: 'grant', what, abilities, dur, oneOf: true }]),
+  map(seq(duration, punct(','), objectRef, opt(word('each')), word('gain', 'gains'), lit('your choice of'), many(plainKeyword, listSep, 2)), ([dur, , what, , , , abilities]): Steps =>
+    [{ op: 'grant', what, abilities, dur, oneOf: true }]),
+);
+
+/** A counter's kind in a list: a keyword by its name ("first strike"), a "+1/+1", or one other word. */
+const kindInList: P<string> = alt<P<string>[]>(
+  map(keywordName, (kw) => KEYWORDS[kw].name.toLowerCase()),
+  tok((tk) => (tk.k === 'pt' ? tk.p + '/' + tk.t : tk.k === 'word' && tk.n === undefined && !RULES_WORDS.has(tk.w) ? tk.w : null)),
+);
+/** "put a +1/+1 counter and your choice of a flying, lifelink, or indestructible counter on ~": one counter of the kind chosen. */
+const counterChoice: P<Steps> = map(
+  seq(word('put'), opt(seq(count, counterKind, word('counter', 'counters'), word('and'))), lit('your choice of'), word('a', 'an'), many(kindInList, listSep, 2), word('counter'), word('on'), objectRef),
+  ([, first, , , kinds, , , on]): Steps | null => {
+    if (new Set(kinds).size !== kinds.length) return null;
+    // After the first instruction "it" is what got the counter: the same target is not asked for twice.
+    const again: Ref = first && (on.t === 'target' || on.t === 'each' || on.t === 'oneOf') ? { t: 'it' } : on;
+    const chosen: StepIR = { op: 'counters', kind: kinds[0] as string, n: 1, on: again, kinds };
+    return first ? [{ op: 'counters', kind: first[1], n: first[0], on }, chosen] : [chosen];
+  },
+);
+
+// ---------------------------------------------------------------------------------------------
+// Divided amounts (CR 601.2d)
+// ---------------------------------------------------------------------------------------------
+
+/** How many targets an amount is divided among: "any number of", "up to three", "one or two", "one, two, or three". */
+const among: P<{ min: number; max: number }> = alt(
+  map(lit('any number of'), () => ({ min: 0, max: ANY_NUMBER })),
+  map(seq(lit('up to'), number), ([, n]) => ({ min: 0, max: n })),
+  map(lit('one , two , or three'), () => ({ min: 1, max: 3 })),
+  map(lit('one or two'), () => ({ min: 1, max: 2 })),
+  map(number, (n) => (n >= 1 ? { min: n, max: n } : null)),
+);
+const req = (what: TargetReq['what'], n: { min: number; max: number }, extra: Partial<TargetReq> = {}): TargetReq => ({ what, ...extra, min: n.min, max: n.max, text: '' });
+const wordsOf = (t: readonly Token[], from: number, to: number): string =>
+  t.slice(from, to).map((tk) => (tk.k === 'word' ? tk.w : tk.k === 'num' ? String(tk.n) : tk.k === 'punct' ? tk.p : tk.k === 'pt' ? tk.p + '/' + tk.t : '')).join(' ').replace(/ ,/g, ',').replace(/ \/ /g, '/');
+
+/** The targets of a divided amount: "any number of targets" (CR 115.4), "... target creatures and/or players", "... target creatures". */
+const dividedAmong: P<Ref> = (t, i, c) => {
+  const body: P<TargetReq> = alt<P<TargetReq>[]>(
+    map(seq(among, word('targets')), ([n]) => req('any', n)),
+    map(seq(among, word('target'), lit('creatures , players , and / or planeswalkers')), ([n]) => req('any', n, { filter: { types: ['creature', 'planeswalker'] } })),
+    map(seq(among, word('target'), lit('creatures , planeswalkers , and / or players')), ([n]) => req('any', n, { filter: { types: ['creature', 'planeswalker'] } })),
+    map(seq(among, word('target'), lit('creatures and / or players')), ([n]) => req('any', n, { filter: { types: ['creature'] } })),
+    map(seq(among, word('target'), filterPhrase), ([n, , f]) => req('object', n, { filter: f.f })),
+  );
+  const r = body(t, i, c);
+  return r ? { v: { t: 'target', i: 0, req: { ...r.v, text: wordsOf(t, i, r.i) } }, i: r.i } : null;
+};
+
+/** The whole amount must be known as the targets are chosen (CR 601.2d): a number or the announced X. */
+const dividedDamage: P<Steps> = map(
+  seq(opt(alt(lit('~'), word('it'))), word('deal', 'deals'), amount, word('damage'), opt(punct(',')), lit('divided as you choose among'), dividedAmong),
+  ([from, , n, , , , to]): Steps => [{ op: 'damage', n, to, ...(from === 'it' ? { from: { t: 'it' as const } } : {}), divide: true }],
+);
+const dividedCounters: P<Steps> = map(
+  seq(word('distribute'), amount, counterKind, word('counters'), word('among'), dividedAmong),
+  ([, n, kind, , , on]): Steps => [{ op: 'counters', kind, n, on, divide: true }],
+);
+
+// ---------------------------------------------------------------------------------------------
+// A wording the rows of a table use
+// ---------------------------------------------------------------------------------------------
+
+const ptChange: P<[number, number]> = tok((tk) => (tk.k === 'pt' && /^[+-]\d+$/.test(tk.p) && /^[+-]\d+$/.test(tk.t) ? [Number(tk.p), Number(tk.t)] : null));
+/** "Until end of turn, equipped creature gets +1/+0, gains deathtouch and "..."": the change, then what it gains. */
+const getsCommaGains: P<Steps> = map(
+  seq(duration, punct(','), objectRef, opt(word('each')), word('get', 'gets'), ptChange, punct(','), opt(word('and')), word('gain', 'gains'), lazy(() => granted)),
+  ([dur, , what, , , [pw, tg], , , , abilities]): Steps => [{ op: 'pump', what, p: pw, t: tg, dur }, { op: 'grant', what: { t: 'it' }, abilities, dur }],
+);
+
+export const chanceClauses: P<Steps>[] = [roll, flips, randomDiscard, chooseNumber, gainsChoice, counterChoice, dividedDamage, dividedCounters, getsCommaGains];

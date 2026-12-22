@@ -9,7 +9,7 @@ import * as costs from './costs.js';
 import * as engine from './engine.js';
 import * as fix from './fix.js';
 import * as index from './index.js';
-import { KEYWORD_IDS, STAGE1_KEYWORDS, STAGE4_KEYWORDS } from './ir.js';
+import { KEYWORD_IDS, MORE_KEYWORDS, STAGE1_KEYWORDS, STAGE4_KEYWORDS } from './ir.js';
 import * as keywords from './keywords.js';
 import * as layers from './layers.js';
 import * as log from './log.js';
@@ -102,13 +102,13 @@ describe('the keyword table (CR 702)', () => {
   it('has an entry for every keyword id, under its own id', () => {
     expect(Object.keys(keywords.KEYWORDS).sort()).toStrictEqual([...KEYWORD_IDS].sort());
     for (const id of KEYWORD_IDS) expect(keywords.KEYWORDS[id].id).toBe(id);
-    expect(new Set(KEYWORD_IDS).size).toBe(STAGE1_KEYWORDS.length + STAGE4_KEYWORDS.length);
+    expect(new Set(KEYWORD_IDS).size).toBe(STAGE1_KEYWORDS.length + STAGE4_KEYWORDS.length + MORE_KEYWORDS.length);
   });
 
   it('puts the twelve data keywords in Stage 1 and the rest in Stage 4', () => {
     expect(STAGE1_KEYWORDS).toHaveLength(12);
     for (const id of STAGE1_KEYWORDS) expect(keywords.KEYWORDS[id].stage).toBe(1);
-    for (const id of STAGE4_KEYWORDS) expect(keywords.KEYWORDS[id].stage).toBe(4);
+    for (const id of [...STAGE4_KEYWORDS, ...MORE_KEYWORDS]) expect(keywords.KEYWORDS[id].stage).toBe(4);
   });
 
   it.each<[string, string | null]>([

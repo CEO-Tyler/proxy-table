@@ -13,6 +13,7 @@ import type { CardLibrary } from './library.js';
 import type { Derived, GameObject, GameState, MoveRequest, ObjId, Seat, StatValue } from './state.js';
 import { findObject } from './state.js';
 import { condition } from './triggers.js';
+import { vanishingCounters } from './keywordEnters.js';
 
 function amount(state: GameState, q: Quantity, obj: GameObject | null): number {
   if (typeof q === 'number') return Math.max(0, Math.floor(q));
@@ -61,6 +62,9 @@ export function enteringChanges(
   };
   // CR 714.3a: a Saga enters with a lore counter.
   if (d.subtypes.includes('Saga')) out.counters.lore = 1;
+  // CR 702.63a: vanishing N is, among other things, "enters with N time counters".
+  const time = vanishingCounters(own);
+  if (time > 0) out.counters.time = (out.counters.time ?? 0) + time;
   // Its own "enters tapped", "enters with N counters".
   for (const a of own) {
     if (a.kind !== 'replacement' || a.rep.event !== 'enter') continue;

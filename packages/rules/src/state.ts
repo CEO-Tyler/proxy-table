@@ -267,6 +267,12 @@ export interface GameObject {
   commanderStays: boolean;
   /** Indexes (into Derived.abilities) of once-per-turn abilities already activated this turn (CR 606.3, 602.5b). */
   usedAbilities: number[];
+  /**
+   * Markers of a permanent that last until it leaves the battlefield (a new object has none, CR
+   * 400.7): 'renowned' (CR 702.112b), and 'kicked' for a permanent whose spell was kicked (CR
+   * 702.33d-e). Absent when it has none.
+   */
+  designations?: string[];
 }
 
 /** What kind of thing a stack object is. */
@@ -322,6 +328,11 @@ export interface StackData {
   bindings: Record<string, Binding>;
   /** False while the spell is being cast or the ability activated (CR 601.2a-h); true from 601.2i on. */
   complete: boolean;
+  /**
+   * The kicker costs its caster chose to pay, by their order on the card (CR 702.33d): kicked when
+   * there is one or more. Absent before the caster has said, and for a spell without kicker.
+   */
+  kicked?: number[];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -500,6 +511,32 @@ export interface TurnLog {
   damagedBy: Record<ObjId, ObjId[]>;
   /** The same for combat damage only (CR 510.2); absent until combat damage is dealt to an object. */
   combatDamagedBy?: Record<ObjId, ObjId[]>;
+  // What turnFacts.ts keeps besides; each is absent until it first happens in the turn.
+  /** Cards each seat drew (CR 121.1). */
+  cardsDrawn?: number[];
+  /** How many times each seat lost life (CR 119.3), whatever the amounts. */
+  lifeLossTimes?: number[];
+  /** Permanents each seat sacrificed (CR 701.21), by card type; '*' counts them all. */
+  sacrificed?: Record<string, number>[];
+  /** Damage dealt to players (CR 120.3): [the seat that controlled the source][the seat dealt it]. */
+  damageToPlayers?: number[][];
+  /** For each object that dealt damage to players this turn, those players; and the same for combat damage only (CR 510.2). */
+  dealtToPlayers?: Record<ObjId, Seat[]>;
+  combatDealtToPlayers?: Record<ObjId, Seat[]>;
+  /** Permanents that entered the battlefield this turn, by the ids they got there (CR 400.7). */
+  entered?: ObjId[];
+  /** For each attacker that became blocked this turn, the creatures that blocked it (CR 509.1). */
+  blocks?: Record<ObjId, ObjId[]>;
+  /** The same for the latest combat only: started again as a combat begins (CR 506.1), for what a creature that has left "was blocking or blocked by". */
+  combatBlocks?: Record<ObjId, ObjId[]>;
+  /**
+   * What is counted for the turn about one permanent's ability, by "<object id>:<key>": how often a
+   * limited triggered ability triggered (CR 603.2h), how often an ability resolved, which modes
+   * were chosen (turnFacts.ts).
+   */
+  counts?: Record<string, number>;
+  /** The number of the next event the log has not counted: collect counts as it reads, and a resolving effect that asks about the turn brings the log up to date first (triggers.syncTurnLog). */
+  noted?: number;
 }
 
 /** The log of the turn being played, started when asked for the first time in that turn. */
@@ -522,9 +559,14 @@ export function readTurnLog(state: GameState): TurnLog | null {
 }
 
 /** How much of something happened this turn, for a seat or for everyone. */
-function happenedCount(state: GameState, what: import('./ir.js').Happening, seats: readonly Seat[]): number {
+function happenedCount(state: GameState, what: import('./ir.js').Happening, seats: readonly Seat[], of?: CardType): number {
   const log = readTurnLog(state);
   if (!log) return 0;
+  // What turnFacts.ts keeps: lists by seat, and the table of damage to players.
+  if (what === 'sacrificed') return seats.reduce((n, s) => n + (log.sacrificed?.[s]?.[of ?? '*'] ?? 0), 0);
+  if (what === 'damageToOpponents') return seats.reduce((n, s) => n + (log.damageToPlayers?.[s] ?? []).reduce((m, d, to) => m + (to === s ? 0 : d), 0), 0);
+  if (what === 'damageTaken') return seats.reduce((n, s) => n + (log.damageToPlayers ?? []).reduce((m, row) => m + (row[s] ?? 0), 0), 0);
+  if (what === 'cardDrawn' || what === 'lifeLossTimes') return seats.reduce((n, s) => n + ((what === 'cardDrawn' ? log.cardsDrawn : log.lifeLossTimes)?.[s] ?? 0), 0);
   const list = what === 'spell' ? log.spells : what === 'noncreatureSpell' ? log.noncreatureSpells : what === 'lifeLost' ? log.lifeLost
     : what === 'lifeGained' ? log.lifeGained : what === 'creatureDied' ? log.creaturesDied : log.attackedWith;
   let n = 0;
@@ -533,12 +575,12 @@ function happenedCount(state: GameState, what: import('./ir.js').Happening, seat
 }
 
 /** What happened this turn, as a number: for one player, or the most among the opponents, or for all. */
-export function happened(state: GameState, what: import('./ir.js').Happening, who: 'you' | 'opponent' | 'anyone', you: Seat): number {
+export function happened(state: GameState, what: import('./ir.js').Happening, who: 'you' | 'opponent' | 'anyone', you: Seat, of?: CardType): number {
   const all = Array.from({ length: state.seats }, (_, s) => s);
-  if (who === 'you') return happenedCount(state, what, [you]);
-  if (who === 'anyone') return happenedCount(state, what, all);
+  if (who === 'you') return happenedCount(state, what, [you], of);
+  if (who === 'anyone') return happenedCount(state, what, all, of);
   // "an opponent cast two or more spells": one of them did.
-  return Math.max(0, ...all.filter((s) => s !== you).map((s) => happenedCount(state, what, [s])));
+  return Math.max(0, ...all.filter((s) => s !== you).map((s) => happenedCount(state, what, [s], of)));
 }
 
 /**
@@ -642,7 +684,7 @@ export interface ReplacementEffect {
  */
 export interface RuleEffect {
   id: string;
-  rule: 'cantBlock' | 'cantAttack' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap' | 'mayPlay';
+  rule: 'cantBlock' | 'cantAttack' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap' | 'mayPlay' | 'cantActivate';
   objs: ObjId[];
   /** Who made it; for 'mayPlay', who may play the cards. */
   controller: Seat;

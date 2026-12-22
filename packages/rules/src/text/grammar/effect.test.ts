@@ -68,8 +68,8 @@ describe('effect wordings: zone moves, counters by name, other players (CR 110.2
     ['put a storm cloud counter on ~', [{ op: 'counters', kind: 'storm cloud', n: 1, on: { t: 'self' } }]],
     ['put two storm cloud counters on ~', [{ op: 'counters', kind: 'storm cloud', n: 2, on: { t: 'self' } }]],
     ['put a charge counter on ~', [{ op: 'counters', kind: 'charge', n: 1, on: { t: 'self' } }]],
-    // A keyword counter gives its keyword (CR 122.1b): not read as a counter with a name.
-    ['put a double strike counter on ~', null],
+    // A keyword counter: the counter by its name, which gives its keyword (CR 122.1b, keywordCounters.ts).
+    ['put a double strike counter on ~', [{ op: 'counters', kind: 'double strike', n: 1, on: { t: 'self' } }]],
     ['it gets -0/-2 until end of turn for each +1/+1 counter on it', [{ op: 'pump', what: { t: 'it' }, p: 0, t: { times: -2, of: { countersOn: { t: 'it' }, kind: '+1/+1' } }, dur: 'untilEOT' }]],
     ['add {R} for each pressure counter on ~', [{ op: 'addMana', choices: [['R']], n: { countersOn: { t: 'self' }, kind: 'pressure' } }]],
     ['sacrifice equipped creature', [{ op: 'sacrifice', what: { t: 'equipped' } }]],
