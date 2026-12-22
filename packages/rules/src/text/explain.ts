@@ -1,6 +1,8 @@
 // The ability IR back to canonical English (docs/RULES-ENGINE.md section 3.2, step 7), for confirm
 // prompts, the "Engine reads:" panel and the round-trip tests: compile(explain(ir)) gives ir back
 // (spans aside) for everything the compiler produces. "~" stands for the card.
+import type { ReplaceWords } from './explainReplace.js';
+import { replaceStep, replacementMore } from './explainReplace.js';
 import type { Color, CostSymbol, ManaChoice } from '@proxytable/shared';
 import { triggerWords } from './explainTrigger.js';
 import { happenedMoreAmount, happenedMoreText, limitSentence, statCompareText, turnFactText } from './explainTurn.js';
@@ -421,6 +423,7 @@ const IMPERATIVE = /^(?:add|attach|cast|choose|copy|counter|create|destroy|disca
 
 function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
   const one = (text: string): { text: string; used: number } => ({ text, used: 1 });
+  if (s.op === 'replace') return one(replaceStep(s, REPLACE_WORDS));
   // Dice, coins, random picks, chosen values and divided amounts (explainChance.ts).
   const chance = chanceStep(s, { ref: refText, amount: amountText, dur: durText, who });
   if (chance !== null) return one(chance);
@@ -1039,7 +1042,12 @@ function costChangeText(r: Extract<RuleModIR, { k: 'costChange' }>, turn: boolea
   return subject + ' X' + dir + ' to cast, where X is ' + quantityText(per);
 }
 
+const REPLACE_WORDS: ReplaceWords = { a: (f) => aFilter(f), many: (f) => filterText(f, true), ref: (r) => refText(r), dur: (d) => durText(d), token: (spec, n) => tokenText(spec, n) };
+
 function replacementText(r: ReplacementIR): string {
+  // "Instead" in general (explainReplace.ts).
+  const more = replacementMore(r, REPLACE_WORDS);
+  if (more !== null) return more;
   const subject = r.match.what === 'self' || r.match.what === undefined ? '~ enters' : cap(filterText(r.match.what, true)) + ' enter';
   switch (r.apply.k) {
     case 'entersTapped': return subject + ' tapped' + (r.unless ? ' unless ' + conditionText(r.unless) : '');

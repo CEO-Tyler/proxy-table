@@ -13,7 +13,8 @@ import { defenderFor, removeFromCombat } from './combat.js';
 import type { MoveResult, StackAbilityInit, ZonesModule } from './contracts.js';
 import type { Visibility } from './events.js';
 import { emit } from './events.js';
-import { enteringChanges, enteringLoyalty, replaceEntering, replaceLeaving } from './replace.js';
+import { enteringChanges, enteringLoyalty, orderPrompt, replaceEntering, replaceLeaving } from './replace.js';
+import { deferDraw, drawCount, isReplaceTask, putCounters, runReplaceTask } from './replaceTasks.js';
 import { riotAfterEntering, runRiot } from './keywordEnters.js';
 import { newId, shuffle } from './rng.js';
 import { rememberCastMana } from './spent.js';
@@ -89,8 +90,30 @@ function needsCommanderChoice(state: GameState, obj: GameObject, req: MoveReques
   return playerOf(state, obj.owner).status === 'playing';
 }
 
-/** Extra data a deferred move carries: draws still to make, and whose, once the commander has moved. */
-interface MoveMemo { thenDraw: number; seat: Seat }
+/**
+ * Extra data a deferred move carries: draws still to make, and whose, once the commander has
+ * moved. plain: how many of them come first without the replacement effects on draws being asked
+ * again (the rest of a draw that was replaced by several, CR 614.5).
+ */
+interface MoveMemo { thenDraw: number; seat: Seat; plain?: number }
+
+/**
+ * The question about the order of the replacement effects on a move (CR 616.1), for the
+ * controller of the object, and a 'move' task that waits for the answer (memo.q says which
+ * question it was). Queued beneath the open prompts when there are any, as a commander's choice is.
+ */
+function deferForOrder(state: GameState, obj: GameObject, req: MoveRequest, q: { seat: Seat; options: string[] }, memo: MoveMemo | null, queueAt: { index: number } | null): void {
+  const moveTask: TaskOf<'move'> = task({ k: 'move', req: clone(req) });
+  moveTask.memo = { ...(memo ? { thenDraw: memo.thenDraw, seat: memo.seat, ...(memo.plain ? { plain: memo.plain } : {}) } : {}), q: 'order' };
+  if (state.pending) {
+    const index = queueAt ? queueAt.index : state.agenda.length - 1;
+    state.agenda.splice(Math.max(0, index), 0, moveTask);
+    if (queueAt) queueAt.index = index + 1;
+    return;
+  }
+  moveTask.stage = 1;
+  ask(state, orderPrompt(state, q, obj.id), moveTask);
+}
 
 /**
  * The commander rule's choice (CR 903.9b). Answered at once when the owner said so in their
@@ -100,7 +123,7 @@ interface MoveMemo { thenDraw: number; seat: Seat }
  */
 function deferForCommander(state: GameState, obj: GameObject, req: MoveRequest, memo: MoveMemo | null, queueAt: { index: number } | null): void {
   const moveTask: TaskOf<'move'> = task({ k: 'move', req: clone(req) });
-  if (memo) moveTask.memo = { thenDraw: memo.thenDraw, seat: memo.seat };
+  if (memo) moveTask.memo = { thenDraw: memo.thenDraw, seat: memo.seat, ...(memo.plain ? { plain: memo.plain } : {}) };
   if (state.pending) {
     // Keep the continuation that waits for the open prompts on top (agenda.ts): run after it.
     const index = queueAt ? queueAt.index : state.agenda.length - 1;
@@ -240,12 +263,19 @@ function moveOne(
       return { k: 'deferred' };
     }
   }
-  // CR 614: how it enters, and where it goes instead.
-  req = replaceEntering(state, lib, obj, replaceLeaving(state, lib, obj, req));
+  // CR 614: where it goes instead, and how it enters. Two or more effects on where it goes: its controller says which first (CR 616.1).
+  const leaving = replaceLeaving(state, lib, obj, req);
+  if ('ask' in leaving) {
+    deferForOrder(state, obj, req, leaving.ask, memo, queueAt);
+    return { k: 'deferred' };
+  }
+  const entering = replaceEntering(state, lib, obj, leaving.req, leaving.returned);
+  req = entering.req;
+  const enters = req.to === 'battlefield' && (obj.zone !== 'battlefield' || leaving.returned);
   // CR 306.5b: a planeswalker enters with loyalty counters equal to its printed loyalty. This is
   // what a planeswalker is, not an effect a fix would be overriding, so a fix move gets it too.
   let loyalty: number | 'ask' | null = null;
-  if (req.to === 'battlefield' && obj.zone !== 'battlefield' && req.counters.loyalty === undefined && chars(state, lib, obj.id).types.includes('planeswalker')) {
+  if (enters && req.counters.loyalty === undefined && chars(state, lib, obj.id).types.includes('planeswalker')) {
     loyalty = enteringLoyalty(printedValues(state, lib, obj)?.loyalty ?? null, obj.stack?.x ?? null);
     if (typeof loyalty === 'number' && loyalty > 0) req = { ...req, counters: { ...req.counters, loyalty } };
   }
@@ -255,7 +285,11 @@ function moveOne(
   if (spell && result.k === 'moved' && result.to === 'battlefield') rememberCastMana(state, lib, spell, result.obj);
   if (loyalty === 'ask' && result.k === 'moved' && result.obj !== null && result.to === 'battlefield') askLoyalty(state, result.obj, 1);
   // CR 702.136a: riot's choice, for a permanent that entered by the rules (a fix places it as the players say).
-  if (result.k === 'moved' && result.obj !== null && result.to === 'battlefield' && obj.zone !== 'battlefield' && req.cause !== 'fix') riotAfterEntering(state, lib, result.obj);
+  if (result.k === 'moved' && result.obj !== null && result.to === 'battlefield' && enters && req.cause !== 'fix') riotAfterEntering(state, lib, result.obj);
+  // Counters it entered with whose number two or more effects change: its controller is asked about their order now.
+  if (result.k === 'moved' && result.obj !== null && result.to === 'battlefield') for (const l of entering.later) putCounters(state, lib, result.obj, l.kind, l.n, undefined, l.n);
+  // Said in the log: players expect a death here, and there was none (CR 614.6).
+  if (leaving.returned && result.k === 'moved' && result.obj !== null) emit(state, 'public', { k: 'note', text: chars(state, lib, result.obj).name + ' returned to the battlefield instead of dying.' });
   return result;
 }
 
@@ -355,6 +389,7 @@ export const createToken: ZonesModule['createToken'] = (state, lib, def, control
     state.objects[obj.id] = obj;
     state.zones.battlefield.push(obj.id);
     if (loyalty === 'ask') askLoyalty(state, obj.id, 1);
+    for (const l of entering.later) putCounters(state, lib, obj.id, l.kind, l.n, undefined, l.n);
     riotAfterEntering(state, lib, obj.id);
     // CR 508.4: put onto the battlefield attacking; it was never declared, so no 'attack' event.
     if (opts.attacking && state.turn.combat) {
@@ -395,11 +430,29 @@ export const createStackAbility: ZonesModule['createStackAbility'] = (state, lib
 // Drawing and shuffling
 // ---------------------------------------------------------------------------------------------
 
-/** Draws up to n cards one at a time (CR 121.2); a deferred commander pauses the rest until its owner answers. */
-function drawCards(state: GameState, lib: CardLibrary, seat: Seat, n: number): ObjId[] {
+/**
+ * Draws up to n cards one at a time (CR 121.2); a deferred commander pauses the rest until its
+ * owner answers. Each draw may be replaced by several ("draw two cards instead", CR 121.6,
+ * 614.11): those are drawn without the same effects applying again (CR 614.5). Two or more
+ * effects on one draw: the player is asked about their order (CR 616.1), and the rest of the draw
+ * waits for the answer like a commander's. picks: the answers for the first card; plain: cards to
+ * draw first that were already replaced.
+ */
+function drawCards(state: GameState, lib: CardLibrary, seat: Seat, n: number, picks: readonly number[] = [], plain = 0): ObjId[] {
   const drawn: ObjId[] = [];
   const player = playerOf(state, seat);
-  for (let i = 0; i < n; i++) {
+  let owed = Math.max(0, plain);
+  for (let i = 0; i < n || owed > 0;) {
+    if (owed === 0) {
+      const count = drawCount(state, lib, seat, i === 0 ? picks : []);
+      if ('ask' in count) {
+        deferDraw(state, lib, seat, n - i, resumeDraw);
+        break;
+      }
+      owed = count.n;
+      i += 1;
+      if (owed === 0) continue;
+    }
     const library = zoneList(state, 'library', seat);
     const top = library[library.length - 1];
     if (top === undefined) {
@@ -407,12 +460,18 @@ function drawCards(state: GameState, lib: CardLibrary, seat: Seat, n: number): O
       player.drewFromEmpty = true;
       break;
     }
-    const remaining = n - i - 1;
-    const result = moveOne(state, lib, makeMoveRequest(top, 'hand', 'draw'), null, new Set([top]), { thenDraw: remaining, seat }, null);
+    owed -= 1;
+    const result = moveOne(state, lib, makeMoveRequest(top, 'hand', 'draw'), null, new Set([top]), { thenDraw: n - i, seat, plain: owed }, null);
     if (result.k === 'deferred') break;
     if (result.k === 'moved' && result.obj !== null && result.to === 'hand') drawn.push(result.obj);
   }
   return drawn;
+}
+
+/** The rest of a draw that waited for the order of the effects on it (replaceTasks.ts), with one public event for what was drawn. */
+function resumeDraw(state: GameState, lib: CardLibrary, seat: Seat, n: number, picks: number[]): void {
+  const more = drawCards(state, lib, seat, n, picks).length;
+  if (more > 0) emit(state, 'public', { k: 'draw', seat, n: more });
 }
 
 export const draw: ZonesModule['draw'] = (state, lib, seat, n) => {
@@ -452,7 +511,8 @@ export const shuffleLibrary: ZonesModule['shuffleLibrary'] = (state, _lib, seat)
 function memoOf(t: Task): MoveMemo | null {
   const n: Json | undefined = t.memo.thenDraw;
   const seat: Json | undefined = t.memo.seat;
-  return typeof n === 'number' && typeof seat === 'number' ? { thenDraw: n, seat } : null;
+  const plain: Json | undefined = t.memo.plain;
+  return typeof n === 'number' && typeof seat === 'number' ? { thenDraw: n, seat, ...(typeof plain === 'number' ? { plain } : {}) } : null;
 }
 
 /**
@@ -461,10 +521,15 @@ function memoOf(t: Task): MoveMemo | null {
  * command zone if the owner said yes. Draws the move interrupted then go on.
  */
 export const runTask: ZonesModule['runTask'] = (state, lib, t) => {
+  if (isReplaceTask(t as Task)) return runReplaceTask(state, lib, t as Task, resumeDraw);
   if ((t as Task).k === 'custom') return (t as Task & { name?: string }).name === 'riot' ? runRiot(state, lib, t as Task) : runLoyalty(state, lib, t as Task);
   const memo = memoOf(t);
   let req = t.req;
-  if (t.stage >= 1) {
+  if (t.stage >= 1 && t.memo.q === 'order') {
+    // CR 616.1: the controller's answer about which replacement effect applies first.
+    const answer = takeAnswer(state, 'replacement');
+    req = { ...req, replPicks: [...(req.replPicks ?? []), answer.choice] };
+  } else if (t.stage >= 1) {
     const answer = takeAnswer(state, 'commanderToCommand');
     req = answer.move
       ? { ...req, to: 'command', cause: 'commander', commanderChoiceMade: true }
@@ -477,6 +542,6 @@ export const runTask: ZonesModule['runTask'] = (state, lib, t) => {
   // The rest of an interrupted draw (CR 121.2), and one public event for what was drawn.
   const drewThis = result.k === 'moved' && result.to === 'hand' && req.cause === 'draw' ? 1 : 0;
   // A player who left meanwhile draws nothing more (CR 800.4a).
-  const more = playerOf(state, seat).status === 'playing' ? drawCards(state, lib, seat, memo.thenDraw).length : 0;
+  const more = playerOf(state, seat).status === 'playing' ? drawCards(state, lib, seat, memo.thenDraw, [], memo.plain ?? 0).length : 0;
   if (drewThis + more > 0) emit(state, 'public', { k: 'draw', seat, n: drewThis + more });
 };

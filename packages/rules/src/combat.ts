@@ -854,7 +854,7 @@ export const dealCombatDamage: CombatModule['dealCombatDamage'] = (state, lib, t
   }
   // What the affected players decided about shields that are used up (CR 615.7, 616.1), in order.
   const picks: number[] = Array.isArray(task.memo.picks) ? [...(task.memo.picks as number[])] : [];
-  if (task.stage > 0 && state.pending && state.pending.prompts[0]?.body.k === 'modes') {
+  if (task.stage > 0 && state.pending && (state.pending.prompts[0]?.body.k === 'modes' || state.pending.prompts[0]?.body.k === 'replacement')) {
     picks.push(shieldPick(takeAnswers(state).answers[0]));
   } else if (task.stage > 0 && state.pending) {
     const { prompts, answers } = takeAnswers(state);

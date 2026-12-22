@@ -704,6 +704,12 @@ export interface ReplacementEffect {
   repeatable: boolean;
   duration: EffectDuration;
   createdTurn: number;
+  /** The objects the event must be about, fixed when the effect began (CR 611.2c); absent: match alone says. */
+  objs?: ObjId[];
+  /** For damage: the sources it speaks of, fixed the same way. */
+  sources?: ObjId[];
+  /** What made it, by name, for the question about the order (CR 616.1). */
+  sourceName?: string;
 }
 
 /**
@@ -865,6 +871,8 @@ export interface MoveRequest {
   attachTo: Target | null;
   /** The commander zone-change choice was already made (CR 903.9b): do not ask again. */
   commanderChoiceMade: boolean;
+  /** What the controller of the object answered so far about the order of the replacement effects on this move (CR 616.1; replace.ts). */
+  replPicks?: number[];
 }
 export type MoveCause =
   | 'draw' | 'play' | 'cast' | 'resolve' | 'countered' | 'destroy' | 'sacrifice' | 'discard' | 'mill'
@@ -998,6 +1006,8 @@ export interface GameState {
   /** From resolved spells and abilities and from fixes; effects of static abilities are derived. */
   effects: ContinuousEffect[];
   replacements: ReplacementEffect[];
+  /** The "once each turn" replacement effects that applied in that turn (replace.ts), by source and ability; absent until one did. */
+  usedReplacements?: { turn: number; keys: string[] };
   /** Rule changes from resolved effects; those of static abilities are derived (rules.ts). */
   ruleEffects: RuleEffect[];
   /** "Prevent all damage that would be dealt this turn ..." from resolved effects (CR 615.1); absent until one is made. */
