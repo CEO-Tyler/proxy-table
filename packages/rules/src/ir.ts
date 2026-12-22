@@ -136,7 +136,13 @@ export interface EffectIR { steps: StepIR[] }
 export type StepIR =
   | { op: 'damage'; n: Quantity; to: Ref; from?: Ref;                                   // CR 120
       /** "This damage can't be prevented" (CR 615.12): prevention effects and protection do not stop it. */
-      unpreventable?: true }
+      unpreventable?: true;
+      /**
+       * "n damage divided as you choose among ...": n is the whole amount and to is one target
+       * requirement; how it is split is announced with the targets (CR 601.2d, StackData.division),
+       * each target getting at least 1.
+       */
+      divide?: true }
   | { op: 'destroy' | 'exile' | 'tap' | 'untap' | 'sacrifice' | 'returnToHand'; what: Ref;
       /** On tap only, "tap or untap target permanent": the controller chooses which as the effect resolves (CR 608.2d, 701.26). */
       orUntap?: true }   // CR 701
@@ -149,7 +155,9 @@ export type StepIR =
    */
   | { op: 'draw' | 'discard' | 'mill' | 'scry' | 'surveil'; who: PlayerRef; whoRef?: Ref; n: Quantity;
       /** On discard only, "discard a black card": only cards that fit may be discarded (CR 701.9). */
-      filter?: ObjectFilter }
+      filter?: ObjectFilter;
+      /** On discard only, "discards a card at random" (CR 701.9b): the game's generator picks, nobody chooses. */
+      random?: true }
   | { op: 'gainLife' | 'loseLife'; who: PlayerRef; whoRef?: Ref; n: Quantity }            // CR 119
   /** "Each opponent sacrifices a creature": the player chooses what (CR 701.21). */
   | { op: 'playerSacrifices'; who: PlayerRef; whoRef?: Ref; filter: ObjectFilter; n: Quantity;
@@ -189,12 +197,18 @@ export type StepIR =
   | { op: 'if'; cond: ConditionIR; then: EffectIR; otherwise?: EffectIR }
   | { op: 'counters'; kind: string; n: Quantity; on: Ref; remove?: true;
       /** With remove: every counter of the kind, whatever n says; kind '*' is every kind ("remove all counters"). */
-      all?: true }                                                                        // CR 122
+      all?: true;
+      /** "your choice of a flying, lifelink, or indestructible counter": the controller chooses the kind among these as the instruction runs (CR 608.2d); kind is the first of them. */
+      kinds?: string[];
+      /** "distribute n counters among ...": as damage.divide (CR 601.2d); on is one target requirement. */
+      divide?: true }                                                                     // CR 122
   | { op: 'token'; spec: TokenSpec; n: Quantity; under?: PlayerRef; tapped?: true; attacking?: true;
       /** The targeted player of under ("target player creates ..."), like whoRef. */
       underRef?: Ref }                                                                    // CR 111
   | { op: 'pump'; what: Ref; p: Quantity; t: Quantity; dur: Duration }
-  | { op: 'grant'; what: Ref; abilities: AbilityIR[]; dur: Duration }
+  | { op: 'grant'; what: Ref; abilities: AbilityIR[]; dur: Duration;
+      /** "gains your choice of flying, vigilance, or lifelink": one of abilities, chosen by the controller as the instruction runs (CR 608.2d). */
+      oneOf?: true }
   | { op: 'control'; what: Ref; dur: Duration }
   | { op: 'fight'; a: Ref; b: Ref }                                                       // CR 701.14
   /**
@@ -202,8 +216,26 @@ export type StepIR =
    * to and by what (side 'both'); to and by everything when what is absent.
    */
   | { op: 'prevent'; combat?: true; what?: Ref; side?: 'to' | 'by' | 'both' }
-  /** "Flip a coin. If you win the flip, ... If you lose the flip, ...": the controller flips (CR 705). */
-  | { op: 'flip'; win?: EffectIR; lose?: EffectIR }
+  /**
+   * "Flip a coin. If you win the flip, ... If you lose the flip, ...": the controller flips (CR 705).
+   * n: "flip a coin three times", that many flips. The flips won are the 'flipsWon' binding
+   * ("for each flip you won") for the rest of the effect.
+   */
+  | { op: 'flip'; win?: EffectIR; lose?: EffectIR; n?: Quantity }
+  /**
+   * "Roll a d20" (CR 706.1): the controller rolls one die with that many sides. The result is the
+   * 'rolled' binding ("the result") for the rest of the effect; a results table (CR 706.3) is read
+   * as "if" instructions about it that follow the roll.
+   */
+  | { op: 'roll'; sides: number }
+  /**
+   * A value the controller chooses as the effect resolves (CR 608.2d), the 'chosenValue' binding for
+   * the rest of the effect. number: one from min to max, or one of values ("choose 8 or 24"), and
+   * the binding is that number. word: one of options ("choose Blood, Food, or Treasure"), and the
+   * binding is its place in the list from 0; what the card does with the word is read as "if"
+   * instructions about it that follow.
+   */
+  | { op: 'chooseValue'; of: 'number' | 'word'; min?: number; max?: number; values?: number[]; options?: string[] }
   /** Any number of permanents and players with counters get one more of each kind they have. */
   | { op: 'proliferate' }                                                                 // CR 701.34
   | { op: 'goad'; what: Ref }                                                             // CR 701.15
@@ -238,7 +270,9 @@ export type StepIR =
        * chosen earlier this turn cannot be chosen again (CR 700.2); with every mode chosen the ability
        * cannot be activated. Remembered in the turn's log (TurnLog.counts).
        */
-      unchosenThisTurn?: true }
+      unchosenThisTurn?: true;
+      /** "Choose one at random —": min of the modes are picked by the game's generator when the modes would be chosen (CR 700.2), among those that can be chosen. */
+      random?: true }
   /**
    * "Choose an opponent", "choose another player", "choose a player": the controller chooses as
    * the effect resolves (CR 608.2d); it is not a target (CR 115.1). The player chosen is "that

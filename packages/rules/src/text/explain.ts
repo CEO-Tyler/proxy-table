@@ -9,6 +9,7 @@ import type {
 } from '../ir.js';
 import { KEYWORDS } from '../keywords.js';
 import { moreAdjectives, moreSuffixes } from './explainMore.js';
+import { chanceCondition, chanceEach, chanceQuantity, chanceStep } from './explainChance.js';
 import type { Step } from '../state.js';
 import { DURATION_WORDS } from './grammar/duration.js';
 import { duringText } from './grammar/activateOnly.js';
@@ -169,7 +170,7 @@ let pendingX: Quantity | null = null;
 function quantityText(q: Quantity): string {
   if (isNum(q)) return String(q);
   if ('x' in q) return 'X';
-  if ('bound' in q) return 'that many';
+  if ('bound' in q) return chanceQuantity(q) ?? 'that many';
   if ('count' in q) return 'the number of ' + filterText(q.count, true);
   if ('stat' in q) {
     const owner = q.of.t === 'self' ? "~'s" : q.of.t === 'enchanted' ? "enchanted creature's" : q.of.t === 'equipped' ? "equipped creature's" : q.of.t === 'bound' && q.of.name === 'sacrificed' ? "the sacrificed permanent's" : 'its';
@@ -195,6 +196,8 @@ function quantityText(q: Quantity): string {
 function amountText(q: Quantity): string {
   if (isNum(q)) return String(q);
   if ('x' in q) return 'X';
+  const flips = chanceEach(q);
+  if (flips) return flips.n;
   if ('bound' in q) return 'that many';
   if ('count' in q || 'players' in q) return '1';
   if ('times' in q && !isNum(q.of) && 'count' in q.of && q.times > 0) return String(q.times);
@@ -206,6 +209,8 @@ function amountText(q: Quantity): string {
 
 /** What follows the amount: " for each Soldier you control", " equal to ~'s power". */
 function amountTail(q: Quantity): string {
+  const flips = chanceEach(q);
+  if (flips) return flips.tail;
   if (isNum(q) || 'x' in q || 'bound' in q) return '';
   if ('count' in q) return ' for each ' + filterText(q.count);
   if ('players' in q) return ' for each player being attacked';
@@ -223,6 +228,9 @@ function forEachResult(q: Extract<Quantity, { result: unknown }>): string | null
 }
 
 function equalTo(q: Quantity): string | null {
+  // "equal to the result", "equal to the chosen number" (explainChance.ts).
+  const made = chanceEach(q) === null ? chanceQuantity(q) : null;
+  if (made !== null) return 'equal to ' + made;
   if (isNum(q) || 'x' in q || 'bound' in q || 'count' in q || 'times' in q || 'players' in q) return null;
   if ('result' in q && forEachResult(q) !== null) return null;
   return 'equal to ' + quantityText(q);
@@ -404,7 +412,11 @@ const IMPERATIVE = /^(?:add|attach|cast|choose|copy|counter|create|destroy|disca
 
 function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
   const one = (text: string): { text: string; used: number } => ({ text, used: 1 });
+  // Dice, coins, random picks, chosen values and divided amounts (explainChance.ts).
+  const chance = chanceStep(s, { ref: refText, amount: amountText, dur: durText, who });
+  if (chance !== null) return one(chance);
   switch (s.op) {
+    case 'roll': case 'chooseValue': return one(s.op);
     case 'damage': {
       const src = s.from ? refText(s.from) + ' deals' : '~ deals';
       const eq = equalTo(s.n);
@@ -555,7 +567,7 @@ function modalHead(s: Extract<StepIR, { op: 'modal' }>): string {
   const how = s.min === 1 && s.max === 1 ? 'one' : s.min === 2 && s.max === 2 ? 'two' : s.min === 3 && s.max === 3 ? 'three'
     : s.min === 1 && s.max === 2 && n === 2 ? 'one or both' : s.min === 1 && s.max === n ? 'one or more' : 'any number';
   if (s.costs) return 'choose ' + how + ' and pay the additional cost.' + (s.freeIf ? ' If ' + conditionText(s.freeIf) + ', cast it without paying the additional cost.' : '');
-  return 'choose ' + how + (s.unchosenThisTurn ? " that hasn't been chosen this turn" : '') + ' —';
+  return 'choose ' + how + (s.random ? ' at random' : '') + (s.unchosenThisTurn ? " that hasn't been chosen this turn" : '') + ' —';
 }
 
 /** Steps in one sentence, joined by ", then". */
@@ -743,6 +755,7 @@ export function conditionText(c: ConditionIR): string {
       return 'not ' + conditionText(c.cond);
     case 'yourTurn': return "it's your turn";
     case 'compare':
+      { const chance = chanceCondition(c); if (chance !== null) return chance; }
       if (typeof c.a === 'object' && 'bound' in c.a && c.a.bound === 'castNth' && c.cmp === '=' && typeof c.b === 'number') return "it's the " + (['first', 'second', 'third', 'fourth'][c.b - 1] ?? c.b + 'th') + " spell you've cast this turn";
       if (typeof c.a === 'object' && 'result' in c.a && c.cmp === '>=' && c.b === 1) return c.a.result === 'excess' ? 'excess damage was dealt this way' : quantityText(c.a) + ' is 1 or more';
       if (typeof c.a === 'object' && 'bound' in c.a && c.a.bound === 'amount' && typeof c.b === 'number') return 'you gained ' + c.b + (c.cmp === '<=' ? ' or less life' : ' or more life');

@@ -18,6 +18,8 @@ import { countersOf, hasMore, matchesMore } from './filterMore.js';
 import { announceTargets, effectSteps, modalMax, modeTexts, suggestedModes, targetCandidates, targetReqs } from './casting.js';
 import * as characteristics from './characteristics.js';
 import { clone } from './clone.js';
+import { announcedReqs, applyDivision, divisionPrompt } from './division.js';
+import { randomModes } from './random.js';
 import type { AnswerChecker, TriggersModule } from './contracts.js';
 import type { GameEvent } from './events.js';
 import { emit, eventsSince } from './events.js';
@@ -882,7 +884,7 @@ function putOne(state: GameState, lib: CardLibrary, t: PendingTrigger): void {
 export function chooseTargets(state: GameState, lib: CardLibrary, t: TaskOf<'custom'>): void {
   const id = typeof t.memo.obj === 'string' ? t.memo.obj : null;
   const obj = id === null ? undefined : findObject(state, id);
-  const phase = t.memo.phase === 'modes' || t.memo.phase === 'targets' ? t.memo.phase : null;
+  const phase = t.memo.phase === 'modes' || t.memo.phase === 'targets' || t.memo.phase === 'divide' ? t.memo.phase : null;
   const answers = phase !== null && t.stage > 0 && state.pending ? takeAnswers(state).answers : null;
   const st = obj?.stack;
   if (!obj || !st || obj.zone !== 'stack') return;
@@ -892,19 +894,31 @@ export function chooseTargets(state: GameState, lib: CardLibrary, t: TaskOf<'cus
     return;
   }
   const steps = effectSteps(state, lib, obj);
-  const again = (next: 'modes' | 'targets'): TaskOf<'custom'> => ({ ...t, stage: 1, memo: { obj: obj.id, phase: next } });
+  const again = (next: 'modes' | 'targets' | 'divide'): TaskOf<'custom'> => ({ ...t, stage: 1, memo: { obj: obj.id, phase: next } });
   // Called while triggers are still being put on the stack: a question waits for its own task.
   const later = (): boolean => {
     if (t.memo.inline !== true) return false;
     pushTask(state, { ...t, stage: 0, memo: { obj: obj.id } });
     return true;
   };
+  // CR 601.2d, 603.3d: a divided amount is split right after the targets are chosen (division.ts).
+  const divide = (): void => {
+    const dividing = divisionPrompt(state, lib, obj);
+    if (dividing && !later()) ask(state, dividing, again('divide'));
+  };
+  if (phase === 'divide') {
+    const a = answers?.[0];
+    if (a?.k === 'divide') applyDivision(state, lib, obj, a.amounts);
+    return;
+  }
   if (phase === 'modes' && answers) {
     const a = answers[0];
     if (a?.k === 'modes') st.modes = [...new Set(a.modes)].sort((x, y) => x - y);
   } else if (phase !== 'targets') {
     const modal = steps.find((s) => s.op === 'modal');
-    if (modal && modal.op === 'modal' && st.modes.length === 0 && modal.modes.length > 0) {
+    // "Choose one at random": the game's generator picks as the ability is put on the stack (random.ts).
+    if (modal && modal.op === 'modal' && modal.random && st.modes.length === 0 && modal.modes.length > 0) st.modes = randomModes(state, lib, obj, steps, modal);
+    else if (modal && modal.op === 'modal' && st.modes.length === 0 && modal.modes.length > 0) {
       const min = Math.min(modal.min, modal.modes.length);
       if (later()) return;
       ask(state, makePrompt(state, {
@@ -919,9 +933,10 @@ export function chooseTargets(state: GameState, lib: CardLibrary, t: TaskOf<'cus
     const a = answers[0];
     if (a?.k === 'targets') st.targets = a.chosen;
     announceTargets(state, obj);
+    divide();
     return;
   }
-  const reqs = targetReqs(steps, st.modes);
+  const reqs = announcedReqs(state, lib, obj);
   if (reqs.length === 0) return;
   const legal = reqs.map((req) => targetCandidates(state, lib, obj, req));
   if (reqs.some((req, i) => (legal[i] as Target[]).length < req.min)) {
@@ -932,7 +947,11 @@ export function chooseTargets(state: GameState, lib: CardLibrary, t: TaskOf<'cus
   if (reqs.every((req, i) => (legal[i] as Target[]).length === req.min)) {
     // No choice to make.
     st.targets = legal.map((l) => l.map((x) => ({ ...x })));
+    const dividing = divisionPrompt(state, lib, obj);
+    // A question that has to wait for its own task starts this over: the targets are said then.
+    if (dividing !== null && later()) return;
     announceTargets(state, obj);
+    if (dividing !== null) ask(state, dividing, again('divide'));
     return;
   }
   if (later()) return;

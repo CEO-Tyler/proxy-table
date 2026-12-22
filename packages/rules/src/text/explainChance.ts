@@ -1,0 +1,67 @@
+// Words for the instructions, amounts and conditions about dice, coins, random picks, chosen values
+// and divided amounts, as grammar/chance.ts and grammar/chanceWords.ts read them back. explain.ts
+// asks here first.
+import type { ConditionIR, Duration, PlayerRef, Quantity, Ref, StepIR } from '../ir.js';
+import { KEYWORDS } from '../keywords.js';
+import { CHOSEN_VALUE, FLIPS_WON, ROLLED } from './grammar/chanceWords.js';
+
+const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'];
+const orList = (items: readonly string[]): string =>
+  (items.length <= 1 ? items[0] ?? '' : items.length === 2 ? items[0] + ' or ' + items[1] : items.slice(0, -1).join(', ') + ', or ' + items[items.length - 1]);
+
+/** "the result", "the chosen number": a number an earlier instruction of the effect made; null for any other amount. */
+export function chanceQuantity(q: Quantity): string | null {
+  if (typeof q !== 'object' || !('bound' in q)) return null;
+  return q.bound === ROLLED ? 'the result' : q.bound === CHOSEN_VALUE ? 'the chosen number' : q.bound === FLIPS_WON ? 'the number of flips you won' : null;
+}
+
+/** "2 ... for each flip you won": the amount said before the thing counted, and the words after it. */
+export function chanceEach(q: Quantity): { n: string; tail: string } | null {
+  if (typeof q !== 'object') return null;
+  if ('bound' in q && q.bound === FLIPS_WON) return { n: '1', tail: ' for each flip you won' };
+  if ('times' in q && typeof q.of === 'object' && 'bound' in q.of && q.of.bound === FLIPS_WON && q.times > 0) return { n: String(q.times), tail: ' for each flip you won' };
+  return null;
+}
+
+/** "the result is 13 or less", "the result equals the chosen number", "you chose the second": null for any other condition. */
+export function chanceCondition(c: ConditionIR): string | null {
+  if (c.c !== 'compare' || typeof c.a !== 'object' || !('bound' in c.a)) return null;
+  const tail = c.cmp === '=' ? '' : c.cmp === '<=' ? ' or less' : c.cmp === '>=' ? ' or greater' : null;
+  if (c.a.bound === ROLLED) {
+    if (typeof c.b === 'number') return tail !== null ? 'the result is ' + c.b + tail : 'the result is ' + (c.cmp === '>' ? 'greater than ' : c.cmp === '<' ? 'less than ' : 'not ') + c.b;
+    return chanceQuantity(c.b) !== null && c.cmp === '=' ? 'the result equals ' + chanceQuantity(c.b) : null;
+  }
+  if (c.a.bound === CHOSEN_VALUE && typeof c.b === 'number' && c.cmp === '=') return 'you chose the ' + (ORDINALS[c.b] ?? c.b + 1 + 'th');
+  return null;
+}
+
+/** What explain.ts lends: its own words for references, amounts, durations and players. */
+export interface ChanceWords {
+  ref: (r: Ref) => string;
+  amount: (q: Quantity) => string;
+  dur: (d: Duration) => string;
+  who: (p: PlayerRef, verb: string, third: string) => string;
+}
+
+/** The instruction in words, or null when it is none of this file's. */
+export function chanceStep(s: StepIR, w: ChanceWords): string | null {
+  switch (s.op) {
+    case 'roll': return 'roll a d' + s.sides;
+    case 'chooseValue':
+      if (s.of === 'number' && s.values === undefined) return 'choose a number from ' + (s.min ?? 0) + ' to ' + (s.max ?? s.min ?? 0);
+      return 'choose ' + orList(s.of === 'number' ? (s.values ?? []).map(String) : s.options ?? []);
+    case 'flip': return s.n === undefined ? null : s.n === 2 ? 'flip a coin twice' : 'flip a coin ' + w.amount(s.n) + ' times';
+    case 'discard': return s.random ? w.who(s.who, 'discard', 'discards') + ' ' + (s.n === 1 ? 'a card' : w.amount(s.n) + ' cards') + ' at random' : null;
+    case 'grant': {
+      if (!s.oneOf) return null;
+      const names = s.abilities.map((a) => (a.kind === 'keyword' ? KEYWORDS[a.kw].name.toLowerCase() : a.span.text));
+      return w.ref(s.what) + ' gains your choice of ' + orList(names) + w.dur(s.dur);
+    }
+    case 'counters':
+      if (s.divide) return 'distribute ' + w.amount(s.n) + ' ' + s.kind + ' counters among ' + w.ref(s.on);
+      if (s.kinds) return 'put your choice of ' + (/^[aeiou]/.test(s.kinds[0] ?? '') ? 'an ' : 'a ') + orList(s.kinds) + ' counter on ' + w.ref(s.on);
+      return null;
+    case 'damage': return s.divide ? (s.from ? w.ref(s.from) : '~') + ' deals ' + w.amount(s.n) + ' damage divided as you choose among ' + w.ref(s.to) : null;
+    default: return null;
+  }
+}

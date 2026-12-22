@@ -1,6 +1,7 @@
 // Counters on permanents and players, and proliferate (CR 122, 701.34).
 import { makePrompt } from '../agenda.js';
 import { clone } from '../clone.js';
+import { dividedShares } from '../division.js';
 import { emit } from '../events.js';
 import type { Answer, Prompt } from '../prompts.js';
 import type { GameState, ObjId, Seat, Target } from '../state.js';
@@ -10,8 +11,37 @@ import type { Out, Run, StepOf } from './context.js';
 import { MANUAL, askFor, chosenOf, objectsOf, playersOfRef, quantity, whole } from './context.js';
 import { began, resultLog } from './results.js';
 
-export function counters(run: Run, step: StepOf<'counters'>): Out {
+export function counters(run: Run, asked: StepOf<'counters'>, answers: Answer[] | null): Out {
   const { state, memo } = run;
+  let step = asked;
+  if (asked.kinds && asked.kinds.length > 0 && !asked.remove) {
+    // "Your choice of a flying, lifelink, or indestructible counter" (CR 608.2d): the kind is chosen now, in front of everyone.
+    const kinds = asked.kinds;
+    if (!answers && kinds.length > 1) {
+      return askFor(run, makePrompt(state, {
+        seat: run.you, for: run.obj.id, title: 'choosing a kind of counter',
+        body: { k: 'chooseType', options: [...kinds], free: false, text: 'Choose the kind of counter.' }, default: { k: 'chooseType', type: kinds[0] as string },
+      }));
+    }
+    const a = answers?.[0];
+    const kind = a && a.k === 'chooseType' && kinds.includes(a.type) ? a.type : (kinds[0] as string);
+    emit(state, 'public', { k: 'choice', seat: run.you, text: (/^[aeiou]/.test(kind) ? 'an ' : 'a ') + kind + ' counter' });
+    step = { ...asked, kind };
+  }
+  if (step.divide && !step.remove) {
+    // "Distribute three +1/+1 counters among ...": the shares announced with the targets (CR 601.2d, division.ts).
+    const shares = dividedShares(state, run.lib, run.obj, step.on);
+    if (shares === null) return MANUAL('Put the counters, divided as the card says (the engine could not tell how they were divided).');
+    const force = rulesInForce(state, run.lib);
+    const ids: ObjId[] = [];
+    for (const share of shares) {
+      if (countersForbidden(state, run.lib, share.to, step.kind, force)) continue;
+      changeCounters(state, share.to, step.kind, share.n, run.you);
+      if ('obj' in share.to) ids.push(share.to.obj);
+    }
+    if (ids.length > 0) memo.them = ids;
+    return 'next';
+  }
   if (step.remove && step.all) {
     const ids = objectsOf(run, step.on);
     began(run, 'countersRemoved');

@@ -7,6 +7,7 @@ import { filterPhrase, sortFilter } from './filter.js';
 import { keywordName } from './vocab.js';
 import { namedCondition } from './named.js';
 import { anyCounterOnIt, lifeVersus } from './conditionMore.js';
+import { chanceCondition } from './chanceWords.js';
 import { conditionThisWay } from './thisWay.js';
 import { turnFactCondition } from './turnFacts.js';
 
@@ -107,6 +108,8 @@ const itWords: P<Ref> = alt<P<Ref>[]>(
 const aboutIt: P<ConditionIR> = alt<P<ConditionIR>[]>(
   // "If that creature had a counter on it": counters of any kind (conditionMore.ts).
   anyCounterOnIt,
+  // "If the result equals the chosen number", "if the result is 10 or greater": after a roll (chanceWords.ts).
+  chanceCondition,
   // "If that target is a creature": the one target of the instruction before. The reader puts that
   // target in (compile.ts settleResults) or, when it cannot tell which, leaves the words by hand.
   map(seq(lit('that target is'), isA), ([, filter]) => ({ c: 'is' as const, what: { t: 'bound' as const, name: THAT_TARGET }, filter })),
