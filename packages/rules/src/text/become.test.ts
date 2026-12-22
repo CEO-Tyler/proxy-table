@@ -74,6 +74,6 @@ describe('slips of the pen', () => {
 
   it('"Werewolves" are Werewolf creatures', () => {
     const a = one('Werewolves you control get +1/+1.');
-    expect(a.kind === 'static' && a.mods?.[0]?.affected).toStrictEqual({ filter: { subtypes: ['Werewolf'], controller: 'you' } });
+    expect(a.kind === 'static' && a.mods).toMatchObject([{ affected: { filter: { subtypes: ['Werewolf'], controller: 'you' } } }]);
   });
 });
