@@ -13,6 +13,8 @@ import { newId } from '../rng.js';
 import type { Binding, ContinuousEffect, Derived, EffectDuration, GameObject, GameState, Json, Modification, MoveRequest, ObjId, RuleEffect, Seat, StackData, Target, TaskOf, ZoneName } from '../state.js';
 import { apnapOrder, findObject, getObject, isPlaying, makeMoveRequest, opponentsOf, happened, stamp, zoneList } from '../state.js';
 import * as zones from '../zones.js';
+import type { ResultLog } from './results.js';
+import { resultAmount, resultObjects } from './results.js';
 
 /** An instruction in the queue: the IR's own, or the reflexive trigger a "when you do" leaves behind (CR 603.12). */
 export type QStep = StepIR | { op: '_reflexive'; effect: EffectIR; text: string };
@@ -33,6 +35,8 @@ export interface Memo {
   did?: boolean | null;
   /** Whether the payment the last "counter ... unless" offered was made; null or absent when none was offered. */
   paid?: boolean | null;
+  /** What the instructions so far really did, for "this way" (results.ts). */
+  res?: ResultLog;
 }
 
 /** Everything one instruction needs. */
@@ -119,6 +123,7 @@ export function objectsOf(run: Run, ref: Ref): ObjId[] {
       return to && 'obj' in to && findObject(state, to.obj) ? [to.obj] : [];
     }
     case 'player': return [];
+    case 'result': return resultObjects(run, ref.of, ref.only, ref.yours);
   }
 }
 
@@ -223,6 +228,7 @@ export function quantity(run: Run, q: Quantity): number | null {
     return n === null ? null : n * q.times;
   }
   if ('happened' in q) return happened(run.state, q.happened, q.who, run.you);
+  if ('result' in q) return resultAmount(run, q);
   if ('total' in q) {
     const seen = spokenOf(run, q.of);
     if (seen === null) return null;

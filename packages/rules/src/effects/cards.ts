@@ -10,6 +10,7 @@ import { findObject, zoneList } from '../state.js';
 import * as zones from '../zones.js';
 import type { Out, Run, StepOf } from './context.js';
 import { MANUAL, addRule, askFor, chosenOf, moveAll, players, quantity, showTo, topOf, whole } from './context.js';
+import { moveNoted } from './results.js';
 
 export function draw(run: Run, step: StepOf<'draw'>): Out {
   const { state, lib } = run;
@@ -24,7 +25,8 @@ export function mill(run: Run, step: StepOf<'mill'>): Out {
   const n = whole(quantity(run, step.n));
   if (n === null) return MANUAL('Mill the cards (the engine could not work out how many).');
   // CR 701.13a.
-  for (const seat of players(run, step.who, step.whoRef)) memo.them = moveAll(run, topOf(state, seat, n), 'graveyard', 'mill');
+  // One instruction, whoever mills (CR 608.2c): "the cards milled this way" are all of them.
+  memo.them = moveNoted(run, 'milled', players(run, step.who, step.whoRef).flatMap((seat) => topOf(state, seat, n)), 'graveyard', 'mill');
   return 'next';
 }
 
@@ -88,7 +90,7 @@ export function discard(run: Run, step: CountStep, answers: Answer[] | null): Ou
     if (chosen.length < Math.min(n, hand.length)) chosen = [...chosen, ...hand.filter((id) => !chosen.includes(id))].slice(0, Math.min(n, hand.length));
     all.push(...chosen.slice(0, n));
   }
-  memo.them = moveAll(run, all, 'graveyard', 'discard');
+  memo.them = moveNoted(run, 'discarded', all, 'graveyard', 'discard');
   return 'next';
 }
 

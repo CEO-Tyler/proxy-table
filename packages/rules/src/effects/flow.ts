@@ -11,7 +11,8 @@ import { newId, nextInt } from '../rng.js';
 import { condition } from '../triggers.js';
 import * as zones from '../zones.js';
 import type { Out, Run, StepOf } from './context.js';
-import { askFor, derivedOf, describe, quantity, sourceDerived } from './context.js';
+import { askFor, derivedOf, describe, players, quantity, sourceDerived } from './context.js';
+import { damagedObjects, mostDealtTo, resultItems } from './results.js';
 
 export function ifStep(run: Run, step: StepOf<'if'>, answers: Answer[] | null): Out {
   const { state } = run;
@@ -58,12 +59,19 @@ export function reflexive(run: Run, step: StepOf<'_reflexive'>): Out {
 export function delayed(run: Run, step: StepOf<'delayed'>): Out {
   const { state, memo } = run;
   // CR 603.7: it triggers once, at the next such moment.
+  const when = clone(step.when);
+  if (step.watch === 'damaged') {
+    // "If that creature dies this way": only what the damage was really dealt to is watched
+    // (CR 603.7c), by the id it has on the battlefield; nothing damaged, nothing to wait for.
+    when.objs = damagedObjects(run).filter((id) => state.objects[id]?.zone === 'battlefield');
+    if (when.objs.length === 0) return 'next';
+  }
   const bindings = clone(run.st.bindings);
   if (memo.them[0] !== undefined) bindings.it = { obj: memo.them[0] };
   state.delayed.push({
     id: newId(state, 'd', (id) => state.delayed.some((d) => d.id === id)), created: state.eventSeq, controller: run.you, source: run.self,
-    when: clone(step.when), effect: clone(step.body), bindings, once: true, duration: 'permanent', confidence: run.st.confidence,
-    text: describe(step.body),
+    when, effect: clone(step.body), bindings, once: step.dur === undefined, duration: step.dur === 'untilEOT' ? 'untilEOT' : 'permanent', confidence: run.st.confidence,
+    text: describe(step.body), ...(step.dur === 'check' ? { untilChecked: true as const } : {}),
   });
   return 'next';
 }
@@ -95,6 +103,21 @@ function holdsNow(run: Run, cond: ConditionIR): boolean | null {
     // What the instruction just before did (effects.ts keeps it in the memo); null when it was not watched.
     case 'couldNot': return typeof run.memo.did === 'boolean' ? !run.memo.did : null;
     case 'unpaid': return typeof run.memo.paid === 'boolean' ? !run.memo.paid : null;
+    // What an earlier instruction of this effect really did (results.ts, CR 608.2c).
+    case 'result': {
+      const items = resultItems(run, cond.of, cond.filter, cond.paid);
+      if (items === null) return null;
+      const [cmp, n] = cond.n ?? ['>=', 1];
+      const have = items.length;
+      return { '<': have < n, '<=': have <= n, '=': have === n, '>=': have >= n, '>': have > n, '!=': have !== n }[cmp];
+    }
+    case 'dealtThisWay': {
+      const seats = cond.who === 'you' ? [run.you] : cond.who === 'anOpponent' ? players(run, 'eachOpponent') : players(run, 'eachPlayer');
+      const most = mostDealtTo(run, seats);
+      const [cmp, n] = cond.n;
+      // "an opponent was dealt 4 or more": true of one of them; the other comparisons are not written on cards.
+      return cmp === '>=' ? most >= n : cmp === '>' ? most > n : null;
+    }
     default: {
       const def = run.st.bindings.defender;
       return condition(run.state, run.lib, cond, { controller: run.you, source: run.self, lki: run.st.sourceLki, ...(def && 'player' in def ? { defender: def.player } : {}) });

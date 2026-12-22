@@ -11,6 +11,7 @@ import type { MoveRequest, ObjId, Seat, Target } from '../state.js';
 import { findObject, getObject, hasKeyword, hasType, opponentsOf } from '../state.js';
 import type { Out, Run, StepOf } from './context.js';
 import { MANUAL, askFor, chosenOf, moveAll, objectsOf, players, quantity, whole } from './context.js';
+import { moveNoted } from './results.js';
 import { turnOver } from './permanents.js';
 
 export function destroy(run: Run, step: StepOf<'destroy'>): Out {
@@ -21,7 +22,7 @@ export function destroy(run: Run, step: StepOf<'destroy'>): Out {
     return o.zone === 'battlefield' && !hasKeyword(chars(state, lib, id), 'indestructible');
   });
   const all = objectsOf(run, step.what);
-  const destroyed = moveAll(run, ids, 'graveyard', 'destroy');
+  const destroyed = moveNoted(run, 'destroyed', ids, 'graveyard', 'destroy');
   // What was not destroyed (indestructible, regenerated, replaced) is still what the text
   // goes on about: "Destroy target permanent. Its controller creates ..." (CR 608.2c).
   memo.them = [...destroyed, ...all.filter((id) => findObject(state, id)?.zone === 'battlefield')];
@@ -30,7 +31,7 @@ export function destroy(run: Run, step: StepOf<'destroy'>): Out {
 
 export function exile(run: Run, step: StepOf<'exile'>): Out {
   const { memo } = run;
-  memo.them = moveAll(run, objectsOf(run, step.what), 'exile', 'effect');
+  memo.them = moveNoted(run, 'exiled', objectsOf(run, step.what), 'exile', 'effect');
   return 'next';
 }
 
@@ -41,7 +42,7 @@ export function sacrifice(run: Run, step: StepOf<'sacrifice'>): Out {
     const o = getObject(state, id);
     return o.zone === 'battlefield' && controllerOf(state, lib, o) === run.you;
   });
-  memo.them = moveAll(run, ids, 'graveyard', 'sacrifice');
+  memo.them = moveNoted(run, 'sacrificed', ids, 'graveyard', 'sacrifice');
   return 'next';
 }
 
@@ -83,7 +84,7 @@ export function playerSacrifices(run: Run, step: Extract<StepIR, { op: 'playerSa
     if (chosen.length < Math.min(n, from.length)) chosen = [...chosen, ...from.filter((id) => !chosen.includes(id))].slice(0, Math.min(n, from.length));
     all.push(...chosen.slice(0, n));
   }
-  memo.them = moveAll(run, all, 'graveyard', 'sacrifice');
+  memo.them = moveNoted(run, 'sacrificed', all, 'graveyard', 'sacrifice');
   return 'next';
 }
 
@@ -109,13 +110,32 @@ function enterAttacking(run: Run, ids: readonly ObjId[]): void {
 
 export function returnToHand(run: Run, step: StepOf<'returnToHand'>): Out {
   const { state, memo } = run;
-  memo.them = moveAll(run, objectsOf(run, step.what).filter((id) => getObject(state, id).zone !== 'stack' || id !== run.obj.id), 'hand', 'effect');
+  memo.them = moveNoted(run, 'returned', objectsOf(run, step.what).filter((id) => getObject(state, id).zone !== 'stack' || id !== run.obj.id), 'hand', 'effect');
   return 'next';
 }
 
-export function move(run: Run, step: StepOf<'move'>): Out {
-  const { memo } = run;
-  const ids = objectsOf(run, step.what).filter((id) => id !== run.obj.id);
+export function move(run: Run, step: StepOf<'move'>, answers: Answer[] | null): Out {
+  const { state, memo } = run;
+  let ids = objectsOf(run, step.what).filter((id) => id !== run.obj.id);
+  if (step.pick) {
+    // "a creature card discarded this way", "up to three ...": the controller chooses which as the
+    // effect resolves (CR 608.2d); with fewer than asked for, as many as there are (CR 609.3).
+    const n = whole(quantity(run, step.pick.n));
+    if (n === null) return MANUAL('Choose which of them to move (the engine could not work out how many).');
+    const max = Math.min(n, ids.length);
+    const min = step.pick.upTo ? 0 : max;
+    if (!answers && max > 0 && (min < max || ids.length > max)) {
+      return askFor(run, makePrompt(state, {
+        seat: run.you, for: run.obj.id, title: 'choosing for an effect',
+        body: { k: 'chooseObjects', from: ids, min, max, text: 'Choose ' + (min === max ? (max === 1 ? 'one of these' : max + ' of these') : 'up to ' + max + ' of these') + '.' },
+        default: { k: 'chooseObjects', objs: ids.slice(0, min) },
+      }));
+    }
+    const all = ids;
+    let chosen = answers ? [...new Set(chosenOf(answers, 0))].filter((id) => all.includes(id)).slice(0, max) : all.slice(0, max);
+    if (chosen.length < min) chosen = [...chosen, ...all.filter((id) => !chosen.includes(id))].slice(0, min);
+    ids = chosen;
+  }
   const over: Partial<MoveRequest> = { pos: step.pos ?? 'top', tapped: step.tapped === true };
   if (step.to === 'battlefield') {
     if (step.under === 'you') over.controller = run.you;

@@ -682,6 +682,8 @@ export interface DelayedTrigger {
   bindings: Record<string, Binding>;
   /** Triggers once and is then removed (CR 603.7b); false for "whenever ... this turn". */
   once: boolean;
+  /** Ends once state-based actions have next been checked and their triggers collected: "if it is destroyed this way" after damage (CR 704.5g). */
+  untilChecked?: true;
   duration: EffectDuration;
   confidence: Confidence;
   text: string;

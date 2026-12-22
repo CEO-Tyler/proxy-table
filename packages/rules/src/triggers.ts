@@ -208,6 +208,7 @@ export function condition(state: GameState, lib: CardLibrary, c: ConditionIR, ct
     }
     // Only the resolving effect knows what its last instruction did (effects/flow.ts).
     case 'couldNot': case 'unpaid': return null;
+    case 'result': case 'dealtThisWay': return null;
     case 'manual': return null;
   }
 }
@@ -320,9 +321,9 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
       if (b.from === 'battlefield' && b.to !== 'battlefield') {
         const it: Record<string, Binding> = { itLki: { lki: clone(b.lki) } };
         if (b.new !== null) it.it = { obj: b.new };
-        const leave = { ...base, subject: b.lki, player: b.lki.controller, looksBack: true, bindings: it };
+        const leave = { ...base, subject: b.lki, player: b.lki.controller, looksBack: true, bindings: it, was: b.old };
         out.push({ ...leave, ev: 'leaves' });
-        if (b.to === 'graveyard') out.push({ ...leave, ev: 'dies', was: b.old });
+        if (b.to === 'graveyard') out.push({ ...leave, ev: 'dies' });
       }
       if (b.cause === 'mill' && b.from === 'library' && b.to === 'graveyard') {
         out.push({ ...base, ev: 'mills', subject: b.lki, player: b.seat, bindings: { player: { player: b.seat }, ...(b.new === null ? {} : { it: { obj: b.new } }) } });
@@ -436,6 +437,8 @@ export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ct
     if (!fact.subject || fact.subject.id !== ctx.source || !(when.chapters ?? []).some((n) => n > from && n <= to)) return false;
   }
   if (when.nth !== undefined && fact.nth !== when.nth) return false;
+  // A delayed trigger about particular permanents ("if that creature dies this way", CR 603.7c).
+  if (when.objs && (fact.was === undefined || !when.objs.includes(fact.was))) return false;
   if (when.damagedBy) {
     // "a creature dealt damage by ~ this turn dies": the turn's log knows who damaged what.
     let by: ObjId | null = ctx.source;

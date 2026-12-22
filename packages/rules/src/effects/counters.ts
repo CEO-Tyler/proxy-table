@@ -7,14 +7,20 @@ import type { GameState, ObjId, Seat, Target } from '../state.js';
 import { countersOn, findObject, getObject, isPlaying } from '../state.js';
 import type { Out, Run, StepOf } from './context.js';
 import { MANUAL, askFor, chosenOf, objectsOf, playersOfRef, quantity, whole } from './context.js';
+import { began, resultLog } from './results.js';
 
 export function counters(run: Run, step: StepOf<'counters'>): Out {
   const { state, memo } = run;
   if (step.remove && step.all) {
     const ids = objectsOf(run, step.on);
+    began(run, 'countersRemoved');
     for (const id of ids) {
       const held = getObject(state, id).counters;
-      for (const kind of Object.keys(held)) if (step.kind === '*' || kind === step.kind) changeCounters(state, { obj: id }, kind, -(held[kind] ?? 0));
+      for (const kind of Object.keys(held)) {
+        if (step.kind !== '*' && kind !== step.kind) continue;
+        resultLog(run).countersRemoved += held[kind] ?? 0;
+        changeCounters(state, { obj: id }, kind, -(held[kind] ?? 0));
+      }
     }
     if (ids.length > 0) memo.them = ids;
     return 'next';
@@ -22,6 +28,9 @@ export function counters(run: Run, step: StepOf<'counters'>): Out {
   const n = whole(quantity(run, step.n));
   if (n === null) return MANUAL('Put or remove the counters (the engine could not work out how many).');
   const ids = objectsOf(run, step.on);
+  // Counters that were not there were not removed (CR 609.3).
+  if (step.remove) began(run, 'countersRemoved');
+  if (step.remove) for (const id of ids) resultLog(run).countersRemoved += Math.min(n, countersOn(getObject(state, id), step.kind));
   for (const id of ids) changeCounters(state, { obj: id }, step.kind, step.remove ? -n : n);
   for (const seat of playersOfRef(run, step.on)) changeCounters(state, { player: seat }, step.kind, step.remove ? -n : n);
   if (ids.length > 0) memo.them = ids;
