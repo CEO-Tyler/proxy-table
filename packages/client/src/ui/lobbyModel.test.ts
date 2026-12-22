@@ -1,9 +1,9 @@
-import type { CardRef, DeckList, PlayerView } from '@proxytable/shared';
+import type { CardRef, DeckList, PlayerView, RoomSummary } from '@proxytable/shared';
 import { describe, expect, it } from 'vitest';
 import { DeckLoadError } from '../data/cardIndex.js';
 import { indexCard, lookup, makeView, playerSummary } from '../testing/tableKit.js';
 import {
-  commanderChoices, deckChoice, deckColors, deckMatches, deckProblem, folderTrouble, heldDeckNotice, leftGameHint, loadProgress, missingWords, isRoomCode, randomRoomCode, roomCodeInput, seatRows, selectDeck, settleDeck, shareHint,
+  commanderChoices, deckChoice, deckColors, deckMatches, deckProblem, folderTrouble, ageText, defaultRoomName, heldDeckNotice, loadProgress, missingWords, roomLink, roomRow, roomStateText, seatRows, selectDeck, settleDeck, shareHint, watchingText,
   startState, statusMessage, summarizeDeck, type DeckSelection,
 } from './lobbyModel.js';
 
@@ -67,20 +67,85 @@ describe('commander choices', () => {
   });
 });
 
-describe('room codes', () => {
-  it('keeps what can be in a code and upper-cases it', () => {
-    expect([roomCodeInput('ab1c-dEfg'), roomCodeInput('  q ')]).toEqual(['ABCD', 'Q']);
+describe('a row of the room list', () => {
+  const room = (extra: Partial<RoomSummary> = {}): RoomSummary => ({
+    id: 'QWER',
+    name: "Ann's room",
+    mode: 'manual',
+    host: 'Ann',
+    seats: [
+      { name: 'Ann', connected: true },
+      { name: 'Bob', connected: true },
+    ],
+    spectators: 0,
+    started: false,
+    createdAt: 0,
+    ...extra,
+  });
+  const cy = { name: 'Cy', hasSeatKey: false };
+  const four = ['Ann', 'Bob', 'Cat', 'Dan'].map((name) => ({ name, connected: true }));
+
+  it('says the kind of game, the host, the players of four, who is watching, the state and the age', () => {
+    expect(roomRow(room(), cy, 5 * 60_000)).toMatchObject({
+      id: 'QWER',
+      name: "Ann's room",
+      kind: 'Free table',
+      host: 'Ann',
+      players: '2 of 4 players',
+      watching: 'Nobody watching',
+      state: 'Waiting to start',
+      age: '5 minutes ago',
+    });
+    expect(roomRow(room({ mode: 'rules', spectators: 3, started: true, turn: 7 }), cy, 0)).toMatchObject({
+      kind: 'Rules table',
+      watching: '3 watching',
+      state: 'In progress, turn 7',
+      started: true,
+    });
+    expect(roomRow(room({ seats: [{ name: 'Ann', connected: true }, { name: 'Bob', connected: false }] }), cy, 0).seats).toEqual([
+      { name: 'Ann', away: false, you: false },
+      { name: 'Bob', away: true, you: false },
+    ]);
   });
 
-  it('accepts exactly four letters', () => {
-    expect(['ABCD', 'abcd', 'ABC', 'ABCDE', 'AB1D', ''].map(isRoomCode)).toEqual([true, true, false, false, false, false]);
+  it('offers Join while a seat is free and the game has not started', () => {
+    expect(roomRow(room(), cy, 0)).toMatchObject({ seat: 'join', seatWhy: '' });
+    // Full or started: no seat to take, and the row says why. Watching is always there.
+    expect(roomRow(room({ seats: four }), cy, 0)).toMatchObject({ seat: null, seatWhy: 'Every seat is taken. You can watch it.' });
+    expect(roomRow(room({ started: true, turn: 2 }), cy, 0)).toMatchObject({ seat: null, seatWhy: 'This game has started. You can watch it.' });
   });
 
-  it('generates four letters from the random source', () => {
-    let n = 0;
-    expect(randomRoomCode(() => n++)).toBe('ABCD');
-    expect(randomRoomCode((max) => max - 1)).toBe('ZZZZ');
-    for (let i = 0; i < 50; i++) expect(randomRoomCode()).toMatch(/^[A-Z]{4}$/);
+  it('keeps Join from being pressed without a name, or under a name someone at the table has', () => {
+    expect(roomRow(room(), { name: '  ', hasSeatKey: false }, 0)).toMatchObject({ seat: 'join', seatWhy: 'Enter your name first.' });
+    expect(roomRow(room(), { name: ' bob ', hasSeatKey: false }, 0)).toMatchObject({ seat: 'join', seatWhy: 'Someone called bob is already in this room. Use a different name.' });
+  });
+
+  it('offers Rejoin only to the player whose seat it is: by the seat key this tab holds', () => {
+    const playing = room({ started: true, turn: 3 });
+    expect(roomRow(playing, { name: 'Bob', hasSeatKey: true }, 0)).toMatchObject({ seat: 'rejoin', seatWhy: '' });
+    expect(roomRow(playing, { name: '', hasSeatKey: true }, 0)).toMatchObject({ seat: 'rejoin', seatWhy: '' }); // the key is enough
+    expect(roomRow(playing, { name: 'Bob', hasSeatKey: false }, 0).seat).toBeNull(); // Bob is connected: that seat is somebody's
+    // In a waiting room too, full or not: the key gets the same seat back.
+    expect(roomRow(room({ seats: four }), { name: 'Dan', hasSeatKey: true }, 0).seat).toBe('rejoin');
+  });
+
+  it('or by their name on a seat nobody is connected to (a closed tab took the key with it)', () => {
+    const away = room({ started: true, seats: [{ name: 'Ann', connected: true }, { name: 'Bob', connected: false }] });
+    const row = roomRow(away, { name: ' BOB', hasSeatKey: false }, 0);
+    expect(row).toMatchObject({ seat: 'rejoin', seatWhy: '' });
+    expect(row.seats[1]).toEqual({ name: 'Bob', away: true, you: true });
+    expect(roomRow(away, cy, 0).seat).toBeNull();
+  });
+
+  it('puts ages and counts in plain words', () => {
+    expect([0, 59_999, 60_000, 61 * 60_000, 3 * 3_600_000, 50 * 3_600_000, -5000].map(ageText)).toEqual([
+      'just now', 'just now', '1 minute ago', '1 hour ago', '3 hours ago', '2 days ago', 'just now',
+    ]);
+    expect([0, 1, 8].map(watchingText)).toEqual(['Nobody watching', '1 watching', '8 watching']);
+    expect([roomStateText({ started: false }), roomStateText({ started: true }), roomStateText({ started: true, turn: 1 })]).toEqual([
+      'Waiting to start', 'In progress', 'In progress, turn 1',
+    ]);
+    expect([defaultRoomName('Ann'), defaultRoomName('  ')]).toEqual(["Ann's room", 'Your room']);
   });
 });
 
@@ -128,15 +193,19 @@ describe('the waiting room', () => {
 });
 
 describe('the share hint', () => {
-  it('gives the address the player used and the code', () => {
-    expect(shareHint({ origin: 'http://192.168.1.66:8787', hostname: '192.168.1.66' }, 'ABCD')).toBe('Friends open http://192.168.1.66:8787 and join room ABCD.');
+  it('says friends will see the room in the list, at the address the player used; there is no code to pass on', () => {
+    expect(shareHint({ origin: 'http://192.168.1.66:8787', hostname: '192.168.1.66' })).toBe('Friends will see this room in the list when they open http://192.168.1.66:8787.');
   });
 
   it.each(['localhost', '127.0.0.1', '[::1]'])('warns that %s only works on this computer', (hostname) => {
-    const hint = shareHint({ origin: `http://${hostname}:8787`, hostname }, 'ABCD');
+    const hint = shareHint({ origin: `http://${hostname}:8787`, hostname });
     expect(hint).toContain('On your network');
-    expect(hint).toContain('ABCD');
+    expect(hint).toContain('in the list');
     expect(hint).not.toContain(`http://${hostname}`);
+  });
+
+  it('makes a link that opens the game at the room', () => {
+    expect(roomLink({ origin: 'http://192.168.1.66:8787' }, 'QWER')).toBe('http://192.168.1.66:8787/?room=QWER');
   });
 });
 
@@ -232,11 +301,6 @@ describe('the deck list helpers', () => {
     expect(deckMatches('rowan sol', 'Rowan Soldiers')).toBe(true);
     expect(deckMatches('ilsa', 'Rowan Soldiers', ['Captain Ilsa Vane'])).toBe(true);
     expect(deckMatches('rowan roots', 'Rowan Soldiers', ['Captain Ilsa Vane'])).toBe(false);
-  });
-
-  it('points a player who left a game at a new code', () => {
-    expect(leftGameHint('ABCD', 'abcd')).toContain('press Make a new code');
-    expect(leftGameHint('WXYZ', 'ABCD')).toBe('');
   });
 });
 

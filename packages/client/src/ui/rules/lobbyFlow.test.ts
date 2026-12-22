@@ -1,4 +1,4 @@
-// The lobby with a rules room over a fake socket: the join asks for rules, the waiting room says so,
+// The lobby with a rules room over a fake socket: creating the room asks for rules, the waiting room says so,
 // and the table appears once the engine's first view is in.
 import { DEFAULT_SETTINGS } from '@proxytable/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -43,12 +43,14 @@ beforeEach(() => {
   enterLobby({ root: asElement(root), index, overrides: new Overrides(null) });
 });
 
-async function join(rules: boolean): Promise<void> {
+/** Creates a room from the home screen, as a rules room or a free table. */
+async function create(rules: boolean): Promise<void> {
   await vi.advanceTimersByTimeAsync(0);
-  root.find('name', (el) => el.className === 'name-input').value = 'Ann';
-  const code = root.find('code', (el) => el.className === 'room-code-input');
-  code.value = 'ABCD';
-  code.dispatch('input');
+  const name = root.find('name', (el) => el.className === 'name-input');
+  name.value = 'Ann';
+  name.dispatch('input');
+  root.button('Create room').click();
+  root.find('free box', (el) => el.className === 'manual-mode').checked = !rules;
   root.find('rules box', (el) => el.className === 'rules-mode').checked = rules;
   root.find('form', (el) => el.tagName === 'form').dispatch('submit');
   await vi.advanceTimersByTimeAsync(0);
@@ -57,9 +59,9 @@ async function join(rules: boolean): Promise<void> {
 
 describe('a rules room from the lobby', () => {
   it('asks for rules when creating the room, then shows the mode and the table', async () => {
-    await join(true);
-    expect(socket().sent[0]).toMatchObject({ t: 'join', room: 'ABCD', name: 'Ann', mode: 'rules' });
-    socket().receive({ t: 'seat', seatKey: 'k', seat: 0 });
+    await create(true);
+    expect(socket().sent[0]).toEqual({ t: 'create', name: 'Ann', mode: 'rules' });
+    socket().receive({ t: 'seat', seatKey: 'k', seat: 0, room: 'ABCD' });
     socket().receive({ t: 'state', view: lobbyView(RULES) });
     socket().receive({ t: 'rulesSummary', protocol: 1, seats: [{ seat: 0, name: 'Ann', hasDeck: false, cards: 0, full: 0, partly: 0, none: 0 }], overrides: null });
     expect(root.textContent).toContain('This room plays with the rules engine');
@@ -71,8 +73,8 @@ describe('a rules room from the lobby', () => {
     expect(root.find('bar', (el) => el.className.includes('rules-bar')).textContent).toContain('Turn 3');
   });
 
-  it('leaves mode out for a manual room', async () => {
-    await join(false);
-    expect(socket().sent[0]).not.toHaveProperty('mode');
+  it('asks for a free table otherwise', async () => {
+    await create(false);
+    expect(socket().sent[0]).toEqual({ t: 'create', name: 'Ann', mode: 'manual' });
   });
 });

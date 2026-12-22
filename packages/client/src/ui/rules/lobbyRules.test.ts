@@ -1,11 +1,11 @@
-// A rules room before the start: the choice on the join form, the mode line and the timers in the
+// A rules room before the start: the choice when the room is created, the mode line and the timers in the
 // waiting room, the report on the player's own deck, the table summary and the host's file.
 import { DEFAULT_SETTINGS, type RulesCardReport } from '@proxytable/shared';
 import { describe, expect, it } from 'vitest';
 import type { RulesRoomState } from '../../net/roomClient.js';
 import { asFake, type FakeElement } from '../../testing/fakeDom.js';
-import { deckIndex, lobbyView, settle, useFakeDom } from '../../testing/tableKit.js';
-import { createJoinForm, type JoinRequest } from '../joinForm.js';
+import { deckIndex, lobbyView, useFakeDom } from '../../testing/tableKit.js';
+import { createRoomDialog, type CreateRoomRequest } from '../createRoomDialog.js';
 import { createRoomSettings } from '../roomSettings.js';
 import { createWaitingRoom } from '../waitingRoom.js';
 import { createRulesLobby, deckWarnings, mergeLines, parseOverrideFile, reportGroup, reportList } from './lobbyPanel.js';
@@ -53,29 +53,21 @@ const STATE: RulesRoomState = {
 
 const text = (el: FakeElement): string => el.textContent;
 
-describe('choosing rules on the join form', () => {
-  it('sends mode rules when ticked, and the manual table when not', async () => {
-    const joined: JoinRequest[] = [];
-    const form = asFake(createJoinForm({ index: deckIndex(), onJoin: (r) => joined.push(r), initial: { name: 'Ann', room: 'ABCD', deckFile: null } }));
-    await settle();
-    expect(text(form)).toContain('Rules table');
-    expect(text(form)).toContain('The game enforces turns, mana and combat.');
+describe('choosing rules when creating a room', () => {
+  it('asks for a rules room when the Rules table card is chosen, and a free table when not', () => {
+    const made: CreateRoomRequest[] = [];
+    const dialog = asFake(createRoomDialog({ hostName: 'Ann', onCreate: (r) => made.push(r), onCancel: () => {} }));
+    expect(text(dialog)).toContain('Rules table');
+    expect(text(dialog)).toContain('The game enforces turns, mana and combat.');
+    const form = dialog.find('form', (el) => el.tagName === 'form');
     form.dispatch('submit');
-    const box = form.find('rules box', (el) => el.className === 'rules-mode');
-    box.checked = true;
+    dialog.find('free box', (el) => el.className === 'manual-mode').checked = false;
+    dialog.find('rules box', (el) => el.className === 'rules-mode').checked = true;
     form.dispatch('submit');
-    expect(joined).toEqual([
-      { room: 'ABCD', name: 'Ann', deck: null },
-      { room: 'ABCD', name: 'Ann', deck: null, mode: 'rules' },
+    expect(made).toEqual([
+      { mode: 'manual', roomName: '' },
+      { mode: 'rules', roomName: '' },
     ]);
-  });
-
-  it('has a Watch button that joins as a spectator', async () => {
-    const joined: JoinRequest[] = [];
-    const form = asFake(createJoinForm({ index: deckIndex(), onJoin: (r) => joined.push(r), initial: { name: '', room: 'ABCD', deckFile: null } }));
-    await settle();
-    form.button('Watch').click();
-    expect(joined).toEqual([{ room: 'ABCD', name: '', deck: null, spectate: true }]);
   });
 });
 
@@ -85,7 +77,7 @@ describe('the waiting room of a rules room', () => {
     const overrides: unknown[] = [];
     const w = createWaitingRoom({
       index: deckIndex(),
-      room: 'ABCD',
+      entering: 'Joining…',
       page: { origin: 'http://table', pathname: '/' } as Location,
       deck: null,
       onDeck: () => {},
@@ -101,7 +93,7 @@ describe('the waiting room of a rules room', () => {
   it('keeps the reason a deck was refused in sight until the deck is taken', () => {
     const w = createWaitingRoom({
       index: deckIndex(),
-      room: 'ABCD',
+      entering: 'Joining…',
       page: { origin: 'http://table', pathname: '/' } as Location,
       deck: null,
       onDeck: () => {},

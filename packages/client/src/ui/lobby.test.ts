@@ -1,16 +1,19 @@
-// The lobby's screen changes: join form, waiting room, a refusal, a lost seat, leaving. The server is
-// a fake socket; nothing here draws a table.
-import type { ServerMsg } from '@proxytable/shared';
+// The lobby's screen changes: the room list, creating, joining and watching a room, a refusal, a lost
+// seat, leaving and coming back. The server is a fake socket: the first one is the room list's, the
+// next the room's.
+import type { RoomSummary, ServerMsg } from '@proxytable/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardIndex } from '../data/cardIndex.js';
 import { asElement, FakeElement, type FakeText } from '../testing/fakeDom.js';
-import { lobbyView, useFakeDom } from '../testing/tableKit.js';
-import { enterLobby } from './lobby.js';
-import type { Overrides } from './overrides.js';
+import { lobbyView, makeView, playerSummary, useFakeDom } from '../testing/tableKit.js';
+import { demoIndex } from '../demo/demoCards.js';
+import { enterLobby, type Lobby } from './lobby.js';
+import { Overrides } from './overrides.js';
 
 class FakeWebSocket {
   static all: FakeWebSocket[] = [];
   readonly sent: Record<string, unknown>[] = [];
+  closed = false;
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: ((event: { code: number }) => void) | null = null;
@@ -20,20 +23,25 @@ class FakeWebSocket {
   send(data: string): void {
     this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
-  close(): void {}
-  receive(msg: ServerMsg): void {
+  close(): void {
+    this.closed = true;
+  }
+  receive(msg: ServerMsg | { t: 'spectator'; room: string }): void {
     this.onmessage?.({ data: JSON.stringify(msg) });
   }
 }
 
-const index = { byName: new Map(), warnings: [], findCard: () => undefined, listDecks: async () => [], loadDeck: async () => ({}) } as unknown as CardIndex;
+const index = { ...demoIndex(), listDecks: async () => [], loadDeck: async () => ({}) } as unknown as CardIndex;
 
 let root: FakeElement;
+let lobby: Lobby;
+let editorOpened = 0;
 const socket = (): FakeWebSocket => FakeWebSocket.all.at(-1)!;
 /** What a player can read: text under a hidden element is left out. */
 const visible = (el: FakeElement): string => (el.hidden ? '' : el.childNodes.map((n) => (n instanceof FakeElement ? visible(n) : (n as FakeText).data)).join(''));
 const text = (): string => visible(root);
 const byClass = (cls: string) => root.find(cls, (el) => el.className === cls);
+const row = (id: string) => root.find(`row ${id}`, (el) => el.tagName === 'li' && el.dataset.room === id);
 /** The seat plates shown, as "name [tags]". */
 const plates = (): string[] =>
   root
@@ -45,91 +53,292 @@ const plates = (): string[] =>
       return [name, ...tags].join(' ');
     });
 
+const ROOM: RoomSummary = { id: 'QWER', name: "Bea's room", mode: 'manual', host: 'Bea', seats: [{ name: 'Bea', connected: true }], spectators: 0, started: false, createdAt: 0 };
+
 useFakeDom({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
 beforeEach(() => {
   FakeWebSocket.all = [];
+  editorOpened = 0;
   vi.stubGlobal('WebSocket', FakeWebSocket);
-  vi.stubGlobal('location', { protocol: 'http:', host: 'table:8787', origin: 'http://table:8787', hostname: 'table' });
+  vi.stubGlobal('location', { protocol: 'http:', host: 'table:8787', origin: 'http://table:8787', hostname: 'table', search: '' });
   root = new FakeElement('div');
-  enterLobby({ root: asElement(root), index, overrides: {} as Overrides });
+  lobby = enterLobby({ root: asElement(root), index, overrides: new Overrides(null) });
 });
 
-/** Fills the join form and submits it. */
-async function joinRoom(code = 'ABCD'): Promise<void> {
-  await vi.advanceTimersByTimeAsync(0);
-  byClass('name-input').value = 'Ann';
-  byClass('room-code-input').value = code;
-  byClass('room-code-input').dispatch('input');
-  byClass('name-input').dispatch('input');
-  root.find('join form', (el) => el.tagName === 'form').dispatch('submit');
-  await vi.advanceTimersByTimeAsync(0);
+/** The room list's socket opens and the server sends this list. */
+function listRooms(rooms: RoomSummary[], feed = socket()): FakeWebSocket {
+  if (feed.sent.length === 0) feed.onopen?.();
+  feed.receive({ t: 'roomList', rooms, now: Date.now() });
+  return feed;
 }
-/** Joins, and has the server seat the player with `key`. */
-async function seated(key = 'key-1'): Promise<void> {
-  await joinRoom();
+function typeName(name = 'Ann'): void {
+  byClass('name-input').value = name;
+  byClass('name-input').dispatch('input');
+}
+/** Presses Create room and confirms the window. */
+async function createRoom(): Promise<FakeWebSocket> {
+  typeName();
+  root.button('Create room').click();
+  root.find('create form', (el) => el.tagName === 'form').dispatch('submit');
+  await vi.advanceTimersByTimeAsync(0);
   socket().onopen?.();
-  socket().receive({ t: 'seat', seatKey: key, seat: 0 });
-  socket().receive({ t: 'state', view: lobbyView() });
+  return socket();
+}
+/** Creates a room, and has the server seat the player in room QWER with `key`. */
+async function seated(key = 'key-1'): Promise<FakeWebSocket> {
+  const ws = await createRoom();
+  ws.receive({ t: 'seat', seatKey: key, seat: 0, room: 'QWER' });
+  ws.receive({ t: 'room', id: 'QWER', name: "Ann's room", mode: 'manual', spectators: 0 });
+  ws.receive({ t: 'state', view: lobbyView() });
+  return ws;
 }
 /** The connection drops and comes back; the server answers with `key`. */
 async function reconnect(key: string): Promise<void> {
   socket().onclose?.({ code: 1006 });
   await vi.advanceTimersByTimeAsync(500);
   socket().onopen?.();
-  expect(socket().sent[0]).toMatchObject({ t: 'join', seatKey: 'key-1' });
-  socket().receive({ t: 'seat', seatKey: key, seat: 0 });
+  expect(socket().sent[0]).toEqual({ t: 'join', room: 'QWER', name: 'Ann', create: false, seatKey: 'key-1' });
+  socket().receive({ t: 'seat', seatKey: key, seat: 0, room: 'QWER' });
   socket().receive({ t: 'state', view: lobbyView() });
 }
 
-describe('the lobby screens', () => {
-  it('starts on the join form', () => {
+describe('the home screen', () => {
+  it('starts on the room list, asking the server for the rooms; there is no room code anywhere', () => {
     expect(text()).toContain('Your name');
-    expect(text()).toContain('Room code');
-    expect(FakeWebSocket.all).toHaveLength(0);
-  });
-
-  it('goes to the waiting room on joining, and shows the seat once the server answers', async () => {
-    await joinRoom();
-    expect(text()).toContain('Joining room ABCD…');
+    expect(root.button('Create room').disabled).toBe(true);
+    expect(text()).not.toMatch(/room code/i);
+    expect(FakeWebSocket.all).toHaveLength(1);
+    expect(socket().url).toBe('ws://table:8787/ws');
     socket().onopen?.();
-    expect(socket().sent[0]).toMatchObject({ t: 'join', room: 'ABCD', name: 'Ann' });
-    socket().receive({ t: 'seat', seatKey: 'key-1', seat: 0 });
-    socket().receive({ t: 'state', view: lobbyView() });
-    expect(text()).not.toContain('Joining room');
-    expect(plates()).toEqual(['Ann You Host']);
+    expect(socket().sent).toEqual([{ t: 'rooms' }]);
+    listRooms([]);
+    expect(text()).toContain('No rooms yet. Create one.');
   });
 
-  it('a refused join never shows "Joining room…" next to the refusal, and ends on the join form', async () => {
-    await joinRoom();
+  it('shows the rooms the server lists and follows every change, on the one socket', () => {
+    const feed = listRooms([ROOM]);
+    expect(visible(row('QWER'))).toContain("Bea's roomFree tableWaiting to startHost: Bea1 of 4 players");
+    listRooms([{ ...ROOM, seats: [...ROOM.seats, { name: 'Cy', connected: true }], spectators: 1 }, { ...ROOM, id: 'ZXCV', name: 'Rules night', mode: 'rules' }], feed);
+    expect(visible(row('QWER'))).toContain('2 of 4 playersBeaCy1 watching');
+    expect(visible(row('ZXCV'))).toContain('Rules nightRules table');
+    listRooms([], feed);
+    expect(text()).toContain('No rooms yet. Create one.');
+    expect(FakeWebSocket.all).toHaveLength(1);
+    expect(feed.sent).toEqual([{ t: 'rooms' }]);
+  });
+
+  it('has no Deck editor button unless the app gives it one to open; showHome() comes back from it', () => {
+    expect(root.elements().some((el) => el.textContent === 'Deck editor')).toBe(false);
+    const other = new FakeElement('div');
+    const withEditor = enterLobby({ root: asElement(other), index, overrides: new Overrides(null), onDeckEditor: () => (editorOpened += 1) });
+    other.button('Deck editor').click();
+    expect(editorOpened).toBe(1);
+    // The editor took the page over; when it closes the app asks for the home screen again.
+    other.replaceChildren();
+    withEditor.showHome();
+    expect(other.button('Create room')).toBeDefined();
+    expect(other.button('Deck editor')).toBeDefined();
+  });
+});
+
+describe('creating a room', () => {
+  it('goes to the waiting room as host, with no code to share', async () => {
+    const feed = listRooms([]);
+    const ws = await createRoom();
+    expect(feed.closed).toBe(true);
+    expect(text()).toContain('Creating your room…');
+    expect(ws.sent).toEqual([{ t: 'create', name: 'Ann', mode: 'manual' }]);
+    ws.receive({ t: 'seat', seatKey: 'key-1', seat: 0, room: 'QWER' });
+    ws.receive({ t: 'room', id: 'QWER', name: "Ann's room", mode: 'manual', spectators: 0 });
+    ws.receive({ t: 'state', view: lobbyView() });
+    expect(text()).not.toContain('Creating your room…');
+    expect(plates()).toEqual(['Ann You Host']);
+    expect(byClass('ptl-room-title').textContent).toBe("Ann's room");
+    expect(text()).toContain('You are the host');
+    expect(text()).toContain('Friends will see this room in the list when they open http://table:8787.');
+    expect(text()).not.toMatch(/room code|copy code/i);
+  });
+
+  it('asks for a rules room with the name typed, when that is what the window says', async () => {
+    listRooms([]);
+    typeName();
+    root.button('Create room').click();
+    byClass('manual-mode').checked = false;
+    byClass('rules-mode').checked = true;
+    byClass('room-name-input').value = 'Rules night';
+    root.find('create form', (el) => el.tagName === 'form').dispatch('submit');
+    await vi.advanceTimersByTimeAsync(0);
+    socket().onopen?.();
+    expect(socket().sent).toEqual([{ t: 'create', name: 'Ann', mode: 'rules', roomName: 'Rules night' }]);
+  });
+});
+
+describe('joining and watching from the list', () => {
+  it('Join takes a seat in that room: a join that can never make a room', async () => {
+    const feed = listRooms([ROOM]);
+    typeName();
+    row('QWER').button('Join').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(feed.closed).toBe(true);
+    expect(text()).toContain("Joining Bea's room…");
+    socket().onopen?.();
+    expect(socket().sent).toEqual([{ t: 'join', room: 'QWER', name: 'Ann', create: false }]);
+    socket().receive({ t: 'seat', seatKey: 'key-9', seat: 1, room: 'QWER' });
+    socket().receive({ t: 'room', id: 'QWER', name: "Bea's room", mode: 'manual', spectators: 0 });
+    socket().receive({ t: 'state', view: { ...lobbyView(), seat: 1, players: [playerSummary(0, {}, { name: 'Bea', hasDeck: false }), playerSummary(1, {}, { name: 'Ann', hasDeck: false })] } });
+    expect(plates()).toEqual(['Bea Host', 'Ann You']);
+    expect(text()).toContain('Host: Bea');
+  });
+
+  it('Watch opens the room without a seat or a name, and offers nothing to play with', async () => {
+    listRooms([ROOM]);
+    row('QWER').button('Watch').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(text()).toContain("Opening Bea's room…");
+    socket().onopen?.();
+    expect(socket().sent).toEqual([{ t: 'join', room: 'QWER', name: '', spectate: true }]);
+    socket().receive({ t: 'spectator', room: 'QWER' });
+    socket().receive({ t: 'room', id: 'QWER', name: "Bea's room", mode: 'manual', spectators: 1 });
+    socket().receive({ t: 'state', view: { ...lobbyView(), seat: -1, players: [playerSummary(0, {}, { name: 'Bea', hasDeck: false })] } });
+    expect(text()).toContain('You are watching this room.');
+    expect(text()).toContain('1 watching');
+    expect(plates()).toEqual(['Bea Host']);
+    expect(text()).not.toContain('Start game');
+  });
+
+  it('a refused join never shows "Joining…" next to the refusal, and ends on the room list with the reason', async () => {
+    listRooms([ROOM]);
+    typeName();
+    row('QWER').button('Join').click();
+    await vi.advanceTimersByTimeAsync(0);
     socket().onopen?.();
     socket().receive({ t: 'error', text: 'The room is full.' });
     expect(text()).toContain('The room is full.');
-    expect(text()).not.toContain('Joining room');
+    expect(text()).not.toContain('Joining');
     await vi.advanceTimersByTimeAsync(1000); // the connection closes the socket itself
+    const sockets = FakeWebSocket.all.length;
     socket().onclose?.({ code: 1000 });
-    expect(text()).toContain('Your name');
+    expect(root.button('Create room')).toBeDefined();
     expect(text()).toContain('The room is full.');
     expect(text()).not.toContain('Leave room');
+    // The list is live again, on a new socket.
+    expect(FakeWebSocket.all).toHaveLength(sockets + 1);
+    listRooms([ROOM]);
+    expect(visible(row('QWER'))).toContain("Bea's room");
+    expect(byClass('name-input').value).toBe('Ann');
   });
 
-  it('explains it when the host restarted and the old seat is gone', async () => {
+  it('a link to a room walks straight in once the list shows it, when the name is known', async () => {
+    const other = new FakeElement('div');
+    vi.stubGlobal('location', { protocol: 'http:', host: 'table:8787', origin: 'http://table:8787', hostname: 'table', search: '?room=qwer' });
+    vi.stubGlobal('localStorage', { getItem: (key: string) => (key === 'proxytable:name' ? 'Ann' : null), setItem: () => {}, removeItem: () => {} });
+    enterLobby({ root: asElement(other), index, overrides: new Overrides(null) });
+    listRooms([ROOM]);
+    await vi.advanceTimersByTimeAsync(0);
+    socket().onopen?.();
+    expect(socket().sent).toEqual([{ t: 'join', room: 'QWER', name: 'Ann', create: false }]);
+  });
+
+  it('a link to a room that is gone, or with no name to join under, stays on the list and says so', () => {
+    const gone = new FakeElement('div');
+    vi.stubGlobal('location', { protocol: 'http:', host: 'table:8787', origin: 'http://table:8787', hostname: 'table', search: '?room=GONE' });
+    enterLobby({ root: asElement(gone), index, overrides: new Overrides(null) });
+    listRooms([ROOM]);
+    expect(visible(gone)).toContain('The room that link pointed to is no longer open.');
+
+    const nameless = new FakeElement('div');
+    vi.stubGlobal('location', { protocol: 'http:', host: 'table:8787', origin: 'http://table:8787', hostname: 'table', search: '?room=QWER' });
+    enterLobby({ root: asElement(nameless), index, overrides: new Overrides(null) });
+    const sockets = FakeWebSocket.all.length;
+    listRooms([ROOM]);
+    expect(visible(nameless)).toContain("To join Bea's room: enter your name, then press Join on its row.");
+    expect(nameless.find('row', (el) => el.dataset.room === 'QWER').className).toContain('marked');
+    expect(FakeWebSocket.all).toHaveLength(sockets);
+  });
+});
+
+describe('in a room', () => {
+  it('explains it when the old seat is gone and the player was seated anew', async () => {
     await seated();
     await reconnect('key-2');
-    expect(text()).toContain('The host restarted, so the old game is gone.');
+    expect(text()).toContain('Your old seat in this room was gone');
     expect(plates()).toEqual(['Ann You Host']);
   });
 
-  it('says nothing of a restart when the seat simply came back', async () => {
+  it('says nothing of the kind when the seat simply came back', async () => {
     await seated();
     await reconnect('key-1');
-    expect(text()).not.toContain('host restarted');
+    expect(text()).not.toContain('old seat');
   });
 
-  it('Leave room goes back to the join form and gives the lobby seat up first', async () => {
+  it('goes back to the room list when the room is gone on reconnecting', async () => {
     await seated();
-    const leaving = socket();
+    socket().onclose?.({ code: 1006 });
+    await vi.advanceTimersByTimeAsync(500);
+    socket().onopen?.();
+    socket().receive({ t: 'error', text: 'That room is no longer open.' });
+    await vi.advanceTimersByTimeAsync(1000);
+    socket().onclose?.({ code: 1000 });
+    expect(root.button('Create room')).toBeDefined();
+    expect(text()).toContain('That room is no longer open.');
+    expect(text()).not.toContain('Leave room');
+  });
+
+  it('shows how many are watching as the server says', async () => {
+    const ws = await seated();
+    expect(text()).toContain('Nobody watching');
+    ws.receive({ t: 'room', id: 'QWER', name: "Ann's room", mode: 'manual', spectators: 3 });
+    expect(text()).toContain('3 watching');
+  });
+
+  it('Leave room gives the lobby seat up and goes back to the room list, live again', async () => {
+    const leaving = await seated();
+    const sockets = FakeWebSocket.all.length;
     root.button('Leave room').click();
-    expect(text()).toContain('Your name');
     expect(leaving.sent.at(-1)).toEqual({ t: 'leave' });
+    expect(root.button('Create room').disabled).toBe(false); // the name is still there
+    expect(FakeWebSocket.all).toHaveLength(sockets + 1);
+    listRooms([]);
+    expect(text()).toContain('No rooms yet. Create one.');
+  });
+
+  it('leaving a started game keeps the seat: the room is in the list with Rejoin, which goes back by seat key', async () => {
+    const ws = await seated();
+    const game = makeView({ players: [playerSummary(0, {}, { name: 'Ann' }), playerSummary(1, {}, { name: 'Bea' })] });
+    ws.receive({ t: 'state', view: game });
+    expect(root.find('title', (el) => el.className === 'room-title').textContent).toBe("Ann's room");
+    root.button('Leave').click(); // window.confirm says yes
+    expect(ws.sent.some((m) => m.t === 'leave')).toBe(false); // in a game the seat is not given up
+    const started: RoomSummary = { ...ROOM, name: "Ann's room", host: 'Ann', seats: [{ name: 'Ann', connected: false }, { name: 'Bea', connected: true }], started: true, turn: 3 };
+    listRooms([started, { ...ROOM, id: 'ZXCV', started: true, turn: 1 }]);
+    expect(visible(row('QWER'))).toContain('In progress, turn 3');
+    expect(row('QWER').elements().filter((b) => b.tagName === 'button' && !b.hidden).map((b) => b.textContent)).toEqual(['Rejoin', 'Watch']);
+    expect(row('ZXCV').elements().filter((b) => b.tagName === 'button' && !b.hidden).map((b) => b.textContent)).toEqual(['Watch']);
+    row('QWER').button('Rejoin').click();
+    await vi.advanceTimersByTimeAsync(0);
+    socket().onopen?.();
+    expect(socket().sent).toEqual([{ t: 'join', room: 'QWER', name: 'Ann', create: false, seatKey: 'key-1' }]);
+  });
+
+  it('someone watching a free table gets the table with no hand, and cannot act on it', async () => {
+    listRooms([{ ...ROOM, started: true, turn: 1 }]);
+    row('QWER').button('Watch').click();
+    await vi.advanceTimersByTimeAsync(0);
+    const ws = socket();
+    ws.onopen?.();
+    ws.receive({ t: 'spectator', room: 'QWER' });
+    ws.receive({ t: 'room', id: 'QWER', name: "Bea's room", mode: 'manual', spectators: 1 });
+    ws.receive({ t: 'state', view: makeView({ seat: -1, players: [playerSummary(0, {}, { name: 'Bea' }), playerSummary(1, {}, { name: 'Cy' })] }) });
+    expect(root.find('title', (el) => el.className === 'room-title').textContent).toBe("Watching Bea's room · 1 watching");
+    expect(root.find('table', (el) => el.tagName === 'main').className).toContain('watching');
+    // Both players are drawn as the others at the table; nobody is "you".
+    expect(root.elements().filter((el) => el.tagName === 'section' && el.className.includes('opp ')).map((el) => el.dataset.seat)).toEqual(['0', '1']);
+    const sent = ws.sent.length;
+    root.find('chat', (el) => el.className === 'chat-input').value = 'hello';
+    root.find('chat form', (el) => el.className === 'chat-form').dispatch('submit');
+    expect(ws.sent).toHaveLength(sent);
+    expect(text()).toContain('You are watching this game. Only the players can change the table.');
+    root.button('Leave').click();
+    expect(root.button('Create room')).toBeDefined();
   });
 });

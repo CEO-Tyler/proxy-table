@@ -1,8 +1,10 @@
-// From "cards loaded" to playing: the join form, the waiting room, the table, and back. All game
+// From "cards loaded" to playing: the room list, the waiting room, the table, and back. All game
 // state comes from the server; this only decides which screen shows the latest view.
+import { ROOM_GONE, type RoomSummary } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
 import { connect, serverUrl } from '../net/connection.js';
 import { createRoomClient, type RoomClient } from '../net/roomClient.js';
+import { openRoomFeed, type RoomFeed } from '../net/roomFeed.js';
 import type { OverrideFile } from '@proxytable/rules';
 import { deckCardData } from '../net/rulesCards.js';
 import { adaptView, deckRefs, withEngineCards } from './rules/adapter.js';
@@ -11,24 +13,38 @@ import { noteSend } from '../net/serverBus.js';
 import { browserStrings, createSeatStore, type SavedSession } from '../net/seatStore.js';
 import { h } from './dom.js';
 import { brand } from './lobbyKit.js';
-import { createJoinForm, type JoinRequest } from './joinForm.js';
-import { deckChoice, selectDeck, type DeckSelection } from './lobbyModel.js';
+import { deckChoice, roomRow, selectDeck, watchingText, type DeckSelection } from './lobbyModel.js';
 import { createNetBanner } from './netBanner.js';
 import { holdHandAnimation } from './opponentHand.js';
 import type { Overrides } from './overrides.js';
+import { createRoomList, type RoomListScreen } from './roomList.js';
 import { disposeTable, renderTable, tableNotice } from './table.js';
 import { createWaitingRoom, type WaitingRoom } from './waitingRoom.js';
 
 const NAME_KEY = 'proxytable:name';
 const DECK_KEY = 'proxytable:deck';
+const MODE_KEY = 'proxytable:mode';
 
 export interface LobbyServices {
   root: HTMLElement;
   index: CardIndex;
   overrides: Overrides;
+  /**
+   * Opens the deck editor; the home screen shows its "Deck editor" button only when this is given.
+   * Whoever opens something over the home screen calls `showHome()` of the returned Lobby to come back.
+   */
+  onDeckEditor?: () => void;
 }
 
-export function enterLobby({ root, index, overrides }: LobbyServices): void {
+export interface Lobby {
+  /** Draws the home screen (the room list) again, for example after the deck editor closes. Does nothing while in a room. */
+  showHome(): void;
+}
+
+/** How a room is entered. */
+type Entry = { how: 'create'; mode: RoomSummary['mode']; roomName: string } | { how: 'join'; room: string; roomName: string } | { how: 'watch'; room: string; roomName: string };
+
+export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServices): Lobby {
   const seats = createSeatStore();
   const preferences = browserStrings('localStorage');
   const prefer = (key: string, value: string): void => {
@@ -44,6 +60,13 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
   let atTable = false;
   let deck: DeckSelection | null = null;
   let playerName = '';
+  /** The room list's own connection and screen, while the home screen is up. */
+  let feed: RoomFeed | null = null;
+  let home: RoomListScreen | null = null;
+  /** A room a `?room=` link pointed at, until the list has shown whether it is there. */
+  let linked = linkedRoom();
+  /** The session written for the room the player is in, so a reload returns to it. */
+  let remembered = '';
   /** The rules game being shown, in a room played with the rules engine. */
   let rulesGame: RulesController | null = null;
   /** The card index of a rules game, which also knows what the engine reads on cards the index lacks. */
@@ -55,40 +78,71 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
     atTable = false;
   }
 
-  function showJoin(last?: SavedSession | null, error?: string, leftRoom?: string): void {
+  function closeHome(): void {
+    feed?.close();
+    feed = null;
+    home?.destroy();
+    home = null;
+  }
+
+  /** The home screen: the room list, live. `error`: why the player is back here. */
+  function showHome(error?: string): void {
     closeTable();
+    closeHome();
     waiting = null;
     banner.hide();
-    root.replaceChildren(
-      createJoinForm({
-        index,
-        initial: {
-          name: last?.name ?? (playerName || (preferences.getItem(NAME_KEY) ?? '')),
-          room: last?.room ?? '',
-          deckFile: deck?.file ?? last?.deckFile ?? preferences.getItem(DECK_KEY),
-          commanders: deck?.commanders ?? (last?.deckFile ? last.commanders : undefined),
-        },
-        error,
-        leftRoom,
-        onJoin: (request: JoinRequest) => {
-          if (request.spectate) return join(request.room, '', null, { spectate: true });
-          prefer(NAME_KEY, request.name);
-          join(request.room, request.name, request.deck, request.mode ? { mode: request.mode } : {});
-        },
-      }),
-    );
+    const screen = createRoomList({
+      cardsReady: index.byName.size,
+      warnings: index.warnings,
+      name: playerName || (preferences.getItem(NAME_KEY) ?? ''),
+      mode: preferences.getItem(MODE_KEY) === 'rules' ? 'rules' : 'manual',
+      hasSeatKey: (room) => seats.seatKey(room) !== undefined,
+      onName: (name) => prefer(NAME_KEY, name),
+      onCreate: ({ name, mode, roomName }) => {
+        prefer(MODE_KEY, mode);
+        void enter({ how: 'create', mode, roomName }, name);
+      },
+      onJoin: (room, name) => void enter({ how: 'join', room: room.id, roomName: room.name }, name),
+      onWatch: (room) => void enter({ how: 'watch', room: room.id, roomName: room.name }, ''),
+      onDeckEditor,
+      error,
+    });
+    home = screen;
+    root.replaceChildren(screen.element);
+    const rooms = openRoomFeed(serverUrl(location));
+    feed = rooms;
+    rooms.onChange(() => {
+      screen.update(rooms);
+      if (rooms.rooms !== null) followLink(rooms.rooms, screen);
+    });
+    screen.update(rooms);
+  }
+
+  /** A `?room=` link: once the list is in, go straight into that room if a seat can be taken, else point at its row. */
+  function followLink(rooms: readonly RoomSummary[], screen: RoomListScreen): void {
+    if (linked === null) return;
+    const id = linked;
+    linked = null;
+    forgetLink();
+    const room = rooms.find((r) => r.id === id);
+    if (!room) return screen.showError('The room that link pointed to is no longer open.');
+    const row = roomRow(room, { name: screen.name, hasSeatKey: seats.seatKey(id) !== undefined }, 0);
+    if (row.seat !== null && row.seatWhy === '') return void enter({ how: 'join', room: id, roomName: room.name }, screen.name);
+    screen.highlight(id);
+    if (row.seat === 'join') screen.showError(`To join ${room.name}: enter your name, then press Join on its row.`);
   }
 
   function remember(room: string): void {
     if (deck) prefer(DECK_KEY, deck.file);
+    remembered = room;
     seats.saveSession({ room, name: playerName, deckFile: deck?.file ?? null, commanders: deck?.commanders ?? [] });
   }
 
-  function showWaitingRoom(room: string): void {
+  function showWaitingRoom(entering: string): void {
     closeTable();
     waiting = createWaitingRoom({
       index,
-      room,
+      entering,
       page: location,
       deck,
       spectator: client?.spectator === true,
@@ -96,7 +150,7 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
       onStart: () => client?.send({ t: 'start' }),
       onDeck: (selection) => {
         deck = selection;
-        remember(room);
+        if (client && client.room !== '') remember(client.room);
         client?.setDeck(deckChoice(selection.summary, selection.commanders));
       },
       onSettings: (change) => void client?.send({ t: 'settings', ...change }),
@@ -105,17 +159,21 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
     root.replaceChildren(waiting.element);
   }
 
+  let enteringText = '';
+
   function render(): void {
     if (!client) return;
-    const { view, status, room } = client;
+    const { view, status, room, info } = client;
     banner.show(status);
     if (status.state !== 'joined') holdHandAnimation();
-    // A join the server refused before showing anything: back to the form with its reason.
-    if (status.state === 'refused' && !view) {
-      const last = seats.session();
+    // A join the server refused before showing anything, or a room that went away while the player
+    // was out of touch (the host restarted, or everyone left): back to the list with the reason.
+    if (status.state === 'refused' && (!view || status.text === ROOM_GONE)) {
       drop();
-      return showJoin(last, status.text);
+      return showHome(status.text);
     }
+    // Once the room is known (a created room's id comes with the seat), a reload comes back to it.
+    if (!client.spectator && room !== '' && remembered !== room) remember(room);
     const rulesView = client.rules.view;
     // A rules game is drawn once the engine's first view is in (it follows the start's state).
     if (view?.started && (view.settings.mode !== 'rules' || rulesView)) {
@@ -131,44 +189,66 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
         const mine = rulesView.viewer === null ? [] : [...(deck?.summary.cards ?? [])];
         shown = adaptView(view, rulesView, { refs: deckRefs(rulesView.viewer, mine), tax: rules.tax, commanderSeats: rules.commanderSeats });
       }
+      const watchingFree = client.spectator && !rules;
+      const name = info?.name ?? 'Room';
+      const watchers = info && info.spectators > 0 ? ` · ${watchingText(info.spectators)}` : '';
       renderTable(shown, {
         index: rules && rulesIndex ? rulesIndex : index,
         overrides,
         root,
-        send: (m) => void (client ? client.send(m) : noteSend(false)),
-        title: client.spectator ? `Watching room ${room}` : `Room ${room}`,
+        // Someone watching a free table has no seat to act from: the server would refuse it anyway.
+        send: (m) =>
+          watchingFree
+            ? tableNotice('You are watching this game. Only the players can change the table.', root)
+            : void (client ? client.send(m) : noteSend(false)),
+        title: (client.spectator ? `Watching ${name}` : name) + watchers,
+        ...(watchingFree ? { watching: true } : {}),
         ...(rules ? { rules } : {}),
         onLeave: () => {
           const why = client?.spectator
             ? 'Stop watching this game?'
             : rules
-              ? 'Leave this game? Your seat is kept: join the same room with the same name to return. While you are away the game answers for you after a while. To give up for good, use Concede.'
-              : 'Leave this game? Your seat is kept: join the same room with the same name to return.';
+              ? 'Leave this game? Your seat is kept: the room stays in the list, and Rejoin takes you back. While you are away the game answers for you after a while. To give up for good, use Concede.'
+              : 'Leave this game? Your seat is kept: the room stays in the list, and Rejoin takes you back.';
           if (window.confirm(why)) leave();
         },
       });
       return;
     }
     // Still before the start.
-    if (!waiting) showWaitingRoom(room);
-    waiting!.update(view, status.state === 'joined', client.rules);
+    if (!waiting) showWaitingRoom(enteringText);
+    waiting!.update(view, status.state === 'joined', client.rules, info);
     if (client.notice !== null) waiting!.showNotice(client.notice);
   }
 
-  function join(room: string, name: string, selection: DeckSelection | null, how: { mode?: 'rules'; spectate?: true } = {}): void {
+  /** Into a room: a new one, a seat in one from the list, or watching one. */
+  async function enter(entry: Entry, name: string, selection?: DeckSelection | null): Promise<void> {
+    closeHome();
     drop();
-    deck = selection;
     playerName = name;
-    if (!how.spectate) remember(room);
+    if (entry.how === 'watch') deck = null;
+    else if (selection !== undefined) deck = selection;
+    else if (deck === null) {
+      // The deck played last time is chosen to begin with, as it always was; any other is one click in the room.
+      const last = preferences.getItem(DECK_KEY);
+      enteringText = 'Reading your deck…';
+      if (last) {
+        showWaitingRoom(enteringText);
+        deck = await selectDeck(index, last).catch(() => null);
+      }
+    }
+    enteringText = entry.how === 'create' ? 'Creating your room…' : entry.how === 'watch' ? `Opening ${entry.roomName}…` : `Joining ${entry.roomName}…`;
+    remembered = '';
+    const how = entry.how === 'create' ? { create: { mode: entry.mode, ...(entry.roomName ? { roomName: entry.roomName } : {}) } } : entry.how === 'watch' ? { spectate: true } : {};
     client = createRoomClient(
-      connect(serverUrl(location), room, name, { seats, ...how }),
+      connect(serverUrl(location), entry.how === 'create' ? '' : entry.room, name, { seats, ...how }),
       deck ? deckChoice(deck.summary, deck.commanders) : null,
       seats,
       { cardData: (d) => deckCardData(d, index).cards },
     );
     client.onChange(render);
     client.onError((text) => (atTable ? tableNotice(text, root) : waiting?.showError(text)));
-    showWaitingRoom(room);
+    showWaitingRoom(enteringText);
     render();
   }
 
@@ -179,24 +259,53 @@ export function enterLobby({ root, index, overrides }: LobbyServices): void {
     rulesIndex = null;
     client?.leave();
     client = null;
+    remembered = '';
     seats.clearSession();
   }
 
+  /** Leave room, from the waiting room or the table: back to the room list. */
   function leave(): void {
-    const last = seats.session();
-    const leftRoom = client?.view?.started ? client.room : undefined;
     drop();
-    showJoin(last, undefined, leftRoom);
+    showHome();
   }
 
   /** After a refresh: straight back to the same seat. The deck only matters if the server lost it. */
   async function rejoin(session: SavedSession): Promise<void> {
-    root.replaceChildren(h('div.ptl.ptl-center', null, h('div.ptl-card.ptl-returning', null, brand('big'), h('p.ptl-lead', null, `Returning to room ${session.room}…`))));
+    root.replaceChildren(h('div.ptl.ptl-center', null, h('div.ptl-card.ptl-returning', null, brand('big'), h('p.ptl-lead', null, 'Returning to your room…'))));
     const selection = session.deckFile ? await selectDeck(index, session.deckFile, session.commanders).catch(() => null) : null;
-    join(session.room, session.name, selection);
+    await enter({ how: 'join', room: session.room, roomName: 'your room' }, session.name, selection);
   }
 
   const session = seats.session();
-  if (session && seats.seatKey(session.room) !== undefined) void rejoin(session);
-  else showJoin(session);
+  if (session && seats.seatKey(session.room) !== undefined) {
+    linked = null;
+    void rejoin(session);
+  } else showHome();
+
+  return {
+    showHome() {
+      if (!client) showHome();
+    },
+  };
+}
+
+/** The room id of a `?room=ABCD` link, or null. */
+function linkedRoom(): string | null {
+  try {
+    const id = new URLSearchParams(location.search ?? '').get('room')?.trim().toUpperCase() ?? '';
+    return /^[A-Z]{4}$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Takes `room` out of the address, so that a reload or Leave room does not walk back in. */
+function forgetLink(): void {
+  try {
+    const url = new URL(location.href);
+    url.searchParams.delete('room');
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+  } catch {
+    // Only tidiness.
+  }
 }

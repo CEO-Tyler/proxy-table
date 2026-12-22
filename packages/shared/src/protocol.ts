@@ -146,6 +146,9 @@ export const DEFAULT_SETTINGS: GameSettings = {
   skipFirstDraw: true,
 };
 
+/** The refusal of a join (or a watch) to a room that does not exist, so a client can tell it from the others. */
+export const ROOM_GONE = 'That room is no longer open.';
+
 /** Input bounds the server enforces; clients can use them to shape their controls. */
 export const LIMITS = {
   maxPlayers: 4,

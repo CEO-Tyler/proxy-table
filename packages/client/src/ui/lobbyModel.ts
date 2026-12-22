@@ -1,6 +1,6 @@
-// The lobby's logic, without any DOM: what a deck file turns into, who can be its commander, room
-// codes, and the lines the waiting room and the connection banner show.
-import { colorIdentityOf, LIMITS, type CardRef, type Color, type DeckList, type PlayerView } from '@proxytable/shared';
+// The lobby's logic, without any DOM: what a deck file turns into, who can be its commander, the
+// rows of the room list, and the lines the waiting room and the connection banner show.
+import { colorIdentityOf, LIMITS, type CardRef, type Color, type DeckList, type PlayerView, type RoomSummary } from '@proxytable/shared';
 import { cardRefForEntry, DeckLoadError, type CardIndex } from '../data/cardIndex.js';
 import type { ConnectionStatus } from '../net/connection.js';
 import type { DeckChoice } from '../net/roomClient.js';
@@ -181,38 +181,105 @@ export function settleDeck(
   return { selection: kept, problem, changed: false };
 }
 
-// ---- room codes ------------------------------------------------------------------------------
+// ---- the room list ----------------------------------------------------------------------------
 
-const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+/** What each kind of room is called, everywhere it is named. */
+export const KIND_LABEL: Readonly<Record<RoomSummary['mode'], string>> = { manual: 'Free table', rules: 'Rules table' };
 
-/** What the room code box keeps of what was typed or pasted. */
-export function roomCodeInput(raw: string): string {
-  return raw
-    .replace(/[^a-z]/gi, '')
-    .toUpperCase()
-    .slice(0, 4);
+/** One room as the list shows it. */
+export interface RoomRow {
+  id: string;
+  name: string;
+  mode: RoomSummary['mode'];
+  /** 'Free table' or 'Rules table'. */
+  kind: string;
+  /** The host's name; '' when nobody is seated. */
+  host: string;
+  /** "2 of 4 players". */
+  players: string;
+  seats: { name: string; away: boolean; you: boolean }[];
+  /** "Nobody watching", "1 watching", "3 watching". */
+  watching: string;
+  /** "Waiting to start", "In progress" or "In progress, turn 5". */
+  state: string;
+  started: boolean;
+  /** "just now", "5 minutes ago". */
+  age: string;
+  /** The button that takes a seat: Join a free one, Rejoin your own, or none. */
+  seat: 'join' | 'rejoin' | null;
+  /** Why the seat button cannot be pressed (or is not there), for its tooltip and the hint beside it; '' when it can. */
+  seatWhy: string;
 }
 
-export function isRoomCode(code: string): boolean {
-  return /^[A-Za-z]{4}$/.test(code);
+/** Whether two names are the same player's, as the server compares them: outer spaces and case aside. */
+function sameName(a: string, b: string): boolean {
+  return a.trim() !== '' && a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
-/** Under the room code after leaving a started game, so the old code is not reused by accident. */
-export function leftGameHint(code: string, leftRoom: string | undefined): string {
-  if (leftRoom === undefined || code.toUpperCase() !== leftRoom.toUpperCase()) return '';
-  return `You left a game in room ${leftRoom}. Join takes you back into it. For a new game, press Make a new code and tell your friends.`;
+/** How long ago, in words a list can repeat down a column. */
+export function ageText(ms: number): string {
+  const minutes = Math.floor(Math.max(0, ms) / 60_000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} day${days === 1 ? '' : 's'} ago`;
 }
 
-/** A whole number below `max`. `getRandomValues` works over plain http (unlike `randomUUID`). */
-function randomBelow(max: number): number {
-  if (typeof globalThis.crypto?.getRandomValues === 'function') {
-    return globalThis.crypto.getRandomValues(new Uint32Array(1))[0]! % max;
+export function watchingText(spectators: number): string {
+  return spectators === 0 ? 'Nobody watching' : `${spectators} watching`;
+}
+
+export function roomStateText(room: Pick<RoomSummary, 'started' | 'turn'>): string {
+  if (!room.started) return 'Waiting to start';
+  return room.turn === undefined ? 'In progress' : `In progress, turn ${room.turn}`;
+}
+
+/**
+ * A room as a row of the list, for this player. `me.name` is what the name box holds; `me.hasSeatKey`
+ * says this tab still holds the key of a seat in the room. A seat is the player's own when the key
+ * is held, or when a seat nobody is connected to carries their name (how the server lets a player
+ * back in after a closed tab). `ageMs`: how long ago the room was created.
+ */
+export function roomRow(room: RoomSummary, me: { name: string; hasSeatKey: boolean }, ageMs: number): RoomRow {
+  const named = me.name.trim() !== '';
+  const mineByName = room.seats.some((s) => !s.connected && sameName(s.name, me.name));
+  const mine = me.hasSeatKey || mineByName;
+  const full = room.seats.length >= LIMITS.maxPlayers;
+  let seat: RoomRow['seat'] = null;
+  let seatWhy = '';
+  if (mine) {
+    seat = 'rejoin';
+  } else if (room.started) {
+    seatWhy = 'This game has started. You can watch it.';
+  } else if (full) {
+    seatWhy = 'Every seat is taken. You can watch it.';
+  } else {
+    seat = 'join';
+    if (!named) seatWhy = 'Enter your name first.';
+    else if (room.seats.some((s) => sameName(s.name, me.name))) seatWhy = `Someone called ${me.name.trim()} is already in this room. Use a different name.`;
   }
-  return Math.floor(Math.random() * max);
+  return {
+    id: room.id,
+    name: room.name,
+    mode: room.mode,
+    kind: KIND_LABEL[room.mode],
+    host: room.host,
+    players: `${room.seats.length} of ${LIMITS.maxPlayers} players`,
+    seats: room.seats.map((s) => ({ name: s.name, away: !s.connected, you: mine && sameName(s.name, me.name) })),
+    watching: watchingText(room.spectators),
+    state: roomStateText(room),
+    started: room.started,
+    age: ageText(ageMs),
+    seat,
+    seatWhy,
+  };
 }
 
-export function randomRoomCode(pick: (max: number) => number = randomBelow): string {
-  return Array.from({ length: 4 }, () => LETTERS[pick(LETTERS.length)]).join('');
+/** What a new room is called when its host types no name for it (the server says the same). */
+export function defaultRoomName(host: string): string {
+  return `${host.trim() || 'Your'}${host.trim() ? "'s" : ''} room`;
 }
 
 // ---- the waiting room --------------------------------------------------------------------------
@@ -272,11 +339,17 @@ export function heldDeckNotice(view: PlayerView, shown: DeckSelection | null): s
   return 'Your seat still has the deck you chose earlier, which could not be read again here. It will be played unless you choose another.';
 }
 
-export function shareHint(page: { origin: string; hostname: string }, room: string): string {
+/** Under the room's name in the waiting room: how friends get here. Nothing has to be sent to them. */
+export function shareHint(page: { origin: string; hostname: string }): string {
   if (/^(.*\.)?localhost$|^127\.|^\[::1\]$/.test(page.hostname)) {
-    return `You opened the game as localhost, which only works on this computer. Friends need the "On your network" address from the server window, then join room ${room}.`;
+    return 'You opened the game as localhost, which only works on this computer. Friends need the "On your network" address from the server window; they will see this room in the list there.';
   }
-  return `Friends open ${page.origin} and join room ${room}.`;
+  return `Friends will see this room in the list when they open ${page.origin}.`;
+}
+
+/** A link that opens the game straight at this room. */
+export function roomLink(page: { origin: string }, room: string): string {
+  return `${page.origin}/?room=${room}`;
 }
 
 /** The banner line for a connection that is not simply working; null when there is nothing to say. */

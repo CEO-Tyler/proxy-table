@@ -1,26 +1,24 @@
-// The room before the game starts: the room code to share, who is seated and who has a deck, the
-// game settings, your deck, and Start.
+// The room before the game starts: its name and kind, who is seated (and who is host) and who has
+// a deck, how many are watching, the game settings, your deck, and Start.
 import { LIMITS, type GameSettings, type PlayerView } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
-import { COPY_WORDS, copyElementText, type CopyEnv } from './copyText.js';
 import { DeckPicker } from './deckPicker.js';
 import { h, setChildren, setText } from './dom.js';
 import { brand, heading } from './lobbyKit.js';
-import { heldDeckNotice, seatRows, shareHint, startState, type DeckSelection, type SeatRow } from './lobbyModel.js';
+import { heldDeckNotice, KIND_LABEL, roomLink, seatRows, shareHint, startState, watchingText, type DeckSelection, type SeatRow } from './lobbyModel.js';
 import { createRoomSettings } from './roomSettings.js';
 import { settingsButton } from './settingsDialog.js';
-import type { RulesRoomState } from '../net/roomClient.js';
+import type { RoomInfo, RulesRoomState } from '../net/roomClient.js';
 import { createRulesLobby, type RulesLobby } from './rules/lobbyPanel.js';
 
 /** How many recent log lines the waiting room shows. */
 const LOG_SHOWN = 6;
 const ERROR_MS = 8000;
-/** How long the copy button shows what it did. */
-const COPIED_MS = 2500;
 
 export interface WaitingRoomOptions {
   index: CardIndex;
-  room: string;
+  /** What is shown while the server has not answered: "Creating your room…", "Joining Ann's room…". */
+  entering: string;
   page: { origin: string; hostname: string };
   /** The deck in force (what was last sent), shown in the picker; null when it could not be read. */
   deck: DeckSelection | null;
@@ -30,18 +28,19 @@ export interface WaitingRoomOptions {
   /** The player changed a game setting. */
   onSettings(change: Partial<GameSettings>): void;
   onLeave(): void;
-  /** Watching a rules room: no deck, no start, no settings. */
+  /** Watching the room: no deck, no start, no settings. */
   spectator?: boolean;
   /** The host picked a card-reading file for a rules room (null: remove it). */
   onOverrides?(file: unknown | null): void;
-  /** For tests: how the room code is copied. */
-  copy?: CopyEnv;
 }
 
 export interface WaitingRoom {
   element: HTMLElement;
-  /** `view` null: not seated yet. `connected` false greys out Start. `rules`: a rules room's own messages. */
-  update(view: PlayerView | null, connected: boolean, rules?: RulesRoomState): void;
+  /**
+   * `view` null: not seated yet. `connected` false greys out Start. `rules`: a rules room's own
+   * messages. `info`: the room's name, kind and how many are watching, once the server has said.
+   */
+  update(view: PlayerView | null, connected: boolean, rules?: RulesRoomState, info?: RoomInfo | null): void;
   showError(text: string): void;
   /** A line that stays (not an error), such as "The host restarted…". */
   showNotice(text: string): void;
@@ -76,8 +75,8 @@ export function seatPlate(row: SeatRow, rules: boolean): HTMLElement {
 }
 
 export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
-  const { index, room, page, deck } = options;
-  const joining = h('p.ptl-alert.info.ptl-joining', null, `Joining room ${room}…`);
+  const { index, page, deck } = options;
+  const joining = h('p.ptl-alert.info.ptl-joining', null, options.entering);
   const seats = h('ul.ptl-plates');
   const seatCount = h('span.ptl-head-note');
   const startText = h('p.start-text');
@@ -98,23 +97,22 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
   const settings = createRoomSettings((change) => options.onSettings(change));
   const rulesSlot = h('div.rules-slot');
 
-  // The room code, large, with a copy button that works over plain http.
-  const codeText = h('span.room-code-big', null, room);
-  const copied = h('span.ptl-copied', { 'aria-live': 'polite' });
-  let copyTimer: ReturnType<typeof setTimeout> | undefined;
-  const copy = h(
-    'button.ptl-btn.ptl-copy',
-    {
-      type: 'button',
-      title: 'Copy the room code to send to your friends',
-      onclick: () => {
-        const result = copyElementText(codeText, options.copy);
-        setText(copied, COPY_WORDS[result]);
-        clearTimeout(copyTimer);
-        copyTimer = setTimeout(() => setText(copied, ''), COPIED_MS);
-      },
-    },
-    'Copy code',
+  // The room, by name. Nobody has to be sent anything: it is in everyone's list.
+  const roomName = h('h2.ptl-room-title');
+  const kind = h('span.ptl-tag.ptl-room-kind', { hidden: true });
+  const hostLine = h('span.ptl-room-hostline');
+  const watchers = h('span.ptl-room-watching');
+  const link = h('span.ptl-room-link');
+  const linkLine = h('p.ptl-hint.ptl-room-linkline', { hidden: true }, 'Or send them a link straight to it: ', link);
+
+  const roomCard = h(
+    'section.ptl-card.ptl-roomcard',
+    { hidden: true },
+    h('span.ptl-label', null, options.spectator ? 'Watching' : 'Room'),
+    h('div.ptl-room-line', null, roomName, kind),
+    h('p.ptl-room-facts', null, hostLine, watchers),
+    h('p.share.ptl-hint', null, shareHint(page)),
+    linkLine,
   );
 
   const yourDeck = h('section.ptl-card.your-deck', null, heading('Your deck'), held, refused, picker.element);
@@ -150,13 +148,7 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
       settingsButton(),
       h('button.ptl-btn.ghost', { type: 'button', onclick: () => options.onLeave() }, 'Leave room'),
     ),
-    h(
-      'section.ptl-card.ptl-codecard',
-      null,
-      h('span.ptl-label', null, 'Room code'),
-      h('div.ptl-code-line', null, codeText, copy, copied),
-      h('p.share.ptl-hint', null, shareHint(page, room)),
-    ),
+    roomCard,
     joining,
     notice,
     errors,
@@ -168,7 +160,20 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
   let seatedNow = false;
   return {
     element,
-    update(view, connected, rules) {
+    update(view, connected, rules, info) {
+      roomCard.hidden = !info;
+      if (info) {
+        setText(roomName, info.name);
+        setText(kind, KIND_LABEL[info.mode]);
+        kind.hidden = false;
+        kind.classList.toggle('rules', info.mode === 'rules');
+        setText(watchers, watchingText(info.spectators));
+        watchers.classList.toggle('some', info.spectators > 0);
+        setText(link, roomLink(page, info.id));
+        linkLine.hidden = false;
+      }
+      const hostName = view?.players.find((p) => p.seat === 0)?.name;
+      setText(hostLine, hostName === undefined ? '' : view?.seat === 0 ? 'You are the host' : `Host: ${hostName}`);
       // A refusal shown while still waiting to be seated replaces "Joining room…" instead of sitting beside it.
       joining.hidden = view !== null || errors.childNodes.length > 0;
       seated.hidden = view === null;

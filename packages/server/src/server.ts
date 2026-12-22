@@ -3,7 +3,7 @@
 // and fan-out of per-seat views.
 import http from 'node:http';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
-import { LIMITS, PLAYMAT_LIMITS, type AnyClientMsg, type AnyServerMsg, type RoomMode, type ServerMsg } from '@proxytable/shared';
+import { LIMITS, PLAYMAT_LIMITS, ROOM_GONE, type AnyClientMsg, type AnyServerMsg, type RoomMode, type ServerMsg } from '@proxytable/shared';
 import { realTimers, type TimerId, type Timers } from './clock.js';
 import { Game } from './game.js';
 import { RulesRoom } from './game/rules/host.js';
@@ -335,7 +335,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
    */
   function watch(conn: Conn, code: string): void {
     const room = registry.get(code);
-    if (!room) return reply(conn, 'That room is no longer open.');
+    if (!room) return reply(conn, ROOM_GONE);
     if (!room.addSpectator(conn)) return reply(conn, 'This room has as many spectators as it can take.');
     conn.room = room;
     timers.clearTimeout(conn.joinTimer);
@@ -410,7 +410,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const isNew = room === null;
     if (!room) {
       // A client of the room list joins rooms it was shown; one that has gone is not made anew.
-      if (m.create === false) return reply(conn, 'That room is no longer open.');
+      if (m.create === false) return reply(conn, ROOM_GONE);
       // Older clients: the first join under a room code makes the room.
       if (!mayCreate(conn)) return;
       room = registry.create(code, m.mode === 'rules' ? 'rules' : 'manual');
