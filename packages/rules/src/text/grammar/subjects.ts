@@ -25,10 +25,34 @@ const alsoClause: P<Steps> = (t, i, c) => {
 /** What "they" may be said of here: only things done to objects, never to players ("they gain 2 life" is somebody). */
 const OF_OBJECTS: readonly string[] = ['pump', 'grant', 'rule'];
 
+/** Verbs a sentence begins with when it is an instruction about objects, which "They" in the next sentence then are. */
+const OBJECT_VERBS: ReadonlySet<string> = new Set(['untap', 'tap', 'create', 'return', 'put']);
+
+/**
+ * Whether the sentence before position i is such an instruction, begun right after a full stop or
+ * a cost's colon. After a trigger's event ("Whenever one or more creatures attack, they gain ...")
+ * "they" are the things of the event, of which the engine knows one: not read.
+ */
+function afterObjects(t: readonly Token[], i: number): boolean {
+  const stop = t[i - 1];
+  if (!stop || stop.k !== 'punct' || stop.p !== '.') return false;
+  let j = i - 2;
+  while (j >= 0) {
+    const tk = t[j] as Token;
+    if (tk.k === 'punct' && (tk.p === '.' || tk.p === ':')) break;
+    j -= 1;
+  }
+  const first = t[j + 1];
+  if (!first || first.k !== 'word') return false;
+  if (OBJECT_VERBS.has(first.w)) return true;
+  const second = t[j + 2];
+  return first.w === 'gain' && second !== undefined && second.k === 'word' && second.w === 'control';
+}
+
 /** "They gain haste until end of turn", "they get +1/+1 until end of turn": "they" is "it" of more than one. */
 const theyClause: P<Steps> = (t, i, c) => {
   const tk = t[i];
-  if (!tk || tk.k !== 'word' || tk.w !== 'they') return null;
+  if (!tk || tk.k !== 'word' || tk.w !== 'they' || !afterObjects(t, i)) return null;
   const it: Token = { k: 'word', w: 'them', raw: 'them', from: tk.from, to: tk.to };
   const r = clause([...t.slice(0, i), it, ...t.slice(i + 1)], i, c);
   if (!r || r.v.length === 0 || !r.v.every((s) => OF_OBJECTS.includes(s.op) && 'what' in s && typeof s.what === 'object' && s.what.t === 'it')) return null;

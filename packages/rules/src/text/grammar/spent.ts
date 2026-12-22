@@ -40,6 +40,19 @@ export const amountSpent: P<Quantity> = alt<P<Quantity>[]>(
  * "you spent mana from a Treasure to activate this ability", "mana from a Treasure was spent to
  * cast it", "{R} was spent to cast it" (one or more of that type).
  */
+/**
+ * "Spent to cast it" is read of the ability's own source (Quantity spent, of 'source'): that is
+ * right in an instant's or sorcery's own text and in "When ~ enters, ...". Anywhere else "it" may
+ * be another spell ("Whenever you cast a spell, if mana from a Treasure was spent to cast it"),
+ * so the ability stays unread: null.
+ */
+export function settleSpent<T extends { kind: string }>(body: T): T | null {
+  if (!JSON.stringify(body).includes('"of":"source"')) return body;
+  if (body.kind === 'spell') return body;
+  const when = (body as unknown as { when?: { ev?: string; filter?: { nameIsSelf?: boolean }; or?: unknown[] } }).when;
+  return body.kind === 'triggered' && when?.ev === 'enters' && when.filter?.nameIsSelf === true && !when.or ? body : null;
+}
+
 export const spentCondition: P<ConditionIR> = alt<P<ConditionIR>[]>(
   map(seq(lit('you spent mana from'), word('a', 'an'), filterPhrase, paidFor), ([, , f, of]): ConditionIR | null => (f.plural ? null : { c: 'spentFrom', filter: f.f, of })),
   map(seq(lit('mana from'), word('a', 'an'), filterPhrase, lit('was spent'), paidFor), ([, , f, , of]): ConditionIR | null => (f.plural ? null : { c: 'spentFrom', filter: f.f, of })),

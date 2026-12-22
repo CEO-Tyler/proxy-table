@@ -25,6 +25,7 @@ import { cost as wholeCost, costPart, buildCost } from './grammar/cost.js';
 import { CAST_NTH, THAT_TARGET, condition, ifAttached, ifCond, unless } from './grammar/condition.js';
 import { effectBody } from './grammar/effect.js';
 import { mendOffer, momentFirst } from './grammar/payments.js';
+import { settleSpent } from './grammar/spent.js';
 import { settleThisWay } from './grammar/thisWay.js';
 import { settleInstead } from './grammar/instead.js';
 import { RULES_WORDS } from './grammar/vocab.js';
@@ -497,7 +498,9 @@ function settleInsteadOf(body: AbilityBody): AbilityBody {
 }
 
 function finish(unsettled: AbilityBody, span: Span, extraWhy?: string): AbilityIR {
-  const body = settleMore(settleThatPlayer(unsettled), span.text);
+  const more = settleMore(settleThatPlayer(unsettled), span.text);
+  // "Spent to cast it" only where "it" is surely the ability's own source (grammar/spent.ts).
+  const body = more === null ? null : settleSpent(more);
   if (body === null) return unread(span.text, span, 'a description the engine cannot judge here');
   const numbered = settleThisWay(settleResults(settleInsteadOf(numberTargets(body))), { conditionText, effectText });
   const draft = { ...numbered, conf: 'understood', span } as AbilityIR;

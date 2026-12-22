@@ -294,3 +294,47 @@ describe('"they" after an instruction about several objects (CR 608.2c)', () => 
     expect(readings(card)).toStrictEqual(['partial']);
   });
 });
+
+describe('readings left alone where "it" or "they" may be something else', () => {
+  it('"if {G} was spent to cast it" in the permanent\'s own enters ability is played', () => {
+    const hooligan = read('Test Hooligan', 'Creature — Goblin', '{2}', 'When Test Hooligan enters, if {G} was spent to cast it, destroy target artifact.', '2/1');
+    const green = playTable({ pools: ['GR', ''], hands: [[hooligan], []], battlefield: [[], [written('Their Relic', 'Artifact', '{1}', '')]] });
+    green.cast(0, 'Test Hooligan', both(payPlan, aimAt(['Their Relic'])));
+    expect(green.sc.find('Their Relic').zone).toBe('graveyard');
+    const red = playTable({ pools: ['RR', ''], hands: [[read('Test Hooligan', 'Creature — Goblin', '{2}', 'When Test Hooligan enters, if {G} was spent to cast it, destroy target artifact.', '2/1')], []], battlefield: [[], [written('Their Relic', 'Artifact', '{1}', '')]] });
+    red.cast(0, 'Test Hooligan', both(payPlan, aimAt(['Their Relic'])));
+    expect(red.sc.find('Their Relic').zone).toBe('battlefield');
+  });
+
+  it('"spent to cast it" of another spell is not read as this card\'s own cost', () => {
+    const card = written('Test Hoarder', 'Creature — Dragon', '{2}', 'Whenever you cast a spell, if mana from a Treasure was spent to cast it, you draw a card.', { pt: '2/2' });
+    expect(readings(card)).toStrictEqual(['none']);
+  });
+
+  it('"they" after a group event are the things of the event, which the engine does not all know', () => {
+    const card = written('Test Herald', 'Creature — Angel', '{2}', 'Whenever one or more creatures you control attack, they gain indestructible until end of turn.', { pt: '2/2' });
+    expect(readings(card)).toStrictEqual(['partial']);
+  });
+});
+
+it('"from an opponent\'s graveyard": cards in your own graveyard are no targets', () => {
+  const digger = read('Test Digger', 'Sorcery', '{1}', "Exile target creature card from an opponent's graveyard.");
+  const t = playTable({ players: 3, hands: [[digger], [], []], graveyards: [[plain('Own Dead', '1/1')], [plain('Their Dead', '1/1')], [plain('Other Dead', '1/1')]] });
+  let legal: (string | undefined)[] = [];
+  t.cast(0, 'Test Digger', both((prompt, tt) => {
+    if (prompt.body.k === 'targets') legal = (prompt.body.legal[0] ?? []).map((x) => ('obj' in x ? tt.names([x.obj])[0] : ''));
+    return undefined;
+  }, payPlan, aimAt(['Other Dead'])));
+  expect([...legal].sort()).toStrictEqual(['Other Dead', 'Their Dead']);
+  expect(t.sc.find('Other Dead').zone).toBe('exile');
+});
+
+it('"Tap target creature you control. If you do, ...": only when it really became tapped (CR 608.2c)', () => {
+  const text = 'Tap target creature you control. If you do, you gain 3 life.';
+  const t = playTable({ hands: [[read('Test Nap', 'Instant', '{1}', text), read('Test Nap Two', 'Instant', '{1}', text.replace('3', '5'))], []], battlefield: [[plain('Mine One', '1/1')], []] });
+  t.cast(0, 'Test Nap', both(payPlan, aimAt(['Mine One'])));
+  expect(t.life(0)).toBe(43);
+  // Already tapped: nothing was tapped this way.
+  t.cast(0, 'Test Nap Two', both(payPlan, aimAt(['Mine One'])));
+  expect(t.life(0)).toBe(43);
+});
