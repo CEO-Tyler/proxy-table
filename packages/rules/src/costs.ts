@@ -17,14 +17,19 @@ import {
   activateNow, checkActivation, matchesFilter, maySpend, optionFor, payTargetOf, pickOption, refuse, sickForTap, unitsOf,
 } from './mana.js';
 import { exactlyPays, planPaymentWith, type PlanExtra } from './payment.js';
+import type { CostChanges } from './playerRules.js';
+import { cantBeSacrificed, lifeLocked, spellCostChanges } from './playerRules.js';
 import type { PaymentPlan, Prompt } from './prompts.js';
-import type { GameState, Json, ManaUnit, ObjId, PaidRecord, Seat, TaskOf, ZoneName } from './state.js';
+import type { Derived, GameState, Json, ManaUnit, ObjId, PaidRecord, Seat, TaskOf, ZoneName } from './state.js';
 import { emptyPaid, findObject, getObject, makeMoveRequest, playerOf, zoneList } from './state.js';
 import { moveObjects } from './zones.js';
 
 // ---------------------------------------------------------------------------------------------
 // The total cost (CR 601.2f)
 // ---------------------------------------------------------------------------------------------
+
+/** CR 119.8: a player whose life total can't change can't pay life. */
+const LIFE_LOCKED = "Your life total can't change, so you can't pay life.";
 
 /** Mana symbols as a generic amount and everything else, to add and take away from. */
 function split(symbols: readonly CostSymbol[], x: number): { generic: number; rest: CostSymbol[] } {
@@ -64,24 +69,31 @@ function reduceBy(cost: { generic: number; rest: CostSymbol[] }, delta: CostSymb
 }
 
 /** Cost changes of static abilities on the battlefield that apply to this spell (CR 601.2f, 613.11). */
-function costChanges(state: GameState, lib: CardLibrary, spell: ObjId): { add: CostSymbol[]; reduce: CostSymbol[] } {
-  const found = { add: [] as CostSymbol[], reduce: [] as CostSymbol[] };
-  const d = chars(state, lib, spell);
-  for (const src of allChars(state, lib, 'battlefield')) {
-    for (const entry of src.abilities) {
-      const ir = entry.ir;
-      // A condition is not read in Stage 1: such an ability is left out rather than guessed.
-      if (ir.kind !== 'static' || ir.cond !== undefined || (ir.zone !== undefined && ir.zone !== 'battlefield')) continue;
-      for (const mod of ir.mods) {
-        if (!('rule' in mod) || mod.rule.k !== 'costChange') continue;
-        const rule = mod.rule;
-        const who = rule.who === 'you' ? d.controller === src.controller : rule.who === 'eachOpponent' ? d.controller !== src.controller : rule.who === 'eachPlayer';
-        if (!who || !matchesFilter(rule.spells, d, { controller: src.controller, source: src.id })) continue;
-        (rule.reduce ? found.reduce : found.add).push(...rule.delta.map((s) => clone(s)));
-      }
-    }
+function costChanges(state: GameState, lib: CardLibrary, spell: ObjId): CostChanges {
+  // Conditions, amounts that count, "the first spell each turn", the spell's own and those made for a turn: playerRules.ts.
+  const obj = getObject(state, spell);
+  return spellCostChanges(state, lib, chars(state, lib, spell), obj.controller, (obj.stack?.targets ?? []).reduce((n, ts) => n + ts.length, 0));
+}
+
+/** Applies cost changes to mana symbols: increases, then reductions (CR 601.2f). */
+function applyChanges(symbols: readonly CostSymbol[], x: number, changes: CostChanges): CostSymbol[] {
+  const sum = split(symbols, x);
+  for (const s of changes.add) {
+    if (s.kind === 'generic') sum.generic += s.n; else if (s.kind === 'x') sum.generic += x; else sum.rest.push(clone(s));
   }
-  return found;
+  for (const s of changes.reduce) reduceBy(sum, s);
+  return [...(sum.generic > 0 ? [{ kind: 'generic', n: sum.generic } as CostSymbol] : []), ...sum.rest];
+}
+
+/**
+ * The mana a card would cost its caster with the cost changes in force, for the question whether
+ * it could be paid before it is cast (casting.playableActions). d: the card as the face to cast,
+ * or null when that face is not the one that is up (then nothing is changed).
+ */
+export function changedMana(state: GameState, lib: CardLibrary, seat: Seat, d: Derived | null, mana: CostSymbol[]): CostSymbol[] {
+  if (d === null || mana.some((s) => s.kind === 'x')) return mana;
+  const changes = spellCostChanges(state, lib, d, seat, 0);
+  return changes.add.length + changes.reduce.length === 0 ? mana : applyChanges(mana, 0, changes);
 }
 
 /** Builds a cost without absent-or-undefined fields: state must stay plain JSON. */
@@ -163,6 +175,7 @@ function usable(state: GameState, lib: CardLibrary, seat: Seat, part: ObjectPart
   if (!obj || obj.zone !== zoneOfPart(part)) return false;
   if (obj.zone === 'battlefield' ? controllerOf(state, lib, obj) !== seat : obj.owner !== seat) return false;
   if (part.k === 'tapOther' && obj.status.tapped) return false;
+  if (part.k === 'sacrifice' && cantBeSacrificed(state, lib, id)) return false;   // CR 614.17b, 701.21
   if (filter === null) return true;
   return matchesFilter(filter, chars(state, lib, id), { controller: seat, source });
 }
@@ -259,6 +272,7 @@ function checkPlan(
     virtual.push(...unitsOf(d, info, picked));
   }
   if (plan.life + tapLife > playerOf(state, seat).life) return refuse('You do not have enough life.');
+  if (plan.life + tapLife > 0 && lifeLocked(state, lib, seat, 'lose', 'payment')) return refuse(LIFE_LOCKED);
   const seen = new Set<number>();
   const target = payTargetOf(state, lib, forObj);
   for (const i of plan.fromPool) {
@@ -313,6 +327,7 @@ export const payCost: CostsModule['payCost'] = (state, lib, seat, cost, source, 
   if (!checked.ok) return checked;
   const lifeTotal = checked.life + parts.life;
   if (lifeTotal + checked.tapLife > playerOf(state, seat).life) return refuse('You do not have enough life.');
+  if (lifeTotal + checked.tapLife > 0 && lifeLocked(state, lib, seat, 'lose', 'payment')) return refuse(LIFE_LOCKED);
 
   // 2. Doing it.
   const paid: PaidRecord = emptyPaid();
@@ -385,6 +400,7 @@ export function canPayFor(state: GameState, lib: CardLibrary, seat: Seat, cost: 
     } else if (candidatesFor(state, lib, seat, part, source).length < (part.what.t === 'self' ? 1 : n)) return false;
   }
   if (life > playerOf(state, seat).life) return false;
+  if (life > 0 && lifeLocked(state, lib, seat, 'lose', 'payment')) return false;
   const extra: PlanExtra = { exclude: cost.tap && source !== null ? [source] : [], reserveLife: life };
   return planPaymentWith(state, lib, seat, cost, { x, forObj }, extra) !== null;
 }
@@ -416,9 +432,12 @@ function proposal(state: GameState, lib: CardLibrary, t: TaskOf<'pay'>, ctx: Pay
 /** The question, with the proposal as its default. */
 function askToPay(state: GameState, lib: CardLibrary, t: TaskOf<'pay'>, ctx: PayContext, memo: Record<string, Json>): void {
   const plan = proposal(state, lib, t, ctx, memo);
+  // CR 601.2f: what made the total differ from the printed cost is said with it.
+  const spell = getObject(state, t.obj);
+  const changes = spell.stack?.kind === 'spell' && spell.kind !== 'spellCopy' ? costChanges(state, lib, t.obj).notes : [];
   const prompt = makePrompt(state, {
     seat: ctx.seat, title: 'paying a cost', for: ctx.obj,
-    body: { k: 'pay', cost: t.cost, plan }, default: { k: 'pay', plan },
+    body: { k: 'pay', cost: t.cost, plan, ...(changes.length > 0 ? { changes } : {}) }, default: { k: 'pay', plan },
   });
   ask(state, prompt, { ...t, stage: 3, memo });
 }

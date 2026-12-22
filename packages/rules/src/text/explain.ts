@@ -3,7 +3,7 @@
 // (spans aside) for everything the compiler produces. "~" stands for the card.
 import type { Color, CostSymbol, ManaChoice } from '@proxytable/shared';
 import type {
-  AbilityIR, ConditionIR, CostIR, CostPart, EffectIR, ObjectFilter, PlayerRef, Quantity, Ref, ReplacementIR, StaticIR, StepIR, TokenSpec, TriggerIR,
+  AbilityIR, ConditionIR, CostIR, CostPart, EffectIR, ObjectFilter, PlayerRef, Quantity, Ref, ReplacementIR, RuleModIR, StaticIR, StepIR, TokenSpec, TriggerIR,
 } from '../ir.js';
 import { KEYWORDS } from '../keywords.js';
 import type { Step } from '../state.js';
@@ -420,6 +420,19 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       return one(refText(s.what) + ' ' + words + (s.dur === 'nextUntap' ? " during its controller's next untap step" : s.dur === 'untilEOT' ? ' this turn' : durText(s.dur)));
     }
     case 'transform': return one('transform ' + refText(s.what));
+    case 'loseGame': return one(PLAYER_WORDS[s.who] + (s.who === 'you' ? ' lose' : ' loses') + ' the game');
+    case 'winGame': return one(PLAYER_WORDS[s.who] + (s.who === 'you' ? ' win' : ' wins') + ' the game');
+    case 'playerRule': {
+      const r = s.rule;
+      if (r.k === 'extraLandDrops') return one(r.n === 1 ? 'you may play an additional land this turn' : 'you may play ' + r.n + ' additional lands this turn');
+      if (r.k === 'costChange') return one(costChangeText(r, true).replace(/^[A-Z]/, (ch) => ch.toLowerCase()));
+      const when = s.dur === 'untilEOT' ? ' this turn' : durText(s.dur);
+      if (r.k === 'playerCant') {
+        const group = GROUP_WORDS[s.who];
+        return one((s.who === 'you' ? 'you' : s.who === 'eachOpponent' ? 'your opponents' : group !== undefined ? 'players' : PLAYER_WORDS[s.who]) + ' ' + playerCantText(r, group === undefined) + when);
+      }
+      return one(ruleText(r).replace(/^[A-Z]/, (ch) => ch.toLowerCase()) + when);
+    }
     case 'if': return one('if ' + conditionText(s.cond) + ', ' + chainText(s.then.steps) + (s.otherwise ? '. Otherwise, ' + chainText(s.otherwise.steps) : ''));
   }
 }
@@ -649,6 +662,21 @@ function staticText(mods: readonly StaticIR[]): string {
         i = j;
         continue;
       }
+      if (r.k === 'playerCant') {
+        // "Your opponents can't cast spells or activate abilities"; "You can't lose the game, and your opponents can't win the game".
+        let text = ruleText(r);
+        let j = i + 1;
+        for (; j < mods.length; j++) {
+          const n = mods[j] as StaticIR;
+          if (!('rule' in n) || n.rule.k !== 'playerCant') break;
+          const more = playerCantText(n.rule, false);
+          if (n.rule.who === r.who && more.startsWith("can't ")) text += ' or ' + more.slice(6);
+          else text += ', and ' + ruleText(n.rule).replace(/^[A-Z]/, (ch) => ch.toLowerCase());
+        }
+        sentences.push(text);
+        i = j;
+        continue;
+      }
       sentences.push(ruleText(r));
       i++;
       continue;
@@ -704,7 +732,12 @@ function ruleText(r: Extract<StaticIR, { rule: unknown }>['rule']): string {
   switch (r.k) {
     case 'extraLandDrops': return r.n === 1 ? 'You may play an additional land on each of your turns' : 'You may play ' + (NUMBER_NAMES[r.n] ?? r.n) + ' additional lands on each of your turns';
     case 'maxHandSize': return r.n === null ? 'You have no maximum hand size' : 'Your maximum hand size is ' + r.n;
-    case 'costChange': return cap(filterText({ ...r.spells, zone: 'stack' }, true)) + (r.who === 'you' ? ' you cast' : ' your opponents cast') + ' cost ' + r.delta.map(symbolText).join('') + (r.reduce ? ' less' : ' more') + ' to cast';
+    case 'costChange': return costChangeText(r, false);
+    case 'playerCant': return GROUP_WORDS[r.who as 'you'] === undefined ? PLAYER_WORDS[r.who] + ' ' + playerCantText(r, true) : GROUP_WORDS[r.who as 'you'] + ' ' + playerCantText(r, false);
+    case 'objectCant': return objectCantText(r);
+    case 'lifeCantChange':
+      if (r.who !== 'you') return "Players' life totals can't change";
+      return r.exceptCombatDamage ? "Your life total can't be reduced by sources other than combat damage" : "Your life total can't change";
     case 'castFrom':
       if (r.cards.nameIsSelf) return 'You may cast ~ from your ' + r.zone;
       if (r.zone === 'library') return 'You may cast ' + filterText({ ...r.cards, zone: 'stack' }, true) + ' from the top of your library';
@@ -714,6 +747,61 @@ function ruleText(r: Extract<StaticIR, { rule: unknown }>['rule']): string {
     case 'additionalCost': return 'As an additional cost to cast ~, ' + costText(r.cost).replace(/^[A-Z]/, (ch) => ch.toLowerCase());
     default: return r.k;
   }
+}
+
+/** The players a static rule is about, as a sentence starts. */
+const GROUP_WORDS: Readonly<Partial<Record<PlayerRef, string>>> = { you: 'You', eachOpponent: 'Your opponents', eachPlayer: 'Players' };
+
+/** "can't gain life", "can't cast more than one spell each turn"; one: said of a single player ("has hexproof"). */
+function playerCantText(r: Extract<RuleModIR, { k: 'playerCant' }>, one: boolean): string {
+  switch (r.what) {
+    case 'gainLife': return "can't gain life";
+    case 'drawCards': return r.limitPerTurn === undefined ? "can't draw cards" : "can't draw more than " + r.limitPerTurn + (r.limitPerTurn === 1 ? ' card' : ' cards') + ' each turn';
+    case 'search': return "can't search libraries";
+    case 'getCounters': return "can't get " + (r.counterKind ?? 'any') + ' counters';
+    case 'cast':
+      if (r.limitPerTurn !== undefined) return "can't cast more than " + r.limitPerTurn + (r.limitPerTurn === 1 ? ' spell' : ' spells') + ' each turn';
+      return "can't cast " + filterText({ ...r.filter, zone: 'stack' }, true);
+    case 'activate': return "can't activate abilities" + (r.filter ? ' of ' + filterText(r.filter, true) : '');
+    case 'playLand': return r.from ? "can't play lands from graveyards" : "can't play lands";
+    case 'loseGame': return "can't lose the game";
+    case 'winGame': return "can't win the game";
+    case 'gainControl': return "can't gain control of permanents you own";
+    case 'beTargeted': return (one ? 'has ' : 'have ') + (r.by === 'opponents' ? 'hexproof' : 'shroud');
+  }
+}
+
+/** What follows the objects a rule is about: "can't be sacrificed". */
+function objectCantText(r: Extract<RuleModIR, { k: 'objectCant' }>): string {
+  switch (r.what) {
+    case 'beSacrificed': return "can't be sacrificed";
+    case 'getCounters': return r.counterKind === undefined ? "can't have counters put on them" : "can't get " + r.counterKind + ' counters';
+    case 'beCountered': return "can't be countered";
+    case 'beTargeted': {
+      const theirs = r.by?.who !== 'anyone';
+      if (r.by?.spells === undefined) return "can't be the target of spells or abilities" + (theirs ? ' your opponents control' : '');
+      const { colors, ...rest } = r.by.spells;
+      if (colors && colors.length > 1 && Object.keys(rest).length === 0) return "can't be the target of " + colors.map((c) => COLOR_NAMES[c]).join(' or ') + ' spells' + (theirs ? ' your opponents control' : '');
+      return "can't be the target of " + filterText({ ...r.by.spells, zone: 'stack', ...(theirs ? { controller: 'opponent' as const } : {}) }, true);
+    }
+  }
+}
+
+/** A cost change (CR 601.2f); turn: one made by an effect for the turn. */
+function costChangeText(r: Extract<RuleModIR, { k: 'costChange' }>, turn: boolean): string {
+  const spells = filterText({ ...r.spells, zone: 'stack' }, r.nth === undefined);
+  const cast = r.who === 'you' ? ' you cast' : r.who === 'eachOpponent' ? ' your opponents cast' : '';
+  const subject = r.self ? '~ costs' : r.nth !== undefined ? 'The first ' + spells + ' you cast each turn costs' : cap(spells) + cast + (turn && cast !== '' ? ' this turn' : '') + ' cost';
+  const dir = r.reduce ? ' less' : ' more';
+  const amount = r.delta.map(symbolText).join('');
+  const end = turn && cast === '' ? ' this turn' : '';
+  const per = r.per;
+  if (per === undefined) return subject + ' ' + amount + dir + ' to cast' + end;
+  if (typeof per === 'object' && 'targets' in per) return subject + ' ' + amount + dir + ' to cast for each target beyond the first';
+  if (typeof per === 'object' && 'happened' in per && per.happened === 'spell') return subject + ' ' + amount + dir + ' to cast for each spell you have already cast this turn';
+  if (typeof per === 'object' && 'countersOn' in per) return subject + ' ' + amount + dir + ' to cast for each ' + per.kind + ' counter on ' + (per.countersOn.t === 'self' ? '~' : 'it');
+  if (typeof per === 'object' && 'count' in per) return subject + ' ' + amount + dir + ' to cast for each ' + filterText(per.count);
+  return subject + ' X' + dir + ' to cast, where X is ' + quantityText(per);
 }
 
 function replacementText(r: ReplacementIR): string {
@@ -772,6 +860,7 @@ export function explainAbility(a: AbilityIR): string {
     }
     case 'static': {
       const body = staticText(a.mods);
+      if (a.zone === 'stack') return 'As long as ~ is on the stack, ' + body.charAt(0).toLowerCase() + body.slice(1) + '.';
       return (a.cond ? body + ' as long as ' + conditionText(a.cond) : body) + '.';
     }
     case 'replacement': return replacementText(a.rep) + '.';

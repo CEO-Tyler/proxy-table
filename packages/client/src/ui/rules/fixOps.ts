@@ -179,6 +179,7 @@ export const FIX_FORMS: { [K in FixKind]?: FixForm } = {
   setStep: { label: 'Go to a step', group: 'The game', fields: [{ key: 'step', label: 'Step', kind: 'step', initial: 'main1' }, { key: 'active', label: "Whose turn (none: as it is)", kind: 'seatOrNone', initial: null }] },
   setPriority: { label: 'Give priority to a player', group: 'The game', fields: [{ key: 'seat', label: 'Player (none: nobody)', kind: 'seatOrNone' }] },
   reaskPrompt: { label: 'Ask the waiting question again', group: 'The game', fields: [] },
+  undoVerdict: { label: 'Take back a win or loss', group: 'The game', fields: [] },
   endGame: { label: 'End the game', group: 'The game', fields: [{ key: 'winners', label: 'Winners (none: a draw)', kind: 'seats', initial: [] }] },
 };
 

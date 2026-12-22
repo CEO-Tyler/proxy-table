@@ -5,6 +5,7 @@ import * as costs from '../costs.js';
 import type { CostIR, StepIR } from '../ir.js';
 import type { CardLibrary } from '../library.js';
 import { planPayment } from '../payment.js';
+import { ruledUncounterable } from '../playerRules.js';
 import type { Answer } from '../prompts.js';
 import { removeFromStack } from '../stack.js';
 import type { GameState, ObjId, Seat } from '../state.js';
@@ -16,7 +17,8 @@ import { askFor, objectsOf, players } from './context.js';
 
 /** CR 101.2: whether the spell says it can't be countered (a rule on the spell itself). */
 export function cantBeCountered(state: GameState, lib: CardLibrary, id: ObjId): boolean {
-  return chars(state, lib, id).abilities.some((a) => a.ir.kind === 'static' && a.ir.mods.some((m) => 'rule' in m && m.rule.k === 'cantBeCountered'));
+  return chars(state, lib, id).abilities.some((a) => a.ir.kind === 'static' && a.ir.mods.some((m) => 'rule' in m && m.rule.k === 'cantBeCountered'))
+    || ruledUncounterable(state, lib, id);   // "spells can't be countered" of another object
 }
 
 /** Whether a seat could pay a cost right now, without choosing anything (the quick check behind the question). */

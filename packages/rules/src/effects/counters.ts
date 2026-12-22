@@ -4,6 +4,7 @@ import { clone } from '../clone.js';
 import { emit } from '../events.js';
 import type { Answer, Prompt } from '../prompts.js';
 import type { GameState, ObjId, Seat, Target } from '../state.js';
+import { countersForbidden, rulesInForce } from '../playerRules.js';
 import { countersOn, findObject, getObject, isPlaying } from '../state.js';
 import type { Out, Run, StepOf } from './context.js';
 import { MANUAL, askFor, chosenOf, objectsOf, playersOfRef, quantity, whole } from './context.js';
@@ -22,8 +23,11 @@ export function counters(run: Run, step: StepOf<'counters'>): Out {
   const n = whole(quantity(run, step.n));
   if (n === null) return MANUAL('Put or remove the counters (the engine could not work out how many).');
   const ids = objectsOf(run, step.on);
-  for (const id of ids) changeCounters(state, { obj: id }, step.kind, step.remove ? -n : n);
-  for (const seat of playersOfRef(run, step.on)) changeCounters(state, { player: seat }, step.kind, step.remove ? -n : n);
+  // CR 614.17, 101.2: counters a rule in force says can't be put there are not put.
+  const force = step.remove ? [] : rulesInForce(state, run.lib);
+  const may = (on: Target): boolean => step.remove === true || !countersForbidden(state, run.lib, on, step.kind, force);
+  for (const id of ids) if (may({ obj: id })) changeCounters(state, { obj: id }, step.kind, step.remove ? -n : n);
+  for (const seat of playersOfRef(run, step.on)) if (may({ player: seat })) changeCounters(state, { player: seat }, step.kind, step.remove ? -n : n);
   if (ids.length > 0) memo.them = ids;
   return 'next';
 }
@@ -84,14 +88,16 @@ export function proliferate(run: Run, answers: readonly Answer[] | null): Out {
   const asked = memo.scr as { from: ObjId[]; seats: Seat[] };
   const offset = asked.from.length > 0 ? 1 : 0;
   const chosen = offset === 1 ? [...new Set(chosenOf([...answers], 0))].filter((id) => asked.from.includes(id) && findObject(state, id) !== undefined) : [];
-  for (const id of chosen) for (const kind of kinds(getObject(state, id).counters)) changeCounters(state, { obj: id }, kind, 1);
+  const force = rulesInForce(state, run.lib);
+  const may = (on: Target, kind: string): boolean => !countersForbidden(state, run.lib, on, kind, force);
+  for (const id of chosen) for (const kind of kinds(getObject(state, id).counters)) if (may({ obj: id }, kind)) changeCounters(state, { obj: id }, kind, 1);
   asked.seats.forEach((seat, k) => {
     const a = answers[offset + k];
     if (a?.k !== 'yesNo' || !a.yes) return;
     const p = state.players[seat];
     if (!p) return;
-    if (p.poison > 0) changeCounters(state, { player: seat }, 'poison', 1);
-    for (const kind of kinds(p.counters)) changeCounters(state, { player: seat }, kind, 1);
+    if (p.poison > 0 && may({ player: seat }, 'poison')) changeCounters(state, { player: seat }, 'poison', 1);
+    for (const kind of kinds(p.counters)) if (may({ player: seat }, kind)) changeCounters(state, { player: seat }, kind, 1);
   });
   memo.them = chosen;
   return 'next';

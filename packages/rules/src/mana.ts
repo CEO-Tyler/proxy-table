@@ -19,6 +19,7 @@ import type { AbilityOf, ObjectFilter, Quantity, SpendRestrictionIR } from './ir
 import type { CardLibrary, DefKey } from './library.js';
 import type { Derived, GameObject, GameState, ManaType, ManaUnit, ObjId, Seat } from './state.js';
 import { COLORS, findObject, hasKeyword, isSummoningSick, makeMoveRequest, playerOf } from './state.js';
+import { activateForbidden, cantBeSacrificed, lifeLocked } from './playerRules.js';
 import { moveObject } from './zones.js';
 
 export function refuse(reason: string): Refusal {
@@ -211,6 +212,11 @@ export function checkActivation(state: GameState, lib: CardLibrary, seat: Seat, 
   if ((info.tap || info.untap) && sickForTap(state, obj, d)) return refuse(d.name + ' came under your control this turn, so it cannot use {T} yet.');
   if (info.oncePerTurn && obj.usedAbilities.includes(index)) return refuse('That ability was already used this turn.');
   if (info.life > playerOf(state, seat).life) return refuse('You do not have enough life.');
+  // CR 602.5, 605.1a, 101.2: rules in force about activating, paying life (CR 119.8) and sacrificing (CR 614.17b).
+  const banned = activateForbidden(state, lib, seat, d);
+  if (banned !== null) return refuse(banned);
+  if (info.life > 0 && lifeLocked(state, lib, seat, 'lose', 'payment')) return refuse("Your life total can't change, so you can't pay life.");
+  if (info.sacrificeSelf && cantBeSacrificed(state, lib, id)) return refuse(d.name + " can't be sacrificed.");
   for (const c of info.removeCounters) if ((obj.counters[c.kind] ?? 0) < c.n) return refuse(d.name + ' does not have enough ' + c.kind + ' counters.');
   return { ok: true, obj, d, info };
 }

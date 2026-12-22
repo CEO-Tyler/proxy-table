@@ -147,6 +147,8 @@ function payWindow(c: Ctx, b: Extract<Prompt['body'], { k: 'pay' }>): (HTMLEleme
         h('span.r-pay-pips', null, ...pips.map((p) => pip(p.text, p.c, p.covered ? 'covered' : 'owed')), pips.length === 0 ? h('span.muted', null, 'no mana') : null),
         other && other !== 'nothing' ? h('span.r-pay-other', null, '+ ' + other) : null,
       ),
+      // CR 601.2f: what changed the cost, so that a total that differs from the card is no surprise.
+      b.changes && b.changes.length > 0 ? h('div.r-pay-row.r-pay-changes', null, h('span.r-pay-label', null, 'Changed'), h('span.r-pay-changes-text', null, b.changes.join('; '))) : null,
       h(
         'div.r-pay-row.r-pay-pool',
         null,

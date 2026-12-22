@@ -49,7 +49,9 @@ export type PromptBody =
    * CR 601.2g-h: pay a cost. plan is the engine's proposal, null when it found none. While this
    * prompt is up the player may activate mana abilities (CR 605.3a) or cancel (CR 734.1).
    */
-  | { k: 'pay'; cost: CostIR; plan: PaymentPlan | null }
+  | { k: 'pay'; cost: CostIR; plan: PaymentPlan | null;
+      /** What changed the cost of the spell being paid for, each in words ("{1} less (Sky Warden)"), CR 601.2f; absent when nothing did. */
+      changes?: string[] }
   /** CR 603.3b: order the triggers you control that are going on the stack; the first answered goes on first (resolves last). */
   | { k: 'orderTriggers'; items: TriggerOption[] }
   /** CR 508.1: declare attackers. must lists creatures required to attack if able (508.1d). */

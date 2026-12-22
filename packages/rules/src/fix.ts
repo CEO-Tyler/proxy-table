@@ -184,6 +184,7 @@ function problem(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): str
       if (op.seat === null) return null;
       return c.seat(op.seat) ?? (isPlaying(state, op.seat) ? null : 'That player is out of the game.');
     case 'reaskPrompt': return state.pending ? null : 'No question is waiting.';
+    case 'undoVerdict': return state.verdict?.applied && state.verdict.checkpoint ? null : 'There is no win or loss by an effect to take back (it can be taken back only until the game goes on).';
     case 'endGame':
       return Array.isArray(op.winners) && op.winners.every((s) => c.seat(s) === null) && new Set(op.winners).size === op.winners.length
         ? null : 'There is no such player.';
@@ -534,6 +535,7 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
       if (waiting) pushTask(state, { ...waiting, stage: Math.max(0, waiting.stage - 1) });
       return;
     }
+    case 'undoVerdict': undoVerdict(state); return;
     case 'endGame':
       // CR 104.4a: no winner is a draw.
       state.result = { winners: [...op.winners].sort((a, b) => a - b), draw: op.winners.length === 0 };
@@ -541,6 +543,27 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
       emit(state, 'public', { k: 'gameOver', winners: [...state.result.winners], draw: state.result.draw });
       return;
   }
+}
+
+/**
+ * Goes back to the question of the last game-ending effect that was applied (the 'undoVerdict'
+ * fix): everything is as it was when the table was asked, and the question waits again. As with a
+ * cancelled cast (casting.rollbackCast), v and the event history are not put back.
+ */
+function undoVerdict(state: GameState): boolean {
+  const verdict = state.verdict;
+  if (!verdict || !verdict.applied || !verdict.checkpoint) return false;
+  const { v, events, eventSeq } = state;
+  const target = state as unknown as Record<string, unknown>;
+  for (const key of Object.keys(target)) delete target[key];
+  Object.assign(target, clone(verdict.checkpoint));
+  state.v = v;
+  state.events = events;
+  state.eventSeq = eventSeq;
+  state.triggerCursor = state.eventSeq;
+  // The question is open again.
+  state.verdict = { text: verdict.text, applied: false };
+  return true;
 }
 
 export const applyFix: FixModule['applyFix'] = (state, lib, seat, op) => {

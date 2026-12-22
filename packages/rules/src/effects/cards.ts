@@ -6,6 +6,8 @@ import type { StepIR } from '../ir.js';
 import { matchBody } from '../layers.js';
 import type { Answer, Prompt } from '../prompts.js';
 import type { MoveRequest, ObjId, Seat } from '../state.js';
+import { emit } from '../events.js';
+import { drawCards, searchForbidden } from '../playerRules.js';
 import { findObject, zoneList } from '../state.js';
 import * as zones from '../zones.js';
 import type { Out, Run, StepOf } from './context.js';
@@ -15,7 +17,7 @@ export function draw(run: Run, step: StepOf<'draw'>): Out {
   const { state, lib } = run;
   const n = whole(quantity(run, step.n));
   if (n === null) return MANUAL('Draw the cards (the engine could not work out how many).');
-  for (const seat of players(run, step.who, step.whoRef)) zones.draw(state, lib, seat, n);
+  for (const seat of players(run, step.who, step.whoRef)) drawCards(state, lib, seat, n);   // as far as the rules in force allow (CR 121.3)
   return 'next';
 }
 
@@ -133,6 +135,14 @@ export function search(run: Run, step: Extract<StepIR, { op: 'search' }>, answer
   const n = whole(quantity(run, step.n));
   if (seat === undefined) return 'next';
   if (n === null) return MANUAL('Search the library (the engine could not work out for how many cards).');
+  // CR 701.23, 101.2: a player who can't search libraries finds nothing; the shuffle still happens.
+  if (searchForbidden(state, lib, seat)) {
+    emit(state, 'public', { k: 'note', text: 'Seat ' + (seat + 1) + " can't search libraries: a rule in force stops it." });
+    zones.shuffleLibrary(state, lib, seat);
+    dropShuffle(run);
+    memo.them = [];
+    return 'next';
+  }
   const library = [...zoneList(state, 'library', seat)];
   const fits = (): ObjId[] => allChars(state, lib, 'library')
     .filter((d) => d.owner === seat && matchBody(state, { ...step.filter, controller: 'any' }, d, seat, run.self)).map((d) => d.id);

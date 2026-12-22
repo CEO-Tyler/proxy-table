@@ -7,6 +7,7 @@ import { removeFromCombat } from '../combat.js';
 import { emit } from '../events.js';
 import type { CardLibrary } from '../library.js';
 import { getDef } from '../library.js';
+import { controlForbidden } from '../playerRules.js';
 import type { Answer } from '../prompts.js';
 import { protectedFrom } from '../rules.js';
 import type { GameState, ObjId } from '../state.js';
@@ -67,6 +68,7 @@ export function control(run: Run, step: StepOf<'control'>): Out {
     const o = getObject(state, id);
     const from = controllerOf(state, lib, o);
     if (from === run.you) continue;
+    if (controlForbidden(state, lib, o, run.you)) continue;   // CR 101.2: "opponents can't gain control of permanents you own"
     addEffect(run, '2', [id], { k: 'control', to: run.you }, step.dur);
     // CR 302.6, 506.4: under new control it is summoning sick and leaves combat.
     o.controlSinceTurn = state.turn.number;
