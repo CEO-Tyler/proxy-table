@@ -214,7 +214,9 @@ export type StepIR =
   | { op: 'chooses'; who: PlayerRef; whoRef?: Ref; filter: ObjectFilter; n: Quantity }
   /** whenYouDo: a reflexive triggered ability (CR 603.12), put on the stack when the player did it. */
   | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR; whenYouDo?: EffectIR; ifYouDont?: EffectIR }
-  | { op: 'delayed'; when: TriggerIR; body: EffectIR }                                    // CR 603.7
+  | { op: 'delayed'; when: TriggerIR; body: EffectIR;
+      /** "When ... this turn": it triggers every time until the turn ends, not once (CR 603.7b). */
+      dur?: 'untilEOT' }                                                                  // CR 603.7
   | { op: 'attach'; what: Ref; to: Ref }                                                  // CR 701.3
   /** One step the compiler could not read inside an otherwise read ability: makes it 'partial'. */
   | { op: 'manual'; text: string };
@@ -343,7 +345,16 @@ export interface TriggerIR {
   ev: 'enters' | 'dies' | 'leaves' | 'attacks' | 'blocks' | 'dealsDamage' | 'dealtDamage' | 'cast' | 'step'
     | 'becomesTarget' | 'draws' | 'gainsLife' | 'mills' | 'tapped' | 'becomesBlocked' | 'untapped' | 'transforms'
     /** A chapter of the Saga itself: its lore counters reached one of chapters (CR 714.2b). */
-    | 'chapter';
+    | 'chapter'
+    /**
+     * More events. sacrificed: a player sacrificed a permanent (CR 701.21). discards: a card was
+     * discarded (CR 701.9). countersPut and counterRemoved: counters went on or came off a permanent
+     * (CR 122.1, 122.6). exiled: an object was put into exile (CR 406). leavesGraveyard and
+     * putIntoGraveyard: a card left or reached a graveyard (CR 404). losesLife: CR 119.3.
+     * activates: a player activated an ability, mana abilities included (CR 602.2, 605.1a).
+     * playsLand: CR 305.1.
+     */
+    | 'sacrificed' | 'discards' | 'countersPut' | 'counterRemoved' | 'exiled' | 'leavesGraveyard' | 'putIntoGraveyard' | 'losesLife' | 'activates' | 'playsLand';
   filter?: ObjectFilter;
   step?: Step;
   whose?: 'your' | 'each' | 'opponent';
@@ -370,6 +381,31 @@ export interface TriggerIR {
   damagedInCombat?: true;
   /** The event is about the permanent the source is attached to ("equipped creature", "enchanted creature"). */
   subject?: 'attached';
+  /**
+   * Other events that trigger the same ability ("dies or is exiled", "you cast a spell or a creature
+   * you control attacks"). One event triggers it once, whichever of them it fits (CR 603.2c).
+   */
+  or?: TriggerIR[];
+  /** The zone the object came from: "enters from exile", "cast from exile", "exiled from a graveyard", "put into a graveyard from a library". */
+  from?: ZoneName[];
+  /** With from: that zone is the ability's controller's own ("enters from your hand"). */
+  fromWhose?: 'your';
+  /**
+   * How many creatures that player attacks with at once, or blocks with for a blocks event
+   * ("attack with three or more Athletes", CR 508.1, 509.1): with oneOrMore the ones that fit
+   * filter are counted, and with defender only those attacking that player.
+   */
+  attackers?: [Comparison, number];
+  /** "~ and at least two other creatures attack": how many other creatures attack with the subject (CR 508.1). */
+  alongside?: [Comparison, number];
+  /** For attacks: the player attacked is the ability's controller, or is another player ("attacks a player other than you", CR 506.2). */
+  defender?: 'you' | 'notYou';
+  /** Damage events: only damage that is not combat damage (CR 120.2). */
+  noncombat?: true;
+  /** For countersPut and counterRemoved: only counters of this kind. */
+  counter?: string;
+  /** Only an event in the controller's own turn, or in another player's; said per event of a list ("cast a spell during an opponent's turn or attack ..."). */
+  turn?: 'your' | 'notYours';
 }
 
 /** What a static ability does: a characteristic change in one layer (CR 613.1), or a rule change (CR 613.11). */

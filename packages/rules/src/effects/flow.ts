@@ -57,12 +57,12 @@ export function reflexive(run: Run, step: StepOf<'_reflexive'>): Out {
 
 export function delayed(run: Run, step: StepOf<'delayed'>): Out {
   const { state, memo } = run;
-  // CR 603.7: it triggers once, at the next such moment.
+  // CR 603.7: it triggers once, at the next such moment; with "this turn", every time until the turn ends (603.7b).
   const bindings = clone(run.st.bindings);
   if (memo.them[0] !== undefined) bindings.it = { obj: memo.them[0] };
   state.delayed.push({
     id: newId(state, 'd', (id) => state.delayed.some((d) => d.id === id)), created: state.eventSeq, controller: run.you, source: run.self,
-    when: clone(step.when), effect: clone(step.body), bindings, once: true, duration: 'permanent', confidence: run.st.confidence,
+    when: clone(step.when), effect: clone(step.body), bindings, once: step.dur === undefined, duration: step.dur === 'untilEOT' ? 'untilEOT' : 'permanent', confidence: run.st.confidence,
     text: describe(step.body),
   });
   return 'next';
