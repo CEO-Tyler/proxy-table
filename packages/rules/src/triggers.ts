@@ -262,7 +262,7 @@ export function condition(state: GameState, lib: CardLibrary, c: ConditionIR, ct
     }
     // Only the resolving effect knows what its last instruction did (effects/flow.ts).
     case 'couldNot': case 'unpaid': return null;
-    case 'result': case 'dealtThisWay': return null;
+    case 'result': case 'dealtThisWay': case 'spentFrom': return null;
     // CR 702.33d-e: the spell itself, or the permanent it became; of anything else it is not said.
     case 'kicked': return ctx.source === null ? null : wasKicked(findObject(state, ctx.source));
     case 'manual': return null;
@@ -515,6 +515,9 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null, around: Arou
       const subject = find(b.source);
       return [{ ...base, ev: 'activates', subject, player: b.seat, bindings: { player: { player: b.seat }, ...(subject ? { it: { obj: b.source } } : {}) } }];
     }
+    case 'prevented':
+      // A shield that is used up prevented damage (CR 615.13): only the delayed trigger made for that shield listens (when.objs).
+      return [{ ...base, ev: 'prevented', subject: null, player: 'player' in b.to ? b.to.player : null, was: b.shield, bindings: {} }];
     case 'landPlayed': {
       // CR 305.1.
       const subject = find(b.obj);

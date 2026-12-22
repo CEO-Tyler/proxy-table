@@ -185,6 +185,7 @@ const suffix: P<Suffix> = alt<P<Suffix>[]>(
   map(seq(word('without'), keywordName), ([, kw]) => ({ not: { keyword: kw as KeywordId } })),
   map(lit('(in|from) your graveyard'), () => ({ zone: 'graveyard' as const, controller: 'you' as const })),
   map(lit('(in|from) a graveyard'), () => ({ zone: 'graveyard' as const })),
+  map(lit("(in|from) an opponent's graveyard"), () => ({ zone: 'graveyard' as const, controller: 'opponent' as const })),
   map(lit('(in|from) your hand'), () => ({ zone: 'hand' as const, controller: 'you' as const })),
   map(lit('on the battlefield'), () => ({ zone: 'battlefield' as const })),
   map(lit('other than ~'), () => ({ other: true as const })),

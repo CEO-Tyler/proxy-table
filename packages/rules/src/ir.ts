@@ -173,7 +173,18 @@ export type StepIR =
    * A payment inside an effect (CR 118.12). The player may pay cost: if they do, then is carried
    * out, otherwise otherwise is ("you may pay {2}. If you do, ..."; "... unless that player pays {1}").
    */
-  | { op: 'pay'; who: PlayerRef; whoRef?: Ref; cost: CostIR; then?: EffectIR; otherwise?: EffectIR }
+  | { op: 'pay'; who: PlayerRef; whoRef?: Ref; cost: CostIR; then?: EffectIR; otherwise?: EffectIR;
+      /** What the {X} of cost stands for, worked out as the payment is offered ("pay {X}, where X is ...", CR 107.3c). */
+      x?: Quantity;
+      /** "unless all players pay a combined cost of {5}": the players of who pay it between them, each what they offer in turn order (CR 101.4). */
+      together?: true;
+      /**
+       * "Each opponent may pay {2}. For each opponent who doesn't, ...": every player of who decides, in
+       * turn order and before anything happens (CR 101.4); then is carried out once for each who paid
+       * and otherwise once for each who did not, "that player" being that one. A cost of nothing is a
+       * plain choice ("each opponent may have you draw a card").
+       */
+      each?: true }
   /**
    * Look at (reveal: show everyone) the top n cards of a library; put up to take of them (matching
    * filter, when given) into to, and the rest on the bottom, on top or into the graveyard (CR 701.20).
@@ -215,6 +226,10 @@ export type StepIR =
       /** "distribute n counters among ...": as damage.divide (CR 601.2d); on is one target requirement. */
       divide?: true }                                                                     // CR 122
   | { op: 'token'; spec: TokenSpec; n: Quantity; under?: PlayerRef; tapped?: true; attacking?: true;
+      /** "attacking defending player": with attacking, the player the source attacks, never a planeswalker or battle it attacks (CR 508.4, 506.2). */
+      attackingPlayer?: true;
+      /** "create a ... token attached to target creature": the token enters attached to it (CR 303.4f, 301.5). */
+      attachTo?: Ref;
       /** The targeted player of under ("target player creates ..."), like whoRef. */
       underRef?: Ref }                                                                    // CR 111
   | { op: 'pump'; what: Ref; p: Quantity; t: Quantity; dur: Duration }
@@ -227,7 +242,13 @@ export type StepIR =
    * "Prevent all (combat) damage that would be dealt this turn" (CR 615.1): to what, by what, or
    * to and by what (side 'both'); to and by everything when what is absent.
    */
-  | { op: 'prevent'; combat?: true; what?: Ref; side?: 'to' | 'by' | 'both' }
+  | { op: 'prevent'; combat?: true; what?: Ref; side?: 'to' | 'by' | 'both';
+      /** "Prevent the next 3 damage": a shield that is used up as it prevents (CR 615.7); every damage when absent. */
+      n?: Quantity;
+      /** Damage that would be dealt to these players ("to you"); what may name player targets too ("any target"). */
+      player?: PlayerRef;
+      /** With player: "to you and/or permanents you control", one shield for the player and everything they control. */
+      andPermanents?: true }
   /**
    * "Flip a coin. If you win the flip, ... If you lose the flip, ...": the controller flips (CR 705).
    * n: "flip a coin three times", that many flips. The flips won are the 'flipsWon' binding
@@ -308,7 +329,7 @@ export type StepIR =
    * ("put a land card from your hand onto the battlefield").
    */
   | { op: 'chooses'; who: PlayerRef; whoRef?: Ref; filter: ObjectFilter; n: Quantity;
-      /** "up to two": fewer may be chosen, also none. */
+      /** "up to two", "up to one creature they control": fewer may be chosen, also none; of a group, each player may. */
       upTo?: true;
       /**
        * Among objects whoever controls them ("tap up to two creatures", "choose a creature an opponent
@@ -337,8 +358,11 @@ export type StepIR =
   | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR; whenYouDo?: EffectIR; ifYouDont?: EffectIR }
   | { op: 'delayed'; when: TriggerIR; body: EffectIR;
       /** "When ... this turn": it triggers every time until the turn ends, not once (CR 603.7b). */
-      /** The trigger watches only the permanents the damage instruction before it dealt damage to ("if that creature dies this way", CR 603.7c). */
-      watch?: 'damaged';
+      /**
+       * The trigger watches only the permanents the damage instruction before it dealt damage to ("if that creature dies this way", CR 603.7c),
+       * or ('shield') only the prevention shield the instruction before it made ("when damage is prevented this way", CR 615.13).
+       */
+      watch?: 'damaged' | 'shield';
       /** How long it waits: this turn, or ('check') only until state-based actions are next checked, which is when damage destroys (CR 704.5g, 120.6). Absent: until it triggers once. */
       dur?: 'untilEOT' | 'check' }                                    // CR 603.7
   | { op: 'attach'; what: Ref; to: Ref }                                                  // CR 701.3
@@ -487,7 +511,13 @@ export type Quantity =
   /** "for each player being attacked": the players the controller's creatures are attacking now (CR 506.2, 508.1b). */
   | { players: 'attacked' }
   /** In a cost change on the spell itself: its targets beyond the first ("for each target beyond the first", CR 601.2f). */
-  | { targets: 'beyondFirst' };
+  | { targets: 'beyondFirst' }
+  /**
+   * Mana spent (CR 106.4, 601.2h): of that type, or of any. of 'this': to cast this spell or to
+   * activate this ability; 'source': to cast the permanent that is the source ("the amount of
+   * mana spent to cast it" in an enters ability), which is nothing when it was not cast.
+   */
+  | { spent: Color | 'C' | 'any'; of: 'this' | 'source' };
 
 /** A condition: an intervening "if" (CR 603.4) or "as long as" (CR 611.3a). */
 /** What the turn's log counts (state.ts TurnLog). */
@@ -555,6 +585,8 @@ export type ConditionIR =
   | { c: 'result'; of: ResultOf; filter?: ObjectFilter; n?: [Comparison, number]; paid?: true }
   /** "If an opponent is dealt 6 or more damage this way": one such player was, by the damage instruction before (CR 120.3). */
   | { c: 'dealtThisWay'; who: 'anOpponent' | 'aPlayer' | 'you'; n: [Comparison, number] }
+  /** "If you spent mana from a Treasure to activate this ability": mana that such a permanent produced paid for it (CR 106.4, 601.2h). of as in Quantity spent. */
+  | { c: 'spentFrom'; filter: ObjectFilter; of: 'this' | 'source' }
   /**
    * "If this spell was kicked", "if it was kicked" (CR 702.33d): said of the spell itself, or of the
    * permanent it became. not: "if it wasn't kicked". In a spell's own instructions the answer is
@@ -584,7 +616,9 @@ export interface TriggerIR {
      * activates: a player activated an ability, mana abilities included (CR 602.2, 605.1a).
      * playsLand: CR 305.1.
      */
-    | 'sacrificed' | 'discards' | 'countersPut' | 'counterRemoved' | 'exiled' | 'leavesGraveyard' | 'putIntoGraveyard' | 'losesLife' | 'activates' | 'playsLand';
+    | 'sacrificed' | 'discards' | 'countersPut' | 'counterRemoved' | 'exiled' | 'leavesGraveyard' | 'putIntoGraveyard' | 'losesLife' | 'activates' | 'playsLand'
+    /** A prevention shield prevented damage (CR 615.13); only in the delayed trigger an effect makes for its own shield (objs holds the shield's id). */
+    | 'prevented';
   filter?: ObjectFilter;
   step?: Step;
   whose?: 'your' | 'each' | 'opponent';
@@ -759,7 +793,9 @@ export type CombatRuleIR =
 export type SpendRestrictionIR =
   | { k: 'spells'; filter?: ObjectFilter }
   | { k: 'abilities'; filter?: ObjectFilter }
-  | { k: 'spellsOrAbilities'; filter: ObjectFilter }
+  | { k: 'spellsOrAbilities'; filter: ObjectFilter;
+      /** "to cast artifact spells or activate abilities": the abilities may be of any source; only the spells must fit filter. */
+      anyAbility?: true }
   | { k: 'manual'; text: string };
 
 // ---------------------------------------------------------------------------------------------

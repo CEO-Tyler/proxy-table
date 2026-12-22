@@ -192,6 +192,8 @@ export function maySpend(unit: ManaUnit, target: PayTarget | null): boolean {
   const fits = (filter: ObjectFilter | undefined): boolean => filter === undefined || (target.d !== null && matchesFilter(filter, target.d));
   if (r.k === 'spells') return target.kind === 'spell' && fits(r.filter);
   if (r.k === 'abilities') return target.kind === 'ability' && fits(r.filter);
+  // "to cast artifact spells or activate abilities": the abilities may be anything's.
+  if (r.anyAbility && target.kind === 'ability') return true;
   return fits(r.filter);
 }
 

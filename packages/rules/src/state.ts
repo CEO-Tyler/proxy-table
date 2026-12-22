@@ -267,6 +267,8 @@ export interface GameObject {
   commanderStays: boolean;
   /** Indexes (into Derived.abilities) of once-per-turn abilities already activated this turn (CR 606.3, 602.5b). */
   usedAbilities: number[];
+  /** The mana the spell this permanent was had been cast with, kept only when its own text asks about it (spent.ts, CR 106.4); absent otherwise. */
+  castMana?: ManaUnit[];
   /**
    * Markers of a permanent that last until it leaves the battlefield (a new object has none, CR
    * 400.7): 'renowned' (CR 702.112b), and 'kicked' for a permanent whose spell was kicked (CR
@@ -757,6 +759,14 @@ export interface PreventionShield {
   objs: ObjId[] | null;
   /** Damage dealt to the objects, by them, or either. */
   side: 'to' | 'by' | 'both';
+  /** A shield that is used up (CR 615.7): how much damage it still prevents. Absent: all of it. */
+  left?: number;
+  /** With left: what the shield is called by the delayed trigger that waits on it and in the 'prevented' event. */
+  id?: string;
+  /** With left: damage that would be dealt to these players is prevented too. */
+  seats?: Seat[];
+  /** With seats: and damage to the permanents those players control ("to you and/or permanents you control"). */
+  withPermanents?: true;
 }
 
 /** A delayed triggered ability (CR 603.7). */

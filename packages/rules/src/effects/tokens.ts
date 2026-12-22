@@ -8,6 +8,7 @@ import { tokenBaseName, tokenEntryFor } from '../tokenDefs.js';
 import type { CopiableValues, ObjId, Seat, StatValue, Target, TokenDef } from '../state.js';
 import { findObject, opponentsOf } from '../state.js';
 import * as zones from '../zones.js';
+import { attach } from './permanents.js';
 import type { Out, Run } from './context.js';
 import { MANUAL, objectsOf, players, quantity, whole } from './context.js';
 
@@ -86,8 +87,15 @@ export function makeTokens(run: Run, step: Extract<StepIR, { op: 'token' }>): Ou
       const src = state.turn.combat.attackers.find((a) => a.id === (run.self ?? run.st.source));
       const other = state.turn.combat.attackers[0];
       attacking = src?.target ?? (src ? { player: src.defender } : other ? { player: other.defender } : opponentsOf(state, seat)[0] !== undefined ? { player: opponentsOf(state, seat)[0] as Seat } : null);
+      // "attacking defending player": that player, also when the source attacks one of their planeswalkers or battles (CR 506.2).
+      if (step.attackingPlayer && src) attacking = { player: src.defender };
     }
     made.push(...zones.createToken(state, lib, def, seat, { n: Math.min(n, MAX_TOKENS, room), tapped: step.tapped === true, attacking }));
+  }
+  if (step.attachTo) {
+    // "a token attached to target creature" (CR 303.4f, 301.5): attached as it is made, where the rules allow.
+    const to = objectsOf(run, step.attachTo)[0];
+    if (to !== undefined) for (const id of made) attach(state, lib, id, to);
   }
   memo.them = made;
   return 'next';

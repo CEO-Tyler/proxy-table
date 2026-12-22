@@ -17,13 +17,16 @@ import type { Binding, ContinuousEffect, Derived, EffectDuration, GameObject, Ga
 import { apnapOrder, findObject, getObject, isPlaying, makeMoveRequest, opponentsOf, happened, stamp, zoneList } from '../state.js';
 import { syncTurnLog } from '../triggers.js';
 import * as zones from '../zones.js';
+import { manaSpent } from '../spent.js';
 import type { ResultLog } from './results.js';
 import { resultAmount, resultObjects } from './results.js';
 
 /** An instruction in the queue: the IR's own, or the reflexive trigger a "when you do" leaves behind (CR 603.12). */
 export type QStep = StepIR | { op: '_reflexive'; effect: EffectIR; text: string }
   /** The controller picks one of what of names; it becomes "it" for the instruction that follows (Ref oneOf, effects/pick.ts). */
-  | { op: '_pick'; of: Ref };
+  | { op: '_pick'; of: Ref }
+  /** "That player" for the instructions that follow is this one, or nobody (a payment each player decides on, effects/counterspells.ts). */
+  | { op: '_player'; binding: Binding | null };
 
 export interface Memo {
   obj: ObjId | null;
@@ -41,6 +44,8 @@ export interface Memo {
   did?: boolean | null;
   /** Whether the payment the last "counter ... unless" offered was made; null or absent when none was offered. */
   paid?: boolean | null;
+  /** The shield the last "prevent the next N damage" made (PreventionShield.id), for "when damage is prevented this way". */
+  shield?: string | null;
   /** What the instructions so far really did, for "this way" (results.ts). */
   res?: ResultLog;
   /** The cards a look or reveal of this resolution showed, and who could see each before (looks.ts): put back when it ends. */
@@ -344,6 +349,11 @@ export function quantity(run: Run, q: Quantity): number | null {
     return seats.size;
   }
   if ('targets' in q) return Math.max(0, run.st.targets.reduce((n, ts) => n + ts.length, 0) - 1);
+  if ('spent' in q) {
+    // CR 106.4, 601.2h: the mana this spell or ability, or the spell its source was, was paid with.
+    const units = manaSpent(run.state, run.obj, q.of);
+    return units === null ? null : units.filter((u) => q.spent === 'any' || u.type === q.spent).length;
+  }
   const b = run.st.bindings[q.bound];
   return b && 'n' in b ? b.n : null;
 }

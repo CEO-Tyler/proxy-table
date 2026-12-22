@@ -21,9 +21,14 @@ import { player } from './player.js';
 import { amount, count, equalTo, forEach, thatMany, whereX, withForEach } from './quantity.js';
 import { damageRecipient, eachRef, itRef, objectRef, target } from './target.js';
 import { carriedSubject, discardsHand, playerSacrifices, search, shuffle } from './thirdPerson.js';
-import { tokenPhrase } from './token.js';
+import { poolToken, tokenPhrase } from './token.js';
+import { ifYouDid, joinTokenFollowers } from './namedTokens.js';
 import { zoneMoves } from './zoneMove.js';
 import { moreClauses } from './others.js';
+import { subjectClauses } from './subjects.js';
+import { eachPlayerClauses, toldBefore } from './eachPlayer.js';
+import { preventNext, shieldTrigger, whenPrevented } from './shields.js';
+import { afterGroupPay, forEachWhoDoes, forEachWhoDoesnt, groupOffer, ifAnyoneDoes, ifNoOneDoes, unlessTogether } from './payments.js';
 import { combatClause, combatSentences, noPrevention, unpreventable } from './combatRules.js';
 import { lifeOfTargets, movesThisWay } from './thisWay.js';
 import { foldInstead } from './instead.js';
@@ -116,8 +121,10 @@ const damage: P<Steps> = longest(
 
 const create: P<Steps> = alt(
   // "its controller creates ...", "each opponent creates ...": the token is theirs (CR 111.2).
-  map(seq(opt(who), word('create', 'creates'), tokenPhrase), ([p, , r]) => {
-    const s: StepIR = { op: 'token', spec: r.spec, n: r.n, ...(p !== undefined && p !== 'you' ? { under: p } : {}), ...(r.tapped ? { tapped: true as const } : {}), ...(r.attacking ? { attacking: true as const } : {}) };
+  // (Tried second: "create Brass Lantern", a token card of the pool by its name alone.)
+  map(seq(opt(who), word('create', 'creates'), alt(tokenPhrase, poolToken)), ([p, , r]) => {
+    const s: StepIR = { op: 'token', spec: r.spec, n: r.n, ...(p !== undefined && p !== 'you' ? { under: p } : {}), ...(r.tapped ? { tapped: true as const } : {}), ...(r.attacking ? { attacking: true as const } : {}),
+      ...(r.attackingPlayer ? { attackingPlayer: true as const } : {}), ...(r.attachTo ? { attachTo: r.attachTo } : {}) };
     return one(s);
   }),
   // "a token that's a copy of target creature" (CR 707.2, 111.10).
@@ -379,6 +386,12 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   zoneMoves, sacrifice, fight, control, search, shuffle, attach, goad, playerSacrifices, oneShotRule, transform, choices,
   ...moreClauses,
   ...laterClauses,
+  // "~ also gains ...", "They gain ..." (subjects.ts).
+  lazy(() => longest(...subjectClauses)),
+  // "prevent the next 2 damage that would be dealt to you this turn" (shields.ts).
+  preventNext,
+  // "each player returns a creature they control to its owner's hand" (eachPlayer.ts).
+  ...eachPlayerClauses,
   ...chanceClauses,
   ...keywordActions, alsoDeals,
   ...libraryClauses,
@@ -418,7 +431,9 @@ const activateOnlyIf: P<ConditionIR> = alt(
 const PAYERS: readonly PlayerRef[] = ['you', 'thatPlayer', 'controllerOfIt', 'targetPlayer', 'targetOpponent', 'defendingPlayer'];
 /** "unless they pay": the player the sentence was about, who must be somebody (compile.ts settles "that player"). */
 const payer: P<PlayerRef> = alt(who, map(word('they'), () => 'thatPlayer' as const));
-const unlessPays: P<{ who: PlayerRef; cost: CostIR; they?: true }> = alt(
+const unlessPays: P<{ who: PlayerRef; cost: CostIR; they?: true; together?: true }> = alt(
+  // "unless all players pay a combined cost of {5}" (payments.ts).
+  unlessTogether,
   map(seq(word('unless'), who, word('pay', 'pays'), cost), ([, p, , c]) => (PAYERS.includes(p) ? { who: p, cost: c } : null)),
   map(seq(word('unless'), payer, word('pay'), cost), ([, p, , c]) => (PAYERS.includes(p) ? { who: p, cost: c, they: true as const } : null)),
 );
@@ -474,7 +489,7 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
     // "Target player discards two cards, then draws a card", "that player loses 3 life, searches
     // their library ..., then shuffles": the player of the clause before goes on (CR 608.2c). Tried
     // first: a verb in the third person with nobody named is never an order to you.
-    const subject = carriedSubject(before, verb, verb?.from ?? 0);
+    const subject = carriedSubject(toldBefore(steps), verb, verb?.from ?? 0);
     if (subject) {
       const t3 = [...t.slice(0, i), ...subject, ...t.slice(i)];
       const r3 = clause(t3, i, c);
@@ -570,6 +585,9 @@ function defineX(steps: StepIR[], q: Quantity): StepIR[] {
     if (Array.isArray(v)) return key === 'abilities' ? v : v.map((x) => put(x));
     if (typeof v !== 'object' || v === null) return v;
     if (isX(v)) return q;
+    // "pay {X}, where X is ...": the {X} of the cost is that amount (StepIR pay x, CR 107.3c).
+    const rec = v as Partial<Extract<StepIR, { op: 'pay' }>>;
+    if (rec.op === 'pay' && rec.x === undefined && (rec.cost?.mana ?? []).some((s) => s.kind === 'x')) return { ...Object.fromEntries(Object.entries(v).map(([k, x]) => [k, put(x, k)])), x: q };
     return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, put(x, k)]));
   };
   return put(steps) as StepIR[];
@@ -684,13 +702,22 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
       if (next) out.steps = next;
       return next !== null;
     };
-    // What follows a payment or a "may" (CR 118.12, 603.12).
+    // "Each opponent may pay {2}", "each opponent may have you draw a card" (payments.ts): a sentence of its own.
+    const offer = groupOffer(t, s, c);
+    if (offer && offer.i === e) { out.steps.push(offer.v); return; }
+    // What follows a payment several players were offered (CR 118.12, 101.4).
+    for (const [p, which] of [[forEachWhoDoesnt, 'eachNot'], [forEachWhoDoes, 'eachDoes'], [ifNoOneDoes, 'none'], [ifAnyoneDoes, 'any']] as const) {
+      const from = at(t, s, p, c);
+      if (from !== null && from < e && continues((l) => (l.op === 'pay' ? afterGroupPay(l, which, body(from)) : null))) return;
+    }
+    // What follows a payment or a "may" (CR 118.12, 603.12). The X of "pay {X}, where X is ..." is the same X after it (CR 107.3i).
+    const paidBody = (l: Extract<StepIR, { op: 'pay' }>, i: number): { steps: StepIR[] } => (l.x !== undefined ? { steps: defineX(body(i).steps, l.x) } : body(i));
     const did = at(t, s, ifTheyDo, c);
-    if (did !== null && continues((l) => (l.op === 'pay' && !l.then ? { ...l, then: body(did) } : null))) return;
+    if (did !== null && continues((l) => (l.op === 'pay' && !l.then ? { ...l, then: paidBody(l, did) } : null))) return;
     const didNot = at(t, s, ifTheyDont, c);
-    if (didNot !== null && continues((l) => (l.op === 'pay' && !l.otherwise ? { ...l, otherwise: body(didNot) } : l.op === 'may' && !l.ifYouDont ? { ...l, ifYouDont: later(didNot) } : null))) return;
+    if (didNot !== null && continues((l) => (l.op === 'pay' && !l.otherwise ? { ...l, otherwise: paidBody(l, didNot) } : l.op === 'may' && !l.ifYouDont ? { ...l, ifYouDont: later(didNot) } : null))) return;
     const reflexive = at(t, s, whenYouDo, c);
-    if (reflexive !== null && continues((l) => (l.op === 'may' && !l.ifYouDo && !l.whenYouDo ? { ...l, whenYouDo: body(reflexive) } : l.op === 'pay' && !l.then ? { ...l, then: body(reflexive) } : null))) return;
+    if (reflexive !== null && continues((l) => (l.op === 'may' && !l.ifYouDo && !l.whenYouDo ? { ...l, whenYouDo: body(reflexive) } : l.op === 'pay' && !l.then ? { ...l, then: paidBody(l, reflexive) } : null))) return;
     // What follows a coin flip (CR 705).
     const won = at(t, s, seq(lit('if you win the flip'), opt(punct(','))), c);
     if (won !== null && continues((l) => (l.op === 'flip' && !l.win ? { ...l, win: body(won) } : null))) return;
@@ -750,10 +777,14 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
         // "Target opponent discards a card unless that player pays": the same player.
         const named = before.find((b): b is StepIR & { who: PlayerRef } => 'who' in b && (b.who === 'targetPlayer' || b.who === 'targetOpponent'));
         const payer = r.v.who === 'thatPlayer' && named ? named.who : r.v.who;
-        out.steps.push({ op: 'pay', who: payer, cost: r.v.cost, otherwise: { steps: before } });
+        out.steps.push({ op: 'pay', who: payer, cost: r.v.cost, otherwise: { steps: before }, ...(r.v.together ? { together: true as const } : {}) });
       }
       return;
     }
+    // "When damage is prevented this way, ...": said of the shield the instruction before made (shields.ts).
+    const stopped = at(t, s, whenPrevented, c);
+    const waits = stopped !== null && stopped < e ? shieldTrigger(last, body(stopped)) : null;
+    if (waits) { out.steps.push(waits); return; }
     // "When you sacrifice a Food this turn, ...": a delayed trigger that lasts the turn (CR 603.7b).
     const soon = seq(delayedThisTurn, opt(punct(',')))(t, s, c);
     if (soon && soon.i < e) { out.steps.push({ op: 'delayed', when: soon.v[0], body: body(soon.i), dur: 'untilEOT' }); return; }
@@ -790,6 +821,9 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     }
     const ifYouDo = at(t, s, seq(lit('if you do'), opt(punct(','))), c);
     if (ifYouDo !== null && continues((l) => (l.op === 'may' && !l.ifYouDo && !l.whenYouDo ? { ...l, ifYouDo: { steps: chain(text, toks, ifYouDo, e, c) } } : null))) return;
+    // "Exile target card. If you do, ...": after an instruction that is no choice, whether it happened (namedTokens.ts).
+    const happened = ifYouDo === null ? null : ifYouDid(last);
+    if (ifYouDo !== null && happened) { out.steps.push({ op: 'if', cond: happened, then: body(ifYouDo) }); return; }
     // "..., if <condition>" at the end of the sentence: the whole sentence is conditional.
     for (let u = s + 1; u < e; u++) {
       const r2 = seq(opt(punct(',')), effectIf)(t, u, c);
@@ -830,6 +864,7 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
       out.steps = had ? [...out.steps.slice(0, start), ...defined] : [...out.steps, { op: 'manual', text: sliceText(text, toks, e, e0) }];
     }
   }
+  out.steps = joinTokenFollowers(out.steps);
   return out;
 }
 
