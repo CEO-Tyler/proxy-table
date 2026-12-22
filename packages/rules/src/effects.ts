@@ -18,7 +18,7 @@
 import type { Color } from '@proxytable/shared';
 import { ask, makePrompt, pushTask, takeAnswers } from './agenda.js';
 import { PREDEFINED_TOKENS } from './builtin.js';
-import { effectSteps, isLegalTarget, modeTexts, sourceDerivedOf, targetSlots } from './casting.js';
+import { effectSteps, isLegalTarget, isPermanentSpell, modeTexts, sourceDerivedOf, targetSlots } from './casting.js';
 import { allChars, chars, controllerOf } from './characteristics.js';
 import { clone } from './clone.js';
 import { removeFromCombat } from './combat.js';
@@ -66,6 +66,8 @@ interface Memo {
   q: QStep[];
   sub: number;
   scr: Json;
+  /** The game as it was when the first instruction began (fingerprint), to tell a resolution that changed nothing; null: no instructions. */
+  mark: number | null;
   asked: number | null;
   them: ObjId[];
 }
@@ -74,6 +76,8 @@ interface Memo {
 interface Run {
   state: GameState;
   lib: CardLibrary;
+  /** Set by a lookup that could not tell who or what the instruction speaks of (not: found nobody): whom it could not tell. */
+  blind?: string | null;
   t: TaskOf<'resolveTop'>;
   memo: Memo;
   obj: GameObject;
@@ -117,6 +121,8 @@ export function runEffects(state: GameState, lib: CardLibrary, t: TaskOf<'resolv
     memo.sub = 0;
     memo.scr = null;
     memo.asked = null;
+    // A permanent spell changes the game by entering, after its instructions (an Aura's are only its target).
+    memo.mark = memo.q.length > 0 && !(obj.stack.kind === 'spell' && isPermanentSpell(chars(state, lib, obj.id))) ? fingerprint(state, obj.id) : null;
     const it = obj.stack.bindings.it;
     memo.them = it && 'obj' in it ? [it.obj] : [];
   }
@@ -129,9 +135,15 @@ export function runEffects(state: GameState, lib: CardLibrary, t: TaskOf<'resolv
     const step = memo.q[0];
     if (!step) break;
     const below = state.agenda.length;
-    const out = exec(run, step, answers);
+    run.blind = null;
+    let out = exec(run, step, answers);
     answers = null;
     if (out === 'asked') return;
+    // The instruction speaks of someone or something the engine could not find out (not: found
+    // nothing): it is never skipped in silence, the controller does it by hand.
+    if (run.blind !== null && !step.op.startsWith('_') && step.op !== 'manual' && !(Array.isArray(out) && out.some((s) => s.op === 'manual'))) {
+      out = [...(out === 'next' ? [] : out), { op: 'manual', text: 'The game could not tell ' + run.blind + ' here, so it has not done this: ' + describe({ steps: [step as StepIR] }) }];
+    }
     if (out === 'next') memo.q.shift();
     else memo.q.splice(0, 1, ...out);
     memo.sub = 0;
@@ -149,7 +161,26 @@ export function runEffects(state: GameState, lib: CardLibrary, t: TaskOf<'resolv
     // The source may have gone meanwhile.
     run.self = st.kind === 'spell' ? obj.id : st.source !== null && findObject(state, st.source) ? st.source : null;
   }
+  // Instructions that left the game exactly as it was: said in the log, so that a silent miss is seen.
+  if (typeof memo.mark === 'number' && memo.mark === fingerprint(state, obj.id)) emit(state, 'public', { k: 'noEffect', obj: obj.id });
   pushTask(state, { ...t, phase: 'finish', stage: 0, memo: { obj: obj.id } });
+}
+
+/**
+ * A number that changes when the game does: every object but the resolving one, the zones, the
+ * players (life, counters, mana), the effects in force and what waits to happen. Questions and
+ * the log are not part of it.
+ */
+export function fingerprint(state: GameState, self: ObjId): number {
+  const text = JSON.stringify([
+    Object.entries(state.objects).filter(([id]) => id !== self), { ...state.zones, stack: state.zones.stack.filter((id) => id !== self) },
+    state.players, state.effects, state.replacements, state.ruleEffects, state.shields ?? [], state.delayed, state.pendingTriggers,
+    state.turn.combat, state.turn.extraTurns, state.stage,
+  ]);
+  // FNV-1a, 32 bits.
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return h;
 }
 
 /** Asks, and queues this task to come back with the answers. */
@@ -193,7 +224,9 @@ function objectsOf(run: Run, ref: Ref): ObjId[] {
     case 'target': return legalTargets(run, ref.i).flatMap((t) => ('obj' in t ? [t.obj] : []));
     case 'it': return run.memo.them.filter((id) => findObject(state, id) !== undefined);
     case 'bound': {
-      const id = bindingObj(run.st.bindings[ref.name]);
+      const b = run.st.bindings[ref.name];
+      if (b === undefined) run.blind = 'which object the text means';
+      const id = bindingObj(b);
       return id !== null && findObject(state, id) ? [id] : [];
     }
     case 'each': {
@@ -258,6 +291,7 @@ function players(run: Run, who: PlayerRef, whoRef?: Ref): Seat[] {
       if (b && 'player' in b) return alive([b.player]);
       const src = run.self ?? run.st.source;
       const a = state.turn.combat?.attackers.find((x) => x.id === src);
+      if (!a) run.blind = 'who the defending player is';
       return a ? alive([a.defender]) : [];
     }
     case 'thatPlayer': {
@@ -268,6 +302,8 @@ function players(run: Run, who: PlayerRef, whoRef?: Ref): Seat[] {
         const seats = chosenAt(run, i).flatMap((t) => ('player' in t ? [t.player] : []));
         if (seats.length > 0) return seats;
       }
+      // A player was targeted and is no longer a legal target: nobody, by the rules (CR 608.2b).
+      if (!run.st.targets.some((ts) => ts.some((t) => 'player' in t))) run.blind = 'which player "that player" is';
       return [];
     }
     case 'controllerOfIt': case 'ownerOfIt': {
@@ -309,6 +345,13 @@ function quantity(run: Run, q: Quantity): number | null {
     return n === null ? null : n * q.times;
   }
   if ('happened' in q) return happened(run.state, q.happened, q.who, run.you);
+  if ('total' in q) {
+    const seen = spokenOf(run, q.of);
+    if (seen === null) return null;
+    const of = allChars(run.state, run.lib, seen.filter.zone ?? 'battlefield').filter((d) => (seen.seat === undefined || d.controller === seen.seat) && matchesObjectFilter(run.state, seen.filter, d, run.you, run.self));
+    const each = of.map((d) => (q.total === 'manaValue' ? d.manaValue : (q.total === 'power' ? d.power : d.toughness) ?? 0));
+    return q.greatest ? each.reduce((a, b) => Math.max(a, b), 0) : each.reduce((a, b) => a + b, 0);
+  }
   if ('cards' in q) {
     const seat = players(run, q.of)[0];
     return seat === undefined ? null : zoneList(run.state, q.cards, seat).length;
@@ -387,6 +430,11 @@ function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
     case 'manual': {
       // The part that stays by hand: the controller does it with fixes, then says done.
       if (answers) return 'next';
+      // Sentences in a row that stay by hand are one question, in the words of the card.
+      for (let next = memo.q[1]; memo.q[0] === step && next && next.op === 'manual'; next = memo.q[1]) {
+        step.text = (step.text + ' ' + next.text).trim();
+        memo.q.splice(1, 1);
+      }
       return askFor(run, makePrompt(state, {
         seat: run.you, for: run.obj.id, title: 'carrying out part of an effect by hand',
         body: { k: 'resolveByHand', obj: run.obj.id, text: step.text }, default: { k: 'resolveByHand', done: true },
@@ -439,7 +487,11 @@ function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
         const o = getObject(state, id);
         return o.zone === 'battlefield' && !hasKeyword(chars(state, lib, id), 'indestructible');
       });
-      memo.them = moveAll(run, ids, 'graveyard', 'destroy');
+      const all = objectsOf(run, step.what);
+      const destroyed = moveAll(run, ids, 'graveyard', 'destroy');
+      // What was not destroyed (indestructible, regenerated, replaced) is still what the text
+      // goes on about: "Destroy target permanent. Its controller creates ..." (CR 608.2c).
+      memo.them = [...destroyed, ...all.filter((id) => findObject(state, id)?.zone === 'battlefield')];
       return 'next';
     }
     case 'exile':
@@ -1005,6 +1057,8 @@ function proliferate(run: Run, answers: readonly Answer[] | null): Out {
 function statOf(run: Run, q: Quantity | undefined): StatValue | null {
   if (q === undefined) return null;
   const n = quantity(run, q);
+  // A size the engine cannot work out is not 0: the token is made by hand (makeTokens).
+  if (n === null) run.blind = 'how big the token is';
   return { n: n ?? 0, star: false };
 }
 
@@ -1059,7 +1113,7 @@ function makeTokens(run: Run, step: Extract<StepIR, { op: 'token' }>): Out {
   const { state, lib, memo } = run;
   const n = whole(quantity(run, step.n));
   const def = tokenDefOf(run, step.spec);
-  if (n === null || !def) return MANUAL('Create the token' + (step.spec.name ? ' (' + step.spec.name + ')' : '') + ': the engine could not work out what it is or how many.');
+  if (n === null || !def || run.blind) return MANUAL('Create the token' + (step.spec.name ? ' (' + step.spec.name + ')' : '') + ': the engine could not work out what it is or how many.');
   const made: ObjId[] = [];
   for (const seat of players(run, step.under ?? 'you', step.underRef)) {
     const room = Math.max(0, MAX_BATTLEFIELD - state.zones.battlefield.length);
@@ -1182,7 +1236,41 @@ function mana(run: Run, step: Extract<StepIR, { op: 'addMana' }>, answers: Answe
     for (const card of Object.values(state.cards)) if (card.commander && card.owner === run.you) for (const c of findDef(run.lib, card.def)?.colorIdentity ?? []) colors.add(c);
     options = COLORS.filter((c) => colors.has(c)).map((c) => [c]);
   } else options = step.choices.map((c) => [...c] as ManaType[]);
+  // No colour to choose from (CR 106.5) or an amount of nothing: no mana, and that is what the text says.
   if (options.length === 0 || n === 0) return 'next';
+  const add = (made: ManaType[]): Out => {
+    // CR 106.4.
+    addMana(state, run.you, made.map((type) => ({ type, snow: false, source: run.self, restriction: step.restriction ? clone(step.restriction) : null, ...(step.keep ? { keep: true as const } : {}) })));
+    emit(state, 'public', { k: 'mana', seat: run.you, source: run.self, added: made });
+    return 'next';
+  };
+  if (step.combination && options.length > 1) {
+    // "n mana in any combination of colors": asked colour by colour, how many of what is left;
+    // the last colour takes the rest. The default is all of it in the first colour asked.
+    const picked: number[] = Array.isArray(run.memo.scr) ? [...(run.memo.scr as number[])] : [];
+    const left = (): number => n - picked.reduce((a, b) => a + b, 0);
+    if (answers) {
+      const a = answers[0];
+      picked.push(a?.k === 'chooseNumber' ? Math.max(0, Math.min(left(), Math.floor(a.n))) : left());
+    }
+    while (picked.length < options.length - 1 && left() === 0) picked.push(0);
+    if (picked.length < options.length - 1) {
+      const i = picked.length;
+      const sym = (o: ManaType[]): string => o.map((m) => '{' + m + '}').join('');
+      const so = picked.flatMap((k, j) => (k > 0 ? [k + ' ' + sym(options[j] as ManaType[])] : []));
+      run.memo.scr = picked;
+      return askFor(run, makePrompt(state, {
+        seat: run.you, for: run.obj.id, title: 'choosing which mana to add',
+        body: {
+          k: 'chooseNumber', min: 0, max: left(),
+          text: 'Adding ' + n + ' mana in any combination' + (so.length > 0 ? ' (so far ' + so.join(', ') + ')' : '') + ': how many of the ' + left() + ' left are ' + sym(options[i] as ManaType[]) + '? Next: ' + options.slice(i + 1).map(sym).join(', ') + '.',
+        },
+        default: { k: 'chooseNumber', n: left() },
+      }));
+    }
+    picked.push(left());
+    return add(options.flatMap((o, j) => Array.from({ length: picked[j] ?? 0 }, () => o).flat()));
+  }
   let pick = 0;
   if (options.length > 1) {
     if (!answers) {
@@ -1195,11 +1283,7 @@ function mana(run: Run, step: Extract<StepIR, { op: 'addMana' }>, answers: Answe
     const a = answers[0];
     pick = a?.k === 'modes' && a.modes[0] !== undefined && a.modes[0] < options.length ? a.modes[0] : 0;
   }
-  const made = Array.from({ length: n }, () => options[pick] as ManaType[]).flat();
-  // CR 106.4.
-  addMana(state, run.you, made.map((type) => ({ type, snow: false, source: run.self, restriction: step.restriction ? clone(step.restriction) : null, ...(step.keep ? { keep: true as const } : {}) })));
-  emit(state, 'public', { k: 'mana', seat: run.you, source: run.self, added: made });
-  return 'next';
+  return add(Array.from({ length: n }, () => options[pick] as ManaType[]).flat());
 }
 
 // --- counterspells and payments --------------------------------------------------------------

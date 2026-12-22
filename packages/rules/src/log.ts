@@ -146,6 +146,7 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
     case 'transform': return capital(obj(e.obj)) + ' transforms.';
     case 'loop': return 'The engine stopped a loop: fix the board by hand, or end the game.';
     case 'note': return e.text;
+    case 'noEffect': return capital(obj(e.obj)) + ' changes nothing as it resolves. If it should have, use a fix.';
     case 'fix': return who(e.seat) + ' fixes the game: ' + fixText(state, lib, e.op, who, obj, target) + '.';
   }
 };

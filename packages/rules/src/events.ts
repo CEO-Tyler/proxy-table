@@ -87,6 +87,12 @@ export type EventBody =
    * whole sentence, written by the engine, that names no card and no player.
    */
   | { k: 'note'; text: string }
+  /**
+   * A spell or ability with instructions was carried out and the game is as it was before: no
+   * card moved, no number changed, no effect began. Often that is right (nothing to destroy, X is
+   * 0); when it is not, this line is how the table finds out and fixes it.
+   */
+  | { k: 'noEffect'; obj: ObjId }
   /** A manual correction (docs section 5.4); always public. */
   | { k: 'fix'; seat: Seat; op: FixOp };
 

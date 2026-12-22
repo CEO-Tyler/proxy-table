@@ -7,10 +7,6 @@ Open work as of 2026-12-21. Remove an item when it is done; the history is in gi
 Taken from the group's own notes. Priorities are theirs where they gave one. Causes marked "guess"
 have not been looked into yet.
 
-Bugs in a rules game:
-4. A trigger that adds X mana "in any combination of colors", restricted to casting spells and kept
-   until end of turn, gave no mana and did not ask for it to be done by hand.
-
 Bugs when watching:
 7. Playmats do not update live for a watcher.
 8. A watcher sees their own playmat instead of the watched player's.

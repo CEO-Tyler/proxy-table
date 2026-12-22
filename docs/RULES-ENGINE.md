@@ -375,7 +375,8 @@ Specific procedures:
 ### 2.6 "Resolve by hand"
 
 When a stack object resolves and its confidence is:
-- **understood:** it resolves automatically (`effects.ts`). Every automatic outcome is logged and can be corrected with fix. A step whose amount or object the engine cannot work out at that moment falls back to a by-hand prompt for that step alone.
+- **understood:** it resolves automatically (`effects.ts`). Every automatic outcome is logged and can be corrected with fix. A step whose amount or object the engine cannot work out at that moment falls back to a by-hand prompt for that step alone. That holds for the lookups too: a step that speaks of "defending player", "that player" or a named thing the engine cannot place (as opposed to: placed, and nobody is there) sets `Run.blind`, and the driver asks for that step by hand instead of skipping it.
+- **Nothing is skipped in silence.** When the instructions of a spell or ability (automatic or by hand) leave the game exactly as it was, the public event `noEffect` says so in the log ("X changes nothing as it resolves. If it should have, use a fix."). Often that is right (nothing to destroy, X is 0); when it is not, the table sees it at once. `textCardsEffect.test.ts` plays every spell and enters ability of the random games' text cards on a board where it has something to do and fails on that event; `properties.node.test.ts` checks the same on whatever the random games play.
 - **partly understood:** the steps that were read are carried out, and each part that was not is asked by hand, in order, with only that part's words in the prompt. When nothing in the effect itself is by hand (the reading is partial for another reason) the controller gets `confirmReading` first, with **Apply** and **Resolve by hand**; the room setting "trust partly understood readings" skips that confirmation.
 - **not understood:** the controller gets `resolveByHand`. While it is pending:
   - the controller may use the manual verbs on any **public** object, logged as "resolving X by hand: …";
@@ -535,6 +536,8 @@ These sit beside `packages/client/src/ui/overrides.ts` (mana overrides) and use 
 - **Text-defined tokens** ("create two 1/1 white Soldier creature tokens with flying") get a `TokenSpec` from `grammar/token.ts`: P/T, colours, subtypes, types, keywords, a name defaulting to the subtypes (111.4).
 - **Related links**: `Card.related` entries that are not transform links name tokens in the owner's database. The owner's client sends those defs with the deck (§5.2).
   - When a `token` step's spec matches a related token by name or subtype, that def (and its image) is used.
+  - A token made from text is also named after the token entry in the room's library that is the very same token (`tokenDefs.ts`: name without "Token", types, colours, power and toughness, abilities compared as IR; the creating card's linked entries first, then its owner's, then anybody's). The token keeps the values the text gave it; the entry only tells clients whose picture it is: `ObjectView.def.entry`, with `def.made` (what it was made as) so that a client whose own database has the entry, when the room does not, finds it itself (`ui/rules/adapter.ts tokenEntries`). The stock tokens file links tokens to cards from the token's side (`<reverse-related>`), which the shared reader does not read, so for stock cards it is the client's own match that finds the picture.
+  - A token entry sent by the fix window or the token menu carries its abilities, compiled from the entry's text by the sender (`ui/rules/translate.ts tokenAbilities`); a token typed by hand with a predefined name (Treasure, Food, Clue, ...) gets that token's abilities (`completeTokenDef`).
   - A related token with no matching text stays available in the fix and manual "Create token" menu, as today.
 - **Copies** ("create a token that's a copy of ~") use layer 1 copiable values (707.2). They arrive in Stage 5; until then they are partial (manual).
 
@@ -925,6 +928,17 @@ engine and applied with fix, as before.
 IR, an executor, grammar and a test from text to game state (`text/stage6.test.ts`), and measured
 again. What is left, with counts, is in `text/gaps.ts`.
 
+- Playtest fixes of December 2026: planeswalkers (loyalty on entering CR 306.5b, loyalty costs
+  CR 606 with "+X"/"-X" and the bracketed and long-dash spellings, `planeswalkers.test.ts`);
+  "that's a Fungus or Saproling" and its family (`tribes.test.ts`); "add X mana in any
+  combination of colors" (`addMana.combination`: asked colour by colour as it resolves, every
+  combination listed for a mana ability of up to three mana), "the total power of ..." and "the
+  greatest power among ..." (`Quantity.total`), and mana kept until end of turn by a mana ability
+  (`manaCombination.test.ts`).
+- The fix "go to a step" (`fix.ts setStep`) really leaves the step it was in: the unfinished work
+  of that step and its question are dropped, the stack and every effect stay, creatures are removed
+  from combat when the game leaves it (untapped when going back), and going back does not repeat the
+  untap, the draw or a Saga's counter. What it did is said in the log (event `note`).
 - Amounts: "where X is ...", "for each ..." as a product (`Quantity.times`), cards in a hand or
   graveyard, and what happened this turn (`Quantity.happened`, `ConditionIR.happened`): spells
   cast, life gained or lost, creatures that died, attackers. The turn's log is `TurnState.log`.

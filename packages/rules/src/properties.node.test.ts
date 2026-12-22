@@ -10,7 +10,12 @@ import { play, playDefaults, replay } from './testing/games.js';
 import type { Game, Property } from './testing/games.js';
 import type { Table } from './testing/harness.js';
 import { BRAWLER, CALM, MEDDLING } from './testing/player.js';
-import { combatDecks, newTable } from './testing/table.js';
+import { combatDecks, newTable, TEXT_CARDS } from './testing/table.js';
+import { apply } from './engine.js';
+import { describe as describeEvent } from './log.js';
+
+/** Cards of TEXT_CARDS whose text has nothing to do on most boards (no -1/-1 counters to remove, no counters to proliferate). */
+const OFTEN_NOTHING: readonly string[] = ['Balm', 'Tide'];
 
 const RUNS = Math.max(1, Number(process.env.RULES_PROPERTY_RUNS ?? '') || 3);
 const ACTIONS = 160;
@@ -73,6 +78,46 @@ describe('random games through the public API: ' + RUNS * 2 + ' games of up to '
     const answers = (k: string): number => games().reduce((n, g) => n + g.steps.filter((s) => s.ok && s.action.t === 'answer' && s.action.answer.k === k).length, 0);
     expect(answers('resolveByHand')).toBeLessThan(count('resolve') / 2);
   });
+
+  it('a card the reader understood does not resolve as nothing every time: its effect is seen', () => {
+    // Every resolution of a spell or ability of the cards written as text (testing/table.ts
+    // TEXT_CARDS), by card: how often it resolved, and how often it left the game as it was
+    // (events.ts 'noEffect'). Read from the log lines, where the object is still named.
+    const seen = new Map<string, { resolved: number; nothing: number }>();
+    const cardOf = (line: string): string | null => {
+      // "Jade Bolt 1 resolves.": the colour word, the card of TEXT_CARDS, the seat.
+      const m = /^(?:The ability of )?\w+ (\w+) \d+ (resolves|changes nothing)/.exec(line);
+      return m && TEXT_CARDS.some(([name]) => name === m[1]) ? (m[1] as string) : null;
+    };
+    for (const g of games()) {
+      const table = fresh(g);
+      const names = Array.from({ length: g.players }, (_, i) => 'P' + i);
+      for (const step of g.steps) {
+        const r = apply(table.state, table.lib, step.seat, step.action, table.state.v);
+        if (!r.ok) continue;
+        const before = table.state;
+        table.state = r.state;
+        for (const e of r.events) {
+          if (e.e.k !== 'resolve' && e.e.k !== 'noEffect') continue;
+          // The object is gone from the stack once it has resolved: it is named as it was before.
+          const card = cardOf(describeEvent(e.e.k === 'resolve' ? before : r.state, table.lib, e, names) ?? '');
+          if (card === null) continue;
+          const n = seen.get(card) ?? { resolved: 0, nothing: 0 };
+          if (e.e.k === 'resolve') n.resolved += 1;
+          else n.nothing += 1;
+          seen.set(card, n);
+        }
+      }
+    }
+    const report = [...seen].map(([card, n]) => card + ' ' + (n.resolved - n.nothing) + '/' + n.resolved).join(', ');
+    // The check is real: many different cards resolved, and most of them did something.
+    expect(seen.size, report).toBeGreaterThan(Math.min(TEXT_CARDS.length, 10 + RUNS) / 2);
+    // No card that resolved several times did nothing every time. One or two resolutions with
+    // nothing to do are ordinary play (no card in hand to discard, no counter to remove).
+    const dead = [...seen].filter(([card, n]) => n.resolved >= 3 && n.nothing === n.resolved && !OFTEN_NOTHING.includes(card)).map(([card]) => card);
+    expect(dead, report).toStrictEqual([]);
+    console.info('text cards, resolutions with an effect / all: ' + report);
+  }, TIMEOUT);
 
   it('the invariants hold after every action', () => {
     expect(failures('invariants')).toStrictEqual([]);
