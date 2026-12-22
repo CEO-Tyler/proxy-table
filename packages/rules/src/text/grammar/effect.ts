@@ -21,6 +21,7 @@ import { damageRecipient, eachRef, itRef, objectRef, target } from './target.js'
 import { carriedSubject, discardsHand, playerSacrifices, search, shuffle } from './thirdPerson.js';
 import { tokenPhrase } from './token.js';
 import { zoneMoves } from './zoneMove.js';
+import { combatClause, combatSentences, noPrevention, unpreventable } from './combatRules.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -326,7 +327,7 @@ function cardFilter(f: NonNullable<Extract<StepIR, { op: 'dig' }>['filter']>): N
 }
 
 /** Instructions that run over a full stop; effectBody tries them at the start of each sentence. */
-const acrossSentences: P<Steps> = alt(impulse, dig);
+const acrossSentences: P<Steps> = alt(impulse, dig, combatSentences);
 
 /** An invented keyword action the cards explain in reminder text: "loot", "recruit twice". */
 const actionWord: P<Steps> = (toks, i, c) => {
@@ -363,6 +364,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   verbRef('destroy', 'destroy'), verbRef('exile', 'exile'), verbRef('tap', 'tap'), verbRef('untap', 'untap'), verbRef('counter', 'counter'), tapOrUntap,
   map(seq(objectRef, lit('becomes tapped')), ([what]) => one({ op: 'tap', what })),
   zoneMoves, sacrifice, fight, control, search, shuffle, attach, goad, playerSacrifices, oneShotRule, transform, choices,
+  combatClause,
 );
 
 /** Words between clauses: ", then", "and", ",". Filler words cost nothing (docs section 3.1). */
@@ -558,6 +560,9 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     if (whole(onceEachTurn)) { out.oncePerTurn = true; return; }
     const onlyIf = activateOnlyIf(t, s, c);
     if (onlyIf && onlyIf.i === e && out.cond === undefined) { out.cond = onlyIf.v; return; }
+    // "This damage can't be prevented" (CR 615.12): said of the damage just before.
+    const fixed = whole(noPrevention) ? unpreventable(out.steps) : null;
+    if (fixed) { out.steps = fixed; return; }
     // Instructions of several sentences: looking at the top cards, exiling them to play.
     const across = acrossSentences(all, s, c);
     if (across && (across.i === to || at(all, across.i, punct('.', ';'), c) !== null)) {

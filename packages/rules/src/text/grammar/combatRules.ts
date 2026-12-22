@@ -1,0 +1,193 @@
+// Combat restrictions, requirements, costs and damage rules, as static abilities and as what a
+// resolving effect says for a turn (CR 508.1c-h, 509.1a-h, 510.1a, 611.2, 615.12). Every wording
+// is read whole or not at all: a restriction half read would refuse plays the card allows.
+import type { CombatRuleIR, Comparison, CostIR, Duration, KeywordId, ObjectFilter, Ref, RuleModIR, StaticIR, StepIR } from '../../ir.js';
+import type { P } from './kit.js';
+import { alt, lit, map, opt, punct, seq, word } from './kit.js';
+import { manaRun } from './cost.js';
+import { duration } from './duration.js';
+import { filterPhrase, sortFilter } from './filter.js';
+import { itRef, objectRef, target } from './target.js';
+import { keywordName } from './vocab.js';
+
+type Affected = { filter: ObjectFilter } | { t: 'self' } | { t: 'enchanted' } | { t: 'equipped' };
+type By = { by: ObjectFilter; unlessBy?: ObjectFilter[]; byPower?: Comparison };
+
+const pluralFilter: P<ObjectFilter> = map(filterPhrase, (f) => (f.plural ? f.f : null));
+
+/** "except by creatures with flying or reach", "except by creatures with flying or Dragons": two or more kinds that may block. */
+const exceptList: P<By> = (t, i, c) => {
+  const first = seq(lit('except by'), pluralFilter)(t, i, c);
+  if (!first) return null;
+  const kinds = [first.v[1]];
+  let at = first.i;
+  for (;;) {
+    const or = word('or')(t, at, c);
+    if (!or) break;
+    // A bare keyword goes on from the kind before it: "creatures with flying or reach".
+    const before = kinds[kinds.length - 1] as ObjectFilter;
+    const next = pluralFilter(t, or.i, c) ?? map(keywordName, (kw) => (before.keyword !== undefined ? sortFilter({ ...before, keyword: kw as KeywordId }) : null))(t, or.i, c);
+    if (!next) return null;
+    kinds.push(next.v);
+    at = next.i;
+  }
+  return kinds.length > 1 && kinds.every((k) => !k.not && k.zone === undefined) ? { v: { by: {}, unlessBy: kinds }, i: at } : null;
+};
+
+/** Who can't block it, in the forms static.ts does not read itself (CR 509.1b). */
+const blockedBy: P<By> = alt<P<By>[]>(
+  map(lit('except by creatures with greater power'), () => ({ by: {}, byPower: '<=' as const })),
+  map(alt(lit('by creatures with greater power'), lit('by creatures with power greater than (its|their) power')), () => ({ by: {}, byPower: '>' as const })),
+  exceptList,
+);
+
+/** The same, and the plain forms: a resolving effect reads them all here. */
+const anyBlockedBy: P<By> = alt<P<By>[]>(
+  blockedBy,
+  map(seq(lit('except by'), pluralFilter), ([, f]) => (!f.not && Object.keys(f).length > 1 ? { by: { not: f } } : null)),
+  map(seq(word('by'), pluralFilter), ([, f]) => ({ by: f })),
+);
+
+const manaCost = (mana: CostIR['mana']): CostIR => ({ mana: mana ?? [], parts: [] });
+const eachOfThem = alt(lit('for each of those creatures'), lit('for each of them'), lit('for each of those'));
+/** "unless its controller pays {2} [for each of those creatures]": the cost for one creature, and whether "for each" was said. */
+const unlessPaid: P<{ cost: CostIR; each: boolean }> = map(
+  seq(word('unless'), lit('(its|their) (controller|controllers)'), word('pays', 'pay'), manaRun, opt(eachOfThem)),
+  ([, , , mana, each]) => (mana.length > 0 ? { cost: manaCost(mana), each: each !== undefined } : null),
+);
+
+const rule = (r: RuleModIR): StaticIR => ({ rule: r });
+
+/** What static.ts's change() reads first: combat rules about the affected objects. */
+export const combatChange = (who: Affected): P<StaticIR[]> => {
+  const many = 'filter' in who;
+  // One creature's cost needs no "for each"; a group's must say it, or the cost could be for all of them together.
+  const paid: P<CostIR> = map(unlessPaid, (p) => (many && !p.each ? null : p.cost));
+  return alt<P<StaticIR[]>[]>(
+    map(seq(lit("can't be blocked"), blockedBy), ([, b]) => [rule({ k: 'cantBeBlockedBy', affected: who, ...b })]),
+    // CR 510.1a.
+    map(alt(lit('(deals|deal) combat damage with (its|their) toughness rather than (its|their) power'), lit('(assigns|assign) combat damage equal to (its|their) toughness rather than (its|their) power')),
+      () => [rule({ k: 'damageByToughness', affected: who })]),
+    // CR 508.1c: checked against the declaration itself.
+    map(seq(lit("can't attack unless"), word('a', 'an'), filterPhrase, lit('is also attacking')), ([, , f]) =>
+      (f.plural || f.f.zone !== undefined || f.f.attacking !== undefined ? null : [rule({ k: 'cantAttackUnless', affected: who, cond: { c: 'controls', filter: sortFilter({ ...f.f, attacking: true }) } })])),
+    // CR 508.1g, 509.1d: costs to attack and to block.
+    map(seq(lit("can't attack you unless their (controller|controllers)"), word('pays', 'pay'), manaRun, alt(eachOfThem, lit("for each creature they control that's attacking you"))), ([, , mana]) =>
+      (many && mana.length > 0 ? [rule({ k: 'attackCost', affected: who, cost: manaCost(mana), defender: 'you' })] : null)),
+    map(seq(lit("can't attack or block"), paid), ([, cost]) => [rule({ k: 'attackCost', affected: who, cost }), rule({ k: 'blockCost', affected: who, cost })]),
+    map(seq(lit("can't attack"), paid), ([, cost]) => [rule({ k: 'attackCost', affected: who, cost })]),
+    map(seq(lit("can't block"), paid), ([, cost]) => [rule({ k: 'blockCost', affected: who, cost })]),
+    // CR 509.1a.
+    map(lit('can block an additional creature each combat'), () => [rule({ k: 'extraBlocks', affected: who, n: 1 })]),
+    map(lit('can block any number of creatures'), () => [rule({ k: 'extraBlocks', affected: who, n: null })]),
+  );
+};
+
+/** "<group> other than <group>": the first without the second. */
+export const otherThan: P<{ filter: ObjectFilter }> = map(seq(filterPhrase, lit('other than'), filterPhrase), ([a, , b]) =>
+  (a.plural && b.plural && !a.f.not && !b.f.not && b.f.controller === undefined && b.f.zone === undefined ? { filter: sortFilter({ ...a.f, not: b.f }) } : null));
+
+/** Static abilities that do not start with what they affect: "All creatures able to block ~ do so" (CR 509.1c). */
+export const combatStatic = (affected: P<Affected>): P<{ mods: StaticIR[] }> =>
+  map(seq(lit('all creatures able to block'), affected, lit('do so')), ([, who]) => ({ mods: [rule({ k: 'lure', affected: who })] }));
+
+// --- What a resolving effect says (CR 611.2) ---------------------------------------------------
+
+type Steps = StepIR[];
+const step = (what: Ref, r: CombatRuleIR, dur: Duration, thisCombat = false): StepIR => ({ op: 'combatRule', what, rule: r, dur, ...(thisCombat ? { thisCombat: true as const } : {}) });
+
+/** "this turn" or "this combat": both end with the turn at the latest; "this combat" with the combat. */
+const turnOrCombat: P<boolean> = map(seq(word('this'), word('turn', 'combat')), ([, w]) => w === 'combat');
+
+/** "target unblocked attacking creature" (CR 509.1h). */
+const unblockedTarget: P<Ref> = map(seq(lit('target unblocked'), opt(word('attacking')), word('creature')), ([, attacking]) => ({
+  t: 'target' as const, i: 0,
+  req: { what: 'object' as const, filter: { types: ['creature' as const], attacking: true, blocked: false }, min: 1, max: 1, text: attacking ? 'target unblocked attacking creature' : 'target unblocked creature' },
+}));
+
+const opposing: P<Ref> = map(lit('(all|each) opposing (creatures|creature)'), () => ({ t: 'each' as const, filter: { types: ['creature' as const], controller: 'opponent' as const } }));
+const pronoun: P<Ref> = alt(itRef, map(word('they'), () => ({ t: 'it' as const })));
+const subject: P<Ref> = alt(unblockedTarget, opposing, objectRef, pronoun);
+
+/** One object for sure: its cost needs no "for each". */
+const single = (r: Ref): boolean => r.t === 'self' || r.t === 'enchanted' || r.t === 'equipped' || (r.t === 'target' && r.req.max === 1);
+
+/** What is said of the subject; lead is a duration written before it ("Until end of turn, ..."). */
+const predicate = (what: Ref, lead: Duration | undefined): P<Steps> => {
+  /** Exactly one duration, wherever it stands. */
+  const one = (...ds: (Duration | undefined)[]): Duration | null => {
+    const said = [lead, ...ds].filter((d): d is Duration => d !== undefined);
+    return said.length === 1 ? (said[0] as Duration) : null;
+  };
+  const whom: P<Ref> = alt<P<Ref>[]>(map(lit('~'), () => ({ t: 'self' as const })), target, what.t === 'it' ? (() => null) : itRef);
+  return alt<P<Steps>[]>(
+    map(seq(lit("can't be blocked"), opt(duration), anyBlockedBy, opt(duration)), ([, d1, b, d2]) => {
+      const dur = one(d1, d2);
+      return dur === null ? null : [step(what, { k: 'cantBeBlockedBy', ...b }, dur)];
+    }),
+    // CR 509.1c: requirements to block.
+    map(seq(alt(word('blocks', 'block'), lit('must block')), turnOrCombat, lit('if able')), ([, combat]) =>
+      (lead === undefined ? [step(what, { k: 'mustBlock' }, 'untilEOT', combat)] : null)),
+    map(seq(alt(word('blocks', 'block'), lit('must block')), whom, turnOrCombat, lit('if able')), ([, w, combat]) =>
+      (lead === undefined && what.t !== 'self' ? [step(what, { k: 'mustBlock', whom: w }, 'untilEOT', combat)] : null)),
+    // CR 508.1g, 509.1d: costs to attack and to block.
+    map(seq(alt(map(lit("can't attack or block"), () => 'both' as const), map(lit("can't attack"), () => 'attackCost' as const), map(lit("can't block"), () => 'blockCost' as const)), opt(duration), unlessPaid, opt(duration)),
+      ([k, d1, paid, d2]) => {
+        const dur = one(d1, d2);
+        if (dur === null || (!paid.each && !single(what))) return null;
+        return [step(what, k === 'both' ? { k: 'attackCost', cost: paid.cost, alsoBlock: true } : { k, cost: paid.cost }, dur)];
+      }),
+    // CR 509.1h.
+    map(lit('becomes blocked'), () => (lead === undefined ? [{ op: 'becomeBlocked' as const, what }] : null)),
+  );
+};
+
+const leading: P<Duration | undefined> = opt(map(seq(duration, punct(',')), ([d]) => d));
+
+/** One clause of an effect about combat: "~ can't be blocked by creatures with power 3 or greater this turn". */
+export const combatClause: P<Steps> = alt<P<Steps>[]>(
+  (t, i, c) => {
+    const lead = leading(t, i, c) as { v: Duration | undefined; i: number };
+    const who = subject(t, lead.i, c);
+    return who ? predicate(who.v, lead.v)(t, who.i, c) : null;
+  },
+  // "All creatures able to block target creature this turn do so" (CR 509.1c). The time must be said.
+  map(seq(lit('all creatures able to block'), alt(map(lit('~'), () => ({ t: 'self' as const })), target, itRef), alt(map(seq(turnOrCombat, lit('do so')), ([cb]) => cb), map(seq(lit('do so'), turnOrCombat), ([, cb]) => cb))),
+    ([, what, combat]) => [step(what, { k: 'lure' }, 'untilEOT', combat)]),
+);
+
+const isCost = (steps: Steps): boolean => steps.every((s) => s.op === 'combatRule' && (s.rule.k === 'attackCost' || s.rule.k === 'blockCost'));
+
+/**
+ * What effect.ts tries at the start of a sentence, before anything else reads it:
+ *  - "Choose up to one target creature. It blocks ~ this combat if able.": the target is named in
+ *    one sentence and the rule said of it in the next;
+ *  - a cost to attack or block, which is paid as the creature is declared (CR 508.1g, 509.1d),
+ *    never as the effect resolves.
+ */
+export const combatSentences: P<Steps> = alt<P<Steps>[]>(
+  (t, i, c) => {
+    const chosen = seq(opt(word('you')), word('choose'), target, punct('.'))(t, i, c);
+    if (!chosen) return null;
+    const lead = leading(t, chosen.i, c) as { v: Duration | undefined; i: number };
+    const it = pronoun(t, lead.i, c);
+    return it ? predicate(chosen.v[2], lead.v)(t, it.i, c) : null;
+  },
+  map(combatClause, (steps) => (isCost(steps) ? steps : null)),
+);
+
+/** "This damage can't be prevented" (CR 615.12), said of the damage of the sentence before. */
+export const noPrevention: P<unknown> = lit("this damage can't be prevented");
+
+/** Marks the damage instruction a "can't be prevented" sentence follows; null when it is not clear which damage is meant. */
+export function unpreventable(steps: readonly StepIR[]): StepIR[] | null {
+  const last = steps[steps.length - 1];
+  const before = steps[steps.length - 2];
+  if (!last) return null;
+  if (last.op === 'damage') return before?.op === 'damage' || last.unpreventable ? null : [...steps.slice(0, -1), { ...last, unpreventable: true }];
+  if (last.op === 'if' && !last.otherwise) {
+    const inner = unpreventable(last.then.steps);
+    return inner ? [...steps.slice(0, -1), { ...last, then: { steps: inner } }] : null;
+  }
+  return null;
+}
