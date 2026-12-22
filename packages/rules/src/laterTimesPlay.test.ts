@@ -8,7 +8,7 @@ import { isAutomatic } from './effects.js';
 import { apply, defaultAnswer, legalActions, waitingOn } from './engine.js';
 import type { GameState } from './state.js';
 import type { Prompt } from './prompts.js';
-import { aimAt, say, written, playTable, type Chooser, type PlayTable } from './testing/play.js';
+import { aimAt, fight, say, written, playTable, type Chooser, type PlayTable } from './testing/play.js';
 import { basic, placed, type CardSpec } from './testing/scenario.js';
 
 /** A written card every ability of which the engine carries out by itself. */
@@ -374,6 +374,25 @@ describe('"any player may activate this ability" (CR 602.2)', () => {
     expect(offered(t, 1, 'activate', 'Test Thorn')).toBe(true);
     t.activate(1, 'Test Thorn', 0);
     expect([t.life(0), t.life(1)]).toStrictEqual([39, 40]);
+  });
+});
+
+describe('a restriction of the turn joined to one about what happened in it (CR 602.5b)', () => {
+  const toss = read('Test Gumshield', 'Artifact — Equipment', '{1}', '{1}, Sacrifice ~: Equipped creature deals damage equal to its power to each opponent. Activate only during your turn and only if equipped creature dealt combat damage this turn.');
+  const use = (t: PlayTable) => ({ t: 'activate' as const, obj: t.sc.id('Test Gumshield'), ability: 0 });
+
+  it('shut before the creature connects, open after; the creature it was on deals the damage (CR 113.7a)', () => {
+    const t = playTable({ battlefield: [[vanilla('Test Cub', '3/3'), placed(toss, { attachedTo: 'Test Cub' })], []] });
+    mana(t, 0, 'G');
+    expect(offered(t, 0, 'activate', 'Test Gumshield')).toBe(false);
+    expect(refusedButFixable(t, 0, use(t))).toContain('its condition does not hold');
+    fight(t, [['Test Cub', 1]]);
+    expect(t.life(1)).toBe(37);
+    mana(t, 0, 'G');
+    expect(offered(t, 0, 'activate', 'Test Gumshield')).toBe(true);
+    t.activate(0, 'Test Gumshield', 0);
+    expect(where(t, 'Test Gumshield')).toBe('graveyard');
+    expect(t.life(1)).toBe(34);
   });
 });
 
