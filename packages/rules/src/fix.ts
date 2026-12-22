@@ -25,6 +25,7 @@ import type {
 } from './state.js';
 import { MANA_TYPES, STEPS, ZONE_NAMES, findObject, isPlaying, makeCombat, makeMoveRequest, phaseOf, stamp, zoneList } from './state.js';
 import { canSee } from './view.js';
+import { completeTokenDef } from './tokenDefs.js';
 import { createStackAbility, createToken, draw, loyaltyAfterTransform, moveObject, moveObjects, shuffleLibrary } from './zones.js';
 
 /** Bounds on numbers a fix may carry, so a hostile message cannot make the state absurd. */
@@ -91,7 +92,9 @@ function tokenProblem(lib: CardLibrary, def: unknown): string | null {
     return typeof ab.kind === 'string' && confs.includes(ab.conf as string) && typeof ab.span === 'object' && ab.span !== null && typeof ab.span.text === 'string';
   };
   if (!v.abilities.every(abilityOk)) return bad;
-  if (d.def !== null && (typeof d.def !== 'string' || !findDef(lib, d.def))) return bad;
+  // A def key the library does not have is not a reason to refuse (the token menu names the
+  // player's own database entry, which the room may never have been sent): completeTokenDef drops it.
+  if (d.def !== null && (typeof d.def !== 'string' || d.def.length > 300)) return bad;
   return null;
 }
 
@@ -353,7 +356,7 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
         kind: 'manual', controller: seat, source: op.source, ability: null, abilityIndex: null, text: op.text, confidence: 'none', bindings: {}, sourceLki: null,
       });
       return;
-    case 'token': createToken(state, lib, clone(op.def), op.controller, { n: op.n, tapped: op.tapped, attacking: null }); return;
+    case 'token': createToken(state, lib, completeTokenDef(lib, op.def, op.controller), op.controller, { n: op.n, tapped: op.tapped, attacking: null }); return;
     case 'life': {
       const p = state.players[op.seat];
       if (!p || p.life === op.set) return;

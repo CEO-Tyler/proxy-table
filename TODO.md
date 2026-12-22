@@ -8,7 +8,6 @@ Taken from the group's own notes. Priorities are theirs where they gave one. Cau
 have not been looked into yet.
 
 Bugs in a rules game:
-3. A Treasure token could not be sacrificed for mana.
 4. A trigger that adds X mana "in any combination of colors", restricted to casting spells and kept
    until end of turn, gave no mana and did not ask for it to be done by hand.
 5. Once in the attack step, the fix tool cannot take the game back to an earlier step. A fix must

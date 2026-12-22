@@ -5,7 +5,9 @@ import type { FixKind } from '@proxytable/rules';
 import { describe, expect, it } from 'vitest';
 import { flush, rulesWorld } from '../../testing/rulesKit.js';
 import { useFakeDom } from '../../testing/tableKit.js';
+import type { ClientMsg } from '@proxytable/shared';
 import { buildFixOp, FIX_FORMS, FIX_KINDS, parseMana } from './fixOps.js';
+import { translateManual } from './translate.js';
 
 useFakeDom();
 
@@ -63,6 +65,27 @@ describe('the fix forms', () => {
     await flush();
     expect(me.rules.refusal).toBeNull();
     expect(w.view(a).battlefield.length).toBe(before + 1);
+  });
+
+  it('a Treasure made by the token menu or typed in the form can be sacrificed for mana', async () => {
+    const { w, a, me } = await board();
+    // The token menu: the player's own database entry, which the room was never sent.
+    const entry = { name: 'Treasure Token', typeLine: 'Token Artifact \u{2014} Treasure', mainType: 'Artifact', manaCost: '', cmc: 0, colors: [], colorIdentity: [],
+      text: '{T}, Sacrifice this token: Add one mana of any color.', layout: 'normal', side: 'front', isToken: true, related: [], printings: [] } as const;
+    const menu = translateManual({ t: 'token', ref: { name: entry.name, set: '', num: '' } } as ClientMsg, w.view(a), { card: () => entry as never });
+    expect(menu).toMatchObject({ kind: 'action', action: { t: 'fix', op: { op: 'token', def: { values: { abilities: [{ kind: 'activated', mana: true, conf: 'understood' }] } } } } });
+    const typed = buildFixOp('token', { name: 'Treasure', typeLine: 'Token Artifact \u{2014} Treasure', ptText: '', text: '', controller: a, n: 1 }, a);
+    const withText = buildFixOp('token', { name: 'Test Idol', typeLine: 'Token Artifact', ptText: '', text: '{T}: Add {C}.', controller: a, n: 1 }, a);
+    for (const op of [menu.kind === 'action' && menu.action.t === 'fix' ? menu.action.op : null, typed, withText]) {
+      const before = new Set(w.view(a).battlefield.map((o) => o.id));
+      me.rules.refusal = null;
+      me.rules.fix(op!);
+      await flush();
+      expect(me.rules.refusal).toBeNull();
+      const made = w.view(a).battlefield.find((o) => !before.has(o.id));
+      expect(made?.rules?.abilities.map((x) => x.usable)).toStrictEqual([true]);
+      expect(w.view(a).myActions.some((h) => h.action.t === 'manaAbility' && h.action.obj === made!.id)).toBe(true);
+    }
   });
 
   it('every kind is accepted by a real game, or refused for a game reason', async () => {
