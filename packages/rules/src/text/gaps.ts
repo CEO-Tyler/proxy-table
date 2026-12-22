@@ -109,8 +109,8 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'trigger-limit',
-    what: 'A trigger on the first, second or Nth event of a turn ("your first card each turn", "your second spell each turn", CR 603.2h). The sentence "This ability triggers only once each turn" is read.',
-    example: 'Whenever you draw your first card each turn, scry 1.',
+    what: 'A trigger on the Nth event of a turn other than a spell cast, a card drawn or a loss of life ("becomes the target of a spell for the second time each turn", CR 603.2h), and "the second time this ability resolves" without "this turn". The nth spell, card and loss of life, "triggers only twice each turn" and "for each opponent ... only once each turn" are read.',
+    example: 'Whenever ~ becomes the target of a spell for the second time each turn, draw a card.',
     survey: 4,
     compiledAs: 'unread',
   },
