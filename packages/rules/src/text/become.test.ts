@@ -41,6 +41,28 @@ describe('what a "becomes" changes, layer by layer (CR 613.1d-f, 613.4b, 205.1a-
   });
 });
 
+describe('whose it is and for how long', () => {
+  it('a duration the sentence begins with also covers "and becomes ..." (CR 611.2a)', () => {
+    const a = one('{2}: Until end of turn, target creature gets +1/+0 and becomes an artifact in addition to its other types.');
+    expect(steps(a).map((s) => [s.op, 'dur' in s ? s.dur : null])).toStrictEqual([['pump', 'untilEOT'], ['become', 'untilEOT']]);
+  });
+
+  it('"it" after the ability spoke of its own source is that source, not what the event was about', () => {
+    const hidden = one('Whenever an opponent plays a land, if Test Thicket is an enchantment, it becomes a 3/2 Elk creature.'.replace('Test Thicket', 'this permanent'));
+    expect(steps(hidden).map((s) => (s.op === 'become' ? s.what.t : s.op))).toStrictEqual(['self']);
+    const grown = one('{R}: If this creature is a Spirit, it becomes a Spirit Warrior with base power and toughness 4/4.');
+    const first = steps(grown)[0];
+    expect(first?.op === 'if' && first.then?.steps.map((s) => (s.op === 'become' ? s.what.t : s.op))).toStrictEqual(['self']);
+    // The creature that attacked is the event's.
+    expect(steps(one('Whenever a creature attacks, it becomes a 1/1 Frog until end of turn.')).map((s) => (s.op === 'become' ? s.what.t : s.op))).toStrictEqual(['it']);
+  });
+
+  it('a spell that becomes something is read, and left to the players (the engine changes permanents)', () => {
+    const a = one('Whenever you cast a creature spell from your graveyard, it becomes a black Zombie Knight.');
+    expect([a.conf, isAutomatic(a)]).toStrictEqual(['understood', false]);
+  });
+});
+
 describe('what is left to the players', () => {
   it.each([
     // As well as its colours, or instead of them? (CR 105.3, 205.1b)

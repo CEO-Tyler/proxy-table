@@ -252,6 +252,42 @@ const butItIs: P<Steps> = map(seq(opt(word('but')), itRef, word('is', 'are'), sp
 /** "and it's goaded" (CR 701.15), after what was said of the same permanent. */
 const itsGoaded: P<Steps> = map(seq(alt(lit("it's"), lit('it is')), word('goaded')), (): Steps => [{ op: 'goad', what: { t: 'it' } }]);
 
+/**
+ * "Until end of turn, target creature gets +1/+0 and becomes an artifact in addition to its other
+ * types": the second verb is read as a clause of its own, which says no duration; the one the
+ * sentence began with is its duration too (CR 611.2a). null when the clause before has none to take.
+ */
+export function underLeadingDuration(steps: Steps, before: StepIR): Steps | null {
+  if (!steps.some((s) => s.op === 'become' && s.dur === 'permanent')) return steps;
+  if (before.op !== 'pump' && before.op !== 'grant') return null;
+  const dur = before.dur;
+  return steps.map((s) => (s.op === 'become' && s.dur === 'permanent' ? { ...s, dur } : s));
+}
+
+/**
+ * "If ~ is a Spirit, it becomes ...", "..., if ~ is an enchantment, it becomes ...": "it" at the
+ * start of an ability that has just spoken of its own source is that source, not the thing a
+ * trigger's event was about. In an activated ability there is nothing else "it" could be.
+ */
+export function settleBecome<T extends { kind: string }>(body: T | null): T | null {
+  if (body === null || (body.kind !== 'activated' && body.kind !== 'triggered')) return body;
+  const b = body as unknown as { kind: 'activated' | 'triggered'; effect: { steps: Steps }; ifCond?: { c: string; what?: Ref } };
+  const first = b.effect.steps[0];
+  if (!first) return body;
+  const own = (s: StepIR | undefined): StepIR | null => (s && s.op === 'become' && s.what.t === 'it' ? { ...s, what: { t: 'self' } } : null);
+  const ofSelf = (cond: { c: string; what?: Ref } | undefined): boolean => cond !== undefined && cond.c === 'is' && cond.what?.t === 'self';
+  let steps: Steps | null = null;
+  if (b.kind === 'activated' || ofSelf(b.ifCond)) {
+    const mine = own(first);
+    if (mine) steps = [mine, ...b.effect.steps.slice(1)];
+  }
+  if (steps === null && first.op === 'if' && ofSelf(first.cond as { c: string; what?: Ref }) && first.then) {
+    const mine = own(first.then.steps[0]);
+    if (mine) steps = [{ ...first, then: { ...first.then, steps: [mine, ...first.then.steps.slice(1)] } }, ...b.effect.steps.slice(1)];
+  }
+  return steps === null ? body : ({ ...body, effect: { ...b.effect, steps } } as T);
+}
+
 export const becomeClauses: P<Steps>[] = [said(false), pumpAnd, switchPT, butItIs, itsGoaded];
 
 /** "~ becomes a 2/2 red and white Clown creature until end of turn. It's still a land.": two sentences, one instruction. */

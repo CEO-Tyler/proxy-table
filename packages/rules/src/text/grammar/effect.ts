@@ -39,7 +39,7 @@ import { chanceClauses, chanceSentences, rollTable } from './chance.js';
 import { keywordActions } from './keywordsMore.js';
 import { alsoDeals, spellDeals } from './alsoDeals.js';
 import { endsInWideSearch, libraryAcross, libraryClauses, orHalves, shuffleIfSearched } from './library.js';
-import { becomeAcross, becomeClauses } from './become.js';
+import { becomeAcross, becomeClauses, underLeadingDuration } from './become.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -513,8 +513,9 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
       const it: Token = { k: 'word', w: 'it', raw: 'it', from: verb.from, to: verb.from };
       const t2 = [...t.slice(0, i), it, ...t.slice(i)];
       const r2 = clause(t2, i, c);
-      if (r2 && (r2.i === to + 1 || at(t2, r2.i, joiner, c) !== null || at(t2, r2.i, end, c) !== null)) {
-        steps.push(...r2.v);
+      const said = r2 && at(t, from, seq(duration, punct(',')), c) !== null ? underLeadingDuration(r2.v, before) : r2?.v;
+      if (r2 && said && (r2.i === to + 1 || at(t2, r2.i, joiner, c) !== null || at(t2, r2.i, end, c) !== null)) {
+        steps.push(...said);
         i = r2.i - 1;
         continue;
       }

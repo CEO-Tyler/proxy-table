@@ -10,7 +10,10 @@ import { MANUAL, addEffect, objectsOf, quantity } from './context.js';
 
 export function become(run: Run, step: StepOf<'become'>): Out {
   const { state, lib, memo } = run;
-  const ids = objectsOf(run, step.what).filter((id) => getObject(state, id).zone === 'battlefield');
+  const all = objectsOf(run, step.what);
+  const ids = all.filter((id) => getObject(state, id).zone === 'battlefield');
+  // A spell that "becomes" something (CR 611.2c: the permanent it becomes too) is not followed.
+  if (ids.length < all.length && all.some((id) => getObject(state, id).zone === 'stack')) return MANUAL('Change the spell as the text says: the engine only changes permanents.');
   // CR 608.2h: a number the text counts is worked out once, as the instruction runs.
   const mods: { layer: (typeof step.mods)[number]['layer']; modify: Modification }[] = [];
   for (const m of step.mods) {

@@ -62,3 +62,6 @@ export function becomeText(mods: readonly BecomeMod[]): string {
   }
   return out.join(' and ');
 }
+
+/** "you may have it become ...": the verb after "have it" is bare. */
+export const bareVerb = (text: string): string => text.replace(/^(it|~) (becomes|loses)\b/, (_m, who: string, verb: string) => who + ' ' + verb.slice(0, -1));

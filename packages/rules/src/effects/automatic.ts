@@ -57,7 +57,8 @@ export function isAutomatic(a: import('../ir.js').AbilityIR): boolean {
     case 'keyword': return !KEYWORDS_BY_HAND.includes(a.kw) && costOk(a.cost);
     case 'spell': return stepsOk(a.effect.steps);
     case 'activated': return costOk(a.cost) && a.cond?.c !== 'manual' && stepsOk(a.effect.steps);
-    case 'triggered': return a.ifCond?.c !== 'manual' && stepsOk(a.effect.steps);
+    // "Whenever you cast a creature spell, it becomes ...": the spell and the permanent it becomes; the engine changes permanents only (effects/become.ts).
+    case 'triggered': return a.ifCond?.c !== 'manual' && stepsOk(a.effect.steps) && !(a.when.ev === 'cast' && a.effect.steps[0]?.op === 'become' && a.effect.steps[0].what.t === 'it');
     case 'static':
       return a.cond?.c !== 'manual' && a.mods.every((m) => ('rule' in m
         ? m.rule.k !== 'manual' && m.rule.k !== 'castFrom' && !((m.rule.k === 'attackCost' || m.rule.k === 'blockCost') && !payableByEngine(m.rule.cost))

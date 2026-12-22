@@ -25,6 +25,7 @@ import { cost as wholeCost, costPart, buildCost } from './grammar/cost.js';
 import { CAST_NTH, THAT_TARGET, condition, ifAttached, ifCond, unless } from './grammar/condition.js';
 import { effectBody } from './grammar/effect.js';
 import { mendOffer, momentFirst } from './grammar/payments.js';
+import { settleBecome } from './grammar/become.js';
 import { settleSpent } from './grammar/spent.js';
 import { settleThisWay } from './grammar/thisWay.js';
 import { inferZone } from './grammar/laterTimes.js';
@@ -506,7 +507,8 @@ function finish(unsettled: AbilityBody, span: Span, extraWhy?: string): AbilityI
   // Dice, random picks, chosen values and divided amounts, checked as a whole (settleChance.ts).
   const chance = more === null ? null : settleChance(more);
   // "Spent to cast it" only where "it" is surely the ability's own source (grammar/spent.ts).
-  const body = chance === null ? null : settleSpent(chance);
+  // And "it becomes" right after the ability spoke of its own source is that source (grammar/become.ts).
+  const body = chance === null ? null : settleBecome(settleSpent(chance));
   if (body === null) return unread(span.text, span, 'a description the engine cannot judge here');
   const numbered = inferZone(settleThisWay(settleResults(settleInsteadOf(numberTargets(body))), { conditionText, effectText }));
   const draft = { ...numbered, conf: 'understood', span } as AbilityIR;

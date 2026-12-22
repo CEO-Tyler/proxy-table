@@ -191,6 +191,28 @@ describe('base power and toughness, and switching (CR 613.4b-d)', () => {
   });
 });
 
+describe('a static ability with a condition, given to other permanents (CR 613.1f, 613.7a)', () => {
+  it('"Creatures you control have \"This creature gets +1/+1 as long as you control a Swamp.\"": each sees its own controller\'s lands', () => {
+    const hive = read('Test Hive', 'Enchantment', '{1}{B}', 'Creatures you control have "This creature gets +1/+1 as long as you control a Swamp."');
+    const cub = written('Test Cub', 'Creature — Bear', '{G}', '', { pt: '1/1' });
+    const dry = playTable({ battlefield: [[hive, bear], [cub]] });
+    expect([pt(dry, 'Test Bear'), d(dry, 'Test Bear').partial]).toStrictEqual([[2, 2], false]);
+    const wet = playTable({ battlefield: [[hive, bear, basic('Swamp')], [cub]] });
+    expect([pt(wet, 'Test Bear'), pt(wet, 'Test Cub'), d(wet, 'Test Bear').partial]).toStrictEqual([[3, 3], [1, 1], false]);
+  });
+
+  it('a creature that loses all abilities after being given one no longer has it (CR 613.7)', () => {
+    const drill = read('Test Sergeant', 'Enchantment', '{1}{W}', 'Creatures you control have "Other creatures you control get +1/+1."');
+    const cub = written('Test Cub', 'Creature — Bear', '{G}', '', { pt: '1/1' });
+    const hush = read('Test Hush', 'Instant', '{U}', 'Target creature loses all abilities until end of turn.');
+    const t = playTable({ hands: [[hush], []], battlefield: [[drill, bear, cub], []] });
+    expect([pt(t, 'Test Bear'), pt(t, 'Test Cub')]).toStrictEqual([[3, 3], [2, 2]]);
+    t.cast(0, 'Test Hush', aimAt(['Test Bear']));
+    // The Bear no longer pumps the Cub; the Cub still pumps the Bear.
+    expect([pt(t, 'Test Bear'), pt(t, 'Test Cub')]).toStrictEqual([[3, 3], [1, 1]]);
+  });
+});
+
 describe('the creature a player chose (CR 608.2d)', () => {
   it('"Target opponent chooses a creature they control. Until your next turn, it has base power 0."', () => {
     const sap = read('Test Wither', 'Sorcery', '{1}{B}', 'Target opponent chooses a creature they control. Until your next turn, it has base power 0.');
