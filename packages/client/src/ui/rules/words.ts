@@ -124,7 +124,7 @@ export function answerText(names: Names, a: Answer | null | undefined): string {
     case 'confirmReading':
       return a.apply ? 'Apply' : 'By hand';
     case 'pay':
-      return a.plan ? 'Pay' : 'Pay from pool';
+      return a.plan ? 'Pay' : (a as { back?: boolean }).back ? "Don't pay" : 'Pay from pool';
     case 'attackers':
       return a.attacks.length === 0 ? 'No attack' : 'Attack with ' + a.attacks.length;
     case 'blockers':
