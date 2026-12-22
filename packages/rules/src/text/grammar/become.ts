@@ -1,0 +1,274 @@
+// "Becomes", "loses", base power and toughness, switching them (CR 613.1d-f, 613.4, 205.1a-b,
+// 105.3): as an instruction of a resolving effect (StepIR become) and as what a static ability
+// does to the permanents it is about (StaticIR in layers 4 to 7). effect.ts lists becomeClauses
+// among its clauses and becomeAcross among the instructions of several sentences; static.ts lists
+// becomeChange among the changes of a static ability.
+//
+// What the words mean, by the rules:
+//  - "becomes a green Elk creature": the card types and the subtypes are replaced (CR 205.1a),
+//    and the colour (CR 105.3). "becomes a Frog": only the creature types are replaced.
+//  - "in addition to its other types", "It's still a land", "becomes an artifact creature": every
+//    type it had stays (CR 205.1b). "in addition to its other colors and types": the colours too.
+//  - A colour said together with "in addition to its other types" could be meant either way: not read.
+//  - "with base power and toughness 3/3" and "becomes a 3/3 ...": layer 7b (CR 613.4b).
+import type { Color } from '@proxytable/shared';
+import type { BecomeMod, Duration, KeywordId, Quantity, Ref, StaticIR, StepIR } from '../../ir.js';
+import { keywordAbility } from '../../ir.js';
+import type { CardType } from '../../state.js';
+import type { Token } from '../lexer.js';
+import type { P, ParseCtx } from './kit.js';
+import { alt, lit, longest, map, not, number, opt, punct, seq, tok, word } from './kit.js';
+import { duration } from './duration.js';
+import { keywordList } from './keyword.js';
+import { itRef, objectRef } from './target.js';
+import { CARD_TYPES, COLOR_WORDS, KNOWN_SUBTYPES, singular, subtypeWord } from './vocab.js';
+
+type Steps = StepIR[];
+type Affected = Extract<StaticIR, { layer: unknown }>['affected'];
+
+// ---------------------------------------------------------------------------------------------
+// What it becomes
+// ---------------------------------------------------------------------------------------------
+
+/** "3/3" as a base power and toughness: plain numbers, no sign. */
+const basePT: P<[number, number]> = tok((tk) => (tk.k === 'pt' && /^\d+$/.test(tk.p) && /^\d+$/.test(tk.t) ? [Number(tk.p), Number(tk.t)] : null));
+
+const colorWord: P<Color> = tok((tk) => (tk.k === 'word' && Object.hasOwn(COLOR_WORDS, tk.w) ? (COLOR_WORDS as Record<string, Color>)[tk.w] ?? null : null));
+/** "red", "red and white", "white, blue, and black". */
+const colorList: P<Color[]> = (t, i, c) => {
+  const first = colorWord(t, i, c);
+  if (!first) return null;
+  const out = [first.v];
+  let at = first.i;
+  for (;;) {
+    const next = seq(alt(seq(punct(','), word('and')), punct(','), word('and')), colorWord)(t, at, c);
+    if (!next) break;
+    out.push(next.v[1]);
+    at = next.i;
+  }
+  return { v: out, i: at };
+};
+
+/** A card type a permanent can be, singular or plural. */
+const typeWord: P<CardType> = tok((tk) => {
+  if (tk.k !== 'word') return null;
+  const w = singular(tk.w).w as CardType;
+  return CARD_TYPES.includes(w) && w !== 'instant' && w !== 'sorcery' ? w : null;
+});
+
+const KNOWN = new Set(KNOWN_SUBTYPES.map((s) => s.toLowerCase()));
+
+interface Spec {
+  article: boolean;
+  pt: [number, number] | null;
+  colors: Color[];
+  subtypes: string[];
+  types: CardType[];
+  /** What the text says is kept: the types, the colours and the types, or nothing said. */
+  keeps: 'types' | 'colorsAndTypes' | null;
+  /** "with haste": keywords it has for as long (CR 613.1f). */
+  keywords: KeywordId[];
+}
+
+const inAddition: P<'types' | 'colorsAndTypes'> = alt(
+  map(lit('in addition to (its|their) other colors and types'), () => 'colorsAndTypes' as const),
+  map(alt(lit('in addition to (its|their) other types'), lit('in addition to (its|their) other creature types')), () => 'types' as const),
+);
+const withBase: P<[number, number]> = map(seq(lit('with base power and toughness'), basePT), ([, pt]) => pt);
+const withKeywords: P<KeywordId[]> = map(seq(word('with'), keywordList), ([, ks]) => ks);
+
+/** "a 2/2 red and white Clown creature", "green Elk creature with base power and toughness 3/3", "black Zombies in addition to their other colors and types". */
+const spec: P<Spec> = (t, i, c) => {
+  let at = i;
+  const article = word('a', 'an')(t, at, c);
+  if (article) at = article.i;
+  let pt: [number, number] | null = null;
+  const lead = basePT(t, at, c);
+  if (lead) { pt = lead.v; at = lead.i; }
+  const colors = colorList(t, at, c);
+  if (colors) at = colors.i;
+  const subtypes: string[] = [];
+  let known = true;
+  for (;;) {
+    const r = subtypeWord(c.ownSubtypes)(t, at, c);
+    if (!r) break;
+    const lower = r.v.subtype.toLowerCase();
+    if (!KNOWN.has(lower) && !c.ownSubtypes.some((s) => s.toLowerCase() === lower)) known = false;
+    subtypes.push(r.v.subtype);
+    at = r.i;
+  }
+  const types: CardType[] = [];
+  for (;;) {
+    const r = typeWord(t, at, c);
+    if (!r) break;
+    if (!types.includes(r.v)) types.push(r.v);
+    at = r.i;
+  }
+  if (subtypes.length === 0 && types.length === 0) return null;
+  let keeps: Spec['keeps'] = null;
+  let keywords: KeywordId[] = [];
+  for (let round = 0; round < 3; round++) {
+    const base = pt === null ? withBase(t, at, c) : null;
+    if (base) { pt = base.v; at = base.i; continue; }
+    const has = keywords.length === 0 ? withKeywords(t, at, c) : null;
+    if (has) { keywords = has.v; at = has.i; continue; }
+    if (keeps !== null) continue;
+    const kept: { v: 'types' | 'colorsAndTypes'; i: number } | null = inAddition(t, at, c);
+    if (kept) { keeps = kept.v; at = kept.i; }
+  }
+  // A capitalised word with no article, no card type and nothing else that says a type is meant
+  // may be an adjective of the card's own making ("is Unblockable"): only subtypes known as such.
+  if (!article && !known && types.length === 0 && keeps === null && pt === null) return null;
+  return { v: { article: article !== null, pt, colors: colors?.v ?? [], subtypes, types, keeps, keywords }, i: at };
+};
+
+const gains = (ks: readonly KeywordId[]): BecomeMod => ({ layer: '6', modify: { k: 'addAbilities', abilities: ks.map((k) => keywordAbility(k)) } });
+
+const isArtifactCreature = (types: readonly CardType[]): boolean => types.length === 2 && types.includes('artifact') && types.includes('creature');
+
+/** The changes a spec stands for, in layer order; still: a following sentence says a type is kept ("It's still a land"). null: not read. */
+function specMods(s: Spec, still: boolean): BecomeMod[] | null {
+  const out: BecomeMod[] = [];
+  const keepsTypes = s.keeps !== null || still || isArtifactCreature(s.types);
+  // "becomes a black Zombie in addition to its other types": black as well, or black only? Not guessed.
+  if (s.keeps === 'types' && s.colors.length > 0) return null;
+  if (keepsTypes) out.push({ layer: '4', modify: { k: 'addTypes', supertypes: [], types: s.types, subtypes: s.subtypes } });
+  else if (s.types.length === 0) out.push({ layer: '4', modify: { k: 'setTypes', supertypes: null, types: null, subtypes: s.subtypes, creatureTypes: true } });
+  // "becomes a creature" with no creature type: which subtypes go with the old card types is not worked out.
+  else if (s.subtypes.length === 0) return null;
+  else out.push({ layer: '4', modify: { k: 'setTypes', supertypes: null, types: s.types, subtypes: s.subtypes } });
+  if (s.colors.length > 0) out.push({ layer: '5', modify: s.keeps === 'colorsAndTypes' ? { k: 'addColors', colors: s.colors } : { k: 'setColors', colors: s.colors } });
+  if (s.pt) out.push({ layer: '7b', modify: { k: 'setPT', power: s.pt[0], toughness: s.pt[1] } });
+  if (s.keywords.length > 0) out.push(gains(s.keywords));
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The parts of a sentence
+// ---------------------------------------------------------------------------------------------
+
+const losesAll: P<BecomeMod[]> = map(seq(word('lose', 'loses'), lit('all abilities')), () => [{ layer: '6' as const, modify: { k: 'removeAbilities' as const, which: 'all' as const } }]);
+const losesKeywords: P<BecomeMod[]> = map(seq(word('lose', 'loses'), keywordList), ([, ks]) => [{ layer: '6' as const, modify: { k: 'removeAbilities' as const, which: ks } }]);
+const setPT = (power: Quantity | null, toughness: Quantity | null): BecomeMod[] => [{ layer: '7b', modify: { k: 'setPT', power, toughness } }];
+const hasBase: P<BecomeMod[]> = alt(
+  map(seq(word('has', 'have'), lit('base power and toughness'), basePT), ([, , [p, t]]) => setPT(p, t)),
+  map(seq(word('has', 'have'), lit('base power'), number), ([, , n]) => setPT(n, null)),
+  map(seq(word('has', 'have'), lit('base toughness'), number), ([, , n]) => setPT(null, n)),
+);
+/** "and gains flying", said with something else of the same objects (alone it is effect.ts's own grant). */
+const gainsKeywords: P<BecomeMod[]> = map(seq(word('gain', 'gains', 'has', 'have'), keywordList), ([, ks]) => [gains(ks)]);
+const setColor = (verb: P<string>): P<BecomeMod[]> =>
+  map(seq(verb, colorList, not(inAddition)), ([, colors]) => [{ layer: '5' as const, modify: { k: 'setColors' as const, colors } }]);
+const toSpec = (verb: P<string>, still: boolean): P<BecomeMod[]> => map(seq(verb, spec), ([, s]) => specMods(s, still));
+
+/** One thing said of the objects, after their name: "loses all abilities", "becomes a 3/3 Elk creature", "has base power and toughness 1/1". */
+const part = (still: boolean): P<BecomeMod[]> => longest(
+  losesAll, losesKeywords, hasBase, toSpec(word('become', 'becomes'), still), setColor(word('become', 'becomes')), gainsKeywords,
+);
+/** A sentence that only gives keywords is a grant (StepIR grant), not a become. */
+const notOnlyGains = (mods: BecomeMod[]): BecomeMod[] | null => (mods.every((m) => m.modify.k === 'addAbilities') ? null : mods);
+
+const joiner = alt(seq(punct(','), word('and')), word('and'), punct(','));
+
+/** One or more parts joined by "and" and commas. */
+const partsWith = (one: P<BecomeMod[]>): P<BecomeMod[]> => (t, i, c) => {
+  const first = one(t, i, c);
+  if (!first) return null;
+  const mods = [...first.v];
+  let at = first.i;
+  for (;;) {
+    const j = joiner(t, at, c);
+    if (!j) break;
+    const next = one(t, j.i, c);
+    if (!next) break;
+    mods.push(...next.v);
+    at = next.i;
+  }
+  return { v: mods, i: at };
+};
+
+/** "It's still a land." (CR 205.1b), said in a sentence of its own after "becomes". */
+const stillA = seq(alt(lit("it's"), lit('it is'), lit("they're"), lit('they are'), lit("that's")), word('still'), opt(word('a', 'an')), typeWord);
+
+// ---------------------------------------------------------------------------------------------
+// Instructions of a resolving effect (StepIR become)
+// ---------------------------------------------------------------------------------------------
+
+const each_ = opt(word('each'));
+const become = (what: Ref, mods: BecomeMod[], dur: Duration | undefined): StepIR => ({ op: 'become', what, mods, dur: dur ?? 'permanent' });
+
+/** "+2/-1" as two numbers. */
+const ptChange: P<[number, number]> = tok((tk) => (tk.k === 'pt' && /^[+-]\d+$/.test(tk.p) && /^[+-]\d+$/.test(tk.t) ? [Number(tk.p) + 0, Number(tk.t) + 0] : null));
+
+/** "<objects> loses all abilities and becomes ... [until end of turn]"; with no duration it lasts (CR 611.2a). */
+const said = (still: boolean): P<Steps> => alt<P<Steps>[]>(
+  map(seq(objectRef, each_, map(partsWith(part(still)), notOnlyGains), opt(duration)), ([what, , mods, dur]) => [become(what, mods, dur)]),
+  map(seq(duration, punct(','), objectRef, each_, map(partsWith(part(still)), notOnlyGains)), ([dur, , what, , mods]) => [become(what, mods, dur)]),
+);
+
+/** "Creatures your opponents control get -4/-0 and lose all abilities until end of turn": a pump (layer 7c) and the rest, of the same objects. */
+const pumpAnd: P<Steps> = map(
+  seq(objectRef, each_, word('get', 'gets'), ptChange, joiner, map(partsWith(part(false)), notOnlyGains), duration),
+  ([what, , , [p, tg], , mods, dur]): Steps => [{ op: 'pump', what, p, t: tg, dur }, become({ t: 'it' }, mods, dur)],
+);
+
+/** The reference in "that creature's", "target creature's", "~'s", "its": the words with the possessive taken off. */
+const possessive: P<Ref> = (t, i, c) => {
+  const its = word('its', 'their')(t, i, c);
+  if (its) return { v: { t: 'it' }, i: its.i };
+  for (let k = i; k < Math.min(t.length, i + 10); k++) {
+    const tk = t[k] as Token;
+    if (tk.k !== 'word') { if (tk.k === 'self') continue; return null; }
+    if (tk.w === "'s") {
+      // "~'s": the lexer gives the possessive of the card's own name as a word of its own.
+      const r = objectRef(t.slice(0, k), i, c);
+      return r && r.i === k ? { v: r.v, i: k + 1 } : null;
+    }
+    if (!tk.w.endsWith("'s")) continue;
+    const bare: Token = { ...tk, w: tk.w.slice(0, -2), raw: tk.raw.slice(0, -2) };
+    const r = objectRef([...t.slice(0, k), bare], i, c);
+    return r && r.i === k + 1 ? { v: r.v, i: k + 1 } : null;
+  }
+  return null;
+};
+
+/** "switch target creature's power and toughness until end of turn" (CR 613.4d). */
+const switchPT: P<Steps> = map(seq(word('switch'), possessive, lit('power and toughness'), opt(duration)), ([, what, , dur]) =>
+  [become(what, [{ layer: '7d', modify: { k: 'switchPT' } }], dur)]);
+
+/**
+ * "..., but it is a black Zombie in addition to its other colors and types": said of what the
+ * instruction before put onto the battlefield, from then on. Only with what it keeps said.
+ */
+const butItIs: P<Steps> = map(seq(opt(word('but')), itRef, word('is', 'are'), spec), ([, what, , s]) => {
+  const mods = s.keeps === null ? null : specMods(s, false);
+  return mods === null ? null : [become(what, mods, undefined)];
+});
+
+/** "and it's goaded" (CR 701.15), after what was said of the same permanent. */
+const itsGoaded: P<Steps> = map(seq(alt(lit("it's"), lit('it is')), word('goaded')), (): Steps => [{ op: 'goad', what: { t: 'it' } }]);
+
+export const becomeClauses: P<Steps>[] = [said(false), pumpAnd, switchPT, butItIs, itsGoaded];
+
+/** "~ becomes a 2/2 red and white Clown creature until end of turn. It's still a land.": two sentences, one instruction. */
+export const becomeAcross: P<Steps> = map(seq(said(true), punct('.'), stillA), ([steps]) => steps);
+
+// ---------------------------------------------------------------------------------------------
+// What a static ability does (StaticIR)
+// ---------------------------------------------------------------------------------------------
+
+/** A static "is a 4/4 Giant Archer creature. It is still a land.": the second sentence belongs to the first. */
+const isSpec: P<BecomeMod[]> = (t, i, c: ParseCtx) => {
+  const r = seq(word('is', 'are'), spec)(t, i, c);
+  if (!r) return null;
+  const still = seq(punct('.'), stillA)(t, r.i, c);
+  // "is a Wizard in addition to its other types" and "is green in addition to its other colors" are static.ts's own.
+  const mods = specMods(r.v[1], still !== null);
+  return mods === null ? null : { v: mods, i: still ? still.i : r.i };
+};
+
+/** One change of a static ability: "lose haste", "loses all abilities", "have base power and toughness 1/1", "is a 4/4 Giant creature". */
+export const becomeChange = (who: Affected): P<StaticIR[]> => map(
+  longest(losesAll, losesKeywords, hasBase, isSpec, setColor(word('is', 'are'))),
+  (mods): StaticIR[] => mods.map((m) => ({ layer: m.layer, affected: who, modify: m.modify })),
+);

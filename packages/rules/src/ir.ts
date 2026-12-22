@@ -237,6 +237,13 @@ export type StepIR =
       /** "gains your choice of flying, vigilance, or lifelink": one of abilities, chosen by the controller as the instruction runs (CR 608.2d). */
       oneOf?: true }
   | { op: 'control'; what: Ref; dur: Duration }
+  /**
+   * What permanents are is changed for a while (CR 611.2, 613.1d-f, 613.4): "becomes a 3/3 Golem
+   * artifact creature until end of turn", "loses all abilities", "has base power and toughness
+   * 1/1", "switch its power and toughness". Each part is one Modification in its layer; all of
+   * them last for dur and are about the same objects, fixed as the instruction runs (CR 611.2c).
+   */
+  | { op: 'become'; what: Ref; mods: BecomeMod[]; dur: Duration }
   | { op: 'fight'; a: Ref; b: Ref }                                                       // CR 701.14
   /**
    * "Prevent all (combat) damage that would be dealt this turn" (CR 615.1): to what, by what, or
@@ -381,6 +388,9 @@ export type StepIR =
   /** One step the compiler could not read inside an otherwise read ability: makes it 'partial'. */
   | { op: 'manual'; text: string };
 export type StepOp = StepIR['op'];
+
+/** One part of a 'become' instruction: a characteristic change and the layer it belongs to (CR 613.1). */
+export interface BecomeMod { layer: Layer; modify: Modification }
 
 /** Which object or player an instruction acts on. */
 export type Ref =

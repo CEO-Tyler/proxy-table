@@ -26,6 +26,7 @@ import {
   cantAttack, damageSteps, hasDeathtouch, hasTrample, ignoresSummoningSickness, minBlockers, tapsToAttack,
 } from './keywords.js';
 import type { CardLibrary } from './library.js';
+import { printedValues } from './library.js';
 import type { RuleBoard } from './rules.js';
 import {
   attackCost, blockCost, blockLimit, combatRulesOn, damageByToughness, hasRule, isLure, mayBlock, mustBlockSomething, ruleBoard, staticRulesOn, totalOf,
@@ -922,6 +923,30 @@ export const removeFromCombat: CombatModule['removeFromCombat'] = (state, obj) =
     if (a.target !== null && 'obj' in a.target && a.target.obj === obj) a.target = null;
   }
 };
+
+/**
+ * CR 506.4: an attacking or blocking permanent that is no longer a creature is removed from
+ * combat (a land that was a creature until its Aura left). Asked whenever state-based actions are
+ * checked (sba.ts), which is before anybody could act on the difference.
+ */
+export function leaveCombatUnlessCreature(state: GameState, lib: CardLibrary): void {
+  const combat = state.turn.combat;
+  if (!combat || (combat.attackers.length === 0 && combat.blockers.length === 0)) return;
+  for (const id of [...combat.attackers.map((a) => a.id), ...combat.blockers.map((b) => b.id)]) {
+    const obj = state.objects[id];
+    if (!obj || obj.zone !== 'battlefield') continue;
+    const noted = combat.animated?.includes(id) ?? false;
+    // A permanent that is a creature by its own values stays one but for an effect that says
+    // otherwise, and that effect removes it itself (effects/become.ts).
+    if (!noted && (printedValues(state, lib, obj)?.types.includes('creature') ?? true)) continue;
+    const creature = chars(state, lib, id).types.includes('creature');
+    if (creature && !noted) (combat.animated ??= []).push(id);
+    else if (!creature && noted) {
+      removeFromCombat(state, id);
+      combat.animated = combat.animated?.filter((x) => x !== id);
+    }
+  }
+}
 
 export const runTask: CombatModule['runTask'] = (state, lib, task) => {
   switch (task.k) {

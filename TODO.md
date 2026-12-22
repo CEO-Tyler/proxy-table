@@ -34,8 +34,7 @@ State and design are in `docs/RULES-ENGINE.md`; what the text reader cannot read
 
 - Needs a playtest by people. Only scripted browser games have been played.
 - Not built: crew, cascade, storm, kicker, convoke, copying spells, extra turns and combats, casting
-  without paying a mana cost (suspend-style cards), state triggers, "becomes a ..." and "loses all
-  abilities" effects, monarch, dice, control exchange, enchant player. Each resolves by hand.
+  without paying a mana cost (suspend-style cards), state triggers, monarch, dice, control exchange, enchant player. Each resolves by hand.
 - Simplified on purpose (see the stage notes in the design doc): dependencies between continuous
   effects (CR 613.8), choosing between replacement effects (616.1), prevention shields (615),
   distinct targets (601.2c), sagas (714.4), "choose another player" read as "choose an opponent".

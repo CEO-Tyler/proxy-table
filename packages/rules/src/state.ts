@@ -465,6 +465,12 @@ export interface CombatState {
   firstStrikeStep: boolean;
   /** Creatures that dealt damage in the first-strike step (CR 510.4, 702.7c). */
   dealtFirstStrike: ObjId[];
+  /**
+   * Attackers and blockers that are creatures only through an effect (a land that became one):
+   * noted while they are, so that one that stops being a creature is removed from combat (CR
+   * 506.4) and a permanent a fix put there, creature or not, is left alone. Absent when there is none.
+   */
+  animated?: ObjId[];
 }
 
 export interface TurnState {
@@ -616,7 +622,9 @@ export const LAYERS: readonly Layer[] = ['1', '2', '3', '4', '5', '6', '7a', '7b
 export type Modification =
   | { k: 'copy'; values: CopiableValues }                                            // 1
   | { k: 'control'; to: Seat }                                                       // 2
-  | { k: 'setTypes'; supertypes: Supertype[] | null; types: CardType[] | null; subtypes: string[] | null }   // 4 (CR 205.1a)
+  | { k: 'setTypes'; supertypes: Supertype[] | null; types: CardType[] | null; subtypes: string[] | null;   // 4 (CR 205.1a)
+      /** With subtypes: only the creature types are replaced ("becomes a Frog"); the subtypes of its other card types stay (CR 205.1a). */
+      creatureTypes?: true }
   | { k: 'addTypes'; supertypes: Supertype[]; types: CardType[]; subtypes: string[] }                       // 4 (CR 205.1b)
   | { k: 'removeTypes'; supertypes: Supertype[]; types: CardType[]; subtypes: string[] }                    // 4
   | { k: 'setColors'; colors: Color[] }                                              // 5

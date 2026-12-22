@@ -340,7 +340,7 @@ function numberEffect(effect: EffectIR): EffectIR {
       case 'damage': return s.from ? { ...s, from: ref(s.from), to: ref(s.to) } : { ...s, to: ref(s.to) };
       case 'destroy': case 'exile': case 'tap': case 'untap': case 'sacrifice': case 'returnToHand': case 'counter': case 'goad': case 'control':
         return { ...s, what: ref(s.what) };
-      case 'pump': case 'grant': case 'move': return { ...s, what: ref(s.what) };
+      case 'pump': case 'grant': case 'move': case 'become': return { ...s, what: ref(s.what) };
       case 'counters': return { ...s, on: ref(s.on) };
       case 'fight': { const a = ref(s.a); return { ...s, a, b: ref(s.b) }; }
       case 'attach': { const what = ref(s.what); return { ...s, what, to: ref(s.to) }; }

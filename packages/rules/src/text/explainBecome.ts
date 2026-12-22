@@ -1,0 +1,64 @@
+// Words for "becomes", "loses", base power and toughness and switching them (StepIR become, and
+// the same Modifications in a static ability): the ones grammar/become.ts reads back.
+import type { BecomeMod, Quantity } from '../ir.js';
+import { KEYWORDS } from '../keywords.js';
+import type { Modification } from '../state.js';
+import { COLOR_NAMES } from './grammar/vocab.js';
+
+const and = (items: readonly string[]): string =>
+  (items.length <= 2 ? items.join(' and ') : items.slice(0, -1).join(', ') + ', and ' + items[items.length - 1]);
+const num = (q: Quantity | null): string => (typeof q === 'number' ? String(q) : '?');
+const article = (words: string): string => (/^[aeiou]/i.test(words) ? 'an ' : 'a ') + words;
+
+type Types = Extract<Modification, { k: 'setTypes' | 'addTypes' }>;
+const typeWords = (m: Types): string => [...(m.subtypes ?? []), ...(m.types ?? [])].join(' ');
+
+/**
+ * One Modification as a predicate, or null for the ones explain.ts words itself (a pump, a
+ * grant, a subtype or a colour "in addition"). verb: "becomes" in an effect, "is" in a static
+ * ability; many: the subject is several objects.
+ */
+export function becomeModText(m: Modification, verb: 'becomes' | 'is', many: boolean): string | null {
+  const be = verb === 'is' ? (many ? 'are' : 'is') : many ? 'become' : 'becomes';
+  switch (m.k) {
+    case 'removeAbilities': return (many ? 'lose ' : 'loses ') + (m.which === 'all' ? 'all abilities' : and(m.which.map((k) => KEYWORDS[k].name.toLowerCase())));
+    case 'setPT':
+      if (m.power !== null && m.toughness !== null) return (many ? 'have' : 'has') + ' base power and toughness ' + num(m.power) + '/' + num(m.toughness);
+      return (many ? 'have' : 'has') + (m.power !== null ? ' base power ' + num(m.power) : ' base toughness ' + num(m.toughness));
+    case 'setColors': return be + ' ' + (m.colors.length === 0 ? 'colorless' : and(m.colors.map((c) => COLOR_NAMES[c])));
+    case 'setTypes': return be + ' ' + article(typeWords(m));
+    case 'addTypes': return be + ' ' + article(typeWords(m)) + ' in addition to ' + (many ? 'their' : 'its') + ' other types';
+    case 'addColors': return be + ' ' + and(m.colors.map((c) => COLOR_NAMES[c])) + ' in addition to ' + (many ? 'their' : 'its') + ' other colors';
+    case 'switchPT': return 'has its power and toughness switched';
+    case 'addAbilities': return verb === 'becomes' && m.abilities.every((a) => a.kind === 'keyword') ? 'gains ' + and(m.abilities.map((a) => (a.kind === 'keyword' ? KEYWORDS[a.kw].name.toLowerCase() : ''))) : null;
+    default: return null;
+  }
+}
+
+/**
+ * The parts of a become instruction as one predicate: "loses all abilities and becomes a 3/3
+ * green Elk creature". A type change, the colour that goes with it and a base power and
+ * toughness are said together where the words allow it.
+ */
+export function becomeText(mods: readonly BecomeMod[]): string {
+  const out: string[] = [];
+  for (let i = 0; i < mods.length; i++) {
+    const m = (mods[i] as BecomeMod).modify;
+    if (m.k === 'setTypes' || m.k === 'addTypes') {
+      const next = mods[i + 1]?.modify;
+      // The colour is said with the types when both replace, or both are "in addition".
+      const color = next && ((m.k === 'setTypes' && next.k === 'setColors') || (m.k === 'addTypes' && next.k === 'addColors')) && next.colors.length > 0 ? next : null;
+      const after = mods[i + (color ? 2 : 1)]?.modify;
+      const pt = after && after.k === 'setPT' && typeof after.power === 'number' && typeof after.toughness === 'number' ? after : null;
+      const words = (pt ? num(pt.power) + '/' + num(pt.toughness) + ' ' : '') + (color ? and(color.colors.map((c) => COLOR_NAMES[c])) + ' ' : '') + typeWords(m);
+      const last = mods[i + (color ? 1 : 0) + (pt ? 1 : 0) + 1]?.modify;
+      const has = last && last.k === 'addAbilities' && last.abilities.every((a) => a.kind === 'keyword') ? last : null;
+      out.push('becomes ' + article(words) + (has ? ' with ' + and(has.abilities.map((a) => (a.kind === 'keyword' ? KEYWORDS[a.kw].name.toLowerCase() : ''))) : '')
+        + (m.k === 'addTypes' ? ' in addition to its other ' + (color ? 'colors and types' : 'types') : ''));
+      i += (color ? 1 : 0) + (pt ? 1 : 0) + (has ? 1 : 0);
+      continue;
+    }
+    out.push(becomeModText(m, 'becomes', false) ?? 'changes');
+  }
+  return out.join(' and ');
+}

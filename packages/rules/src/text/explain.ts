@@ -11,6 +11,7 @@ import { KEYWORDS } from '../keywords.js';
 import { moreAdjectives, moreSuffixes } from './explainMore.js';
 import { chanceCondition, chanceEach, chanceQuantity, chanceStep } from './explainChance.js';
 import { chosenVerbText, lookText, revealUntilText, wideChoiceText, wideSearchText } from './explainLibrary.js';
+import { becomeModText, becomeText } from './explainBecome.js';
 import type { Step } from '../state.js';
 import { DURATION_WORDS } from './grammar/duration.js';
 import { duringText } from './grammar/activateOnly.js';
@@ -22,7 +23,7 @@ const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const article = (w: string): string => (/^[aeiou]/i.test(w) ? 'an ' : 'a ') + w;
 
 const PLURALS: Readonly<Record<string, string>> = {
-  Elf: 'Elves', Dwarf: 'Dwarves', Wolf: 'Wolves', Ally: 'Allies', Mouse: 'Mice', Ox: 'Oxen', Sphinx: 'Sphinxes', Fox: 'Foxes',
+  Elf: 'Elves', Dwarf: 'Dwarves', Wolf: 'Wolves', Werewolf: 'Werewolves', Ally: 'Allies', Mouse: 'Mice', Ox: 'Oxen', Sphinx: 'Sphinxes', Fox: 'Foxes',
   Fish: 'Fish', Merfolk: 'Merfolk', Treefolk: 'Treefolk', Plains: 'Plains', sorcery: 'sorceries', Djinn: 'Djinn',
 };
 const plural = (w: string): string => PLURALS[w] ?? (/(?:s|x|ch|sh)$/.test(w) ? w + 'es' : w + 's');
@@ -480,6 +481,11 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     }
     case 'grant': return one(refText(s.what) + ' ' + (false ? 'gain' : 'gains') + ' ' + grantedText(s.abilities) + durText(s.dur));
     case 'control': return one('gain control of ' + refText(s.what) + (s.dur === 'permanent' ? '' : durText(s.dur)));
+    case 'become': {
+      const only = s.mods.length === 1 ? s.mods[0]?.modify : undefined;
+      if (only && only.k === 'switchPT') return one('switch ' + (s.what.t === 'it' ? 'its' : refText(s.what) + "'s") + ' power and toughness' + (s.dur === 'permanent' ? '' : durText(s.dur)));
+      return one(refText(s.what) + ' ' + becomeText(s.mods) + (s.dur === 'permanent' ? '' : durText(s.dur)));
+    }
     case 'fight': return one(refText(s.a) + ' fights ' + refText(s.b));
     case 'search': {
       const wide = wideSearchText(s, { filterText, amountText, article });
@@ -926,12 +932,12 @@ function changeText(m: StaticIR, many: boolean): string {
   }
   if (m.modify.k === 'addAbilities') return (many ? 'have ' : 'has ') + grantedText(m.modify.abilities);
   // CR 205.1b: "is a Wizard in addition to its other types".
-  if (m.modify.k === 'addTypes') {
+  if (m.modify.k === 'addTypes' && m.modify.types.length === 0) {
     const words = [...m.modify.types.map((t) => t.charAt(0).toUpperCase() + t.slice(1)), ...m.modify.subtypes].join(' ');
     return (many ? 'are ' : 'is ' + (/^[AEIOU]/.test(words) ? 'an ' : 'a ')) + words + (many ? 's' : '') + ' in addition to ' + (many ? 'their' : 'its') + ' other types';
   }
   if (m.modify.k === 'addColors') return (many ? 'are ' : 'is ') + list(m.modify.colors.map((c) => COLOR_NAMES[c]), 'and') + ' in addition to ' + (many ? 'their' : 'its') + ' other colors';
-  return 'change';
+  return becomeModText(m.modify, 'is', many) ?? 'change';
 }
 
 /** Who can't block it: "by creatures with greater power", "except by creatures with flying or Dragons". */

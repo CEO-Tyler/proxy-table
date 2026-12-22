@@ -5,18 +5,25 @@
 // layer 1 copy and face-down (CR 613.2), 2 control, 4 types, 5 colors, 6 abilities, 7a-7d power and
 // toughness with counters. Layer 3 (text changes) has no Modification and is skipped.
 //
-// Dependency (CR 613.8) is NOT implemented: effects of one layer apply in timestamp order. Where
-// that order could be wrong, the objects the effects touch get Derived.partial = true (see "suspect").
+// Dependency (CR 613.8): within a layer an effect waits for the effects it depends on, where
+// applying one would change which objects the other applies to, or (layer 6) would remove the
+// static ability the other comes from (orderLayer). A loop of such effects is applied in
+// timestamp order (CR 613.8b) and the objects it touches get Derived.partial = true ("check
+// this"), as do the few orders the engine does not keep (a keyword counter against "loses all
+// abilities"). An effect that changes WHAT another does (an amount counted from the board) is
+// not looked for: statics.ts counts from copiable values.
 import type { Color } from '@proxytable/shared';
 import type { LayersModule } from './contracts.js';
 import type { AbilityIR, Comparison, KeywordId, ObjectFilter, Quantity } from './ir.js';
 import { BASIC_LAND_MANA, tapForMana } from './ir.js';
 import { clone } from './clone.js';
 import { laterEnds } from './later.js';
+import type { CardLibrary } from './library.js';
 import { manaValueOf } from './library.js';
 import type { ContinuousEffect, CopiableValues, Derived, DerivedAbility, GameState, Layer, Modification, ObjId, Seat } from './state.js';
 import { findObject, hasSubtype, LAYERS, STEPS } from './state.js';
-import { staticEffects } from './statics.js';
+import type { StaticInfo } from './statics.js';
+import { grantedStaticEffects, staticEffects, staticInfo } from './statics.js';
 import type { FilterEnv } from './filterMore.js';
 import { hasMore, matchesMore } from './filterMore.js';
 import { keywordCounterAbilities } from './keywordCounters.js';
@@ -187,7 +194,7 @@ export function matchBody(state: GameState, f: ObjectFilter, d: Derived, control
 }
 
 // ---------------------------------------------------------------------------------------------
-// Dependency hook (CR 613.8, not implemented)
+// Dependency (CR 613.8): what an effect reads and writes
 // ---------------------------------------------------------------------------------------------
 
 const TYPES = 1, SUBTYPES = 2, SUPERTYPES = 4, COLORS = 8, ABILITIES = 16, POWER = 32, TOUGHNESS = 64, CONTROLLER = 128, NAME = 256, VALUE = 512;
@@ -234,13 +241,34 @@ interface Prepared {
   e: ContinuousEffect;
   reads: number;
   writes: number;
-  /** Timestamp order may be wrong for this effect, or it is in a loop (CR 613.8): objects it touches get partial. */
-  suspect: boolean;
+  /** From a static ability: which one of its source, and the first layer it works in (statics.ts). */
+  from: StaticInfo | null;
+}
+
+/** The active effects by layer (index in LAYERS), and what the layers must know to order them. */
+interface Plan {
+  lists: Prepared[][];
+  /** Layers in which the order may not be timestamp order: an effect there may depend on another (CR 613.8). */
+  ordered: boolean[];
+  /**
+   * The answer for one permanent needs the others: the order of dependent effects is one order
+   * for the whole battlefield, and whether a static ability still exists is a fact about its source.
+   */
+  whole: boolean;
 }
 
 /** CR 613.3: characteristic-defining abilities first, then timestamp order (CR 613.7), ties by id. */
 const byTimestamp = (a: Prepared, b: Prepared): number =>
   Number(b.e.cda) - Number(a.e.cda) || a.e.timestamp - b.e.timestamp || (a.e.id < b.e.id ? -1 : a.e.id > b.e.id ? 1 : 0);
+
+const LAYER_6 = LAYERS.indexOf('6');
+const removesAll = (m: Modification): boolean => m.k === 'removeAbilities' && m.which === 'all';
+/** A static ability that changes characteristics (CR 613.1), as opposed to one that changes rules (CR 613.11). */
+const changesCharacteristics = (a: AbilityIR): boolean =>
+  a.kind === 'static' && (a.zone === undefined || a.zone === 'battlefield') && a.mods.some((m) => !('rule' in m));
+/** Whether the engine applies such an ability when a permanent is given it: every part of it works in layer 7 (applyGranted). */
+export const grantedStaticApplies = (a: AbilityIR): boolean =>
+  a.kind !== 'static' || a.mods.every((m) => 'rule' in m || LAYERS.indexOf(m.layer) > LAYER_6);
 
 /**
  * The active effects by layer (index in LAYERS): those from characteristic-defining abilities
@@ -248,31 +276,33 @@ const byTimestamp = (a: Prepared, b: Prepared): number =>
  * the order never depends on how effects are stored. A setPT with cda is filed under layer 7a
  * whatever its layer field says (CR 613.4a).
  *
- * suspect: an effect whose filter reads a characteristic that a LATER effect of the same layer
- * writes. The rules would apply it after that later effect (CR 613.8b), timestamp order does not.
- * A pair that depends on each other in both directions (a loop) is suspect too, although
- * timestamp order is then what the rules do: the contract asks to flag it.
+ * ordered: a layer where an effect's filter reads a characteristic that another effect of the
+ * layer writes, or (layer 6) where abilities are removed while static abilities make effects
+ * there. Only in such a layer is dependency looked for (orderLayer); elsewhere timestamp order
+ * is the order.
  */
-function planEffects(state: GameState, derived: readonly ContinuousEffect[]): Prepared[][] {
-  const plan: Prepared[][] = LAYERS.map(() => []);
+function planEffects(state: GameState, derived: readonly ContinuousEffect[]): Plan {
+  const lists: Prepared[][] = LAYERS.map(() => []);
+  let grants = false;
+  let removes = false;
+  let statics = false;
   for (const e of [...state.effects, ...derived]) {
     if (e.origin !== 'static' && !effectActive(state, e)) continue;
     const layer: Layer = e.cda && e.modify.k === 'setPT' ? '7a' : e.layer;
-    const list = plan[LAYERS.indexOf(layer)];
-    if (list) list.push({ e, reads: 'filter' in e.affected ? readsOf(e.affected.filter) : 0, writes: writesOf(e.modify), suspect: false });
+    const list = lists[LAYERS.indexOf(layer)];
+    if (!list) continue;
+    const from = e.origin === 'static' ? staticInfo(e) : null;
+    list.push({ e, reads: 'filter' in e.affected ? readsOf(e.affected.filter) : 0, writes: writesOf(e.modify), from });
+    if (e.modify.k === 'addAbilities' && e.modify.abilities.some(changesCharacteristics)) grants = true;
+    if (removesAll(e.modify)) removes = true;
+    if (from !== null && from.first >= LAYER_6) statics = true;
   }
-  for (const list of plan) {
+  const ordered = lists.map((list, index) => {
     list.sort(byTimestamp);
-    for (let i = 0; i < list.length; i++) {
-      const early = list[i] as Prepared;
-      if (early.reads === 0) continue;
-      for (let j = i + 1; j < list.length; j++) {
-        const late = list[j] as Prepared;
-        if (early.reads & late.writes) early.suspect = late.suspect = true;
-      }
-    }
-  }
-  return plan;
+    if (index === LAYER_6 && removes && list.some((p) => p.from !== null && p.from.first >= LAYER_6)) return true;
+    return list.some((p) => p.reads !== 0 && list.some((q) => q !== p && (p.reads & q.writes) !== 0));
+  });
+  return { lists, ordered, whole: grants || (removes && statics) || ordered.some((x) => x) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -299,7 +329,8 @@ function applyMod(e: ContinuousEffect, d: Derived, abilitiesAtLayer4: Set<ObjId>
       if (m.supertypes) d.supertypes = unique(m.supertypes);
       if (m.types) d.types = unique(m.types);
       if (m.subtypes) {
-        d.subtypes = unique(m.subtypes);
+        // CR 205.1a: "becomes a Frog" replaces the creature types; the subtypes of its other card types stay.
+        d.subtypes = unique(m.creatureTypes ? [...d.subtypes.filter((s) => OTHER_SUBTYPES.has(s.toLowerCase())), ...m.subtypes] : m.subtypes);
         // CR 305.7: a land set to a basic land type loses the abilities of its rules text.
         if (d.types.includes('land') && d.subtypes.some((s) => Object.hasOwn(BASIC_LAND_MANA, s))) d.abilities = [];
       }
@@ -344,6 +375,19 @@ function applyMod(e: ContinuousEffect, d: Derived, abilitiesAtLayer4: Set<ObjId>
   }
 }
 
+/**
+ * The subtypes that are not creature types (CR 205.3g-k: artifact, enchantment, land and battle
+ * types), lower case: what stays when only the creature types are replaced. A subtype a homemade
+ * set invents for an artifact or a land is taken for a creature type.
+ */
+const OTHER_SUBTYPES: ReadonlySet<string> = new Set([
+  'attraction', 'blood', 'bobblehead', 'clue', 'contraption', 'equipment', 'food', 'fortification', 'gold', 'incubator', 'junk', 'map',
+  'powerstone', 'treasure', 'vehicle',
+  'aura', 'background', 'cartouche', 'case', 'class', 'curse', 'role', 'room', 'rune', 'saga', 'shard', 'shrine',
+  'cave', 'desert', 'forest', 'gate', 'island', 'lair', 'locus', 'mine', 'mountain', 'plains', 'power-plant', 'sphere', 'swamp', 'tower', 'town', "urza's",
+  'siege',
+]);
+
 /** A counter named like "+1/+1" or "-2/-1" changes power and toughness (CR 613.4c, 122.1a). */
 const PT_COUNTER = /^([+-]\d+)\/([+-]\d+)$/;
 
@@ -353,14 +397,22 @@ const PT_COUNTER = /^([+-]\d+)\/([+-]\d+)$/;
 
 /**
  * Applies the stored continuous effects to the battlefield objects of base, layer by layer (CR
- * 613.1), each layer in timestamp order (613.7). Other objects are left as they are, except that
- * a face-down spell gets its face-down values. An effect's affected set is a locked list (CR
- * 611.2c) or a filter, read again at each effect against the object as the earlier effects left
- * it (613.5). Changes d in place. Counters (+N/+N) are applied at the start of 7c (613.4c); P/T
- * of a noncreature permanent is null and of a creature never null (208.3, 208.5).
+ * 613.1), each layer in timestamp order (613.7) but for dependency (613.8, orderLayer). Other
+ * objects are left as they are, except that a face-down spell gets its face-down values. An
+ * effect's affected set is a locked list (CR 611.2c) or a filter, read again at each effect
+ * against the object as the earlier effects left it (613.5). Changes d in place. Counters (+N/+N)
+ * are applied at the start of 7c (613.4c); P/T of a noncreature permanent is null and of a
+ * creature never null (208.3, 208.5).
  */
-export const applyLayers: LayersModule['applyLayers'] = (state, lib, base) => {
-  const bf: Derived[] = [];
+export const applyLayers: LayersModule['applyLayers'] = (state, lib, base) => applyLayersAmong(state, lib, base, null);
+
+/**
+ * applyLayers for a base that does not hold the whole battlefield (chars of one object). rest
+ * gives the starting Derived of the other permanents; it is asked only when the answer for one
+ * permanent depends on the others (Plan.whole), and they are worked out too, then dropped.
+ */
+export function applyLayersAmong(state: GameState, lib: CardLibrary, base: Record<ObjId, Derived>, rest: (() => Derived[]) | null): void {
+  let bf: Derived[] = [];
   for (const id of Object.keys(base)) {
     const d = base[id];
     if (!d) continue;
@@ -372,32 +424,150 @@ export const applyLayers: LayersModule['applyLayers'] = (state, lib, base) => {
   // CR 611.3: the effects of static abilities are read from the battlefield now, never stored.
   const derived = staticEffects(state, lib);
   const plan = state.effects.length === 0 && derived.length === 0 ? null : planEffects(state, derived);
+  let among: Record<ObjId, Derived | undefined> = base;
+  if (plan && plan.whole && rest) {
+    const more = rest().filter((d) => d.zone === 'battlefield' && base[d.id] === undefined);
+    if (more.length > 0) {
+      among = { ...base };
+      for (const d of more) among[d.id] = d;
+      bf = [...bf, ...more];
+    }
+  }
   const env: FilterEnv = { lib };
   // CR 613.8a: "creatures with power 4 or greater have trample" depends on everything that changes
   // power. Such an effect is rare: only then are the layers run once more, on a copy, to learn the
   // power and toughness its filter should see.
   let settled: Map<ObjId, [number | null, number | null]> | null = null;
-  if (plan && plan.slice(0, FIRST_PT_LAYER).some((list) => list.some((p) => (p.reads & (POWER | TOUGHNESS)) !== 0))) {
+  if (plan && plan.lists.slice(0, FIRST_PT_LAYER).some((list) => list.some((p) => (p.reads & (POWER | TOUGHNESS)) !== 0))) {
     const copy = bf.map((d) => clone(d));
-    runLayers(state, copy, Object.fromEntries(copy.map((d) => [d.id, d])), plan, env, null);
+    runLayers(state, lib, copy, Object.fromEntries(copy.map((d) => [d.id, d])), plan, env, null);
     settled = new Map(copy.map((d) => [d.id, [d.power, d.toughness]]));
   }
-  runLayers(state, bf, base, plan, env, settled);
-  // A static ability that an effect gave a permanent, and that would itself change characteristics,
-  // is not applied (statics.ts reads copiable values): the permanent says "check this".
-  for (const d of bf) {
-    if (d.abilities.some((a) => a.origin.k === 'effect' && a.ir.kind === 'static' && (a.ir.zone === undefined || a.ir.zone === 'battlefield') && a.ir.mods.some((m) => !('rule' in m)))) d.partial = true;
-  }
-};
+  runLayers(state, lib, bf, among, plan, env, settled);
+}
 
 const FIRST_PT_LAYER = LAYERS.indexOf('7a');
 
+/** What one pass over the layers needs to judge and apply an effect. */
+interface Pass {
+  state: GameState;
+  bf: Derived[];
+  base: Record<ObjId, Derived | undefined>;
+  env: FilterEnv;
+  settled: Map<ObjId, [number | null, number | null]> | null;
+  retype: Set<ObjId>;
+}
+
+/** Whether effect p applies to d as d is now (CR 613.5), in the layer with that index. */
+function appliesTo(pass: Pass, p: Prepared, d: Derived, index: number): boolean {
+  const affected = p.e.affected;
+  if ('locked' in affected) return affected.locked.includes(d.id);
+  // CR 613.8: a filter that asks about power or toughness in a layer before they are worked
+  // out is judged by what they come to (settled), not by the printed numbers.
+  const s = pass.settled !== null && index < FIRST_PT_LAYER && (p.reads & (POWER | TOUGHNESS)) !== 0 ? pass.settled.get(d.id) : undefined;
+  const as = s ? { ...d, power: s[0], toughness: s[1] } : d;
+  return matchesObjectFilter(pass.state, affected.filter, as, p.e.controller, p.e.source, pass.env);
+}
+
+/** The objects effect p applies to now. */
+function affectedBy(pass: Pass, p: Prepared, index: number): Derived[] {
+  const affected = p.e.affected;
+  if ('locked' in affected) {
+    const out: Derived[] = [];
+    for (const id of affected.locked) {
+      const d = pass.base[id];
+      if (d && d.zone === 'battlefield') out.push(d);
+    }
+    return out;
+  }
+  return pass.bf.filter((d) => appliesTo(pass, p, d, index));
+}
+
+/**
+ * Whether the static ability an effect comes from is still there (CR 613.6, 613.8a): asked of an
+ * effect all of whose parts work in layer 6 or later, when its turn comes. An effect with a part
+ * in an earlier layer has started to apply and goes on. Unknown (the source is not among the
+ * objects worked out) counts as there.
+ */
+function stillExists(pass: Pass, p: Prepared): boolean {
+  if (p.from === null || p.from.index === null || p.from.first < LAYER_6 || p.e.source === null) return true;
+  const source = pass.base[p.e.source];
+  const index = p.from.index;
+  return !source || source.abilities.some((a) => a.origin.k === 'printed' && a.origin.index === index);
+}
+
+/**
+ * Whether p depends on q (CR 613.8a): applying q would remove the static ability p comes from, or
+ * would change the set of objects p applies to. Never between an effect of a
+ * characteristic-defining ability and one that is not.
+ */
+function dependsOn(pass: Pass, p: Prepared, q: Prepared, index: number): boolean {
+  if (p === q || p.e.cda !== q.e.cda) return false;
+  if (index === LAYER_6 && removesAll(q.e.modify) && p.from !== null && p.from.index !== null && p.from.first >= LAYER_6 && p.e.source !== null) {
+    const source = pass.base[p.e.source];
+    if (source && source.zone === 'battlefield' && stillExists(pass, p) && appliesTo(pass, q, source, index)) return true;
+  }
+  if (!('filter' in p.e.affected) || (p.reads & q.writes) === 0) return false;
+  const scratch = new Set<ObjId>();
+  for (const d of affectedBy(pass, q, index)) {
+    // applyMod replaces the arrays it changes, so a shallow copy is enough to try q on.
+    const tried = { ...d };
+    applyMod(q.e, tried, scratch);
+    if (index === LAYERS.indexOf('4')) tried.abilities = [...tried.abilities.filter((a) => a.origin.k !== 'intrinsic'), ...intrinsicAbilities(tried)];
+    tried.keywords = keywordsOf(tried.abilities);
+    if (appliesTo(pass, p, tried, index) !== appliesTo(pass, p, d, index)) return true;
+  }
+  return false;
+}
+
+/**
+ * Applies the effects of one layer in the order of CR 613.8b: an effect that depends on others
+ * waits until they have applied; among those free to apply, timestamp order; the order is looked
+ * at again after each one (613.8c). Effects that depend on each other in a loop apply in
+ * timestamp order, and what they touch is marked "check this".
+ */
+function orderLayer(pass: Pass, list: readonly Prepared[], index: number, apply: (p: Prepared, loop: boolean) => void): void {
+  const pending = list.slice();
+  const loops = new Set<Prepared>();
+  while (pending.length > 0) {
+    let pick = 0;
+    if (pending.length > 1) {
+      const waits = pending.map((p) => pending.filter((q) => dependsOn(pass, p, q, index)));
+      pick = waits.findIndex((w) => w.length === 0);
+      if (pick < 0) {
+        // Everything waits for something: there is a loop. The first effect, in timestamp order,
+        // that is in one applies now, and every effect of its loop is marked.
+        const reach = (from: number): Set<number> => {
+          const seen = new Set<number>();
+          const walk = (i: number): void => {
+            for (const q of waits[i] ?? []) {
+              const j = pending.indexOf(q);
+              if (!seen.has(j)) { seen.add(j); walk(j); }
+            }
+          };
+          walk(from);
+          return seen;
+        };
+        pick = pending.findIndex((_p, i) => reach(i).has(i));
+        if (pick < 0) pick = 0;
+        const mine = reach(pick);
+        for (const j of mine) if (reach(j).has(pick)) loops.add(pending[j] as Prepared);
+        loops.add(pending[pick] as Prepared);
+      }
+    }
+    const p = pending.splice(pick, 1)[0] as Prepared;
+    apply(p, loops.has(p));
+  }
+}
+
 /** One pass over the layers for the battlefield objects bf (those of base). */
 function runLayers(
-  state: GameState, bf: Derived[], base: Record<ObjId, Derived | undefined>, plan: Prepared[][] | null, env: FilterEnv,
+  state: GameState, lib: CardLibrary, bf: Derived[], base: Record<ObjId, Derived | undefined>, plan: Plan | null, env: FilterEnv,
   settled: Map<ObjId, [number | null, number | null]> | null,
 ): void {
-  const retype = new Set<ObjId>();
+  const pass: Pass = { state, bf, base, env, settled, retype: new Set<ObjId>() };
+  /** The effects of static abilities that permanents were given, found once layer 6 is done (applyGranted). */
+  let granted: Prepared[] = [];
 
   for (const [index, layer] of LAYERS.entries()) {
     if (layer === '7c') {
@@ -418,25 +588,24 @@ function runLayers(
         if (given.length > 0) { d.abilities = [...d.abilities, ...given]; d.keywords = keywordsOf(d.abilities); }
       }
     }
-    for (const { e, suspect, reads } of plan?.[index] ?? []) {
-      const affected = e.affected;
-      if ('locked' in affected) {
-        for (const id of affected.locked) {
-          const d = base[id];
-          if (d && d.zone === 'battlefield') touch(e, d, suspect, retype);
-        }
-      } else {
-        // CR 613.8: a filter that asks about power or toughness in a layer before they are worked
-        // out is judged by what they come to (settled), not by the printed numbers.
-        const ahead = settled !== null && index < FIRST_PT_LAYER && (reads & (POWER | TOUGHNESS)) !== 0;
-        for (const d of bf) {
-          const s = ahead ? settled.get(d.id) : undefined;
-          const as = s ? { ...d, power: s[0], toughness: s[1] } : d;
-          if (matchesObjectFilter(state, affected.filter, as, e.controller, e.source, env)) touch(e, d, suspect, retype);
-        }
+    let list: readonly Prepared[] = plan?.lists[index] ?? [];
+    const extra = granted.filter((p) => p.e.layer === layer);
+    if (extra.length > 0) list = [...list, ...extra].sort(byTimestamp);
+    const apply = (p: Prepared, loop: boolean): void => {
+      if (index >= LAYER_6 && !stillExists(pass, p)) return;
+      for (const d of affectedBy(pass, p, index)) {
+        // A keyword counter put on after "loses all abilities" began would still give its keyword
+        // (CR 613.7): which came first is not kept, so the permanent says "check this".
+        const m = p.e.modify;
+        if (m.k === 'removeAbilities' && d.abilities.some((a) => a.origin.k === 'rule' && a.origin.rule.startsWith('counter:') && (m.which === 'all' || (a.ir.kind === 'keyword' && m.which.includes(a.ir.kw))))) d.partial = true;
+        applyMod(p.e, d, pass.retype);
+        if (loop) d.partial = true;
       }
-    }
-    afterLayer(layer, bf, retype);
+    };
+    if (plan?.ordered[index] || (extra.length > 0 && list.some((p) => p.reads !== 0))) orderLayer(pass, list, index, apply);
+    else for (const p of list) apply(p, false);
+    afterLayer(layer, bf, pass.retype);
+    if (layer === '6' && plan) granted = applyGranted(state, lib, bf, plan);
   }
 
   for (const d of bf) {
@@ -454,9 +623,29 @@ function runLayers(
   }
 }
 
-function touch(e: ContinuousEffect, d: Derived, suspect: boolean, retype: Set<ObjId>): void {
-  applyMod(e, d, retype);
-  if (suspect) d.partial = true;
+/**
+ * The static abilities permanents were given by other effects, now that layer 6 has said which
+ * abilities each has ('Creatures you control have "Other creatures get +1/+1"'): one whose
+ * every part works in layer 7 becomes effects there, with the timestamp of CR 613.7a. One that
+ * would change types, colours or abilities is not applied (its layer is past, and the order
+ * among such abilities is a dependency of its own): the permanent says "check this".
+ */
+function applyGranted(state: GameState, lib: CardLibrary, bf: Derived[], plan: Plan): Prepared[] {
+  const out: Prepared[] = [];
+  for (const d of bf) {
+    for (let i = 0; i < d.abilities.length; i++) {
+      const a = d.abilities[i] as DerivedAbility;
+      const origin = a.origin;
+      if (origin.k !== 'effect' || !changesCharacteristics(a.ir)) continue;
+      if (!grantedStaticApplies(a.ir)) { d.partial = true; continue; }
+      let at = 0;
+      for (const p of plan.lists[LAYER_6] ?? []) if (p.e.id === origin.effect) at = p.e.timestamp;
+      for (const e of grantedStaticEffects(state, lib, d.id, d.controller, a.ir, origin.effect + ':' + i, at)) {
+        out.push({ e, reads: 'filter' in e.affected ? readsOf(e.affected.filter) : 0, writes: writesOf(e.modify), from: null });
+      }
+    }
+  }
+  return out;
 }
 
 /** What has to happen between layers: face-down (1b), intrinsic abilities after types (CR 305.6), base P/T after 7b (CR 208.4b). */

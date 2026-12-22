@@ -21,6 +21,9 @@ export function fullyAutomatic(steps: readonly StepIR[]): boolean {
   });
 }
 
+/** The layers of power and toughness (CR 613.4): where a static ability a permanent is given is applied. */
+const PT_LAYERS: readonly string[] = ['7a', '7b', '7c', '7d'];
+
 /** Keywords the engine knows by name but does not carry out (the table does). */
 const KEYWORDS_BY_HAND: readonly string[] = ['crew', 'cascade'];
 
@@ -34,10 +37,10 @@ export function isAutomatic(a: import('../ir.js').AbilityIR): boolean {
   if (a.conf !== 'understood') return false;
   const costOk = (c: CostIR | undefined): boolean => c === undefined || c.parts.every((p) => p.k !== 'unread');
   const nested = (abs: readonly AbilityIR[]): boolean => abs.every(isAutomatic);
-  // A static ability a permanent is given, when it changes characteristics (CR 613.1), is not
-  // applied: the layers read such abilities from copiable values only (statics.ts), and say
-  // "check this" on the permanent that has one (layers.ts). Rule changes are read as given.
-  const given = (abs: readonly AbilityIR[]): boolean => nested(abs) && abs.every((x) => x.kind !== 'static' || x.mods.every((m) => 'rule' in m));
+  // A static ability a permanent is given, when it changes characteristics (CR 613.1), is applied
+  // only if all of it works in layer 7 (layers.ts applyGranted); given one that changes types,
+  // colours or abilities, the permanent says "check this". Rule changes are read as given.
+  const given = (abs: readonly AbilityIR[]): boolean => nested(abs) && abs.every((x) => x.kind !== 'static' || x.mods.every((m) => 'rule' in m || PT_LAYERS.includes(m.layer)));
   const stepsOk = (steps: readonly StepIR[]): boolean => fullyAutomatic(steps) && steps.every((s) => {
     if (s.op === 'grant') return given(s.abilities);
     if (s.op === 'token') return nested(s.spec.abilities);

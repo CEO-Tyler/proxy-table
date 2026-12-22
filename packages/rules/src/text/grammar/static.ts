@@ -17,6 +17,7 @@ import { count } from './quantity.js';
 import { xPump } from './staticMore.js';
 import { castOnly } from './activateOnly.js';
 import { combatChange, combatStatic, otherThan } from './combatRules.js';
+import { becomeChange } from './become.js';
 
 type Affected = { filter: ObjectFilter } | { t: 'self' } | { t: 'enchanted' } | { t: 'equipped' };
 
@@ -77,6 +78,8 @@ const change = (who: Affected): P<StaticIR[]> => alt<P<StaticIR[]>[]>(
   map(seq(alt(lit("doesn't untap during"), lit("don't untap during"), lit('does not untap during')),
     alt(lit('your untap step'), lit("its controller's untap step"), lit("it's controller's untap step"), lit("their controller's untap step"))),
   () => [rule({ k: 'doesntUntap', affected: who })]),
+  // "lose haste", "loses all abilities", "have base power and toughness 1/1", "is a 4/4 Giant creature" (become.ts).
+  lazy(() => becomeChange(who)),
 );
 
 /** Bare keywords after a joiner: "gets +2/+2 and trample" (the verb left out). */

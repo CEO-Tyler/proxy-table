@@ -93,6 +93,13 @@
 // you", a pool's token card made by its name alone, a token "attached to target creature", "tapped
 // and attacking defending player", a token of no colour ("a 5/5 Dragon token"), "If you do" after
 // an exile, "the mana value of the exiled creature", "~ also gains" and "They gain".
+// Also closed, with layers 4 to 7 (grammar/become.ts): "becomes a 2/2 red and white Clown creature
+// until end of turn. It's still a land.", "loses all abilities and becomes a green Elk creature
+// with base power and toughness 3/3", "becomes a black Zombie in addition to its other colors and
+// types", "loses indestructible until end of turn", "has base power 0", "switch that creature's
+// power and toughness", and as static abilities "creatures with haste lose haste", "other
+// creatures have base power and toughness 1/1", "enchanted land is a 4/4 Giant creature. It's
+// still a land." and "equipped creature gets +10/+0 and loses all abilities".
 
 export interface IrGap {
   id: string;
@@ -243,9 +250,9 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'becomes-and-loses',
-    what: 'A permanent that becomes something else or loses abilities for a while: "becomes a 3/3 artifact creature", "loses all abilities", base power and toughness set by an effect, power and toughness switched (CR 613.1d-f, 613.4).',
-    example: '{2}: ~ becomes a 3/3 Golem artifact creature until end of turn.',
-    survey: 17,
+    what: 'A "becomes" the reader will not decide: a new card type with the old ones lost and no creature type said ("becomes an artifact and loses all other card types"), a colour said with "in addition to its other types" (as well as its colours, or instead of them?), quoted abilities it has while it is something else, "becomes a copy", a type of the player\'s choice (CR 205.1a-b, 105.3, 707). Read (grammar/become.ts, StepIR become): "becomes a 3/3 Golem artifact creature until end of turn", "becomes a 2/2 red Clown creature. It\'s still a land", "loses all abilities and becomes a green Elk creature with base power and toughness 3/3", "loses indestructible", base power and toughness set, power and toughness switched, and the same as static abilities ("Other creatures have base power and toughness 1/1").',
+    example: '{2}: ~ becomes an artifact and loses all other card types until end of turn.',
+    survey: 3,
     compiledAs: 'partial or unread',
   },
   {

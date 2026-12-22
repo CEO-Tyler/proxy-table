@@ -39,6 +39,7 @@ import { chanceClauses, chanceSentences, rollTable } from './chance.js';
 import { keywordActions } from './keywordsMore.js';
 import { alsoDeals, spellDeals } from './alsoDeals.js';
 import { endsInWideSearch, libraryAcross, libraryClauses, orHalves, shuffleIfSearched } from './library.js';
+import { becomeAcross, becomeClauses } from './become.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -347,7 +348,7 @@ function cardFilter(f: NonNullable<Extract<StepIR, { op: 'dig' }>['filter']>): N
 }
 
 /** Instructions that run over a full stop; effectBody tries them at the start of each sentence. */
-const acrossSentences: P<Steps> = alt(impulse, dig, combatSentences, chanceSentences, libraryAcross);
+const acrossSentences: P<Steps> = alt(impulse, dig, combatSentences, chanceSentences, libraryAcross, becomeAcross);
 
 /** An invented keyword action the cards explain in reminder text: "loot", "recruit twice". */
 const actionWord: P<Steps> = (toks, i, c) => {
@@ -395,6 +396,8 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   ...chanceClauses,
   ...keywordActions, alsoDeals,
   ...libraryClauses,
+  // "becomes a 3/3 Elk creature", "loses all abilities", "switch its power and toughness" (become.ts).
+  ...becomeClauses,
   lazy(() => playerSteps),
   combatClause,
 );
