@@ -341,7 +341,7 @@ function numberEffect(effect: EffectIR): EffectIR {
         return w.whoRef ? { ...copied, underRef: w.whoRef } : copied;
       }
       case 'may': return drop({ ...s, body: steps(s.body), ifYouDo: opt(s.ifYouDo), whenYouDo: later(s.whenYouDo), ifYouDont: opt(s.ifYouDont) });
-      case 'chooses': return who(s);
+      case 'chooses': case 'loseGame': case 'winGame': case 'playerRule': return who(s);
       case 'flip': return drop({ ...s, win: opt(s.win), lose: opt(s.lose) });
       case 'modal': return { ...s, modes: s.modes.map(steps) };
       case 'delayed': return { ...s, body: later(s.body) as EffectIR };
@@ -484,6 +484,9 @@ function finish(unsettled: AbilityBody, span: Span, extraWhy?: string): AbilityI
   const manual = manualTexts(draft);
   const why = [extraWhy, ...(conf === 'understood' ? [] : manual.map((m) => (TARGET_WORD.test(m) && conf === 'none' ? 'target not understood: ' : 'not read: ') + m))]
     .filter((x): x is string => x !== undefined && x !== '');
+  // "Wins the game" or "loses the game" beside words that were not read is never carried out on
+  // its own (CR 104.2b, 104.3e): the whole ability stays by hand.
+  if (conf !== 'understood' && /"op":"(?:loseGame|winGame)"/.test(JSON.stringify(numbered))) return unread(span.text, span, 'a win or loss of the game beside words that were not read');
   const out = { ...numbered, conf, span } as AbilityIR;
   return why.length > 0 ? { ...out, why: why.join('; ') } : out;
 }
@@ -618,7 +621,7 @@ function readAbility(text: string, modes: readonly string[], f: FaceCtx, c: Pars
   // Rules about casting the card itself (additional costs, CR 601.2b; "can't be countered"): read
   // whole or not at all, so a cost is never mistaken for an effect.
   const casting = whole(spellRule)(toks, 0, c);
-  if (casting) return { bodies: [{ kind: 'static', mods: casting.v.mods }] };
+  if (casting) return { bodies: [{ kind: 'static', mods: casting.v.mods, ...(casting.v.zone ? { zone: casting.v.zone } : {}) }] };
   if (/^(?:as an additional cost to cast|~ can't be countered|this spell can't be countered)/i.test(text)) return null;
   // "Whenever ~ enters or attacks", "attacks or blocks", "blocks or becomes blocked": two events, so
   // two abilities with the same effect (CR 603.2).
@@ -676,7 +679,7 @@ function readAbility(text: string, modes: readonly string[], f: FaceCtx, c: Pars
   }
   // Static (CR 604).
   const st = whole(staticAbility)(toks, 0, c);
-  if (st) return { bodies: [st.v.cond ? { kind: 'static', mods: st.v.mods, cond: st.v.cond } : { kind: 'static', mods: st.v.mods }] };
+  if (st) return { bodies: [{ kind: 'static', mods: st.v.mods, ...(st.v.cond ? { cond: st.v.cond } : {}), ...(st.v.zone ? { zone: st.v.zone } : {}) }] };
   const more = staticVariants(text, toks, c);
   return more ? { bodies: more } : null;
 }
@@ -686,7 +689,7 @@ function readStatic(toks: readonly Token[], c: ParseCtx): AbilityBody[] | null {
   const rep = whole(entersReplacement)(toks, 0, c);
   if (rep) return rep.v.map((r) => ({ kind: 'replacement' as const, rep: r }));
   const st = whole(staticAbility)(toks, 0, c);
-  return st ? [st.v.cond ? { kind: 'static', mods: st.v.mods, cond: st.v.cond } : { kind: 'static', mods: st.v.mods }] : null;
+  return st ? [{ kind: 'static', mods: st.v.mods, ...(st.v.cond ? { cond: st.v.cond } : {}), ...(st.v.zone ? { zone: st.v.zone } : {}) }] : null;
 }
 
 /**
@@ -721,7 +724,9 @@ function staticVariants(text: string, toks: readonly Token[], c: ParseCtx): Abil
     const left = readStatic(toks.slice(0, k), c);
     if (!left) continue;
     const rest = sliceText(text, toks, k + 1, toks.length);
-    const right = readStatic(lex(rest), c) ?? (who ? readStatic(lex(sliceText(text, toks, 0, who.i) + ' ' + rest), c) : null);
+    // The subject is said again only where it is the whole subject of the first half ("spells with flash you cast cost ..." is about more words than "spells with flash").
+    const sameSubject = who !== null && left.every((b) => b.kind !== 'static' || b.mods.every((m) => !('rule' in m) || 'affected' in m.rule));
+    const right = readStatic(lex(rest), c) ?? (sameSubject ? readStatic(lex(sliceText(text, toks, 0, who.i) + ' ' + rest), c) : null);
     if (right) return [...left, ...right];
   }
   return null;
