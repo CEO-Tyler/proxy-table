@@ -33,6 +33,11 @@
 // a card of a kind or of a whole hand, a sacrifice of "all" of a kind or of two things, a search or
 // shuffle by another player, cards exiled to play "until the end of your next turn", and tokens
 // that are no creature or have their name after their abilities.
+// Also closed, with the new trigger events: "whenever you sacrifice", "discards", counters put
+// on or removed, cards exiled or moving to and from graveyards, life lost, abilities activated
+// (mana abilities too), lands played, where a spell or a permanent came from ("from exile"), attacks
+// counted ("with three or more") or told from the defending side, noncombat damage, lists of events
+// ("dies or is exiled"), and a delayed "When ... this turn" inside an effect.
 
 export interface IrGap {
   id: string;
@@ -124,10 +129,10 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'other-trigger-events',
-    what: 'Trigger events with no TriggerIR.ev ("whenever you sacrifice", "whenever a counter is put on", "whenever you discard") and two events in one sentence that are not two verbs of one subject ("enters or dies" is read; "deals combat damage to a player or blocks a creature" and "a creature named X enters or attacks", with its comma, are not). (Enters-or-attacks, blocks or becomes blocked (by a creature), attacks or blocks alone, "whenever you attack", "one or more", the attached creature as subject, a creature dealt (combat) damage by the source dying, a spell or ability targeting, "untaps" and "you mill a ... card" are read.)',
-    example: 'Whenever you sacrifice a permanent, put a +1/+1 counter on ~.',
-    survey: 14,
-    compiledAs: 'unread',
+    what: 'Trigger events still without a reading: an event on its first, second or Nth time in a turn ("loses life for the first time each turn"), an activation that is not of a mana ability ("activate an ability that isn\'t a mana ability"), a creature "activating" an ability, "enters from your hand" (a creature that is cast enters from the stack: the author says which is meant), "attacks another player", and a list of events whose effect speaks of "it", "that creature" or "they", or that ends in "during your turn". (Read: sacrifices, discards, counters put on and removed, cards exiled, leaving a graveyard or put into one from a library, life lost, abilities activated, lands played, spells and lands played from exile, "enters from exile", attacks counted or told from the defending side, noncombat damage, "X or Y" lists of events, and "When ... this turn" inside an effect: grammar/triggerEvents.ts.)',
+    example: "Whenever you activate an ability that isn't a mana ability, put a +1/+1 counter on ~.",
+    survey: 4,
+    compiledAs: 'partial: the first event is the trigger and the words after it are a manual step; unread when no event reads',
   },
   {
     id: 'named-cards',

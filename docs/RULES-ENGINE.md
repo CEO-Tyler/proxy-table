@@ -490,6 +490,7 @@ The pipeline, applied to every face of every card (custom sets, `cards.xml` and 
    - `filter.ts`: "nontoken creature an opponent controls", "another target Athlete you control";
    - `target.ts`, `quantity.ts`, `player.ts`, `duration.ts`, `condition.ts` ("as long as you control…", "if you control…");
    - `trigger.ts`: "When ~ enters", "Whenever a creature you control dies", "At the beginning of your upkeep";
+   - `triggerEvents.ts`: more events ("you sacrifice a Treasure", "a card is exiled from a graveyard", "attack with three or more creatures") and "X or Y" lists of events; it is what `compile.ts` calls, and it falls back to `trigger.ts`;
    - `effect.ts`: a sentence is a sequence of effect clauses joined by ", then", "and", ".".
 5. **`templates/*.ts`**: the **data-driven template table**. Each entry looks like:
 
@@ -923,6 +924,26 @@ a partly understood one asks only for the part that was not read.
   ability an opponent controls targets a permanent you control" (once for each spell or ability),
   "untaps", "you mill a creature card", and "a creature dealt combat damage by ~ this turn dies"
   (the turn's log keeps combat damage apart) are read too.
+- **More trigger events** (`text/grammar/triggerEvents.ts`, matched in `triggers.ts`): a sacrifice
+  (701.21; it looks back, 603.10a), a discard (701.9), counters put on or removed from a permanent
+  (122.1; a permanent that enters with counters had them put on it by its controller, 122.6a; the
+  'counters' event says who did it when a player did), a card exiled, leaving a graveyard or put
+  into one ("from a library"), life lost (119.3), an ability activated (602.2; mana abilities
+  too, 605.1a: the 'mana' event says when it came from one), a land played (305.1), and where a
+  spell, a land or a permanent came from ("cast from exile", "enters from exile";
+  `TriggerIR.from`). "Play a card from exile" is a cast or a land (701.18b). Attacks are counted
+  ("attack with three or more Athletes", "~ and at least two other creatures attack") or told
+  from the defending side ("an opponent attacks you", "attacks a player other than you": once
+  for each such player), and damage may be noncombat only (120.2).
+- **Several events in one ability** (`TriggerIR.or`): "dies or is exiled", "you cast a spell or a
+  creature you control attacks". One event triggers the ability once, whichever of them it fits
+  (603.2c), and "triggers only once each turn" counts them together. A list is read only when
+  every event reads whole and the effect does not speak of "it", "that creature" or "they", which
+  could mean different things for different events; otherwise the first event is the trigger and
+  the rest stays in the text for the players. "Enters or attacks" and the other pairs of verbs
+  of one subject are still two abilities, as before.
+- **"When ... this turn" inside an effect** is a delayed trigger that triggers every time until
+  the turn ends (603.7b; `StepIR` delayed `dur`), not a second ability of the card.
 - **Other cards by name:** text may speak of another card of the same pool (the cards one player
   sent; `learnNames`, `CompileOptions.names`, `text/grammar/named.ts`): "a creature named X",
   "When X enters", "if you control both X and Y". A name the pool does not have is never guessed:
