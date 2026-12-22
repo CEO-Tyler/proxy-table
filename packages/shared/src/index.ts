@@ -19,6 +19,7 @@ export type {
   PlayerSummary,
   PlayerView,
   PublicZone,
+  RoomSummary,
   ServerMsg,
   TurnInfo,
   Zone,

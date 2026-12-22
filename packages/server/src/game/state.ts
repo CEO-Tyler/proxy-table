@@ -56,6 +56,8 @@ export interface GameState {
   readonly seats: SeatInfo[];
   readonly logLines: string[];
   readonly outbox: Map<number, AnyServerMsg[]>;
+  /** Manual rooms: the log lines and cues every seat was sent, kept for spectators until the room takes them. */
+  readonly publicOut: AnyServerMsg[];
   undoSlot: { seat: number; table: TableState } | null;
   /** Every iid handed out, so none is ever reused. */
   readonly issued: Set<string>;

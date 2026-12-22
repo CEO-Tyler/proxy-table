@@ -36,7 +36,7 @@ export interface GameOptions {
 /** Messages a seat may send in the lobby as well as in the game. */
 type AnytimeMsg = 'chat' | 'die' | 'undo' | 'join' | 'deck' | 'start' | 'settings';
 /** Answered by the transport (server.ts); one that reaches the game is an unknown message. */
-type TransportMsg = 'leave' | 'playmat';
+type TransportMsg = 'leave' | 'playmat' | 'create' | 'rooms';
 /** Rules rooms only; routed to the room's RulesHost. */
 type RulesMsg = 'rulesCards' | 'rulesOverrides' | 'rules' | 'rulesActFor';
 type InGameMsg = Exclude<AnyClientMsg['t'], AnytimeMsg | TransportMsg | RulesMsg>;
@@ -71,7 +71,7 @@ const ANYTIME: Record<AnytimeMsg, Handler> = {
 };
 
 /** The manual protocol's server messages (protocol.ts ServerMsg). */
-const MANUAL_MESSAGES: Record<ServerMsg['t'], true> = { state: true, log: true, error: true, seat: true, cue: true, playmat: true };
+const MANUAL_MESSAGES: Record<ServerMsg['t'], true> = { state: true, log: true, error: true, seat: true, cue: true, playmat: true, roomList: true, room: true };
 
 /** Messages refused until the game has started. */
 const IN_GAME: Record<InGameMsg, Handler> = {
@@ -112,6 +112,7 @@ export class Game {
       outbox: new Map(),
       undoSlot: null,
       issued: new Set(),
+      publicOut: [],
       showedHidden: false,
       rules: null,
     };
@@ -147,6 +148,17 @@ export class Game {
   /** The seat this key belongs to, or -1. */
   seatOfKey(seatKey: string): number {
     return this.g.seats.findIndex((s) => s.seatKey === seatKey);
+  }
+
+  /** Who is seated, in seat order: the public part of the seats (no keys). */
+  roster(): { name: string; connected: boolean }[] {
+    return this.g.seats.map(({ name, connected }) => ({ name, connected }));
+  }
+
+  /** The turn number of a started game, for the room list; null before the start or when unknown. */
+  turnNumber(): number | null {
+    if (!this.g.table.started) return null;
+    return this.g.rules ? this.g.rules.turnNumber() : (this.g.table.turn?.number ?? null);
   }
 
   seatStatus(): { seatKey: string; connected: boolean }[] {
@@ -243,9 +255,13 @@ export class Game {
     return this.g.rules?.standing(seat) ?? [];
   }
 
-  /** Public rules events and lines for spectators since the last call. */
-  takeSpectatorMessages(): RulesServerMsg[] {
-    return this.g.rules?.takeSpectatorMessages() ?? [];
+  /**
+   * What spectators are sent since the last call: a rules room's public events and lines, a manual
+   * room's log lines and cues (what every seat was sent alike; never an error, which is one seat's).
+   */
+  takeSpectatorMessages(): AnyServerMsg[] {
+    if (this.g.rules) return this.g.rules.takeSpectatorMessages();
+    return this.g.publicOut.splice(0);
   }
 
   /** Who the rules engine waits for, for the room's away and turn timers. */
@@ -284,7 +300,11 @@ export class Game {
     return viewFor(this.g, seat);
   }
 
-  /** What a spectator of a rules room sees of the room (its game is in the rulesView). */
+  /**
+   * What a spectator sees: the view of a seat nobody sits in (-1), built by the same viewFor as
+   * every seat's, so it holds what all players may see and nothing more: no hand, nothing looked
+   * at, no face-down card's name. (In a rules room the game itself is in the rulesView.)
+   */
   spectatorView(): PlayerView {
     return viewFor(this.g, -1);
   }

@@ -141,7 +141,7 @@ describe('Room.broadcast', () => {
     const fresh = peer();
     room.attach(1, fresh);
     room.broadcast();
-    expect(fresh.got.map((m) => m.t)).toEqual(['state']);
+    expect(fresh.got.map((m) => m.t)).toEqual(['room', 'state']);
     expect(states(ann.got)).toBe(3);
   });
 

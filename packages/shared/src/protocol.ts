@@ -20,12 +20,46 @@ export interface CardRef {
   num: string;
 }
 
+/** One open room as the room list shows it: public facts only, never a deck, a hand or a card name. */
+export interface RoomSummary {
+  /** The id the server gave the room (four letters). Join, watch and `?room=` links name the room by it. */
+  id: string;
+  /** The name its host typed, or "<host>'s room". */
+  name: string;
+  mode: 'manual' | 'rules';
+  /** The first seat's name; '' while nobody is seated. */
+  host: string;
+  /** The seats in order (at most LIMITS.maxPlayers); seat 0 is the host. */
+  seats: { name: string; connected: boolean }[];
+  /** How many are watching without a seat. */
+  spectators: number;
+  started: boolean;
+  /** The turn number of a started game, when the server knows it. */
+  turn?: number;
+  /** When the room was created, in the server's clock (ms); compare it with `roomList.now`, not your own clock. */
+  createdAt: number;
+}
+
 export type ClientMsg =
   /**
-   * mode: how a room this join creates is played (rulesProtocol.ts); ignored for a room that exists.
-   * spectate: watch a rules room without a seat (no name or seat key needed).
+   * Take a seat in room `room` (a room id from the room list), or with a seatKey get your seat back.
+   * A room id nobody uses yet still makes a room, as the room codes of older clients did (mode: how
+   * that new room plays; ignored for a room that exists), unless create is false: then the join is
+   * refused when there is no such room, which is what a client of the room list wants.
+   * spectate: watch the room without a seat (no name or seat key needed); never creates a room.
    */
-  | { t: 'join'; room: string; name: string; seatKey?: string; mode?: 'manual' | 'rules'; spectate?: boolean }
+  | { t: 'join'; room: string; name: string; seatKey?: string; mode?: 'manual' | 'rules'; spectate?: boolean; create?: boolean }
+  /**
+   * Open a new room and take its first seat (the host's). The server makes up the room's id and
+   * answers with `seat` (which carries it) and `state`. roomName: what the list calls the room;
+   * left out or blank, it is "<host>'s room".
+   */
+  | { t: 'create'; name: string; mode?: 'manual' | 'rules'; roomName?: string }
+  /**
+   * Ask for the list of open rooms. Answered with `roomList` now and again after every change, for
+   * as long as this connection is in no room. A connection that asked is not closed for not joining.
+   */
+  | { t: 'rooms' }
   | { t: 'deck'; cards: CardRef[]; commanders: CardRef[] }
   | { t: 'start' }
   /**
@@ -125,6 +159,8 @@ export const LIMITS = {
   maxDelta: 1000,
   maxChat: 500,
   maxName: 32,
+  /** Characters in a room's name. */
+  maxRoomName: 40,
   /** Most cards in one reveal message. */
   maxReveal: 100,
   /** Most cards on one player's battlefield; `token` is refused beyond it. */
@@ -194,7 +230,7 @@ export interface PlayerView {
 }
 
 /**
- * Server to client. A `join` is answered with `seat` (store the seatKey; it is the only way back
+ * Server to client. A `join` or `create` is answered with `seat` (store the seatKey; it is the only way back
  * into the seat) and then `state`, or with `error`. After every later message from anyone, each
  * connected seat gets the `log` / `error` messages queued for it, then a `state` holding its own
  * view. `view.log` already contains every `log` line, so `log` messages are for notifications only.
@@ -203,7 +239,18 @@ export type ServerMsg =
   | { t: 'state'; view: PlayerView }
   | { t: 'log'; text: string }
   | { t: 'error'; text: string }
-  | { t: 'seat'; seatKey: string; seat: number }
+  /** room: the id of the room you are now seated in (absent from servers older than the room list). */
+  | { t: 'seat'; seatKey: string; seat: number; room?: string }
+  /**
+   * The open rooms, oldest first, for a connection that sent `rooms`. now: the server's clock when
+   * this was sent, to tell how long ago each room was created.
+   */
+  | { t: 'roomList'; rooms: RoomSummary[]; now: number }
+  /**
+   * About the room you are in, for seats and spectators alike: sent after you join and again when
+   * it changes. spectators: how many are watching without a seat.
+   */
+  | { t: 'room'; id: string; name: string; mode: 'manual' | 'rules'; spectators: number }
   /** A momentary event for sounds and effects, such as an attack declaration. */
   | { t: 'cue'; cue: 'attack'; from: number; to: number }
   /**

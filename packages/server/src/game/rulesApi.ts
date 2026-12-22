@@ -47,6 +47,8 @@ export interface RulesHost {
   standing(seat: number | null): RulesServerMsg[];
   /** What spectators are to be sent since the last call (public events and lines). */
   takeSpectatorMessages(): RulesServerMsg[];
+  /** The turn number of the running game, for the room list; null before the start. */
+  turnNumber(): number | null;
   /** For the timers; null when the game is not waiting on anyone it may answer for. */
   waiting(): RulesWaiting | null;
   /** A timer fired: give the seat's default answer if the table is still at v. True when something was applied. */
