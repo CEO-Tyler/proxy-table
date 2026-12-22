@@ -455,6 +455,15 @@ describe('"End the turn" and "end the combat phase" (CR 725)', () => {
     expect([t.sc.find('Test Long Pause').zone, t.sc.state.turn.active, t.sc.state.turn.number, t.sc.state.turn.extra]).toStrictEqual(['exile', 2, turn + 1, { after: 0 }]);
   });
 
+  it('as one mode of a modal spell, the same', () => {
+    const modes = read('Test Slow Word', 'Instant', '{U}', 'Choose one \u{2014}\n\u{2022} Draw a card.\n\u{2022} End the turn. Take an extra turn after this one. Exile Test Slow Word.');
+    const t = playTable({ players: 3, hands: [[], [modes], []], libraries: libs() });
+    const turn = t.sc.state.turn.number;
+    t.d.pass(0);
+    t.cast(1, 'Test Slow Word', (p) => (p.body.k === 'modes' ? { k: 'modes', modes: [1] } : undefined));
+    expect([t.sc.find('Test Slow Word').zone, t.sc.state.turn.active, t.sc.state.turn.number, t.sc.state.turn.extra]).toStrictEqual(['exile', 1, turn + 1, { after: 0 }]);
+  });
+
   it('from an activated ability: the ability is gone with the stack, its source stays', () => {
     const glass = read('Test Hourglass', 'Artifact', '{3}', '{2}, {T}: End the turn.');
     const lampB = read('Test Beacon', 'Enchantment', '{1}{W}', 'At the beginning of each end step, you gain 1 life.');

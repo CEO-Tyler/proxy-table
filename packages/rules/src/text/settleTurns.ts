@@ -17,6 +17,10 @@ function boughtSomething(s: StepIR): boolean {
   return false;
 }
 
+/** Unread words that the next instruction may hang on: "If it's your main phase", "Otherwise". */
+const hangsOn = (s: StepIR | undefined): boolean => s !== undefined && s.op === 'manual' && /^(?:then,? )?(?:if|otherwise|unless|when|as long as)\b/i.test(s.text.trim());
+const TURN_OPS: readonly string[] = ['extraPhase', 'extraTurn', 'endTurn', 'endCombat', 'skip'];
+
 export function settleTurns<T>(v: T, say: (s: StepIR) => string): T {
   if (Array.isArray(v)) {
     const list = v.map((x) => settleTurns(x as unknown, say));
@@ -24,6 +28,13 @@ export function settleTurns<T>(v: T, say: (s: StepIR) => string): T {
     const steps = list as StepIR[];
     return steps.map((s, i) => {
       const before = steps[i - 1];
+      const after = steps[i + 1];
+      if (!TURN_OPS.includes(s.op)) return s;
+      // A condition nobody read stands before it ("If it's your main phase, there is an additional
+      // combat phase ..."): whether the turn changes is the players' to say, with the condition.
+      if (hangsOn(before)) return { op: 'manual', text: say(s) } as StepIR;
+      // More phases are named than were read ("..., followed by an additional main phase").
+      if (s.op === 'extraPhase' && after !== undefined && after.op === 'manual' && /^(?:,\s*)?followed by\b/i.test(after.text.trim())) return { op: 'manual', text: say(s) } as StepIR;
       if ((s.op !== 'extraPhase' && s.op !== 'extraTurn') || before === undefined || !boughtSomething(before)) return s;
       return { op: 'manual', text: say(s) } as StepIR;
     }) as T;

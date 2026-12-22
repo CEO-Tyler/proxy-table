@@ -84,6 +84,18 @@ describe('extra phases (CR 500.8)', () => {
     expect(JSON.stringify(c)).not.toContain('extraTurn');
   });
 
+  it('after a condition nobody read, or with more phases named than read, the phase is not given by the engine', () => {
+    const a = one("Untap all creatures you control. If it's your singing phase, there is an additional combat phase after this phase.", true);
+    expect(a.conf).toBe('partial');
+    expect(steps(a).map((s) => s.op)).toStrictEqual(['untap', 'manual', 'manual']);
+    const b = one("Untap all creatures you control. If it's your singing phase, there is an additional combat phase after this phase, followed by an additional main phase.", true);
+    expect(JSON.stringify(b)).not.toContain('extraPhase');
+    const c = one('If the moon is full, end the turn.', true);
+    expect(JSON.stringify(c)).not.toContain('endTurn');
+    const d = one('If the moon is full, take an extra turn after this one.', true);
+    expect(JSON.stringify(d)).not.toContain('extraTurn');
+  });
+
   it('other moments stay unread', () => {
     expect(one('After your next combat phase, there is an additional combat phase.', true).conf).not.toBe('understood');
     expect(one('There is an additional upkeep step after this step.', true).conf).not.toBe('understood');
