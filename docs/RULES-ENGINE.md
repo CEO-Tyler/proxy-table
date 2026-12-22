@@ -889,6 +889,16 @@ a partly understood one asks only for the part that was not read.
 - **Triggers:** leaves-the-battlefield and dies triggers look back with last known information
   (603.10), "one or more" fires once per batch, "attacks alone", "becomes blocked", "whenever you
   attack", the attached creature as subject, "triggers only once each turn", reflexive triggers.
+  "Blocks" and "becomes blocked" trigger once for a creature (509.3a, 509.3c); "blocks a creature"
+  and "becomes blocked by a creature" once for each creature on the other side, which is then
+  "that creature" (509.3b, 509.3d; `TriggerIR.opposing`). "Blocks alone" (506.5), "a spell or
+  ability an opponent controls targets a permanent you control" (once for each spell or ability),
+  "untaps", "you mill a creature card", and "a creature dealt combat damage by ~ this turn dies"
+  (the turn's log keeps combat damage apart) are read too.
+- **Other cards by name:** text may speak of another card of the same pool (the cards one player
+  sent; `learnNames`, `CompileOptions.names`, `text/grammar/named.ts`): "a creature named X",
+  "When X enters", "if you control both X and Y". A name the pool does not have is never guessed:
+  the line stays by hand.
 - **The text reader** reaches all of the above; `text/pipeline.test.ts` plays each addition from an
   invented card's text to the game state, and the random games of the property tests play 34
   invented cards written as text (`testing/table.ts` `TEXT_CARDS`). `text/gaps.ts` lists what the
