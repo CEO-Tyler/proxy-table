@@ -63,6 +63,15 @@
 // and M damage to each other creature", "each other opponent", "for each player being attacked",
 // "the difference", "plus N" and "minus N", "the sacrificed creature's power", "one of them" of
 // the cards milled together, and a static "+X/+X" by an amount read from copiable values.
+// Also closed, with later times and restrictions: "until the end of your next turn", "until the
+// beginning of your next end step" and "until your next upkeep" on control, pumps and grants; a
+// permanent just exiled that returns "under their control at the beginning of their next end
+// step" (also "its controller may return it"); "at the beginning of that player's next upkeep";
+// "until end of turn, whenever ..."; a card that returns itself "from your graveyard", activated
+// or triggered from there; "Activate only during combat", "only during the declare blockers step",
+// "only twice each turn" and several restrictions joined by "and only"; "any player may activate
+// this ability"; "Cast this spell only if ..." and "only during combat"; "you have more life than
+// each opponent".
 // Also closed, with looks, searches and choices without targets (grammar/library.ts): a look at
 // or reveal of the top cards of a library or of a hand, yours or another player's, with "put them
 // back in any order"; "reveal cards from the top of your library until you reveal a ... card";
@@ -241,9 +250,9 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'durations-to-a-later-step',
-    what: 'Effects that last, or happen, at a later point than end of turn or your next turn: "until the beginning of your next end step", "at the beginning of your next upkeep", and "until the end of your next turn" on anything but cards exiled to be played (CR 611.2b, 603.7).',
-    example: 'Target creature gets +2/+2 until the beginning of your next end step.',
-    survey: 17,
+    what: 'Effects that last until, or happen at, a moment the reader has no words for: an untap step ("until its controller\'s next untap step", "at the beginning of your next untap step": nobody has priority then, CR 502.4), "until the end of the next turn" whoever takes it, and "their next end step" where it is not plain who is meant. (Read: until the end of your next turn, until your next end step or upkeep, and a step of the turn of the controller of a permanent just exiled, or of "that player": later.ts, grammar/laterTimes.ts.)',
+    example: "Target creature gets +2/+2 until its controller's next untap step.",
+    survey: 5,
     compiledAs: 'partial or unread',
     spell: true,
   },
@@ -301,9 +310,9 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'activation-timing',
-    what: 'Activation limits other than sorcery speed, once a turn, your turn and a read condition: "only during combat", "only twice each turn", "only during the declare blockers step" (CR 602.5b).',
-    example: '{1}: ~ gains flying until end of turn. Activate only during combat.',
-    survey: 7,
+    what: 'Activation and cast limits about a moment inside a step, or with a condition that has no words here: "only before blockers are declared", "only before attackers are declared" (CR 602.5b, 601.3). (Read: sorcery speed, once or N times a turn, your turn, combat, named steps, a read condition, also one about what happened this turn, several joined by "and only", and who may activate: grammar/activateOnly.ts.)',
+    example: '{1}: ~ gains flying until end of turn. Activate only before blockers are declared.',
+    survey: 2,
     compiledAs: 'partial: the limit is a manual step',
   },
   {

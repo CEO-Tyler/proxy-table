@@ -27,6 +27,7 @@ import { effectBody } from './grammar/effect.js';
 import { mendOffer, momentFirst } from './grammar/payments.js';
 import { settleSpent } from './grammar/spent.js';
 import { settleThisWay } from './grammar/thisWay.js';
+import { inferZone } from './grammar/laterTimes.js';
 import { settleInstead } from './grammar/instead.js';
 import { RULES_WORDS } from './grammar/vocab.js';
 import { conditionText, effectText } from './explain.js';
@@ -414,7 +415,8 @@ function settleThatPlayer(body: AbilityBody): AbilityBody {
         }
         out = { ...s, ...(s.then ? { then: eff(s.then) as EffectIR } : {}), ...(s.otherwise ? { otherwise: eff(s.otherwise) as EffectIR } : {}) } as StepIR; break;
       case 'modal': out = { ...s, modes: s.modes.map((m) => eff(m) as EffectIR) }; break;
-      case 'delayed': out = { ...s, body: eff(s.body) as EffectIR }; break;
+      // A delayed trigger for one player's step names that player itself (TriggerIR of).
+      case 'delayed': out = s.when.of !== undefined ? s : { ...s, body: eff(s.body) as EffectIR }; break;
       default: {
         const own = ownWords(s);
         // "Choose an opponent. That player ...": the player chosen as the effect resolves.
@@ -506,7 +508,7 @@ function finish(unsettled: AbilityBody, span: Span, extraWhy?: string): AbilityI
   // "Spent to cast it" only where "it" is surely the ability's own source (grammar/spent.ts).
   const body = chance === null ? null : settleSpent(chance);
   if (body === null) return unread(span.text, span, 'a description the engine cannot judge here');
-  const numbered = settleThisWay(settleResults(settleInsteadOf(numberTargets(body))), { conditionText, effectText });
+  const numbered = inferZone(settleThisWay(settleResults(settleInsteadOf(numberTargets(body))), { conditionText, effectText }));
   const draft = { ...numbered, conf: 'understood', span } as AbilityIR;
   const conf = confidenceOf(draft);
   const manual = manualTexts(draft);
@@ -629,7 +631,9 @@ function readActivated(text: string, toks: readonly Token[], colon: number, c: P
   const body: AbilityBody = { kind: 'activated', cost: pieces, effect, mana, timing: loyalty !== undefined || eff.sorcery ? 'sorcery' : 'instant' };
   if (loyalty !== undefined) return { ...body, loyalty, ...(loyaltyX ? { loyaltyX } : {}), limit: 'oncePerTurn' };
   const limited: AbilityBody = eff.oncePerTurn ? { ...body, limit: 'oncePerTurn' } : body;
-  return eff.cond ? { ...limited, cond: eff.cond } : limited;
+  // "Activate only during combat", "only twice each turn", "any player may activate this ability" (CR 602.5b, 602.2).
+  const more = { ...(eff.during ? { during: eff.during } : {}), ...(eff.perTurn !== undefined ? { perTurn: eff.perTurn } : {}), ...(eff.who ? { who: eff.who } : {}) };
+  return { ...(eff.cond ? { ...limited, cond: eff.cond } : limited), ...more };
 }
 
 /** "... during your turn": the event counts only then; read as the condition "if it's your turn" (CR 603.4). */

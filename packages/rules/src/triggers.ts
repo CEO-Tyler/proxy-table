@@ -281,6 +281,8 @@ interface Candidate {
   entered: number;
   /** For an object that left: the seq of its zone event and the batch number of the simultaneous move it belongs to. */
   left: { seq: number; run: number } | null;
+  /** A card in a graveyard: only its abilities that trigger from there are looked at (CR 113.6); entered is then when it arrived. */
+  zone?: 'graveyard';
 }
 
 /** What one event is about, for matching. */
@@ -621,6 +623,8 @@ export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ct
   if (when.nth !== undefined && !(fact.nthRange ? when.nth > fact.nthRange[0] && when.nth <= fact.nthRange[1] : fact.nth === when.nth)) return false;
   // A delayed trigger about particular permanents ("if that creature dies this way", CR 603.7c).
   if (when.objs && (fact.was === undefined || !when.objs.includes(fact.was))) return false;
+  // A delayed trigger for one player's step ("at the beginning of its controller's next end step", CR 603.7).
+  if (when.seat !== undefined && fact.player !== when.seat) return false;
   if (when.damagedBy) {
     // "a creature dealt damage by ~ this turn dies": the turn's log knows who damaged what.
     let by: ObjId | null = ctx.source;
@@ -676,11 +680,19 @@ function candidates(state: GameState, lib: CardLibrary, events: readonly GameEve
   for (const [id, l] of left) {
     out.push({ d: l.lki, entered: entered.get(id) ?? -1, left: { seq: l.seq, run: l.run } });
   }
+  // Cards in graveyards with an ability that triggers from there ("return ~ from your graveyard", CR 113.6).
+  const arrived = new Map<ObjId, number>();
+  for (const e of events) if (e.e.k === 'zone' && e.e.to === 'graveyard' && e.e.new !== null) arrived.set(e.e.new, e.seq);
+  for (const d of characteristics.allChars(state, lib, 'graveyard')) {
+    if (d.abilities.some((a) => a.ir.kind === 'triggered' && a.ir.zone === 'graveyard')) out.push({ d, entered: arrived.get(d.id) ?? -1, left: null, zone: 'graveyard' });
+  }
   return { pool: out, runs };
 }
 
 /** Whether a candidate saw an event: there right after it, or for a look-back event right before it. */
 function saw(c: Candidate, e: GameEvent, fact: Fact, runOf: (seq: number) => number): boolean {
+  // From a graveyard: only what happened after the card got there (it sees no leaving it was part of, CR 603.10a).
+  if (c.zone === 'graveyard') return c.entered < e.seq;
   if (fact.looksBack) {
     if (c.entered >= e.seq) return false;
     return c.left === null || c.left.run >= runOf(e.seq);
@@ -751,6 +763,8 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
         c.d.abilities.forEach((a, index) => {
           if (a.ir.kind !== 'triggered') return;
           const ir = a.ir;
+          // CR 113.6: an ability works from the battlefield unless it says where else.
+          if ((ir.zone === 'graveyard') !== (c.zone === 'graveyard')) return;
           const ctx: Ctx = { controller: c.d.controller, source: c.d.id, lki: c.left !== null ? c.d : null, lib };
           if (!isPlaying(state, ctx.controller)) return;
           const all = eventsOf(ir.when);

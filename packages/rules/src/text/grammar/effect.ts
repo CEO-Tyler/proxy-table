@@ -32,6 +32,9 @@ import { afterGroupPay, forEachWhoDoes, forEachWhoDoesnt, groupOffer, ifAnyoneDo
 import { combatClause, combatSentences, noPrevention, unpreventable } from './combatRules.js';
 import { lifeOfTargets, movesThisWay } from './thisWay.js';
 import { foldInstead } from './instead.js';
+import type { ActivationRead } from './activateOnly.js';
+import { activateOnly, anyoneMay } from './activateOnly.js';
+import { comesBackLater, exiledOne, laterClauses, laterDelayedWhen, untilEotWhenever } from './laterTimes.js';
 import { chanceClauses, chanceSentences, rollTable } from './chance.js';
 import { keywordActions } from './keywordsMore.js';
 import { alsoDeals, spellDeals } from './alsoDeals.js';
@@ -382,6 +385,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   map(seq(objectRef, lit('becomes tapped')), ([what]) => one({ op: 'tap', what })),
   zoneMoves, sacrifice, fight, control, search, shuffle, attach, goad, playerSacrifices, oneShotRule, transform, choices,
   ...moreClauses,
+  ...laterClauses,
   // "~ also gains ...", "They gain ..." (subjects.ts).
   lazy(() => longest(...subjectClauses)),
   // "prevent the next 2 damage that would be dealt to you this turn" (shields.ts).
@@ -407,6 +411,11 @@ export interface EffectRead {
   oncePerTurn?: true;
   /** "Activate only if ..." (CR 602.5b). */
   cond?: ConditionIR;
+  /** "Activate only during combat", "only twice each turn" (CR 602.5b; grammar/activateOnly.ts). */
+  during?: ActivationRead['during'];
+  perTurn?: number;
+  /** "Any player may activate this ability" (CR 602.2). */
+  who?: 'anyPlayer' | 'anyOpponent';
 }
 
 const sorceryOnly = alt(lit('activate only as a sorcery'), lit('activate this ability only any time you could cast a sorcery'), lit('activate only any time you could cast a sorcery'));
@@ -441,6 +450,7 @@ const delayedWhen: P<TriggerIR> = alt<P<TriggerIR>[]>(
   map(lit('at the beginning of your next upkeep'), () => ({ ev: 'step' as const, step: 'upkeep' as const, whose: 'your' as const })),
   map(lit('at the beginning of the next upkeep'), () => ({ ev: 'step' as const, step: 'upkeep' as const, whose: 'each' as const })),
   map(lit('at end of combat'), () => ({ ev: 'step' as const, step: 'endCombat' as const, whose: 'each' as const })),
+  laterDelayedWhen,
 );
 
 function at(t: readonly Token[], i: number, p: P<unknown>, c: ParseCtx): number | null {
@@ -627,6 +637,12 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     if (whole(sorceryOnly)) { out.sorcery = true; return; }
     if (whole(onceEachTurn)) { out.oncePerTurn = true; return; }    const onlyIf = activateOnlyIf(t, s, c);
     if (onlyIf && onlyIf.i === e && out.cond === undefined) { out.cond = onlyIf.v; return; }
+    // The other restrictions, and several joined by "and only" (grammar/activateOnly.ts).
+    const only = activateOnly(t, s, c);
+    if (only && only.i === e && !(Object.keys(only.v) as (keyof ActivationRead)[]).some((k) => out[k] !== undefined) && !(only.v.perTurn !== undefined && out.oncePerTurn) && !(only.v.oncePerTurn && out.perTurn !== undefined)) { Object.assign(out, only.v); return; }
+    // "Return it ... under their control at the beginning of their next end step", of the one permanent just exiled (grammar/laterTimes.ts).
+    const back = exiledOne(out.steps[out.steps.length - 1]) ? comesBackLater(t, s, c) : null;
+    if (back && back.i === e) { out.steps.push(...back.v); return; }
     // "This damage can't be prevented" (CR 615.12): said of the damage just before.
     const fixed = whole(noPrevention) ? unpreventable(out.steps) : null;
     if (fixed) { out.steps = fixed; return; }
@@ -772,6 +788,9 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     // "When you sacrifice a Food this turn, ...": a delayed trigger that lasts the turn (CR 603.7b).
     const soon = seq(delayedThisTurn, opt(punct(',')))(t, s, c);
     if (soon && soon.i < e) { out.steps.push({ op: 'delayed', when: soon.v[0], body: body(soon.i), dur: 'untilEOT' }); return; }
+    // "Until end of turn, whenever a player casts a spell, ..." (CR 603.7b).
+    const forTurn = seq(untilEotWhenever, opt(punct(',')))(t, s, c);
+    if (forTurn && forTurn.i < e) { out.steps.push({ op: 'delayed', when: forTurn.v[0], body: body(forTurn.i), dur: 'untilEOT' }); return; }
     // Delayed triggers (CR 603.7): the moment first or last in the sentence.
     const first = seq(delayedWhen, opt(punct(',')))(t, s, c);
     if (first && first.i < e) { out.steps.push({ op: 'delayed', when: first.v[0], body: body(first.i) }); return; }
@@ -825,6 +844,9 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     const s = Math.max(s0, from);
     // ", where X is ..." at the end defines the X of this sentence.
     let e = e0;
+    // "Any player may activate this ability", also after a comma at the end of a sentence (CR 602.2).
+    const anyone = out.who === undefined ? anyoneMay(toks, s, e0, c) : null;
+    if (anyone) { out.who = anyone.who; e = anyone.e; if (e <= s) continue; }
     let x: Quantity | null = null;
     for (let u = s + 1; u < e0; u++) {
       const r = whereX(toks.slice(0, e0), u, c);

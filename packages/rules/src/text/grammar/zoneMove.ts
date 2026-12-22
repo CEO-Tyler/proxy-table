@@ -26,7 +26,7 @@ const howPart: P<How> = alt<P<How>[]>(
 );
 
 /** Everything said about the arrival; saying one thing twice is not read. */
-const how: P<How> = map(many(howPart), (parts) => {
+export const how: P<How> = map(many(howPart), (parts) => {
   const out: How = {};
   for (const p of parts) {
     for (const key of Object.keys(p) as (keyof How)[]) {
@@ -38,7 +38,7 @@ const how: P<How> = map(many(howPart), (parts) => {
 });
 
 /** The fields in one fixed order, so the same words give the same IR. */
-const arrive = (what: Move['what'], h: How): Move => ({
+export const arrive = (what: Move['what'], h: How): Move => ({
   op: 'move', what, to: 'battlefield',
   ...(h.tapped ? { tapped: true as const } : {}), ...(h.transformed ? { transformed: true as const } : {}),
   ...(h.under ? { under: h.under } : {}), ...(h.counters ? { counters: h.counters } : {}), ...(h.attacking ? { attacking: true as const } : {}),

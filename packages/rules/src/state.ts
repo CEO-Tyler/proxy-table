@@ -634,7 +634,12 @@ export type EffectDuration =
   | 'whileSource'           // as long as the source stays where it was
   | 'whileAttached'         // as long as the source stays attached to the same object
   | 'permanent'             // rest of the game
-  | { untilStep: Step; turn: number };   // ends as that step of that turn ends (CR 500.4)
+  | { untilStep: Step; turn: number }   // ends as that step of that turn ends (CR 500.4)
+  /**
+   * Ends in the first turn of that player numbered above after, as that step begins; 'cleanup' is
+   * "until the end of your next turn" and ends with the turn's "until end of turn" effects (CR 514.2). later.ts.
+   */
+  | { untilTurnOf: Seat; step: Step; after: number };
 
 /**
  * A continuous effect from a resolved spell or ability, or from a fix (CR 611.2). Effects of

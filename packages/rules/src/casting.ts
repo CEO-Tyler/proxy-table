@@ -26,6 +26,7 @@ import { faceOf, getDef, isModalDfc } from './library.js';
 import { manaSources } from './mana.js';
 import { activateForbidden, castForbidden, landDropsFromEffects, playLandForbidden, targetForbidden } from './playerRules.js';
 import { givePriority } from './priority.js';
+import { activationLimitProblem, castOnlyProblem, mayActivate } from './restrictions.js';
 import { extraLandDrops, mayPlayFromExile, untargetable } from './rules.js';
 import type { CardType, CastStage, Derived, GameObject, GameState, ObjId, Seat, Target, Task } from './state.js';
 import {
@@ -154,6 +155,10 @@ export function castProblem(state: GameState, lib: CardLibrary, seat: Seat, id: 
   const base = chars(state, lib, id);
   const banned = castForbidden(state, lib, seat, face === obj.face ? base : { ...base, name: info.name, types: info.types, keywords: info.keywords, manaCost: info.manaCost }, obj.zone);
   if (banned !== null) return banned;
+  // CR 601.3: the card's own "Cast this spell only if ...", "only during combat".
+  const own = cardOf(state, obj);
+  const only = castOnlyProblem(state, lib, seat, obj, info.name, face === obj.face ? base.abilities.map((a) => a.ir) : own ? faceOf(getDef(lib, own.def), face).abilities : []);
+  if (only !== null) return only;
   if (info.noManaCost) {
     // CR 118.6, 202.1b: no mana cost is a cost nobody can pay, not a cost of nothing ({0}, CR
     // 118.5). Only another cost a rule gives the spell lets it be cast: flashback (CR 118.9, 702.34a).
@@ -197,7 +202,9 @@ export function activateProblem(state: GameState, lib: CardLibrary, seat: Seat, 
   if (ability.mana) return 'A mana ability does not use the stack: activate it as a mana ability.';
   if (obj.zone !== (ability.zone ?? 'battlefield')) return 'That ability cannot be activated from there.';
   // CR 602.2: the controller of the source, or its owner where it has no controller.
-  if ((obj.zone === 'battlefield' ? controllerOf(state, lib, obj) : obj.owner) !== seat) return 'You do not control that.';
+  // Or whoever the ability says may activate it ("any player may activate this ability").
+  const who = mayActivate(ability, seat, obj.zone === 'battlefield' ? controllerOf(state, lib, obj) : obj.owner);
+  if (who !== null) return who;
   if (ability.cond && condition(state, lib, ability.cond, { controller: seat, source: id }) === false) return 'That ability cannot be activated now: its condition does not hold.';
   // CR 602.5, 101.2: a rule in force that says this player can't activate it.
   const banned = activateForbidden(state, lib, seat, d);
@@ -218,6 +225,9 @@ export function activateProblem(state: GameState, lib: CardLibrary, seat: Seat, 
   } else if (ability.limit === 'oncePerTurn' && obj.usedAbilities.includes(index)) {
     return 'That ability can be activated only once each turn.';
   }
+  // CR 602.5b: "Activate only during combat", "only twice each turn".
+  const limit = activationLimitProblem(state, ability, index, obj.usedAbilities);
+  if (limit !== null) return limit;
   // "Choose one that hasn't been chosen this turn" with every mode chosen (CR 700.2, 602.2; turnFacts.ts).
   if (noModeLeft(state, id, index, ability)) return 'Every mode of that ability has already been chosen this turn.';
   if (ability.cost.tap || ability.cost.untap) {
@@ -427,7 +437,9 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
           emit(state, 'public', { k: 'counters', on: { obj: source.id }, kind: 'loyalty', delta: plus, by: seat });
         }
         // CR 602.5b, 606.3: remember once-per-turn abilities on the source.
-        if (source && limited && st.abilityIndex !== null && !source.usedAbilities.includes(st.abilityIndex)) source.usedAbilities.push(st.abilityIndex);
+        // An ability with a number of times a turn is noted every time (restrictions.ts counts them).
+        const counted = st.ability?.kind === 'activated' && st.ability.perTurn !== undefined;
+        if (source && st.abilityIndex !== null && (counted || (limited && !source.usedAbilities.includes(st.abilityIndex)))) source.usedAbilities.push(st.abilityIndex);
         noteModes(state, st);
         emit(state, 'public', { k: 'activate', obj: obj.id, controller: seat });
       }
@@ -899,7 +911,10 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
       }
     }
     // Abilities of permanents, and of cards in hand that work from there (cycling, CR 702.29a).
-    for (const perm of [...controlledBy(state, lib, seat), ...objectsIn(state, 'hand', seat)]) {
+    // Also of cards in the seat's graveyard that work from there (CR 113.6), and of other players'
+    // permanents that say any player, or any opponent, may activate them (CR 602.2): activateProblem tells.
+    const others = objectsIn(state, 'battlefield').filter((o) => controllerOf(state, lib, o) !== seat);
+    for (const perm of [...controlledBy(state, lib, seat), ...objectsIn(state, 'hand', seat), ...objectsIn(state, 'graveyard', seat), ...others]) {
       const d = chars(state, lib, perm.id);
       d.abilities.forEach((a, i) => {
         if (a.ir.kind !== 'activated' || a.ir.mana) return;

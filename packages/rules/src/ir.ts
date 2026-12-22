@@ -79,7 +79,13 @@ export type AbilityIR = { conf: Confidence; span: Span; why?: string } & (
       loyaltyX?: '+' | '-';
       timing: 'instant' | 'sorcery'; limit?: 'oncePerTurn'; zone?: ZoneName;
       /** "Activate only if ..." (CR 602.5): the ability cannot be activated while this does not hold. */
-      cond?: ConditionIR }
+      cond?: ConditionIR;
+      /** "Activate only during combat", "only during the declare blockers step" (CR 602.5b): the steps it can be activated in. */
+      during?: Step[];
+      /** "Activate only twice each turn" (CR 602.5b): how many times each turn; once is limit. */
+      perTurn?: number;
+      /** "Any player may activate this ability", "any opponent may ..." (CR 602.2, 113.8): who besides, or instead of, the source's controller. The player who activates it controls it on the stack. */
+      who?: 'anyOpponent' | 'anyPlayer' }
   /**
    * "When / Whenever / At" (CR 113.3c, 603). ifCond is an intervening "if" (CR 603.4). limit:
    * "This ability triggers only once each turn" (CR 603.2h).
@@ -90,7 +96,9 @@ export type AbilityIR = { conf: Confidence; span: Span; why?: string } & (
        * that many times for each opponent the event is about ("For each opponent, this ability
        * triggers only once each turn"), CR 603.2h. Counted in the turn's log (TurnLog.counts).
        */
-      limit?: 'oncePerTurn' | TriggerLimitIR }
+      limit?: 'oncePerTurn' | TriggerLimitIR;
+      /** Where it triggers from, like an activated ability's zone (CR 113.6): the battlefield when absent; 'graveyard' for "return ~ from your graveyard" on an event that is not about the card itself. */
+      zone?: ZoneName }
   /** A static ability (CR 113.3d, 604). zone: where it works; the battlefield when absent. */
   | { kind: 'static'; mods: StaticIR[]; cond?: ConditionIR; zone?: ZoneName }
   /** A static ability that makes a replacement effect: enters tapped, with counters, "instead" (CR 614). */
@@ -276,7 +284,11 @@ export type StepIR =
       /** "put one of them into your hand and the other onto the battlefield": n of the cards found go to each of these places, the rest to to. */
       split?: { to: 'hand' | 'battlefield'; n: number; tapped?: true }[] }
   | { op: 'shuffle'; who: PlayerRef }                                                     // CR 701.24
-  | { op: 'move'; what: Ref; to: ZoneName; pos?: 'top' | 'bottom'; tapped?: true; transformed?: true; under?: 'you' | 'owner'; counters?: { kind: string; n: number };
+  | { op: 'move'; what: Ref; to: ZoneName; pos?: 'top' | 'bottom'; tapped?: true; transformed?: true;
+      /** thatPlayer: the player the effect speaks of ("under that player's control"), as PlayerRef thatPlayer. */
+      under?: 'you' | 'owner' | 'thatPlayer'; counters?: { kind: string; n: number };
+      /** "Return ~ from your graveyard ...": only what is in that zone as the instruction runs is moved (CR 608.2c, 400.7). */
+      from?: ZoneName;
       /** "onto the battlefield tapped and attacking": during its controller's combat it enters attacking (CR 508.4). */
       attacking?: true;
       /** Of what the reference names, only n the controller chooses as the effect resolves ("a creature card discarded this way", "up to three ...": upTo), CR 608.2d. */
@@ -401,7 +413,9 @@ export type PlayerRef = 'you' | 'eachOpponent' | 'eachPlayer' | 'targetPlayer' |
   /** A player target restricted to opponents; the step's whoRef carries the requirement. */
   | 'targetOpponent'
   /** "each other opponent": every opponent but the player the event was about ('thatPlayer'). */
-  | 'eachOtherOpponent';
+  | 'eachOtherOpponent'
+  /** "~'s controller": who controls the source as the instruction runs; not "you" in an ability another player may activate (CR 602.2). */
+  | 'sourceController';
 
 export type Comparison = '<' | '<=' | '=' | '>=' | '>' | '!=';
 
@@ -665,6 +679,13 @@ export interface TriggerIR {
   turn?: 'your' | 'notYours' | 'theirs';
   /** For dies and leaves, in a delayed trigger an effect made: only these permanents, by the ids they had on the battlefield (CR 603.7c). */
   objs?: string[];
+  /**
+   * For a step, in a delayed trigger: that player's step ("at the beginning of its controller's next
+   * end step", CR 603.7). of is the player in the words of the effect; the instruction that makes the
+   * trigger works out who that is and keeps the seat in seat, and that player is "that player" in its body.
+   */
+  of?: PlayerRef;
+  seat?: number;
 }
 
 /** What a static ability does: a characteristic change in one layer (CR 613.1), or a rule change (CR 613.11). */
@@ -745,6 +766,11 @@ export type RuleModIR =
   | { k: 'cantBeCountered' }
   /** On the spell itself: "As an additional cost to cast this spell, ..." (CR 601.2b, 601.2f). */
   | { k: 'additionalCost'; cost: CostIR }
+  /**
+   * On the spell itself: "Cast this spell only if ...", "only during combat" (CR 601.3, 101.2). It
+   * can't be cast while cond does not hold, or outside the steps of during (in your own turn with yourTurn).
+   */
+  | { k: 'castOnlyIf'; cond?: ConditionIR; during?: Step[] }
   | { k: 'manual'; text: string };
 
 /** The rule changes that are about players; a resolving effect can make one for a while (StepIR playerRule). */
@@ -844,7 +870,13 @@ export interface TokenSpec {
 }
 
 /** How long a one-shot effect's continuous part lasts (CR 611.2a); state.EffectDuration is the stored form. */
-export type Duration = 'untilEOT' | 'untilYourNextTurn' | 'whileSource' | 'permanent';
+export type Duration = 'untilEOT' | 'untilYourNextTurn' | 'whileSource' | 'permanent'
+  /**
+   * Until a moment of a later turn of the controller's (CR 611.2a-b): through their next turn (it
+   * ends with that turn's "until end of turn" effects, CR 514.2), or until their next end step or
+   * upkeep begins (this turn's when it is still to come).
+   */
+  | 'untilEndOfYourNextTurn' | 'untilYourNextEndStep' | 'untilYourNextUpkeep';
 
 // ---------------------------------------------------------------------------------------------
 // Small builders for IR supplied as data (Stage 1 cards, intrinsic abilities, tests)

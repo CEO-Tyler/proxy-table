@@ -9,6 +9,10 @@ export const duration: P<Duration> = alt<P<Duration>[]>(
   map(lit('until the end of the turn'), () => 'untilEOT' as const),
   map(lit('this turn'), () => 'untilEOT' as const),
   map(lit('until your next turn'), () => 'untilYourNextTurn' as const),
+  // A later turn of the controller's (CR 611.2a-b; later.ts says when each ends).
+  map(alt(lit('until the end of your next turn'), lit('until end of your next turn')), () => 'untilEndOfYourNextTurn' as const),
+  map(alt(lit('until the beginning of your next end step'), lit('until your next end step')), () => 'untilYourNextEndStep' as const),
+  map(alt(lit('until the beginning of your next upkeep'), lit('until your next upkeep')), () => 'untilYourNextUpkeep' as const),
   map(lit('for as long as you control ~'), () => 'whileSource' as const),
   map(lit('for as long as ~ remains on the battlefield'), () => 'whileSource' as const),
 );
@@ -16,4 +20,6 @@ export const duration: P<Duration> = alt<P<Duration>[]>(
 export const DURATION_WORDS: Readonly<Record<Duration, string>> = {
   untilEOT: 'until end of turn', untilYourNextTurn: 'until your next turn',
   whileSource: 'for as long as you control ~', permanent: '',
+  untilEndOfYourNextTurn: 'until the end of your next turn', untilYourNextEndStep: 'until the beginning of your next end step',
+  untilYourNextUpkeep: 'until the beginning of your next upkeep',
 };

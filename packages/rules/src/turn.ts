@@ -18,6 +18,7 @@ import { givePriority } from './priority.js';
 import { performSBAs } from './sba.js';
 import type { EffectDuration, GameState, Seat, Step, TaskOf } from './state.js';
 import { findObject, isPlaying, makeCombat, makeMoveRequest, nextSeat, objectsIn, playerOf, STEPS, task, untapOrUnstun, zoneList } from './state.js';
+import { laterEnds } from './later.js';
 import { hasRule, maxHandSize, ruleBoard } from './rules.js';
 import { collect } from './triggers.js';
 import * as zones from './zones.js';
@@ -128,7 +129,7 @@ export const nextStep: TurnModule['nextStep'] = (state, lib) => {
   const t = state.turn;
   const ending = t.step;
   // CR 500.5: effects that last until the end of this step end, then mana pools empty.
-  expire(state, (d) => typeof d === 'object' && d.untilStep === ending && d.turn <= t.number);
+  expire(state, (d) => typeof d === 'object' && 'untilStep' in d && d.untilStep === ending && d.turn <= t.number);
   // Mana an effect lets a player keep stays until the turn ends.
   emptyPools(state, ending === 'cleanup');
 
@@ -175,6 +176,8 @@ function enterStep(state: GameState, step: Step): void {
   t.tbaDone = false;
   t.priority = null;
   t.passes = [];
+  // "Until your next end step", "until your next upkeep" (CR 611.2a): they end as that step begins.
+  expire(state, (d) => laterEnds(state, d));
   emit(state, 'public', { k: 'step', step, turn: t.number, active: t.active });
 }
 
@@ -317,7 +320,7 @@ function cleanup(state: GameState, lib: CardLibrary, t: TaskOf<'cleanup'>): void
     obj.damage = 0;
     obj.deathtouched = false;
   }
-  expire(state, (d) => d === 'untilEOT');
+  expire(state, (d) => d === 'untilEOT' || laterEnds(state, d, true));
   // "Until the end of your next turn": this is that turn when it is the controller's and a later one than the effect's own.
   state.ruleEffects = state.ruleEffects.filter((e) => !(e.duration === 'untilEndOfYourNextTurn' && e.controller === state.turn.active && e.createdTurn < state.turn.number));
   // CR 514.3a: if a state-based action is performed or a trigger is waiting, players get

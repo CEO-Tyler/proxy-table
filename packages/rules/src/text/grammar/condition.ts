@@ -6,7 +6,7 @@ import { ahead, alt, lazy, lit, map, number, opt, punct, seq, tok, word } from '
 import { filterPhrase, sortFilter } from './filter.js';
 import { keywordName } from './vocab.js';
 import { namedCondition } from './named.js';
-import { anyCounterOnIt } from './conditionMore.js';
+import { anyCounterOnIt, lifeVersus } from './conditionMore.js';
 import { chanceCondition } from './chanceWords.js';
 import { conditionThisWay } from './thisWay.js';
 import { spentCondition } from './spent.js';
@@ -212,6 +212,7 @@ export const condition: P<ConditionIR> = alt<P<ConditionIR>[]>(
   // What the turn's log keeps besides (turnFacts.ts), and several such facts joined by "or".
   lazy(() => turnFactCondition),
   aboutOthers,
+  lifeVersus,
   aboutAttached,
   // "you control Brass Warden", "you control both Brass Warden and Tin Sentry": cards of the pool by name (named.ts).
   namedCondition,
