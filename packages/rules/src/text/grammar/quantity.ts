@@ -41,6 +41,8 @@ export const quantityPhrase: P<Quantity> = longest<P<Quantity>[]>(
   map(seq(lit('the number of cards in your'), word('hand', 'graveyard', 'library')), ([, z]) => ({ cards: z as 'hand' | 'graveyard' | 'library', of: 'you' as const })),
   map(seq(lit('the number of'), filterPhrase), ([, f]) => ({ count: f.f })),
   map(seq(statOwner, stat), ([of, s]) => ({ stat: s, of })),
+  map(seq(opt(word('the')), word('total', 'combined'), stat, word('of'), filterPhrase), ([, , s, , f]) => ({ total: s, of: f.f })),
+  map(seq(opt(word('the')), word('greatest', 'highest'), stat, word('among'), filterPhrase), ([, , s, , f]) => ({ total: s, of: f.f, greatest: true as const })),
   map(lit('your life total'), () => ({ lifeOf: 'you' as const })),
   // What happened this turn (state.ts TurnLog).
   map(lit('the number of creatures that died this turn'), () => ({ happened: 'creatureDied' as const, who: 'anyone' as const })),

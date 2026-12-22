@@ -81,6 +81,18 @@ export type EventBody =
   | { k: 'transform'; obj: ObjId }
   /** The loop guard stopped automation (docs/RULES-ENGINE.md section 2.1). */
   | { k: 'loop' }
+  /**
+   * Something the engine did that the table should read in the log and that no other event says:
+   * what a "go to a step" fix did to the combat and to the question that was open. text is a
+   * whole sentence, written by the engine, that names no card and no player.
+   */
+  | { k: 'note'; text: string }
+  /**
+   * A spell or ability with instructions was carried out and the game is as it was before: no
+   * card moved, no number changed, no effect began. Often that is right (nothing to destroy, X is
+   * 0); when it is not, this line is how the table finds out and fixes it.
+   */
+  | { k: 'noEffect'; obj: ObjId }
   /** A manual correction (docs section 5.4); always public. */
   | { k: 'fix'; seat: Seat; op: FixOp };
 

@@ -6,7 +6,7 @@
 // section 2.6: the controller does what the text says with fixes, then answers Done.
 import { ask, makePrompt, pushTask, takeAnswer } from './agenda.js';
 import { abandonCast, isLegalTarget, effectSteps, isPermanentSpell, targetReqs } from './casting.js';
-import { fullyAutomatic, runEffects } from './effects.js';
+import { fingerprint, fullyAutomatic, runEffects } from './effects.js';
 import { condition } from './triggers.js';
 import { chars } from './characteristics.js';
 import type { StackModule } from './contracts.js';
@@ -34,7 +34,11 @@ export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
       if (obj && obj.zone === 'stack') return go(apply ? 'effects' : 'byHand');
     } else {
       takeAnswer(state, 'resolveByHand');
-      if (obj && obj.zone === 'stack') return go('finish');
+      if (obj && obj.zone === 'stack') {
+        // Done pressed with the game as it was: said in the log (events.ts 'noEffect').
+        if (typeof t.memo.mark === 'number' && t.memo.mark === fingerprint(state, obj.id) && !isPermanentSpell(chars(state, lib, obj.id))) emit(state, 'public', { k: 'noEffect', obj: obj.id });
+        return go('finish');
+      }
     }
   }
   if (!obj || obj.zone !== 'stack' || obj.stack === null) {
@@ -85,7 +89,7 @@ export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
         body: { k: 'resolveByHand', obj: obj.id, text: st.text },
         default: { k: 'resolveByHand', done: true },
       });
-      ask(state, prompt, { ...t, stage: 1 });
+      ask(state, prompt, { ...t, stage: 1, memo: { ...t.memo, mark: fingerprint(state, obj.id) } });
       return;
     }
     case 'finish':

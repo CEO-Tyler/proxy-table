@@ -89,6 +89,11 @@ export const advance: PriorityModule['advance'] = (state, lib) => {
       continue;
     }
 
+    // A fix moved the game to this step while something else was still going on (a spell being
+    // paid for, an ability resolving), and that gave somebody priority when it finished: the
+    // step's turn-based actions come first (CR 703.3). Never so otherwise: a step gives priority
+    // only once its actions are done.
+    if (state.turn.priority !== null && !state.turn.tbaDone && state.stage === 'playing') state.turn.priority = null;
     const holder = state.turn.priority;
     if (holder === null) {
       // CR 117.3a, 703: turn-based actions, then the active player gets priority.
@@ -147,6 +152,7 @@ function dispatch(state: GameState, lib: CardLibrary, t: Task): void {
       // The custom task is a triggered ability's choice of modes and targets (CR 603.3c-d).
       return t.k === 'custom' ? triggers.chooseTargets(state, lib, t) : triggers.runTask(state, lib, t as TaskOf<'putTriggers'>);
     case 'sba': return sba.runTask(state, lib, t as TaskOf<'sbaChoice'>);
+    // The custom task is the question about a planeswalker's loyalty (zones.askLoyalty).
     case 'zones': return zones.runTask(state, lib, t as TaskOf<'move'>);
     case 'priority': return runTask(state, lib, t as TaskOf<'loopStopped'>);
     default: throw new Error('no module runs the task ' + t.k + (t.k === 'custom' ? ' of ' + t.module : ''));

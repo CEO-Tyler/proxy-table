@@ -9,7 +9,7 @@ import type { Color } from '@proxytable/shared';
 import type { Comparison, KeywordId, ObjectFilter } from '../../ir.js';
 import type { CardType, Supertype, ZoneName } from '../../state.js';
 import type { P } from './kit.js';
-import { alt, lit, many, map, number, opt, punct, seq, tok, word } from './kit.js';
+import { alt, lit, many, map, not, number, opt, punct, seq, tok, word } from './kit.js';
 import { CARD_TYPES, COLOR_WORDS, SUPERTYPES, keywordName, singular, subtypeWord } from './vocab.js';
 
 type Adj =
@@ -102,6 +102,12 @@ const nounGroup: P<Noun> = map(many(noun, orJoin, 1), (input) => {
   }
   const first = ns[0] as Noun;
   if (ns.some((n) => n.allTypes !== undefined || n.allSubtypes !== undefined)) return null;
+  // "Fungus and Saproling creatures", "Elf, Druid, and Shaman creatures": the card type after the
+  // last subtype is everyone's, and the subtypes are alternatives (CR 205.3).
+  if (lastNoun.types.length === 1 && lastNoun.subtypes.length === 1 && ns.slice(0, -1).every((n) => n.types.length === 0 && n.subtypes.length === 1)) {
+    const last = ns[ns.length - 1] as Noun;
+    return { ...last, subtypes: ns.map((n) => n.subtypes[0] as string), plural: ns.some((n) => n.plural) };
+  }
   const sameShape = ns.every((n) => n.types.length === first.types.length && n.subtypes.length === first.subtypes.length
     && n.zone === first.zone && n.token === first.token);
   if (!sameShape) return null;
@@ -126,7 +132,26 @@ const statSuffix = (name: 'power' | 'toughness' | 'manaValue', words: string): P
     map(seq(lit('with ' + words), number), ([, n]): Suffix => ({ [name]: ['=', n] as [Comparison, number] })),
   );
 
+/** "or" between the alternatives of a "that's a ..." clause; "and" there would mean both at once, which is not read. */
+const eitherJoin = alt(seq(punct(','), word('or')), word('or'), punct(','));
+const colorWord: P<Color> = tok((tk) => (tk.k === 'word' ? COLOR_WORDS[tk.w] ?? null : null));
+
+/**
+ * What follows "that's" / "that is" / "that are": creature types ("a Fungus or Saproling",
+ * "Fungi or Saprolings"), "a token", colours ("black or red"), or a state ("attacking").
+ */
+const thatIs: P<Suffix> = (t, i, c) => alt<P<Suffix>[]>(
+  map(seq(many(map(seq(opt(word('a', 'an')), subtypeWord(c.ownSubtypes)), ([, s]) => s.subtype), eitherJoin, 1), not(word('and'))), ([subs]): Suffix => ({ subtypes: subs })),
+  map(seq(opt(word('a')), word('token', 'tokens')), (): Suffix => ({ token: true })),
+  map(seq(many(colorWord, eitherJoin, 1), not(word('and'))), ([colors]): Suffix => ({ colors })),
+  map(word('attacking'), (): Suffix => ({ attacking: true })),
+  map(word('blocking'), (): Suffix => ({ blocking: true })),
+  map(word('tapped'), (): Suffix => ({ tapped: true })),
+  map(word('untapped'), (): Suffix => ({ tapped: false })),
+)(t, i, c);
+
 const suffix: P<Suffix> = alt<P<Suffix>[]>(
+  map(seq(alt(word("that's"), lit('that is'), lit('that are')), thatIs), ([, s]) => s),
   map(lit('you control'), () => ({ controller: 'you' as const })),
   map(lit("you don't control"), () => ({ controller: 'opponent' as const })),
   map(lit('you do not control'), () => ({ controller: 'opponent' as const })),

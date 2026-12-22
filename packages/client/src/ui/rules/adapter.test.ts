@@ -1,8 +1,10 @@
 // The view adapter: what the manual table's renderers get from an engine view.
 import { describe, expect, it } from 'vitest';
-import type { CardIndex } from '../../data/cardIndex.js';
+import type { ObjectView } from '@proxytable/rules';
+import type { CardIndex, IndexCard } from '../../data/cardIndex.js';
+import { imageUrl } from '../../data/imageResolver.js';
 import { obj, objRules, roomOf, rulesPlayer, seatView } from '../../testing/rulesKit.js';
-import { adaptView, cardOf, deckRefs, withAttachmentsAfterHosts, withEngineCards } from './adapter.js';
+import { abilityKey, adaptView, cardOf, deckRefs, tokenEntries, withAttachmentsAfterHosts, withEngineCards } from './adapter.js';
 
 const room = roomOf('Ann', 'Bob');
 
@@ -18,6 +20,70 @@ describe('cards the player\'s database does not have', () => {
     expect(index.findCard({ name: 'Dawn Spirit', set: '', num: '' })).toMatchObject({ name: 'Dawn Spirit', typeLine: 'Token Creature — Spirit', mainType: 'Creature', pt: '1/1', text: 'Flying', colors: ['W'], isToken: true });
     expect(index.findCard({ name: 'Nowhere Card', set: '', num: '' })).toBeUndefined();
     expect(index.byName).toBe(base.byName);
+  });
+});
+
+describe('a token and the card database', () => {
+  const card = (name: string, typeLine: string, pt: string | undefined, colors: string[], text = '', isToken = true): IndexCard => ({
+    name, text, typeLine, mainType: '', manaCost: '', cmc: 0, colors, colorIdentity: colors, layout: 'normal', side: 'front', isToken, related: [],
+    printings: [{ set: 'TST', num: '1' }], isCustom: false, ...(pt === undefined ? {} : { pt }),
+  });
+  // A tokens file tells tokens of one name apart by the spaces after it.
+  const entries = [
+    card('Beast Token', 'Token Creature \u{2014} Beast', '3/3', ['G']),
+    card('Beast Token ', 'Token Creature \u{2014} Beast', '4/4', ['G']),
+    card('Beast Token  ', 'Token Creature \u{2014} Beast', '3/3', ['B'], 'Deathtouch'),
+    card('Bird Token', 'Token Creature \u{2014} Bird', '1/1', ['W'], 'Flying (This creature can\'t be blocked except by creatures with flying or reach.)'),
+    card('Ooze Token', 'Token Creature \u{2014} Ooze', '*/*', ['G']),
+    card('Treasure Token', 'Token Artifact \u{2014} Treasure', undefined, [], '{T}, Sacrifice this token: Add one mana of any color.'),
+    card('Elf Druid', 'Token Creature \u{2014} Elf Druid', '1/1', ['G'], '{T}: Add {G}.'),
+    card('Beast', 'Creature \u{2014} Beast', '3/3', ['G'], '', false),
+  ];
+  const index = { byName: new Map(entries.map((c) => [c.name, c])) };
+  const made = (pt: string | null, colors: string[], subtypes: string[], text: string[] = [], types = ['creature']) => ({ supertypes: [], types, subtypes, colors: colors as never[], pt, text });
+  const token = (name: string, def: Partial<NonNullable<ObjectView['def']>>): ObjectView => obj('t1', name, { kind: 'token', def: { key: '', name, face: 'front', ...def } });
+
+  it.each([
+    ['a 3/3 green Beast is the entry "Beast Token"', token('Beast', { made: made('3/3', ['G'], ['Beast']) }), 'Beast Token'],
+    ['a 4/4 green Beast is the one with a space after it', token('Beast', { made: made('4/4', ['G'], ['Beast']) }), 'Beast Token '],
+    ['a 3/3 black Beast with deathtouch is the third', token('Beast', { made: made('3/3', ['B'], ['Beast'], ['deathtouch']) }), 'Beast Token  '],
+    ['a Beast no entry describes is drawn', token('Beast', { made: made('3/3', ['G'], ['Beast'], ['trample']) }), null],
+    ['a 2/2 Beast is drawn', token('Beast', { made: made('2/2', ['G'], ['Beast']) }), null],
+    ['reminder text does not count', token('Bird', { made: made('1/1', ['W'], ['Bird'], ['flying']) }), 'Bird Token'],
+    ['an X/X token is the star entry', token('Ooze', { made: made('*/*', ['G'], ['Ooze']) }), 'Ooze Token'],
+    ['"this artifact" and "this token" are the same words', token('Treasure', { made: made(null, [], ['Treasure'], ['{T}, Sacrifice this artifact: Add one mana of any color.'], ['artifact']) }), 'Treasure Token'],
+    ['an entry without "Token" in its name', token('Elf Druid', { made: made('1/1', ['G'], ['Elf', 'Druid'], ['{T}: Add {G}.']) }), 'Elf Druid'],
+    ['the entry the room names, when this database has it', token('Beast', { key: '1/beast token', entry: 'Beast Token ', made: made('4/4', ['G'], ['Beast']) }), 'Beast Token '],
+    ['the room names an entry this database lacks: its own match', token('Beast', { key: '1/woodland beast', entry: 'Woodland Beast', made: made('3/3', ['G'], ['Beast']) }), 'Beast Token'],
+    ['the room names an entry that is another token here: its own match', token('Beast', { key: '1/beast token', entry: 'Beast Token', made: made('4/4', ['G'], ['Beast']) }), 'Beast Token '],
+    ['a card that is no token is never an entry', obj('c1', 'Beast'), null],
+    ['an older room that says nothing about the token', token('Beast', {}), null],
+  ])('%s', (_what, o, expected) => {
+    expect(tokenEntries(index)(o)).toBe(expected);
+  });
+
+  it('with no token entries at all every token is drawn', () => {
+    expect(tokenEntries({ byName: new Map() })(token('Beast', { made: made('3/3', ['G'], ['Beast']) }))).toBeNull();
+  });
+
+  it('the token is shown as that entry: its picture is looked up by the entry\'s name, its own name stays', async () => {
+    const beast = token('Beast', { made: made('3/3', ['G'], ['Beast']) });
+    const shown = cardOf(beast, { tokenEntry: tokenEntries(index) });
+    expect(shown).toMatchObject({ token: true, ref: { name: 'Beast Token', set: '', num: '' } });
+    expect(cardOf(beast).ref).toEqual({ name: 'Beast', set: '', num: '' });
+    // The image lookup (data/imageResolver.ts) then asks for the entry's own printing, in the token set.
+    const asked: string[] = [];
+    const full = { ...index, bySetNum: new Map(), customSets: new Set<string>(), findCard: (ref: { name: string }) => index.byName.get(ref.name), images: { remote: async (url: string) => { asked.push(url); return url; } } } as unknown as CardIndex;
+    await imageUrl(full, shown.ref!);
+    expect(asked).toEqual(['https://api.scryfall.com/cards/ttst/1?format=image&version=normal']);
+  });
+
+  it('abilities compare as lists, whatever the layout', () => {
+    expect(abilityKey(['Flying, haste'])).toEqual(abilityKey(['haste', 'Flying']));
+    expect(abilityKey(['Flying\nHaste'])).toEqual(['flying', 'haste']);
+    expect(abilityKey(['{2}, {T}, Sacrifice this token: You gain 3 life.'])).toEqual(['{2}, {t}, sacrifice this: you gain 3 life']);
+    expect(abilityKey(['When this creature dies, draw a card.'])).toEqual(['when this dies, draw a card']);
+    expect(abilityKey([''])).toEqual([]);
   });
 });
 

@@ -149,6 +149,7 @@ function quantityText(q: Quantity): string {
     const owner = q.of.t === 'self' ? "~'s" : q.of.t === 'enchanted' ? "enchanted creature's" : q.of.t === 'equipped' ? "equipped creature's" : 'its';
     return owner + ' ' + (q.stat === 'manaValue' ? 'mana value' : q.stat);
   }
+  if ('total' in q) return (q.greatest ? 'the greatest ' : 'the total ') + (q.total === 'manaValue' ? 'mana value' : q.total) + (q.greatest ? ' among ' : ' of ') + filterText(q.of, true);
   if ('lifeOf' in q) return 'your life total';
   if ('countersOn' in q) return 'the number of ' + q.kind + ' counters on ' + (q.countersOn.t === 'self' ? '~' : 'it');
   if ('cards' in q) return 'the number of cards in your ' + q.cards;
@@ -231,6 +232,7 @@ function manaGroup(c: ManaChoice): string {
 function addManaText(s: Extract<StepIR, { op: 'addMana' }>): string {
   let body: string;
   if (s.choices === 'commanderIdentity') body = "one mana of any color in your commander's color identity";
+  else if (s.combination) body = amountText(s.n) + ' mana in any combination of ' + (s.choices === 'anyColor' ? 'colors' : s.choices.map(manaGroup).join(' and/or '));
   else if (s.choices === 'anyColor') body = s.n === 1 ? 'one mana of any color' : amountText(s.n) + ' mana of any one color';
   else {
     const groups = list(s.choices.map(manaGroup), 'or');
@@ -696,7 +698,7 @@ export function explainAbility(a: AbilityIR): string {
     case 'keyword': return keywordText(a);
     case 'spell': return effectText(a.effect);
     case 'activated': {
-      const cost = a.loyalty !== undefined ? (a.loyalty > 0 ? '+' + a.loyalty : String(a.loyalty)) : costText(a.cost);
+      const cost = a.loyalty !== undefined ? (a.loyaltyX ? a.loyaltyX + 'X' : a.loyalty > 0 ? '+' + a.loyalty : String(a.loyalty)) : costText(a.cost);
       let out = cost + ': ' + effectText(a.effect);
       if (a.loyalty === undefined && a.timing === 'sorcery') out += ' Activate only as a sorcery.';
       if (a.loyalty === undefined && a.limit === 'oncePerTurn') out += ' Activate only once each turn.';

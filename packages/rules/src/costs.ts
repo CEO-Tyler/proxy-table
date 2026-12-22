@@ -118,6 +118,12 @@ export const totalCost: CostsModule['totalCost'] = (state, lib, id) => {
     }
   } else if (sd.ability && (sd.ability.kind === 'activated' || (sd.ability.kind === 'keyword' && sd.ability.cost))) {
     base = sd.ability.kind === 'activated' ? sd.ability.cost : (sd.ability.cost as CostIR);
+    // CR 606.4: the cost of a loyalty ability with a minus is to remove that many loyalty counters
+    // from its source. (One with a plus puts them on as the activation completes: casting.ts.)
+    if (sd.ability.kind === 'activated' && sd.ability.loyalty !== undefined) {
+      const remove: Quantity | null = sd.ability.loyaltyX === '-' ? { x: true } : sd.ability.loyalty < 0 ? -sd.ability.loyalty : null;
+      if (remove !== null) base = { ...base, parts: [...base.parts, { k: 'removeCounters', kind: 'loyalty', n: remove }] };
+    }
   }
   const hasMana = base.mana !== undefined;
   const sum = split(base.mana ?? [], x);

@@ -198,6 +198,9 @@ export function activateProblem(state: GameState, lib: CardLibrary, seat: Seat, 
     if (obj.usedAbilities.some((i) => { const used = d.abilities[i]?.ir; return used?.kind === 'activated' && used.loyalty !== undefined; })) {
       return 'A loyalty ability of ' + d.name + ' was already activated this turn.';
     }
+    // CR 606.6: a minus ability needs that many loyalty counters.
+    const have = obj.counters.loyalty ?? 0;
+    if (ability.loyalty < 0 && have < -ability.loyalty) return d.name + ' has ' + have + ' loyalty, not the ' + -ability.loyalty + ' that ability costs.';
   } else if (ability.limit === 'oncePerTurn' && obj.usedAbilities.includes(index)) {
     return 'That ability can be activated only once each turn.';
   }
@@ -323,7 +326,10 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
       if (stage === 2) {
         if (hasX(state, lib, obj)) {
           // CR 107.3a. What the player can afford is the payment's business: no upper bound here.
-          const prompt = makePrompt(state, { seat, for: obj.id, title: 'choosing a value for X', body: { k: 'x', max: null }, default: { k: 'x', x: 0 } });
+          // CR 606.6: "-X" can take no more loyalty counters than the planeswalker has.
+          const source = st.source === null ? undefined : findObject(state, st.source);
+          const max = st.ability?.kind === 'activated' && st.ability.loyaltyX === '-' ? source?.counters.loyalty ?? 0 : null;
+          const prompt = makePrompt(state, { seat, for: obj.id, title: 'choosing a value for X', body: { k: 'x', max }, default: { k: 'x', x: 0 } });
           ask(state, prompt, { ...t, stage: 3 });
           return;
         }
@@ -381,6 +387,12 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
       } else {
         const source = st.source === null ? undefined : findObject(state, st.source);
         const limited = st.ability?.kind === 'activated' && (st.ability.limit === 'oncePerTurn' || st.ability.loyalty !== undefined);
+        // CR 606.4: the cost of a loyalty ability with a plus is to put that many loyalty counters on its source.
+        const plus = st.ability?.kind === 'activated' && st.ability.loyalty !== undefined ? (st.ability.loyaltyX === '+' ? st.x ?? 0 : st.ability.loyaltyX === '-' ? 0 : st.ability.loyalty) : 0;
+        if (source && source.zone === 'battlefield' && plus > 0) {
+          source.counters.loyalty = (source.counters.loyalty ?? 0) + plus;
+          emit(state, 'public', { k: 'counters', on: { obj: source.id }, kind: 'loyalty', delta: plus });
+        }
         // CR 602.5b, 606.3: remember once-per-turn abilities on the source.
         if (source && limited && st.abilityIndex !== null && !source.usedAbilities.includes(st.abilityIndex)) source.usedAbilities.push(st.abilityIndex);
         emit(state, 'public', { k: 'activate', obj: obj.id, controller: seat });
@@ -452,7 +464,8 @@ function hasX(state: GameState, lib: CardLibrary, obj: GameObject): boolean {
   const st = obj.stack;
   if (!st) return false;
   const mana = st.kind === 'spell' ? chars(state, lib, obj.id).manaCost : st.ability?.kind === 'activated' ? st.ability.cost.mana ?? [] : [];
-  return mana.some((sym) => sym.kind === 'x');
+  // CR 107.3: X in a mana cost, or a loyalty cost of X counters.
+  return mana.some((sym) => sym.kind === 'x') || (st.ability?.kind === 'activated' && st.ability.loyaltyX !== undefined);
 }
 
 // ---------------------------------------------------------------------------------------------

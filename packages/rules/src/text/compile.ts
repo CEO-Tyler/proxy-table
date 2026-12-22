@@ -475,10 +475,16 @@ function readActivated(text: string, toks: readonly Token[], colon: number, c: P
   // A loyalty ability: "+1:", "-2:", "0:" (CR 606.4).
   let loyalty: number | undefined;
   let pieces: ReturnType<typeof buildCost> = { parts: [] };
+  let loyaltyX: '+' | '-' | undefined;
+  const second = before[1];
   if (before.length === 1 && first && first.k === 'num') {
     loyalty = first.sign === '-' ? -first.n : first.n;
-  } else if (before.length === 2 && first && first.k === 'punct' && first.p === '-' && before[1]?.k === 'num') {
-    loyalty = -(before[1] as { n: number }).n;
+  } else if (before.length === 2 && first && first.k === 'punct' && first.p === '-' && second?.k === 'num') {
+    loyalty = -second.n;
+  } else if (before.length === 2 && first && first.k === 'punct' && (first.p === '-' || first.p === '+') && second?.k === 'word' && second.w === 'x') {
+    // "-X:" and "+X:" (CR 606.4, 107.3): X is announced as the ability is activated.
+    loyalty = 0;
+    loyaltyX = first.p;
   } else {
     // Parts split at top-level commas (", and" too).
     const parts: [number, number][] = [];
@@ -507,7 +513,7 @@ function readActivated(text: string, toks: readonly Token[], colon: number, c: P
   const effect: EffectIR = { steps };
   const mana = loyalty === undefined && steps.length > 0 && steps.every((s) => s.op === 'addMana') && !hasTarget(effect);
   const body: AbilityBody = { kind: 'activated', cost: pieces, effect, mana, timing: loyalty !== undefined || eff.sorcery ? 'sorcery' : 'instant' };
-  if (loyalty !== undefined) return { ...body, loyalty, limit: 'oncePerTurn' };
+  if (loyalty !== undefined) return { ...body, loyalty, ...(loyaltyX ? { loyaltyX } : {}), limit: 'oncePerTurn' };
   const limited: AbilityBody = eff.oncePerTurn ? { ...body, limit: 'oncePerTurn' } : body;
   return eff.cond ? { ...limited, cond: eff.cond } : limited;
 }

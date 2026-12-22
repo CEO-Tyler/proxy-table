@@ -4,7 +4,7 @@
 // when there is one (dropping a land on the battlefield plays it), otherwise a fix, which the
 // engine logs for everyone (docs/RULES-ENGINE.md section 5.1). Pure.
 import type { Card, ClientMsg, Phase } from '@proxytable/shared';
-import { defKey, parseLoyalty, parsePT, parseTypeLine } from '@proxytable/rules';
+import { compileCard, defKey, parseLoyalty, parsePT, parseTypeLine } from '@proxytable/rules';
 import type { Action, ActionHint, FixOp, SeatView, Step, TokenDef } from '@proxytable/rules';
 import type { ClientOut } from '../../net/rulesTypes.js';
 
@@ -40,7 +40,21 @@ export interface TranslateContext {
 
 const fix = (op: FixOp): Translated => ({ kind: 'action', action: { t: 'fix', op } });
 
-/** The token values the fix tool needs, from a card in the viewer's database (or the bare name). */
+/** What a token's own rules text does, read the way the room reads a deck's cards; nothing for a token with no text. */
+function tokenAbilities(card: Card | undefined): TokenDef['values']['abilities'] {
+  if (!card || typeof card.text !== 'string' || card.text.trim() === '') return [];
+  try {
+    return compileCard(card).faces[0]?.abilities ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The token values the fix tool needs, from a card in the viewer's database (or the bare name).
+ * The entry's text is read here, so a token the room was never sent (any token of the token menu
+ * that no deck card is linked to) still has its abilities: a Treasure can be sacrificed for mana.
+ */
 export function tokenDefFor(name: string, owner: number, card: Card | undefined): TokenDef {
   const type = parseTypeLine(card?.typeLine ?? 'Token Creature', card?.mainType);
   const pt = parsePT(card?.pt);
@@ -56,7 +70,7 @@ export function tokenDefFor(name: string, owner: number, card: Card | undefined)
       power: pt?.power ?? null,
       toughness: pt?.toughness ?? null,
       loyalty: parseLoyalty(card?.loyalty),
-      abilities: [],
+      abilities: tokenAbilities(card),
     },
   };
 }

@@ -485,7 +485,8 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
 - **Doing part of a card by hand.** When the game reaches text it cannot do, the dock says
   "the game cannot do this by itself" with the words in question. Do what they say with **Fix…** (or the
   buttons in the box, such as Draw a card or Create a token…), then press **Done**. The rest of the card
-  carries on.
+  carries on. If a card resolves and nothing on the table changed, the log says so ("… changes nothing as
+  it resolves"): if it should have done something, put it right with **Fix…**.
 - When the game lets you see cards of your library (a search, or a look you asked for), they appear in a
   panel along the bottom of the table. **Done** hides it; it comes back when the cards change.
 - The log folds the steps of each turn under a heading ("Turn 5 · Ann"). Tick **Every step** above the
@@ -496,7 +497,10 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
   after your next action that works, or with **Esc**.
 - **Fix…** (and right-click on any card or player) puts anything right: move a card anywhere, tap,
   counters, damage, power and toughness, life, poison, commander damage, mana, tokens, control, combat,
-  the stack, whose turn it is. Every fix is written in the log for everyone.
+  the stack, whose turn it is. Every fix is written in the log for everyone. **Go to a step** takes the
+  game to any step of the turn, back as well as forward, also in the middle of an attack: attackers and
+  blockers leave the fight (and untap when you go back), what is on the stack stays, and the log says
+  what was undone.
 - **Undo** appears while you can take back your last action: only until someone else acts, and never after
   a draw, a shuffle, a reveal or a mulligan. A fix that drew, shuffled or showed cards cannot be undone
   either.

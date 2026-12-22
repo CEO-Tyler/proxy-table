@@ -66,6 +66,8 @@ export type AbilityIR = { conf: Confidence; span: Span; why?: string } & (
    * timing and once per turn. zone: where it can be activated from; the battlefield when absent.
    */
   | { kind: 'activated'; cost: CostIR; effect: EffectIR; mana: boolean; loyalty?: number;
+      /** A loyalty cost of X counters, "-X:" or "+X:" (CR 606.4, 107.3); loyalty is then 0 and X is announced. */
+      loyaltyX?: '+' | '-';
       timing: 'instant' | 'sorcery'; limit?: 'oncePerTurn'; zone?: ZoneName;
       /** "Activate only if ..." (CR 602.5): the ability cannot be activated while this does not hold. */
       cond?: ConditionIR }
@@ -172,6 +174,8 @@ export type StepIR =
   | { op: 'shuffle'; who: PlayerRef }                                                     // CR 701.24
   | { op: 'move'; what: Ref; to: ZoneName; pos?: 'top' | 'bottom'; tapped?: true; transformed?: true; under?: 'you' | 'owner'; counters?: { kind: string; n: number } }   // any other zone change
   | { op: 'addMana'; choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; restriction?: SpendRestrictionIR;
+      /** "n mana in any combination of colors": each of the n is chosen on its own among the choices (CR 106.1). */
+      combination?: true;
       /** "You don't lose this mana as steps and phases end" for the rest of the turn (CR 500.5). */
       keep?: 'untilEOT' }                                                                    // CR 106
   /**
@@ -265,6 +269,8 @@ export type Quantity =
   | { x: true }                                                  // the announced X (CR 107.3)
   | { count: ObjectFilter }                                      // "for each ..."
   | { stat: 'power' | 'toughness' | 'manaValue'; of: Ref }
+  /** "the total power of attacking creatures", "the greatest power among creatures you control" (CR 208.3). */
+  | { total: 'power' | 'toughness' | 'manaValue'; of: ObjectFilter; greatest?: true }
   | { lifeOf: PlayerRef }
   | { countersOn: Ref; kind: string }
   | { bound: string }                                            // a numeric StackData binding

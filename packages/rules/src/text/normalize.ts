@@ -292,10 +292,25 @@ export function stripLabel(s: string): { text: string; label?: string } {
   return { text: m[2] as string, label };
 }
 
+/**
+ * A loyalty cost at the start of a line, as files write it (CR 606.4): in square brackets
+ * ("[+1]:", "[-3]:", "[0]:"), with a dash standing in for the minus sign (plainCharacters has
+ * made every dash "—"), or with spaces inside. Becomes "+1:", "-3:", "0:", "-X:".
+ */
+export function loyaltyCost(s: string): string {
+  const m = /^\s*(\[)?\s*([+—-]?)\s*(\d{1,3}|X)\s*(\])?\s*:/i.exec(s);
+  if (!m) return s;
+  const sign = m[2] === '—' ? '-' : m[2] ?? '';
+  // Bare "X:" is not a loyalty cost, and neither is a bracket that is not closed.
+  if ((m[1] === undefined) !== (m[4] === undefined) || ((m[3] as string).toUpperCase() === 'X' && sign === '')) return s;
+  if (m[1] === undefined && sign === '' && m[0].trim() === m[3] + ':') return s;
+  return sign + (m[3] as string).toUpperCase() + ':' + s.slice(m[0].length);
+}
+
 /** Normalises one line. */
 export function normalizeLine(raw: string, ctx: NormContext, line = 1): NormLine {
   const rules = [...TYPOS, ...(ctx.typos ?? [])];
-  const plain = plainCharacters(raw);
+  const plain = loyaltyCost(plainCharacters(raw));
   const { text: noReminder, reminders } = takeReminders(plain);
   const names = selfNames(ctx.name, ctx.subtypes ?? []);
   // Word typos first ("this creautre"), then the self-name, then the punctuation patterns that look for "~".

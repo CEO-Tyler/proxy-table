@@ -7,19 +7,6 @@ Open work as of 2026-12-21. Remove an item when it is done; the history is in gi
 Taken from the group's own notes. Priorities are theirs where they gave one. Causes marked "guess"
 have not been looked into yet.
 
-Bugs in a rules game:
-1. Planeswalkers go straight to the graveyard when they resolve. Guess: they enter without their
-   loyalty counters (CR 306.5b), so the 0-loyalty rule (CR 704.5i) removes them.
-2. "Each other creature you control that's a Fungus or Saproling gets +1/+1" gave a Saproling
-   nothing. The static ability is not applied; check how the line is read.
-3. A Treasure token could not be sacrificed for mana.
-4. A trigger that adds X mana "in any combination of colors", restricted to casting spells and kept
-   until end of turn, gave no mana and did not ask for it to be done by hand.
-5. Once in the attack step, the fix tool cannot take the game back to an earlier step. A fix must
-   always be able to.
-6. A token made by a real Magic card (a 3/3 Beast) was drawn by the app instead of using the
-   token's own picture from the card database.
-
 Bugs when watching:
 7. Playmats do not update live for a watcher.
 8. A watcher sees their own playmat instead of the watched player's.

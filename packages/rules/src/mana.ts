@@ -41,10 +41,15 @@ export interface ManaAbilityInfo {
   /** Each entry is one possible result of one activation, in the order a choice indexes. */
   options: ManaType[][];
   restriction: SpendRestrictionIR | null;
+  /** The mana stays in the pool as steps and phases end, until end of turn (CR 500.5). */
+  keep?: true;
   oncePerTurn: boolean;
   /** null when this module can carry the ability out; otherwise why not. */
   unsupported: string | null;
 }
+
+/** The most mana "in any combination" a mana ability's choices are listed for (35 ways of three among five colors). */
+const MAX_COMBINATION = 3;
 
 const num = (q: Quantity): number | null => (typeof q === 'number' && Number.isInteger(q) && q >= 0 ? q : null);
 
@@ -55,7 +60,14 @@ function identityColors(state: GameState, lib: CardLibrary, seat: Seat): Color[]
 }
 
 /** The ways one addMana step can come out. Any color means one color, n times (CR 106.8 aside). */
-function stepOptions(state: GameState, lib: CardLibrary, seat: Seat, choices: readonly (readonly string[])[] | 'anyColor' | 'commanderIdentity', n: number): ManaType[][] {
+function stepOptions(state: GameState, lib: CardLibrary, seat: Seat, choices: readonly (readonly string[])[] | 'anyColor' | 'commanderIdentity', n: number, combination = false): ManaType[][] {
+  if (combination) {
+    // "n mana in any combination": every multiset of n among the choices (CR 106.1).
+    const each: ManaType[][] = choices === 'anyColor' ? COLORS.map((c) => [c]) : choices === 'commanderIdentity' ? identityColors(state, lib, seat).map((c) => [c]) : choices.map((c) => [...c] as ManaType[]);
+    let out: { from: number; made: ManaType[] }[] = [{ from: 0, made: [] }];
+    for (let k = 0; k < n; k++) out = out.flatMap((o) => each.slice(o.from).map((c, j) => ({ from: o.from + j, made: [...o.made, ...c] })));
+    return each.length === 0 ? [[]] : out.map((o) => o.made);
+  }
   const rep = (c: readonly string[]): ManaType[] => Array.from({ length: n }, () => c as readonly string[]).flat() as ManaType[];
   if (choices === 'anyColor') return COLORS.map((c) => rep([c]));
   if (choices === 'commanderIdentity') {
@@ -93,8 +105,11 @@ export function readManaAbility(state: GameState, lib: CardLibrary, d: Derived, 
     if (step.op !== 'addMana') { bad('it does more than add mana'); continue; }
     const n = num(step.n);
     if (n === null) { bad('the amount of mana depends on the game'); continue; }
+    // More ways than a list of choices can show: the players add it with a fix.
+    if (step.combination && n > MAX_COMBINATION) { bad('it adds ' + n + ' mana in any combination'); continue; }
     if (step.restriction) info.restriction = step.restriction;
-    const here = stepOptions(state, lib, d.controller, step.choices, n);
+    if (step.keep) info.keep = true;
+    const here = stepOptions(state, lib, d.controller, step.choices, n, step.combination === true);
     const next = new Map<string, ManaType[]>();
     for (const a of options) for (const b of here) next.set([...a, ...b].join(','), [...a, ...b]);
     options = [...next.values()];
@@ -215,7 +230,7 @@ export function optionFor(info: ManaAbilityInfo, produce: readonly ManaType[]): 
 export function unitsOf(d: Derived, info: ManaAbilityInfo, option: number): ManaUnit[] {
   const snow = d.supertypes.includes('snow');
   return (info.options[option] as ManaType[]).map((type) => ({
-    type, snow, source: d.id, restriction: info.restriction === null ? null : clone(info.restriction),
+    type, snow, source: d.id, restriction: info.restriction === null ? null : clone(info.restriction), ...(info.keep ? { keep: true as const } : {}),
   }));
 }
 

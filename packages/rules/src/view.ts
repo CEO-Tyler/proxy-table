@@ -10,7 +10,7 @@ import { openPrompts } from './agenda.js';
 import { chars, controllerOf } from './characteristics.js';
 import { clone } from './clone.js';
 import { tax } from './commander.js';
-import type { ActionHint, ObjectRulesView, ObjectView, PlayerView, ReadingView, StackItemView, ViewModule } from './contracts.js';
+import type { ActionHint, ObjectRulesView, ObjectView, PlayerView, ReadingView, StackItemView, TokenPrint, ViewModule } from './contracts.js';
 import { legalActions, waitingOn } from './engine.js';
 import type { GameEvent } from './events.js';
 import { visibleTo } from './events.js';
@@ -180,6 +180,16 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
     const key = known ? defKeyOf(state, obj) : null;
     noteReading(key);
     const card = known && obj.card !== null ? state.cards[obj.card] : undefined;
+    // A token that is still what it was made as (not a copy of something else, CR 707): the
+    // card-database entry it is, and its own values, so a client can find its picture.
+    const token = known && obj.kind === 'token' && obj.tokenDef && !obj.copyOf ? obj.tokenDef : null;
+    const entry = token?.def ? findDef(lib, token.def) : undefined;
+    const stat = (s: { n: number; star: boolean } | null): string => (s === null ? '' : s.star ? '*' : String(s.n));
+    const made: TokenPrint | null = token ? {
+      supertypes: [...token.values.supertypes], types: [...token.values.types], subtypes: [...token.values.subtypes], colors: [...token.values.colors],
+      pt: token.values.power !== null && token.values.toughness !== null ? stat(token.values.power) + '/' + stat(token.values.toughness) : null,
+      text: token.values.abilities.map((a) => a.span.text),
+    } : null;
     return {
       id: obj.id,
       kind: obj.kind,
@@ -187,7 +197,7 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
       owner: obj.owner,
       controller: controllerOf(state, lib, obj),
       // A token without a definition of its own has no key: '' says so.
-      def: values ? { key: key ?? '', name: values.name, face: obj.face } : null,
+      def: values ? { key: key ?? '', name: values.name, face: obj.face, ...(entry && entry.isToken && entry.name !== values.name ? { entry: entry.name } : {}), ...(made ? { made } : {}) } : null,
       // Only commanders: a stable key on any other card would link it across hidden zones (CR 400.7).
       card: card?.commander ? card.key : null,
       tapped: obj.status.tapped,
