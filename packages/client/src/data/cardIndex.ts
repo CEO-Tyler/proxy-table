@@ -23,6 +23,7 @@ import {
 import { normalizeCollectorNumber } from './collectorNumber.js';
 import { createImageStore, type ImageStore } from './imageResolver.js';
 import { defaultStore, type KeyValueStore } from './kvStore.js';
+import { createMyDecks, myDeckFile, myDeckId, storedToDeckList } from './myDecks.js';
 import { createScryfallCache, type RemoteImageCache } from './scryfallCache.js';
 import { createDefaultParser, type FileParser } from './workerParser.js';
 
@@ -63,6 +64,8 @@ export interface DeckFileInfo {
   file: string;
   /** The file name without `.cod`. */
   name: string;
+  /** 'mine' for a deck built in the deck editor and kept in this browser; absent for a file of the decks folder. */
+  source?: 'mine';
 }
 
 /** A deck that could not be read, or has no cards (an empty or cut-off file). */
@@ -329,8 +332,41 @@ export async function loadIndex(
   };
 
   const customCount = custom.length;
+  const withMine = withMyDecks(index, store);
   onProgress(`Indexed ${byName.size.toLocaleString('en-US')} cards (${customCount.toLocaleString('en-US')} custom).`);
-  return index;
+  return withMine;
+}
+
+const MERGED = Symbol('with my decks');
+
+/**
+ * The index with the decks built in the deck editor ("My decks", kept in this browser) listed before
+ * the folder's and read by the same two calls, so the lobby plays one exactly as it plays a deck
+ * file. A deck of the player's own is listed with source 'mine' and a file name starting "my-deck:".
+ * Wrapping an index twice changes nothing.
+ */
+export function withMyDecks(index: CardIndex, store: KeyValueStore = defaultStore()): CardIndex {
+  if ((index as { [MERGED]?: true })[MERGED]) return index;
+  const mine = createMyDecks(store);
+  const merged: CardIndex & { [MERGED]: true } = {
+    ...index,
+    [MERGED]: true,
+    async listDecks() {
+      const own = await mine.list().catch(() => []);
+      const folder = await index.listDecks();
+      return [...own.map((d): DeckFileInfo => ({ file: myDeckFile(d.id), name: d.name === '' ? 'Untitled deck' : d.name, source: 'mine' })), ...folder];
+    },
+    async loadDeck(file) {
+      const id = myDeckId(file);
+      if (id === null) return index.loadDeck(file);
+      const deck = await mine.load(id);
+      if (!deck) throw new DeckLoadError('That deck is no longer among My decks in this browser.');
+      const list = storedToDeckList(deck);
+      if (list.name === '') list.name = 'Untitled deck';
+      return list;
+    },
+  };
+  return merged;
 }
 
 /**
