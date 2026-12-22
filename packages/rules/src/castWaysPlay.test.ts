@@ -614,6 +614,68 @@ describe('two permissions for one card: the caster says which (CR 601.2b, 118.9a
   });
 });
 
+describe('"You may play that card this turn" of a card an instruction just moved', () => {
+  it('"Mill a card. You may play that card this turn.": the milled card, land or spell, from the graveyard; not next turn', () => {
+    const ark = read('Test Hungry Ark', 'Artifact', '{2}', '{T}: Mill a card. You may play that card this turn.');
+    const table = (top: CardSpec) => playTable({ battlefield: [[ark], []], graveyards: [[vanilla('Old Bones')], []], libraries: [[top, ...deck()], deck(12, 'b')] });
+    const t = table(vanilla('Test Crow'));
+    t.activate(0, 'Test Hungry Ark', 0);
+    expect(t.sc.find('Test Crow').zone).toBe('graveyard');
+    expect(offered(t, 0, 'cast', 'Test Crow')).toBe(true);
+    expect(t.d.refuse(0, { t: 'cast', obj: t.sc.id('Old Bones'), face: 'front' })).toMatch(NOT_FROM_THERE);
+    t.cast(0, 'Test Crow');
+    expect(t.sc.find('Test Crow').zone).toBe('battlefield');
+    const land = table(basic('Island', 'Test Island'));
+    land.activate(0, 'Test Hungry Ark', 0);
+    land.d.act(0, { t: 'playLand', obj: land.sc.id('Test Island'), face: 'front' });
+    expect(land.sc.find('Test Island').zone).toBe('battlefield');
+    const late = table(vanilla('Test Crow'));
+    late.activate(0, 'Test Hungry Ark', 0);
+    until(late, mainOf(0, late.sc.state.turn.number));
+    expect(late.d.refuse(0, { t: 'cast', obj: late.sc.id('Test Crow'), face: 'front' })).toMatch(NOT_FROM_THERE);
+  });
+
+  it('"Exile target card from your graveyard. You may cast it this turn.": cast, not played: a land stays', () => {
+    const dig = read('Test Unearthing', 'Sorcery', '{B}', 'Exile target card from your graveyard. You may cast it this turn.');
+    const t = playTable({ hands: [[dig], []], graveyards: [[vanilla('Test Crow')], []] });
+    t.cast(0, 'Test Unearthing', aimAt(['Test Crow']));
+    expect(t.sc.find('Test Crow').zone).toBe('exile');
+    t.cast(0, 'Test Crow');
+    expect(t.sc.find('Test Crow').zone).toBe('battlefield');
+    const land = playTable({ hands: [[dig], []], graveyards: [[basic('Island', 'Test Island')], []] });
+    land.cast(0, 'Test Unearthing', aimAt(['Test Island']));
+    expect(land.sc.find('Test Island').zone).toBe('exile');
+    expect(land.d.refuse(0, { t: 'playLand', obj: land.sc.id('Test Island'), face: 'front' })).toMatch(/only from your hand/);
+  });
+
+  it('escape given to cards in a graveyard by an effect works there, for the turn', () => {
+    const locker = read('Test Locker', 'Artifact', '{3}', '{T}: Until end of turn, each creature card in your graveyard gains "Escape—{3}{B}, Exile two other cards from your graveyard."');
+    const table = () => playTable({ battlefield: [[locker], []], graveyards: [[vanilla('Buried A'), vanilla('Buried B'), vanilla('Test Crow')], []], libraries: [deck(), deck(12, 'b')] });
+    const t = table();
+    expect(offered(t, 0, 'cast', 'Test Crow')).toBe(false);
+    t.activate(0, 'Test Locker', 0);
+    expect(offered(t, 0, 'cast', 'Test Crow')).toBe(true);
+    t.cast(0, 'Test Crow', pick('Buried A', 'Buried B'));
+    expect(payment(t).cost).toBe('{3}{B}');
+    expect(t.sc.find('Test Crow').zone).toBe('battlefield');
+    expect(t.sc.find('Test Crow').designations).toContain('escaped');
+    const late = table();
+    late.activate(0, 'Test Locker', 0);
+    until(late, mainOf(0, late.sc.state.turn.number));
+    expect(late.d.refuse(0, { t: 'cast', obj: late.sc.id('Test Crow'), face: 'front' })).toMatch(NOT_FROM_THERE);
+  });
+
+  it('flashback given to a card in a graveyard: cast for that cost and exiled afterwards', () => {
+    const tutor = read('Test Second Lesson', 'Instant', '{U}', 'Until end of turn, each sorcery card in your graveyard gains "Flashback {2}{U}".'.replace('".', '."'));
+    const t = playTable({ hands: [[tutor], []], graveyards: [[read('Test Lesson', 'Sorcery', '{U}', 'Draw a card.')], []], libraries: [deck(), deck(12, 'b')] });
+    expect(t.d.refuse(0, { t: 'cast', obj: t.sc.id('Test Lesson'), face: 'front' })).toMatch(NOT_FROM_THERE);
+    t.cast(0, 'Test Second Lesson');
+    t.cast(0, 'Test Lesson');
+    expect(payment(t).cost).toBe('{2}{U}');
+    expect(t.sc.find('Test Lesson').zone).toBe('exile');
+  });
+});
+
 describe('what a card in a graveyard with a permission of its own does', () => {
   it('"You may cast ~ from your graveyard": for its mana cost, and it is not exiled afterwards', () => {
     const revenant = read('Test Revenant', 'Creature — Spirit', '{1}{B}', 'You may cast Test Revenant from your graveyard.', '2/1');

@@ -107,6 +107,21 @@ function ownZoneRule(obj: GameObject, abilities: readonly AbilityIR[]): boolean 
 }
 
 /** plain: from the hand or the command zone, where the rules let a card be cast with nothing said (CR 601.2a, 903.8). */
+/**
+ * Flashback and escape given to this very card in a graveyard by a resolved effect ("each creature
+ * card in your graveyard gains escape"; effects/permanents.ts grant): the continuous effect names
+ * the cards it was given to (CR 611.2c), and layers.ts works out permanents only, so it is read here.
+ */
+function grantedYardKeywords(state: GameState, obj: GameObject): AbilityIR[] {
+  if (obj.zone !== 'graveyard') return [];
+  const out: AbilityIR[] = [];
+  for (const e of state.effects) {
+    if (e.modify.k !== 'addAbilities' || !('locked' in e.affected) || !e.affected.locked.includes(obj.id)) continue;
+    for (const a of e.modify.abilities) if (a.kind === 'keyword' && (a.kw === 'flashback' || a.kw === 'escape')) out.push(a);
+  }
+  return out;
+}
+
 interface Permission { via?: ObjId; free?: true; less?: CostSymbol[]; plain?: true }
 
 const WORDS: Record<string, string> = { flashback: 'flashback', escape: 'escape', spectacle: 'spectacle', alternative: 'alternative' };
@@ -134,7 +149,7 @@ export function castWays(state: GameState, lib: CardLibrary, seat: Seat, obj: Ga
   else {
     if (zone === 'graveyard') {
       // CR 702.34a flashback, 702.138a escape: each is its own permission and its own cost.
-      for (const a of abilities) {
+      for (const a of [...abilities, ...grantedYardKeywords(state, obj)]) {
         if (a.kind === 'keyword' && (a.kw === 'flashback' || a.kw === 'escape') && a.cost) out.push(altWay(a.kw, a.cost, {}));
       }
     }
@@ -202,7 +217,7 @@ export function zonePermits(state: GameState, lib: CardLibrary, seat: Seat, obj:
   if (grants(state, seat, obj.id).length > 0) return true;
   const d = chars(state, lib, obj.id);
   const abilities = d.abilities.map((a) => a.ir);
-  if (obj.zone === 'graveyard' && abilities.some((a) => a.kind === 'keyword' && (a.kw === 'flashback' || a.kw === 'escape'))) return true;
+  if (obj.zone === 'graveyard' && [...abilities, ...grantedYardKeywords(state, obj)].some((a) => a.kind === 'keyword' && (a.kw === 'flashback' || a.kw === 'escape'))) return true;
   if (ownZoneRule(obj, abilities)) return true;
   return ruleBoard(state, lib).mods.some((m) => m.rule.k === 'castFrom' && m.rule.zone === obj.zone && playerMatches(m.rule.who, m.src.controller, seat));
 }
@@ -231,7 +246,7 @@ export function castableElsewhere(state: GameState, lib: CardLibrary, seat: Seat
   const mods = state.zones.battlefield.length === 0 ? [] : ruleBoard(state, lib).mods.filter((m): m is typeof m & { rule: CastFrom } => m.rule.k === 'castFrom' && playerMatches(m.rule.who, m.src.controller, seat));
   const yard = mods.some((m) => m.rule.zone === 'graveyard');
   for (const o of objectsIn(state, 'graveyard', seat)) {
-    if (yard || grants(state, seat, o.id).length > 0) { out.push(o); continue; }
+    if (yard || grants(state, seat, o.id).length > 0 || grantedYardKeywords(state, o).length > 0) { out.push(o); continue; }
     const abilities = chars(state, lib, o.id).abilities.map((a) => a.ir);
     if (abilities.some((a) => a.kind === 'keyword' && (a.kw === 'flashback' || a.kw === 'escape')) || ownZoneRule(o, abilities)) out.push(o);
   }

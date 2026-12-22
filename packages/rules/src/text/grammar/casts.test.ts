@@ -72,6 +72,9 @@ describe('cast permissions and costs as cards write them (grammar/casts.ts)', ()
     ['As an additional cost to cast this spell, you may dance a jig.', true],
     ['You may play cards exiled with ~.', false],
     ['Escape—{1}{G}, Juggle three geese.', false],
+    // Not ability words: the rules give these labels a meaning, so the line does not always apply.
+    ['Solved — You may look at the top card of your library any time.', false],
+    ['Max speed — You may cast ~ from your graveyard.', false],
   ])('left by hand: %s', (text, isSpell) => {
     const got = compileText(text, { isSpell });
     expect(got.length).toBeGreaterThan(0);
