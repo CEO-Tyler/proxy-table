@@ -18,6 +18,7 @@ import { count } from './quantity.js';
 import { xPump } from './staticMore.js';
 import { castOnly } from './activateOnly.js';
 import { combatChange, combatStatic, otherThan } from './combatRules.js';
+import { generalReplacement } from './replacement.js';
 
 type Affected = { filter: ObjectFilter } | { t: 'self' } | { t: 'enchanted' } | { t: 'equipped' };
 
@@ -187,6 +188,8 @@ export const entersReplacement: P<ReplacementIR[]> = alt<P<ReplacementIR[]>[]>(
   map(seq(filterPhrase, lit('enter tapped')), ([f]) => (f.plural ? [{ event: 'enter' as const, match: { what: f.f }, apply: { k: 'entersTapped' as const } }] : null)),
   map(seq(lit('~ enters with'), count, opt(word('additional')), counterKind, word('counter', 'counters'), lit('on it')), ([, n, , kind]) =>
     [{ event: 'enter', match: { what: 'self' }, apply: { k: 'entersWithCounters', kind, n } }]),
+  // "Instead" in general: zone changes, tokens, counters, damage, life, cards (grammar/replacement.ts).
+  lazy(() => generalReplacement),
 );
 
 /** "~ enters tapped unless ...": the condition has no place in ReplacementIR (see gaps.ts). */

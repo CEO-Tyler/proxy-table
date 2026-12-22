@@ -258,6 +258,13 @@ export type StepIR =
   | { op: 'control'; what: Ref; dur: Duration }
   | { op: 'fight'; a: Ref; b: Ref }                                                       // CR 701.14
   /**
+   * A replacement effect a resolving spell or ability makes for a while (CR 614.1, 611.2): "If that
+   * creature would die this turn, exile it instead", "Until your next upkeep, if a red source you
+   * control would deal damage, it deals that much plus 1 instead". what: the objects the event must
+   * be about, fixed as the effect begins (CR 611.2c); from: the same for the source of damage.
+   */
+  | { op: 'replace'; rep: ReplacementIR; dur: Duration; what?: Ref; from?: Ref }
+  /**
    * "Prevent all (combat) damage that would be dealt this turn" (CR 615.1): to what, by what, or
    * to and by what (side 'both'); to and by everything when what is absent.
    */
@@ -840,7 +847,9 @@ export type SpendRestrictionIR =
 // ---------------------------------------------------------------------------------------------
 
 /** The kinds of event a replacement effect can watch. */
-export type ReplacedEvent = 'zoneChange' | 'damage' | 'enter' | 'draw' | 'counters' | 'token' | 'life' | 'skip';
+export type ReplacedEvent = 'zoneChange' | 'damage' | 'enter' | 'draw' | 'counters' | 'token' | 'life' | 'skip'
+  /** "would scry" (CR 701.22), and "a triggered ability ... triggers" (CR 603.2d: not a replacement by the rules, kept here because it is read and applied the same way). */
+  | 'scry' | 'triggerFires';
 
 /** Which events of that kind it applies to. Every field given must hold. */
 export interface EventFilter {
@@ -853,6 +862,16 @@ export interface EventFilter {
   combat?: boolean;
   /** Only this physical card: the commander rule (CR 903.9b). */
   card?: string;
+  /** Damage: the source that would deal it ('self': the source of this effect). Trigger doubling: the source of the ability. */
+  source?: ObjectFilter | 'self';
+  /** Damage: only damage that would be dealt to a player, or only to a permanent. */
+  recipient?: 'player' | 'permanent';
+  /** Counters: only counters of this kind ("+1/+1"). */
+  counter?: string;
+  /** Life: only life that would be gained, or lost. */
+  life?: 'gain' | 'lose';
+  /** The player is the controller of what the source is attached to ("enchanted creature's controller"). */
+  attachedController?: true;
 }
 
 /** What happens instead. */
@@ -863,10 +882,18 @@ export type ReplacementOutcome =
   | { k: 'prevent'; n: Quantity | 'all' }              // CR 615
   | { k: 'change'; by: Quantity; times?: number }      // "that much plus 1", "twice that many"
   | { k: 'skip' }                                      // CR 614.10
+  /** "If it would die, instead return it to the battlefield tapped": it comes back as a new object and never was in a graveyard (CR 614.6, 400.7). */
+  | { k: 'returnInstead'; tapped?: true; counters?: { kind: string; n: number } }
+  /** Tokens: "those tokens plus an additional 1/1 Soldier token" (CR 111.1, 614.1a). */
+  | { k: 'also'; token: TokenSpec; n: Quantity }
+  /** "would scry, that player instead loses 2 life": these instructions take the event's place; "that player" is the player of the event. */
+  | { k: 'instead'; effect: EffectIR }
   | { k: 'manual'; text: string };
 
 /** unless: the replacement does not apply while this holds ("enters tapped unless you control ...", CR 614.1c). */
-export interface ReplacementIR { event: ReplacedEvent; match: EventFilter; apply: ReplacementOutcome; optional?: true; unless?: ConditionIR }
+export interface ReplacementIR { event: ReplacedEvent; match: EventFilter; apply: ReplacementOutcome; optional?: true; unless?: ConditionIR;
+  /** "Once each turn, if ...": it applies to one event a turn. */
+  limit?: 'oncePerTurn' }
 
 // ---------------------------------------------------------------------------------------------
 // Targets, tokens, durations

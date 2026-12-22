@@ -62,7 +62,8 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `playerRules.ts` | Rules about players and the "can't" rules about objects that go with them, from static abilities (also a spell's "as long as ~ is on the stack") and from resolved effects (`GameState.playerRules`): can't gain life, draw, search, get counters, cast, activate, play lands, lose or win; can't be sacrificed, countered or targeted; life totals that can't change; cost changes that count (`spellCostChanges`). Each action asks here where it happens (`casting.ts`, `mana.ts`, `costs.ts`, `damage.ts`, `sba.ts`, the executors); a fix asks nothing, so no rule stops a correction | 101.2, 104.3, 119.7, 119.8, 121.3, 601.2f, 601.3, 602.5, 614.17 |
 | `later.ts` | Durations that end in a later turn of one player (`EffectDuration.untilTurnOf`): until the end of your next turn, until your next end step or upkeep. Asked by `layers.ts` and ended in `turn.ts` | 500.5, 611.2 |
 | `restrictions.ts` | When and by whom an ability may be activated or a spell cast, from the card's own words: steps, a number of times a turn, "any player may activate", "cast only if / only during". Asked by `casting.ts` and `mana.ts` for the legal actions and again when the action is taken; the refusal says why and carries the usual "do it anyway" | 601.3, 602.2, 602.5 |
-| `replace.ts` | The replacement effects the engine applies itself: enters tapped / with counters (also "unless ..." and other permanents' "enter tapped"), "would die, exile it instead". Damage prevention is in `damage.ts`; the commander's 903.9b choice in `zones.ts`. All applicable ones are applied in timestamp order; the 616.1 choice is not asked | 614, 615 |
+| `replace.ts` | Replacement effects (pure planners that replay the affected player's picks): enters tapped / with counters (also "unless ..." and other permanents' "enter tapped"), "would die, exile it instead" and "return it to the battlefield instead" (also once each turn), token and counter doubling and "plus an additional token", damage "plus N" and doubled, life gained, cards drawn, scry replaced, "triggers an additional time". Two or more on one event: the affected player is asked which applies first, a self-replacement effect first, each once per event. The commander's 903.9b choice is in `zones.ts` | 614, 614.5, 614.15, 616.1 |
+| `replaceTasks.ts` | The same for places that cannot stop to ask (counters put by proliferate, riot or as a permanent enters, lifelink's gain, a draw inside another action): the question goes on the agenda as a `zones` task and the event is finished when it is answered | 616.1, 122.6 |
 | `events.ts` | `GameEvent` union, a ring of the last 512 with per-event visibility. `seq` only ever goes up, also through a cancel. Events are never changed once emitted, so a draft shares them with the state it came from | 603.2, 603.10 |
 | `turn.ts` | Steps, turn-based actions, land drop count, skipping the first draw, cleanup discard, extra cleanup | 500-514, 703, 103.8 |
 | `priority.ts` | `advance`, the only driver: agenda, turn-based actions, the SBA/trigger loop, auto-pass by stops (silent), the loop guard. `moveOn` is the one place a round of passes becomes "resolve the top" or "end the step" | 117, 733 |
@@ -925,9 +926,13 @@ a partly understood one asks only for the part that was not read.
   anthems and keyword grants with filters, "equipped creature" and "enchanted creature", control,
   colour, cost changes, can't attack / block / be blocked, attacks each combat, doesn't untap,
   extra land drops, hand size, "can't be countered", additional costs to cast.
-- **Replacement effects** (`replace.ts`, `damage.ts`): enters tapped (also "unless" a condition),
-  enters with counters, other permanents' "enter tapped", "would die, exile it instead", static
-  damage prevention.
+- **Replacement effects** (`replace.ts`, `replaceTasks.ts`, `damage.ts`): enters tapped (also
+  "unless" a condition), enters with counters, other permanents' "enter tapped", "would die,
+  exile it instead", "instead return it to the battlefield" (tapped, with a counter, once each
+  turn), token and counter doubling, "plus an additional token", damage "plus N" and doubled,
+  "if you would gain life / draw a card / scry", "triggers an additional time", the same made
+  by a spell for a while (`StepIR replace`), static damage prevention. With two or more on one
+  event the affected player is asked which applies first (616.1).
 - **Attachments:** equip at sorcery speed, moving Equipment, Aura spells that target and enter
   attached (303.4), falling off (704.5m, 704.5n, and by protection 702.16c-d).
 - **Keywords:** the list in §3.4. Two commanders with partner are accepted at setup.
@@ -1022,8 +1027,14 @@ engine and applied with fix, as before.
 - 613.8 dependency is not solved: effects in one layer apply in timestamp order. A static
   ability's condition and "for each" count are read from copiable values and counters, not from
   other continuous effects; a static ability granted by another effect is not seen as a source.
-- 616.1: when several replacement effects apply to one event, all are applied in timestamp order
-  and the affected player is not asked. 615: prevention is all-or-N per hit from static
+- 616.1: the affected player is asked the order of replacement effects on a zone change, tokens,
+  counters, damage, life gained, cards drawn. Simplifications: "enters tapped" and "enters
+  with counters" are applied together without a question (they do not change one another); a
+  permanent entering under two or more counter-changing effects is put onto the battlefield with
+  its own counters and the question follows at once, before state-based actions; damage is asked
+  hit by hit; a replacement someone "may" apply, one that targets, and one under an anchor
+  word ("Dawn — ..." after "choose Dawn or Dusk", `text/anchors.ts`) stay by hand.
+  615: prevention is all-or-N per hit from static
   abilities. Shields that are used up are in `shields.ts`: there the affected player is asked
   (615.7, 616.1), with two simplifications: a pick uses a shield on as much of one hit as it can
   stop, and everything else that prevents a hit (static abilities, protection, "prevent all")

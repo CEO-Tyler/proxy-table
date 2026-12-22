@@ -49,6 +49,7 @@ import { combatRule, becomeBlocked } from './effects/combat.js';
 import { designate } from './effects/designations.js';
 import { endLooks, look, revealUntil } from './effects/looks.js';
 import { castNow, mayCast } from './effects/casts.js';
+import { replace } from './effects/replace.js';
 
 // ---------------------------------------------------------------------------------------------
 // The driver
@@ -225,6 +226,7 @@ const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   revealUntil,
   mayCast,
   castNow,
+  replace,
 };
 
 function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
