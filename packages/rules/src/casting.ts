@@ -16,7 +16,9 @@ import { clone } from './clone.js';
 import { tax as commanderTax } from './commander.js';
 import type { ActionHint, CastingModule, Refusal } from './contracts.js';
 import * as costs from './costs.js';
+import { announcedReqs, applyDivision, divisionPrompt } from './division.js';
 import { emit } from './events.js';
+import { randomModes } from './random.js';
 import type { AbilityOf, Comparison, Confidence, KeywordId, ObjectFilter, StepIR, TargetReq } from './ir.js';
 import { minConfidence } from './ir.js';
 import type { CardLibrary } from './library.js';
@@ -320,7 +322,9 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
       let stage = t.stage;
       if (stage === 0) {
         const modal = steps.find((s) => s.op === 'modal');
-        if (modal && modal.op === 'modal') {
+        // "Choose one at random": nobody is asked (random.ts).
+        if (modal && modal.op === 'modal' && modal.random) st.modes = randomModes(state, lib, obj, steps, modal);
+        else if (modal && modal.op === 'modal') {
           const min = Math.min(modal.min, modal.modes.length);
           const prompt = makePrompt(state, {
             seat, for: obj.id, title: 'choosing modes',
@@ -357,7 +361,7 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
         st.targets = takeAnswer(state, 'targets').chosen;
         return next('divide');
       }
-      const reqs = targetReqs(steps, st.modes);
+      const reqs = announcedReqs(state, lib, obj);
       if (reqs.length === 0) return next('divide');
       const legal = reqs.map((req) => targetCandidates(state, lib, obj, req));
       if (reqs.some((req, i) => (legal[i] as Target[]).length < req.min)) {
@@ -373,9 +377,19 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
       ask(state, prompt, { ...t, stage: 1 });
       return;
     }
-    case 'divide':
-      // CR 601.2d: the IR has no divided effects yet.
+    case 'divide': {
+      // CR 601.2d: how a divided amount is split among the targets (division.ts).
+      if (t.stage > 0) {
+        applyDivision(state, lib, obj, takeAnswer(state, 'divide').amounts);
+        return next('legality');
+      }
+      const dividing = divisionPrompt(state, lib, obj);
+      if (dividing) {
+        ask(state, dividing, { ...t, stage: 1 });
+        return;
+      }
       return next('legality');
+    }
     case 'legality':
       // CR 601.2e: nothing chosen so far can make a Stage 1 spell illegal.
       return next('totalCost');

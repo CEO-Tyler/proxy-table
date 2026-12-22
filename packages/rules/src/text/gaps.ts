@@ -206,8 +206,8 @@ export const IR_GAPS: readonly IrGap[] = [
   {
     id: 'random-and-choice',
     spell: true,
-    what: 'Random results other than a coin flip (dice, "at random") and "your choice of" grants. "Flip a coin. If you win the flip, ..." is read.',
-    example: 'Roll a six-sided die. Draw that many cards.',
+    what: 'Random results the reader has no words for: a roll with something added or subtracted, several dice at once, rerolls, a card or permanent picked at random from anywhere but a hand, a target "chosen at random". One die (also with a results table), coins flipped several times, "discard a card at random", "choose one at random —", a number or a listed token chosen on resolution and "your choice of" keywords or keyword counters are read (grammar/chance.ts).',
+    example: 'Return a card at random from your graveyard to your hand.',
     survey: 11,
     compiledAs: 'partial or unread',
   },
