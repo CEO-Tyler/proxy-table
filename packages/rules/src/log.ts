@@ -147,6 +147,8 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
     case 'loop': return 'The engine stopped a loop: fix the board by hand, or end the game.';
     case 'note': return e.text;
     case 'noEffect': return capital(obj(e.obj)) + ' changes nothing as it resolves. If it should have, use a fix.';
+    case 'requirement': return capital(obj(e.obj)) + (e.what === 'attack' ? ' had to attack' : ' had to block') + ' if able and was left out. The game did not check whether it could have: use a fix if it should be in combat.';
+    case 'becameBlocked': return capital(obj(e.obj)) + ' becomes blocked.';
     case 'fix': return who(e.seat) + ' fixes the game: ' + fixText(state, lib, e.op, who, obj, target) + '.';
   }
 };

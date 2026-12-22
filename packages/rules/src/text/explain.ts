@@ -313,7 +313,8 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     case 'damage': {
       const src = s.from ? refText(s.from) + ' deals' : '~ deals';
       const eq = equalTo(s.n);
-      return one(eq ? src + ' damage ' + eq + ' to ' + refText(s.to) : src + ' ' + amountText(s.n) + ' damage to ' + refText(s.to) + amountTail(s.n));
+      const fixed = s.unpreventable ? ". This damage can't be prevented" : '';
+      return one((eq ? src + ' damage ' + eq + ' to ' + refText(s.to) : src + ' ' + amountText(s.n) + ' damage to ' + refText(s.to) + amountTail(s.n)) + fixed);
     }
     case 'destroy': case 'exile': case 'tap': case 'untap': case 'counter': case 'goad': return one((s.op === 'tap' && s.orUntap ? 'tap or untap' : s.op) + ' ' + refText(s.what));
     case 'sacrifice': return one('sacrifice ' + refText(s.what));
@@ -420,6 +421,8 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       return one(refText(s.what) + ' ' + words + (s.dur === 'nextUntap' ? " during its controller's next untap step" : s.dur === 'untilEOT' ? ' this turn' : durText(s.dur)));
     }
     case 'transform': return one('transform ' + refText(s.what));
+    case 'combatRule': return one(combatRuleText(s));
+    case 'becomeBlocked': return one(refText(s.what) + ' becomes blocked');
     case 'if': return one('if ' + conditionText(s.cond) + ', ' + chainText(s.then.steps) + (s.otherwise ? '. Otherwise, ' + chainText(s.otherwise.steps) : ''));
   }
 }
@@ -623,6 +626,11 @@ export function conditionText(c: ConditionIR): string {
 }
 
 function affectedText(a: Extract<StaticIR, { layer: unknown }>['affected']): { text: string; many: boolean } {
+  // "Creatures you control other than legendary Knights": a group without another.
+  if ('filter' in a && a.filter.not && Object.keys(a.filter.not).length > 1) {
+    const { not, ...rest } = a.filter;
+    return { text: cap(filterText(rest, true)) + ' other than ' + filterText(not, true), many: true };
+  }
   if ('filter' in a) return { text: cap(filterText(a.filter, true)), many: true };
   return { text: cap(refText(a)), many: false };
 }
@@ -634,6 +642,8 @@ function staticText(mods: readonly StaticIR[]): string {
     const m = mods[i] as StaticIR;
     if ('rule' in m) {
       const r = m.rule;
+      // CR 509.1c: said of the creatures that could block, not of the one they must block.
+      if (r.k === 'lure') { sentences.push('All creatures able to block ' + ('filter' in r.affected ? filterText(r.affected.filter, true) : refText(r.affected)) + ' do so'); i++; continue; }
       if ('affected' in r) {
         const who = affectedText(r.affected);
         const parts: string[] = [];
@@ -677,11 +687,19 @@ function changeText(m: StaticIR, many: boolean): string {
       case 'cantBlock': return "can't block";
       case 'cantBeBlocked': return "can't be blocked";
       case 'cantBeBlockedBy':
+        if (r.byPower || r.unlessBy) return "can't be blocked " + blockedByText(r);
         if (r.by.not && Object.keys(r.by).length === 1 && Object.keys(r.by.not).length > 1) return "can't be blocked except by " + filterText(r.by.not, true);
         return "can't be blocked by " + filterText(r.by, true);
       case 'mustAttack': return many ? 'attack each combat if able' : 'attacks each combat if able';
       case 'mustBlock': return many ? 'block each combat if able' : 'blocks each combat if able';
       case 'doesntUntap': return many ? "don't untap during your untap step" : "doesn't untap during your untap step";
+      case 'damageByToughness': return many ? 'assign combat damage equal to their toughness rather than their power' : 'assigns combat damage equal to its toughness rather than its power';
+      case 'extraBlocks': return r.n === null ? 'can block any number of creatures' : 'can block an additional creature each combat';
+      case 'cantAttackUnless': return "can't attack unless " + (r.cond.c === 'controls' ? article(filterText({ ...r.cond.filter, attacking: undefined } as ObjectFilter)) + ' is also attacking' : conditionText(r.cond));
+      case 'attackCost': case 'blockCost': {
+        const paid = ' unless ' + (many ? 'their' : 'its') + ' controller pays ' + costText(r.cost) + (many ? ' for each of those creatures' : '');
+        return (r.k === 'blockCost' ? "can't block" : r.defender ? "can't attack you" : "can't attack") + paid;
+      }
       default: return ruleText(r);
     }
   }
@@ -698,6 +716,30 @@ function changeText(m: StaticIR, many: boolean): string {
   }
   if (m.modify.k === 'addColors') return (many ? 'are ' : 'is ') + list(m.modify.colors.map((c) => COLOR_NAMES[c]), 'and') + ' in addition to ' + (many ? 'their' : 'its') + ' other colors';
   return 'change';
+}
+
+/** Who can't block it: "by creatures with greater power", "except by creatures with flying or Dragons". */
+function blockedByText(r: { by: ObjectFilter; unlessBy?: ObjectFilter[]; byPower?: string }): string {
+  if (r.byPower) return r.byPower === '<=' ? 'except by creatures with greater power' : 'by creatures with greater power';
+  if (r.unlessBy) return 'except by ' + r.unlessBy.map((f) => filterText(f, true)).join(' or ');
+  if (r.by.not && Object.keys(r.by).length === 1 && Object.keys(r.by.not).length > 1) return 'except by ' + filterText(r.by.not, true);
+  return 'by ' + filterText(r.by, true);
+}
+
+/** A combat rule a resolving effect makes: "~ can't be blocked by creatures with power 3 or greater this turn". */
+function combatRuleText(s: Extract<StepIR, { op: 'combatRule' }>): string {
+  const who = refText(s.what);
+  const when = s.thisCombat ? ' this combat' : s.dur === 'untilEOT' ? ' this turn' : durText(s.dur);
+  const r = s.rule;
+  switch (r.k) {
+    case 'cantBeBlockedBy': return who + " can't be blocked " + blockedByText(r) + when;
+    case 'mustBlock': return who + ' blocks' + (r.whom ? ' ' + refText(r.whom) : '') + when + ' if able';
+    case 'lure': return 'all creatures able to block ' + who + when + ' do so';
+    default: {
+      const one = s.what.t === 'self' || s.what.t === 'enchanted' || s.what.t === 'equipped' || (s.what.t === 'target' && s.what.req.max === 1);
+      return who + (r.k === 'blockCost' ? " can't block" : r.alsoBlock ? " can't attack or block" : " can't attack") + when + ' unless ' + (one ? 'its controller pays ' + costText(r.cost) : 'their controller pays ' + costText(r.cost) + ' for each of those creatures');
+    }
+  }
 }
 
 function ruleText(r: Extract<StaticIR, { rule: unknown }>['rule']): string {

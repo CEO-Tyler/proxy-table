@@ -155,6 +155,8 @@ export const nextStep: TurnModule['nextStep'] = (state, lib) => {
     case 'endCombat':
       // CR 506.4, 511.3: everything is removed from combat as the combat phase ends.
       t.combat = null;
+      // "this combat" rules of resolved effects end with it (CR 611.2a).
+      keepCombatRules(state, (e) => !e.combat);
       enterStep(state, 'main2');
       return;
     default: {
@@ -225,6 +227,14 @@ function endNextTurnEffects(state: GameState, seat: Seat): void {
   state.replacements = state.replacements.filter((e) => !(e.duration === 'untilYourNextTurn' && e.controller === seat));
   state.delayed = state.delayed.filter((e) => !(e.duration === 'untilYourNextTurn' && e.controller === seat));
   state.ruleEffects = state.ruleEffects.filter((e) => !(e.duration === 'untilYourNextTurn' && e.controller === seat));
+  keepCombatRules(state, (e) => !(e.duration === 'untilYourNextTurn' && e.controller === seat));
+}
+
+/** Keeps the combat rules of resolved effects that still hold; the list goes when it is empty. */
+function keepCombatRules(state: GameState, keep: (e: NonNullable<GameState['combatRules']>[number]) => boolean): void {
+  if (!state.combatRules) return;
+  const left = state.combatRules.filter(keep);
+  if (left.length > 0) state.combatRules = left; else delete state.combatRules;
 }
 
 /** Ends every continuous effect, replacement effect and delayed trigger whose duration matches (CR 500.4-500.5, 514.2). */
@@ -244,6 +254,7 @@ export function expire(state: GameState, ends: (duration: EffectDuration) => boo
   state.replacements = state.replacements.filter((e) => !ends(e.duration));
   state.delayed = state.delayed.filter((e) => !ends(e.duration));
   state.ruleEffects = state.ruleEffects.filter((e) => e.duration === 'nextUntap' || e.duration === 'untilEndOfYourNextTurn' || !ends(e.duration));
+  keepCombatRules(state, (e) => !ends(e.duration));
 }
 
 // ---------------------------------------------------------------------------------------------

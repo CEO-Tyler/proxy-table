@@ -33,6 +33,12 @@
 // a card of a kind or of a whole hand, a sacrifice of "all" of a kind or of two things, a search or
 // shuffle by another player, cards exiled to play "until the end of your next turn", and tokens
 // that are no creature or have their name after their abilities.
+// Also closed, with the combat rules: "blocks each combat if able" is enforced, and so are "blocks
+// (it) this turn if able", "all creatures able to block it do so", "can't be blocked except by A or
+// B" and by creatures with greater power, a cost to attack or block ("unless their controller pays
+// {1} for each of those creatures"), "can't attack unless a ... is also attacking", combat damage
+// by toughness, "can block an additional creature", "target unblocked creature becomes blocked"
+// and "this damage can't be prevented".
 
 export interface IrGap {
   id: string;
@@ -257,7 +263,7 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'cast-permissions',
-    what: 'Casting as though it had flash, and casting or playing from a zone by a static ability that is enforced (CR 601.3). RuleModIR castFrom and mustBlock are read but not enforced.',
+    what: 'Casting as though it had flash, and casting or playing from a zone by a static ability that is enforced (CR 601.3). RuleModIR castFrom is read but not enforced.',
     example: 'You may cast creature spells as though they had flash.',
     survey: 5,
     compiledAs: 'unread',

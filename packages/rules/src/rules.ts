@@ -6,11 +6,11 @@
 // their computed abilities, so one that an Aura or an Equipment grants counts; rule changes made
 // by resolved effects are in GameState.ruleEffects.
 import { allChars } from './characteristics.js';
-import type { ObjectFilter, RuleModIR } from './ir.js';
+import type { Comparison, CostIR, ObjectFilter, RuleModIR } from './ir.js';
 import { evasionAllows } from './keywords.js';
 import { matchBody, matchesObjectFilter } from './layers.js';
 import type { CardLibrary } from './library.js';
-import type { Derived, GameState, ObjId, RuleEffect, Seat } from './state.js';
+import type { CombatRuleEffect, Derived, GameState, ObjId, RuleEffect, Seat, Target } from './state.js';
 import { hasType } from './state.js';
 import { condition } from './triggers.js';
 
@@ -138,7 +138,100 @@ export function mayBlock(state: GameState, rb: RuleBoard, attacker: Derived, blo
   // CR 702.16f: protection from the would-be blocker.
   if (protectedFrom(state, attacker, blocker)) return false;
   for (const m of rb.mods) {
-    if (m.rule.k === 'cantBeBlockedBy' && affects(state, m.rule, m.src, attacker) && matchesObjectFilter(state, m.rule.by, blocker, m.src.controller, m.src.id)) return false;
+    if (m.rule.k === 'cantBeBlockedBy' && affects(state, m.rule, m.src, attacker) && keptOut(state, m.rule, attacker, blocker, m.src.controller, m.src.id)) return false;
+  }
+  // The same from resolved effects ("can't be blocked by creatures with power 3 or greater this turn").
+  for (const e of combatRulesOn(state, 'cantBeBlockedBy', attacker.id)) {
+    if (keptOut(state, e.rule, attacker, blocker, e.controller, null)) return false;
   }
   return true;
+}
+
+const cmp = (a: number, c: Comparison, b: number): boolean =>
+  c === '<' ? a < b : c === '<=' ? a <= b : c === '=' ? a === b : c === '>=' ? a >= b : c === '>' ? a > b : a !== b;
+
+/** Whether one "can't be blocked by" rule keeps this blocker from this attacker (CR 509.1b); you and source are the rule's. */
+function keptOut(
+  state: GameState, rule: { by: ObjectFilter; unlessBy?: ObjectFilter[]; byPower?: Comparison }, attacker: Derived, blocker: Derived, you: Seat, source: ObjId | null,
+): boolean {
+  if (!matchesObjectFilter(state, rule.by, blocker, you, source)) return false;
+  if (rule.byPower && !cmp(blocker.power ?? 0, rule.byPower, attacker.power ?? 0)) return false;
+  return !(rule.unlessBy ?? []).some((f) => matchesObjectFilter(state, f, blocker, you, source));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Combat rules beyond "who may block whom": requirements, costs, damage (CR 508.1c-h, 509.1c-e, 510.1a)
+// ---------------------------------------------------------------------------------------------
+
+/** The members of a union whose k can be K (a member may stand for two kinds). */
+type WithK<T, K> = T extends { k: infer TK } ? (K extends TK ? T : never) : never;
+type CombatRuleOf<K extends CombatRuleEffect['rule']['k']> = CombatRuleEffect & { rule: WithK<CombatRuleEffect['rule'], K> };
+
+/** The combat rules of one kind that resolved effects made about an object and that still hold. */
+export function combatRulesOn<K extends CombatRuleEffect['rule']['k']>(state: GameState, k: K, id: ObjId): CombatRuleOf<K>[] {
+  return (state.combatRules ?? []).filter((e): e is CombatRuleOf<K> => e.rule.k === k && e.objs.includes(id));
+}
+
+type StaticOf<K extends RuleModIR['k']> = { rule: WithK<RuleModIR, K>; src: Derived };
+
+/** The static rules of one kind that apply to d right now, each with the permanent it comes from. */
+export function staticRulesOn<K extends AffectingRule['k']>(state: GameState, rb: RuleBoard, k: K, d: Derived): StaticOf<K>[] {
+  return rb.mods.filter((m): m is StaticOf<K> => m.rule.k === k && 'affected' in m.rule && affects(state, m.rule as AffectingRule, m.src, d));
+}
+
+/** Whether a creature blocks each combat if able, whatever it blocks (CR 509.1c): a static ability or a resolved effect. */
+export function mustBlockSomething(state: GameState, rb: RuleBoard, d: Derived): boolean {
+  return staticRulesOn(state, rb, 'mustBlock', d).length > 0 || combatRulesOn(state, 'mustBlock', d.id).some((e) => e.rule.whom === null);
+}
+
+/** Whether every creature able to block this attacker must do so (CR 509.1c). */
+export function isLure(state: GameState, rb: RuleBoard, attacker: Derived): boolean {
+  return staticRulesOn(state, rb, 'lure', attacker).length > 0 || combatRulesOn(state, 'lure', attacker.id).length > 0;
+}
+
+/** How many creatures d may block at once (CR 509.1a): one, more by "an additional creature", null for any number. */
+export function blockLimit(state: GameState, rb: RuleBoard, d: Derived): number | null {
+  let n = 1;
+  for (const m of staticRulesOn(state, rb, 'extraBlocks', d)) {
+    if (m.rule.n === null) return null;
+    n += m.rule.n;
+  }
+  return n;
+}
+
+/** CR 510.1a: whether d assigns combat damage equal to its toughness rather than its power. */
+export function damageByToughness(state: GameState, rb: RuleBoard, d: Derived): boolean {
+  return staticRulesOn(state, rb, 'damageByToughness', d).length > 0;
+}
+
+/** Whether the engine pays a combat cost itself: mana only (the rest is left to the players, never charged wrongly). */
+export const payableByEngine = (cost: CostIR): boolean => cost.parts.length === 0 && !cost.tap && !cost.untap && !(cost.mana ?? []).some((s) => s.kind === 'x');
+
+/** Several costs as one (CR 508.1g, 509.1d): generic mana added up, every other symbol kept. null: nothing to pay. */
+export function totalOf(costs: readonly CostIR[]): CostIR | null {
+  let generic = 0;
+  const rest: NonNullable<CostIR['mana']> = [];
+  for (const c of costs) for (const s of c.mana ?? []) { if (s.kind === 'generic') generic += s.n; else rest.push({ ...s }); }
+  if (generic === 0 && rest.length === 0) return null;
+  return { mana: [...(generic > 0 ? [{ kind: 'generic' as const, n: generic }] : []), ...rest], parts: [] };
+}
+
+/** What its controller must pay for d to attack target (CR 508.1g); null when nothing. */
+export function attackCost(state: GameState, rb: RuleBoard, d: Derived, target: Target): CostIR | null {
+  const costs: CostIR[] = [];
+  for (const m of staticRulesOn(state, rb, 'attackCost', d)) {
+    // "can't attack you": the player, not their planeswalkers.
+    if (m.rule.defender === 'you' && !('player' in target && target.player === m.src.controller)) continue;
+    if (payableByEngine(m.rule.cost)) costs.push(m.rule.cost);
+  }
+  for (const e of combatRulesOn(state, 'attackCost', d.id)) if (payableByEngine(e.rule.cost)) costs.push(e.rule.cost);
+  return totalOf(costs);
+}
+
+/** What its controller must pay for d to block (CR 509.1d); null when nothing. */
+export function blockCost(state: GameState, rb: RuleBoard, d: Derived): CostIR | null {
+  const costs: CostIR[] = [];
+  for (const m of staticRulesOn(state, rb, 'blockCost', d)) if (payableByEngine(m.rule.cost)) costs.push(m.rule.cost);
+  for (const e of combatRulesOn(state, 'blockCost', d.id)) if (payableByEngine(e.rule.cost)) costs.push(e.rule.cost);
+  return totalOf(costs);
 }
