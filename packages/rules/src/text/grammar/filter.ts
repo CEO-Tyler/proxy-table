@@ -12,15 +12,19 @@ import type { P } from './kit.js';
 import { alt, lit, many, map, not, number, opt, punct, seq, tok, word } from './kit.js';
 import { CARD_TYPES, COLOR_WORDS, SUPERTYPES, keywordName, singular, subtypeWord } from './vocab.js';
 import { namedSuffix } from './named.js';
+import { moreAdjective, moreSuffix, thatIsMore } from './filterMore.js';
 
 type Adj =
   | { tapped: boolean } | { attacking: true } | { blocking: true } | { token: boolean } | { supertype: Supertype }
   | { color: Color } | { colorless: true } | { nonType: CardType } | { nonSuper: Supertype } | { nonColor: Color }
-  | { nonSub: string };
+  | { nonSub: string }
+  | { more: Partial<ObjectFilter> };
 
 const adjective: P<Adj> = tok((tk) => {
   if (tk.k !== 'word') return null;
   const w = tk.w;
+  const more = moreAdjective(tk);
+  if (more) return { more };
   if (w === 'tapped') return { tapped: true };
   if (w === 'untapped') return { tapped: false };
   if (w === 'attacking') return { attacking: true };
@@ -161,6 +165,7 @@ const thatIs: P<Suffix> = (t, i, c) => alt<P<Suffix>[]>(
   map(word('blocking'), (): Suffix => ({ blocking: true })),
   map(word('tapped'), (): Suffix => ({ tapped: true })),
   map(word('untapped'), (): Suffix => ({ tapped: false })),
+  thatIsMore,
 )(t, i, c);
 
 const suffix: P<Suffix> = alt<P<Suffix>[]>(
@@ -183,6 +188,8 @@ const suffix: P<Suffix> = alt<P<Suffix>[]>(
   map(lit('(in|from) your hand'), () => ({ zone: 'hand' as const, controller: 'you' as const })),
   map(lit('on the battlefield'), () => ({ zone: 'battlefield' as const })),
   map(lit('other than ~'), () => ({ other: true as const })),
+  // Counters, colours, combat and comparisons with another object (filterMore.ts).
+  moreSuffix,
   // "named Brass Warden": a card of the same pool, by its name (named.ts).
   namedSuffix,
 );
@@ -223,6 +230,7 @@ export const filterPhrase: P<{ f: ObjectFilter; plural: boolean }> = (t, i, c) =
     else if ('nonSuper' in a) next = addNot(f, { supertypes: [a.nonSuper] });
     else if ('nonColor' in a) next = addNot(f, { colors: [a.nonColor] });
     else if ('nonSub' in a) next = addNot(f, { subtypes: [a.nonSub] });
+    else if ('more' in a) next = { ...f, ...a.more };
     if (next === null) return null;
     f = next;
   }
@@ -258,7 +266,8 @@ export const filterPhrase: P<{ f: ObjectFilter; plural: boolean }> = (t, i, c) =
 /** Fields in one fixed order, so equal filters are equal JSON. */
 export function sortFilter(f: ObjectFilter): ObjectFilter {
   const order: (keyof ObjectFilter)[] = ['types', 'subtypes', 'allTypes', 'allSubtypes', 'supertypes', 'colors', 'colorless', 'not', 'controller', 'tapped',
-    'other', 'token', 'attacking', 'blocking', 'commander', 'keyword', 'power', 'toughness', 'manaValue', 'zone', 'nameIsSelf', 'name'];
+    'other', 'token', 'attacking', 'blocking', 'commander', 'keyword', 'power', 'toughness', 'manaValue', 'zone', 'nameIsSelf', 'name',
+    'attached', 'counters', 'damaged', 'colorCount', 'inCombatWith', 'powerVs', 'notRef', 'anyOf'];
   const out: Record<string, unknown> = {};
   for (const key of order) if (f[key] !== undefined) out[key] = key === 'not' ? sortFilter(f.not as ObjectFilter) : f[key];
   return out as ObjectFilter;

@@ -28,6 +28,7 @@ import { settleThisWay } from './grammar/thisWay.js';
 import { settleInstead } from './grammar/instead.js';
 import { RULES_WORDS } from './grammar/vocab.js';
 import { conditionText, effectText } from './explain.js';
+import { numberOthers, settleMore } from './settleMore.js';
 import type { KeywordRead } from './grammar/keyword.js';
 import { keywordRead } from './grammar/keyword.js';
 import { affected, entersReplacement, entersTappedUnless, spellRule, staticAbility } from './grammar/static.js';
@@ -306,7 +307,7 @@ function numberTargets(body: AbilityBody): AbilityBody {
 function numberEffect(effect: EffectIR): EffectIR {
   let next = 0;
   const later = (e: EffectIR | undefined): EffectIR | undefined => (e === undefined ? undefined : numberEffect(e));
-  const ref = (r: Ref): Ref => (r.t === 'target' ? { ...r, i: next++ } : r);
+  const ref = (r: Ref): Ref => (r.t === 'target' ? { ...r, i: next++ } : numberOthers(r, () => next++));
   const steps = (e: EffectIR): EffectIR => ({ steps: e.steps.map(step) });
   const opt = (e: EffectIR | undefined): EffectIR | undefined => (e === undefined ? undefined : steps(e));
   // "Target player draws ...", "target opponent discards ...": the player is a target like any
@@ -486,7 +487,8 @@ function settleInsteadOf(body: AbilityBody): AbilityBody {
 }
 
 function finish(unsettled: AbilityBody, span: Span, extraWhy?: string): AbilityIR {
-  const body = settleThatPlayer(unsettled);
+  const body = settleMore(settleThatPlayer(unsettled), span.text);
+  if (body === null) return unread(span.text, span, 'a description the engine cannot judge here');
   const numbered = settleThisWay(settleResults(settleInsteadOf(numberTargets(body))), { conditionText, effectText });
   const draft = { ...numbered, conf: 'understood', span } as AbilityIR;
   const conf = confidenceOf(draft);

@@ -1,0 +1,97 @@
+// The parts of an object filter (ir.ts ObjectFilter) that look past the object's own
+// characteristics: what is attached to it, its counters and damage, how many colours it has, what it
+// is in combat with, and how it compares with another object. The engine has several matchers
+// (layers.ts, triggers.ts, casting.ts, statics.ts), each with its own view of "you" and "~"; they
+// all hand these fields to matchesMore, with what they know (FilterEnv).
+//
+// A field that cannot be judged with what the caller knows never matches: nothing is guessed. The
+// reader keeps such filters out of the places that could not judge them (text/settleMore.ts).
+import type { Comparison, ObjectFilter, Ref } from './ir.js';
+import type { CardLibrary } from './library.js';
+import { printedValues } from './library.js';
+import type { Derived, GameState, ObjId } from './state.js';
+
+/** What a matcher can tell matchesMore about the game around the object. */
+export interface FilterEnv {
+  /** Lets "equipped" and "enchanted" tell an Equipment from an Aura by its copiable values (CR 707.2). */
+  lib?: CardLibrary;
+  /** The same from computed characteristics, when the caller has every permanent at hand. */
+  all?: readonly Derived[];
+  /** What a reference names right now, or as it last was (CR 608.2h); null when nothing. Absent: only "~" is known, by its id. */
+  look?: (ref: Ref) => Derived | null;
+}
+
+const compare = (a: number, cmp: Comparison, b: number): boolean =>
+  cmp === '<' ? a < b : cmp === '<=' ? a <= b : cmp === '=' ? a === b : cmp === '>=' ? a >= b : cmp === '>' ? a > b : a !== b;
+
+/** True when a filter has any of the fields matchesMore judges. */
+export function hasMore(f: ObjectFilter): boolean {
+  return f.attached !== undefined || f.counters !== undefined || f.damaged !== undefined || f.colorCount !== undefined
+    || f.inCombatWith !== undefined || f.powerVs !== undefined || f.notRef !== undefined || f.anyOf !== undefined;
+}
+
+/** The counters of a kind on an object; '*' is every kind together (CR 122.1). */
+export function countersOf(counters: Readonly<Record<string, number>>, kind: string): number {
+  if (kind !== '*') return counters[kind] ?? 0;
+  let n = 0;
+  for (const v of Object.values(counters)) n += v;
+  return n;
+}
+
+/** Whether an Equipment (or an Aura) is attached to the permanent (CR 301.5, 303.4), by the attachment's subtypes. */
+export function hasAttached(state: GameState, id: ObjId, what: 'equipped' | 'enchanted', env: FilterEnv | undefined): boolean {
+  const subtype = what === 'equipped' ? 'equipment' : 'aura';
+  const fits = (subs: readonly string[]): boolean => subs.some((s) => s.toLowerCase() === subtype);
+  if (env?.all) return env.all.some((x) => x.zone === 'battlefield' && x.attachedTo !== null && 'obj' in x.attachedTo && x.attachedTo.obj === id && fits(x.subtypes));
+  const lib = env?.lib;
+  if (!lib) return false;
+  for (const other of state.zones.battlefield) {
+    const o = state.objects[other];
+    if (!o || !o.attachedTo || !('obj' in o.attachedTo) || o.attachedTo.obj !== id) continue;
+    const v = printedValues(state, lib, o);
+    if (v && fits(v.subtypes)) return true;
+  }
+  return false;
+}
+
+/** Whether two creatures are in combat against each other: one blocks the other (CR 509.1g). */
+export function inCombatWith(state: GameState, a: ObjId, b: ObjId): boolean {
+  const combat = state.turn.combat;
+  if (!combat) return false;
+  return combat.blockers.some((x) => (x.id === a && x.blocking.includes(b)) || (x.id === b && x.blocking.includes(a)))
+    || combat.attackers.some((x) => (x.id === a && x.blockedBy.includes(b)) || (x.id === b && x.blockedBy.includes(a)));
+}
+
+/**
+ * Whether d passes the fields of f this file knows. source is what "~" is for the filter; again
+ * judges another whole filter of the same object with the caller's own matcher (anyOf).
+ */
+export function matchesMore(state: GameState, f: ObjectFilter, d: Derived, source: ObjId | null, env: FilterEnv | undefined, again: (g: ObjectFilter) => boolean): boolean {
+  if (f.counters) {
+    const n = countersOf(d.counters, f.counters.kind);
+    if (f.counters.n ? !compare(n, f.counters.n[0], f.counters.n[1]) : n < 1) return false;
+  }
+  if (f.damaged && !(d.zone === 'battlefield' && d.damage > 0)) return false;
+  if (f.colorCount && !compare(d.colors.length, f.colorCount[0], f.colorCount[1])) return false;
+  if (f.attached && !hasAttached(state, d.id, f.attached, env)) return false;
+  const look = (ref: Ref): Derived | null | undefined => (env?.look ? env.look(ref) : undefined);
+  if (f.inCombatWith) {
+    const other = f.inCombatWith.t === 'self' && !env?.look ? source : look(f.inCombatWith)?.id ?? null;
+    if (other === null || !inCombatWith(state, d.id, other)) return false;
+  }
+  if (f.powerVs) {
+    const other = look(f.powerVs.of);
+    const stat = f.powerVs.stat ?? 'power';
+    const mine = d[stat];
+    const theirs = other ? other[f.powerVs.ofStat ?? stat] : null;
+    if (mine === null || theirs === null || theirs === undefined || !compare(mine, f.powerVs.cmp, theirs)) return false;
+  }
+  if (f.notRef) {
+    const other = f.notRef.t === 'self' && !env?.look ? (source === null ? undefined : { id: source }) : look(f.notRef);
+    // Nobody to ask who is meant: no match. Asked, and nothing is named any more: nothing to leave out.
+    if (other === undefined) return false;
+    if (other !== null && other.id === d.id) return false;
+  }
+  if (f.anyOf && !f.anyOf.some(again)) return false;
+  return true;
+}

@@ -6,6 +6,7 @@ import { ahead, alt, lit, map, number, opt, punct, seq, tok, word } from './kit.
 import { filterPhrase, sortFilter } from './filter.js';
 import { keywordName } from './vocab.js';
 import { namedCondition } from './named.js';
+import { anyCounterOnIt } from './conditionMore.js';
 import { conditionThisWay } from './thisWay.js';
 
 const atLeast: P<[Comparison, number]> = alt(
@@ -102,6 +103,8 @@ const itWords: P<Ref> = alt<P<Ref>[]>(
 
 /** "it's an Equipment", "that creature has flying", "it has two or more +1/+1 counters on it": only inside an effect. */
 const aboutIt: P<ConditionIR> = alt<P<ConditionIR>[]>(
+  // "If that creature had a counter on it": counters of any kind (conditionMore.ts).
+  anyCounterOnIt,
   // "If that target is a creature": the one target of the instruction before. The reader puts that
   // target in (compile.ts settleResults) or, when it cannot tell which, leaves the words by hand.
   map(seq(lit('that target is'), isA), ([, filter]) => ({ c: 'is' as const, what: { t: 'bound' as const, name: THAT_TARGET }, filter })),

@@ -34,8 +34,12 @@ export function isAutomatic(a: import('../ir.js').AbilityIR): boolean {
   if (a.conf !== 'understood') return false;
   const costOk = (c: CostIR | undefined): boolean => c === undefined || c.parts.every((p) => p.k !== 'unread');
   const nested = (abs: readonly AbilityIR[]): boolean => abs.every(isAutomatic);
+  // A static ability a permanent is given, when it changes characteristics (CR 613.1), is not
+  // applied: the layers read such abilities from copiable values only (statics.ts), and say
+  // "check this" on the permanent that has one (layers.ts). Rule changes are read as given.
+  const given = (abs: readonly AbilityIR[]): boolean => nested(abs) && abs.every((x) => x.kind !== 'static' || x.mods.every((m) => 'rule' in m));
   const stepsOk = (steps: readonly StepIR[]): boolean => fullyAutomatic(steps) && steps.every((s) => {
-    if (s.op === 'grant') return nested(s.abilities);
+    if (s.op === 'grant') return given(s.abilities);
     if (s.op === 'token') return nested(s.spec.abilities);
     if (s.op === 'may') return stepsOk(s.body.steps) && stepsOk(s.ifYouDo?.steps ?? []) && stepsOk(s.whenYouDo?.steps ?? []) && stepsOk(s.ifYouDont?.steps ?? []);
     if (s.op === 'flip') return stepsOk(s.win?.steps ?? []) && stepsOk(s.lose?.steps ?? []);
@@ -54,7 +58,7 @@ export function isAutomatic(a: import('../ir.js').AbilityIR): boolean {
     case 'static':
       return a.cond?.c !== 'manual' && a.mods.every((m) => ('rule' in m
         ? m.rule.k !== 'manual' && m.rule.k !== 'castFrom' && !((m.rule.k === 'attackCost' || m.rule.k === 'blockCost') && !payableByEngine(m.rule.cost))
-        : m.modify.k !== 'addAbilities' || nested(m.modify.abilities)));
+        : m.modify.k !== 'addAbilities' || given(m.modify.abilities)));
     case 'replacement': return ['entersTapped', 'entersWithCounters', 'moveInstead', 'prevent'].includes(a.rep.apply.k) && (a.rep.event === 'enter' || a.rep.event === 'zoneChange' || a.rep.event === 'damage');
     case 'deckRule': return true;
     default: return false;

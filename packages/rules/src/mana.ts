@@ -10,6 +10,7 @@
 // number. Anything else (a mana cost, "deals damage to you", "for each ...") is reported as
 // unsupported and never offered or planned: the players use a fix for it.
 import type { Color } from '@proxytable/shared';
+import { countersOf } from './filterMore.js';
 import { allChars, chars, controllerOf } from './characteristics.js';
 import { clone } from './clone.js';
 import { identity } from './commander.js';
@@ -104,7 +105,7 @@ export function readManaAbility(state: GameState, lib: CardLibrary, d: Derived, 
   for (const step of ir.effect.steps) {
     if (step.op !== 'addMana') { bad('it does more than add mana'); continue; }
     // "Add {R} for each charge counter on ~": counted as the ability is activated, before its cost is paid (CR 605.3b, 608.2h).
-    const counted = typeof step.n === 'object' && 'countersOn' in step.n && step.n.countersOn.t === 'self' ? d.counters[step.n.kind] ?? 0 : null;
+    const counted = typeof step.n === 'object' && 'countersOn' in step.n && step.n.countersOn.t === 'self' ? countersOf(d.counters, step.n.kind) : null;
     const n = num(step.n) ?? counted;
     if (n === null) { bad('the amount of mana depends on the game'); continue; }
     // More ways than a list of choices can show: the players add it with a fix.
@@ -141,6 +142,11 @@ export function matchesFilter(f: ObjectFilter, d: Derived, ctx: { controller?: S
   if (f.supertypes && !f.supertypes.some((s) => d.supertypes.includes(s))) return false;
   if (f.colors && !f.colors.some((c) => d.colors.includes(c))) return false;
   if (f.colorless && d.colors.length > 0) return false;
+  // "multicolored spells", "spells with three or more colors" (CR 105.2).
+  if (f.colorCount && !({ '<': d.colors.length < f.colorCount[1], '<=': d.colors.length <= f.colorCount[1], '=': d.colors.length === f.colorCount[1], '>=': d.colors.length >= f.colorCount[1], '>': d.colors.length > f.colorCount[1], '!=': d.colors.length !== f.colorCount[1] })[f.colorCount[0]]) return false;
+  // "a creature with a +1/+1 counter on it", "a damaged creature" (CR 122.1, 120.3).
+  if (f.counters && !((n: number) => (f.counters?.n ? ({ '<': n < f.counters.n[1], '<=': n <= f.counters.n[1], '=': n === f.counters.n[1], '>=': n >= f.counters.n[1], '>': n > f.counters.n[1], '!=': n !== f.counters.n[1] })[f.counters.n[0]] : n >= 1))(countersOf(d.counters, f.counters.kind))) return false;
+  if (f.damaged && d.damage <= 0) return false;
   if (f.not && matchesFilter(f.not, d, ctx)) return false;
   if (f.controller && ctx.controller !== undefined && f.controller !== 'any') {
     if ((f.controller === 'you') !== (d.controller === ctx.controller)) return false;

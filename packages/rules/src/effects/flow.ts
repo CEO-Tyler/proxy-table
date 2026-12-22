@@ -11,7 +11,7 @@ import { newId, nextInt } from '../rng.js';
 import { condition } from '../triggers.js';
 import * as zones from '../zones.js';
 import type { Out, Run, StepOf } from './context.js';
-import { askFor, derivedOf, describe, players, quantity, sourceDerived } from './context.js';
+import { askFor, derivedOf, describe, filterEnv, players, quantity, sourceDerived } from './context.js';
 import { damagedObjects, mostDealtTo, resultItems } from './results.js';
 
 export function ifStep(run: Run, step: StepOf<'if'>, answers: Answer[] | null): Out {
@@ -83,7 +83,7 @@ function holdsNow(run: Run, cond: ConditionIR): boolean | null {
       const d = derivedOf(run, cond.what);
       if (!d) return false;
       const { zone: _z, ...f } = cond.filter;
-      return matchBody(run.state, f, d, run.you, run.self);
+      return matchBody(run.state, f, d, run.you, run.self, filterEnv(run));
     }
     case 'not': {
       const v = holdsNow(run, cond.cond);

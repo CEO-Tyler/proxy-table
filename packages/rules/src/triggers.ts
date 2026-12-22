@@ -13,6 +13,8 @@
 // that leave the battlefield with the same batch number on their zone events (one
 // zones.moveObjects call) left at the same time and see each other leave.
 import { ask, makePrompt, pushTask, takeAnswer, takeAnswers } from './agenda.js';
+import type { FilterEnv } from './filterMore.js';
+import { countersOf, hasMore, matchesMore } from './filterMore.js';
 import { announceTargets, effectSteps, modalMax, modeTexts, suggestedModes, targetCandidates, targetReqs } from './casting.js';
 import * as characteristics from './characteristics.js';
 import { clone } from './clone.js';
@@ -39,6 +41,8 @@ import * as zones from './zones.js';
 /** lki: the source as it last was, for a source that is gone (CR 603.10a, 608.2h). */
 interface Ctx {
   controller: Seat; source: ObjId | null; lki?: Derived | null;
+  /** Lets a filter ask about other objects (filterMore.ts): what is attached, how "~" compares. */
+  lib?: CardLibrary;
   /** Inside a 'forPlayer' condition: the player looked at, who "that player" is there. */
   that?: Seat;
   /** The defending player of the event or of the resolving ability, when the caller knows (CR 506.2). */
@@ -57,7 +61,7 @@ function compare(a: number, cmp: Comparison, b: number): boolean {
 }
 
 /** Whether an object, as d describes it, matches a filter (ir.ts ObjectFilter), relative to ctx. */
-export function matchesFilter(state: GameState, f: ObjectFilter, d: Derived, ctx: Ctx): boolean {
+export function matchesFilter(state: GameState, f: ObjectFilter, d: Derived, ctx: Ctx, lib: CardLibrary | undefined = ctx.lib): boolean {
   if (f.zone && d.zone !== f.zone) return false;
   if (f.types && !f.types.some((t) => hasType(d, t))) return false;
   if (f.allTypes && !f.allTypes.every((t) => hasType(d, t))) return false;
@@ -84,8 +88,27 @@ export function matchesFilter(state: GameState, f: ObjectFilter, d: Derived, ctx
   if (f.power && (d.power === null || !compare(d.power, f.power[0], f.power[1]))) return false;
   if (f.toughness && (d.toughness === null || !compare(d.toughness, f.toughness[0], f.toughness[1]))) return false;
   if (f.manaValue && !compare(d.manaValue, f.manaValue[0], f.manaValue[1])) return false;
-  if (f.not && matchesFilter(state, f.not, d, ctx)) return false;
+  if (f.not && matchesFilter(state, f.not, d, ctx, lib)) return false;
+  // Counters, damage, attachments, combat and comparisons with another object (filterMore.ts).
+  if (hasMore(f) && !matchesMore(state, f, d, ctx.source, moreEnv(state, lib, ctx), (g) => matchesFilter(state, g, d, ctx, lib))) return false;
   return true;
+}
+
+/** What a filter of a trigger or a condition may ask about besides the object: "~" as it is or last was, and what it is attached to. */
+function moreEnv(state: GameState, lib: CardLibrary | undefined, ctx: Ctx): FilterEnv {
+  return {
+    ...(lib ? { lib } : {}),
+    look: (ref) => {
+      if (ctx.source === null) return null;
+      const src = findObject(state, ctx.source);
+      if (ref.t === 'self') return src && lib ? characteristics.chars(state, lib, ctx.source) : ctx.lki ?? null;
+      if ((ref.t === 'enchanted' || ref.t === 'equipped') && lib) {
+        const to = src ? src.attachedTo : ctx.lki?.attachedTo ?? null;
+        return to && 'obj' in to && findObject(state, to.obj) ? characteristics.chars(state, lib, to.obj) : null;
+      }
+      return null;
+    },
+  };
 }
 
 /**
@@ -120,7 +143,7 @@ function quantity(state: GameState, lib: CardLibrary, q: Quantity, ctx: Ctx): nu
   if ('countersOn' in q) {
     if (q.countersOn.t !== 'self' || ctx.source === null) return null;
     const src = findObject(state, ctx.source);
-    return src ? countersOn(src, q.kind) : ctx.lki ? ctx.lki.counters[q.kind] ?? 0 : null;
+    return src ? countersOf(src.counters, q.kind) : ctx.lki ? countersOf(ctx.lki.counters, q.kind) : null;
   }
   if ('stat' in q) {
     if (q.of.t !== 'self' || ctx.source === null) return null;
@@ -132,7 +155,7 @@ function quantity(state: GameState, lib: CardLibrary, q: Quantity, ctx: Ctx): nu
 }
 
 function battlefieldMatching(state: GameState, lib: CardLibrary, f: ObjectFilter, ctx: Ctx): number {
-  return characteristics.allChars(state, lib, 'battlefield').filter((d) => matchesFilter(state, f, d, ctx)).length;
+  return characteristics.allChars(state, lib, 'battlefield').filter((d) => matchesFilter(state, f, d, ctx, lib)).length;
 }
 
 /** What the source is attached to ("equipped creature", "enchanted creature"), if it is on the battlefield; null when nothing. */
@@ -171,14 +194,14 @@ export function condition(state: GameState, lib: CardLibrary, c: ConditionIR, ct
         const to = attachedOf(state, ctx);
         if (to === null) return false;
         const { zone: _zone, ...rest } = c.filter;
-        return matchesFilter(state, rest, characteristics.chars(state, lib, to), ctx);
+        return matchesFilter(state, rest, characteristics.chars(state, lib, to), ctx, lib);
       }
       // Only the source itself can be judged without a resolving spell or ability (effects.ts does the rest).
       if (c.what.t !== 'self' || ctx.source === null) return null;
       const d = findObject(state, ctx.source) ? characteristics.chars(state, lib, ctx.source) : ctx.lki ?? null;
       if (!d) return false;
       const { zone: _z, ...f } = c.filter;
-      return matchesFilter(state, f, d, ctx);
+      return matchesFilter(state, f, d, ctx, lib);
     }
     case 'happened': {
       const n = happened(state, c.what, c.who, ctx.controller);
@@ -661,7 +684,7 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
         c.d.abilities.forEach((a, index) => {
           if (a.ir.kind !== 'triggered') return;
           const ir = a.ir;
-          const ctx: Ctx = { controller: c.d.controller, source: c.d.id, lki: c.left !== null ? c.d : null };
+          const ctx: Ctx = { controller: c.d.controller, source: c.d.id, lki: c.left !== null ? c.d : null, lib };
           if (!isPlaying(state, ctx.controller)) return;
           const all = eventsOf(ir.when);
           const which = all.findIndex((w) => triggerMatches(state, w, fact, ctx, lib));
@@ -713,7 +736,7 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
       }
       // Delayed triggered abilities (CR 603.7); one without a duration triggers once (603.7b).
       for (const dt of [...state.delayed]) {
-        const ctx: Ctx = { controller: dt.controller, source: dt.source };
+        const ctx: Ctx = { controller: dt.controller, source: dt.source, lib };
         // CR 603.7a: a delayed trigger does not see what happened before it was created.
         if (e.seq < dt.created) continue;
         if (!isPlaying(state, ctx.controller) || !eventsOf(dt.when).some((w) => triggerMatches(state, w, fact, ctx, lib))) continue;

@@ -57,6 +57,12 @@
 // instructions that could both be meant or after damage to several creatures, cards "revealed
 // this way" or "exiled this way" that are then played or cast, and "instead" after a sentence of
 // several instructions that Y does not say again.
+// Also closed, with filters and amounts (settleMore.ts says where each may stand): "that are
+// equipped", "with a bounty counter on it", "damaged", "multicolored", "blocking or blocked by ~",
+// "with power greater than ~'s power", "other than target creature", "N damage to target creature
+// and M damage to each other creature", "each other opponent", "for each player being attacked",
+// "the difference", "plus N" and "minus N", "the sacrificed creature's power", "one of them" of
+// the cards milled together, and a static "+X/+X" by an amount read from copiable values.
 
 export interface IrGap {
   id: string;

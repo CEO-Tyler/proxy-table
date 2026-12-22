@@ -4,6 +4,7 @@ import type { Quantity, Ref } from '../../ir.js';
 import type { P } from './kit.js';
 import { alt, lit, longest, map, number, opt, seq, tok, word } from './kit.js';
 import { filterPhrase } from './filter.js';
+import { forEachCounter } from './counterWords.js';
 import { amountThisWay, forEachThisWay } from './thisWay.js';
 
 /** A plain amount: a number, a number word, or X. */
@@ -22,7 +23,12 @@ const statOwner: P<Ref> = alt<P<Ref>[]>(
   map(lit("that (creature's|spell's|card's|permanent's|land's|artifact's|token's)"), () => ({ t: 'it' as const })),
   map(lit("enchanted creature's"), () => ({ t: 'enchanted' as const })),
   map(lit("equipped creature's"), () => ({ t: 'equipped' as const })),
+  // What was sacrificed, as it last was (CR 608.2h); compile.ts settles whether that was a cost or the instruction before.
+  map(lit("the sacrificed (creature's|artifact's|permanent's|land's|enchantment's|token's)"), () => ({ t: 'bound' as const, name: SACRIFICED })),
 );
+/** Placeholder binding names the reader settles before an ability leaves compile.ts (settleMore.ts). */
+export const SACRIFICED = 'sacrificed';
+export const DIFFERENCE = 'difference';
 
 const stat: P<'power' | 'toughness' | 'manaValue'> = alt(
   map(word('power'), () => 'power' as const),
@@ -37,8 +43,11 @@ const counterHolder: P<Ref> = alt<P<Ref>[]>(
 );
 
 /** A number worked out from the game: "the number of Soldiers you control", "its power", "your life total". */
-export const quantityPhrase: P<Quantity> = longest<P<Quantity>[]>(
+const plainQuantity: P<Quantity> = longest<P<Quantity>[]>(
   amountThisWay,
+  // "the difference": between the two numbers the sentence compared (settleMore.ts says which).
+  map(lit('the difference'), () => ({ bound: DIFFERENCE })),
+  map(seq(lit('the number of counters on'), counterHolder), ([, on]) => ({ countersOn: on, kind: '*' })),
   map(seq(lit('the number of'), counterKind, word('counter', 'counters'), word('on'), counterHolder), ([, kind, , , on]) => ({ countersOn: on, kind })),
   map(seq(lit('the number of cards in your'), word('hand', 'graveyard', 'library')), ([, z]) => ({ cards: z as 'hand' | 'graveyard' | 'library', of: 'you' as const })),
   map(seq(lit('the number of'), filterPhrase), ([, f]) => ({ count: f.f })),
@@ -55,6 +64,10 @@ export const quantityPhrase: P<Quantity> = longest<P<Quantity>[]>(
   map(lit('the number of spells you cast this turn'), () => ({ happened: 'spell' as const, who: 'you' as const })),
 );
 
+/** "... plus 1", "... minus 2" after a quantity (CR 107.1). */
+export const quantityPhrase: P<Quantity> = map(seq(plainQuantity, opt(seq(word('plus', 'minus'), number))), ([q, more]): Quantity =>
+  (more === undefined ? q : { minus: [q, more[0] === 'plus' ? 0 - more[1] : more[1]] }));
+
 /** "equal to ~'s power", "equal to the number of Soldiers you control", "equal to your life total". */
 export const equalTo: P<Quantity> = map(seq(lit('equal to'), quantityPhrase), ([, q]) => q);
 
@@ -62,7 +75,14 @@ export const equalTo: P<Quantity> = map(seq(lit('equal to'), quantityPhrase), ([
 export const whereX: P<Quantity> = map(seq(opt(tok((tk) => (tk.k === 'punct' && tk.p === ',' ? true : null))), word('where', 'were'), word('x'), word('is', 'was'), opt(lit('equal to')), quantityPhrase), ([, , , , , q]) => q);
 
 /** "for each artifact you control": a count that multiplies the amount before it. */
-export const forEach: P<Quantity> = alt(forEachThisWay, map(seq(lit('for each'), filterPhrase), ([, f]) => ({ count: f.f })));
+export const forEach: P<Quantity> = alt<P<Quantity>[]>(
+  // "for each player being attacked" (CR 506.2).
+  map(lit('for each (player|opponent) being attacked'), () => ({ players: 'attacked' as const })),
+  // "for each charge counter on ~", "for each counter it had" (counterWords.ts).
+  forEachCounter,
+  forEachThisWay,
+  map(seq(lit('for each'), filterPhrase), ([, f]) => ({ count: f.f })),
+);
 
 /** "that many", "that much": the amount the trigger or previous instruction carried. */
 export const thatMany: P<Quantity> = map(seq(word('that'), word('many', 'much')), () => ({ bound: 'amount' }));

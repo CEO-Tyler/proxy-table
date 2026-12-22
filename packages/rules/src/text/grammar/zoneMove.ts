@@ -6,11 +6,12 @@ import type { P } from './kit.js';
 import { alt, lit, many, map, seq, word } from './kit.js';
 import { filterPhrase } from './filter.js';
 import { count } from './quantity.js';
+import { counterKind } from './counterWords.js';
 import { objectRef } from './target.js';
 
 type Steps = StepIR[];
 type Move = Extract<StepIR, { op: 'move' }>;
-type How = Pick<Move, 'tapped' | 'transformed' | 'attacking' | 'under'>;
+type How = Pick<Move, 'tapped' | 'transformed' | 'attacking' | 'under' | 'counters'>;
 
 const howPart: P<How> = alt<P<How>[]>(
   // CR 508.4: put onto the battlefield attacking, it was never declared as an attacker.
@@ -20,6 +21,8 @@ const howPart: P<How> = alt<P<How>[]>(
   map(word('attacking'), () => ({ attacking: true as const })),
   map(lit('under your control'), () => ({ under: 'you' as const })),
   map(alt(lit("under its owner's control"), lit("under their owner's control"), lit("under their owners' control")), () => ({ under: 'owner' as const })),
+  // "with a +1/+1 counter on it", "with two charge counters on it" (CR 122.6).
+  map(seq(word('with'), count, counterKind, word('counter', 'counters'), lit('on (it|them)')), ([, n, kind]) => (typeof n === 'number' ? { counters: { kind, n } } : null)),
 );
 
 /** Everything said about the arrival; saying one thing twice is not read. */
@@ -38,7 +41,7 @@ const how: P<How> = map(many(howPart), (parts) => {
 const arrive = (what: Move['what'], h: How): Move => ({
   op: 'move', what, to: 'battlefield',
   ...(h.tapped ? { tapped: true as const } : {}), ...(h.transformed ? { transformed: true as const } : {}),
-  ...(h.under ? { under: h.under } : {}), ...(h.attacking ? { attacking: true as const } : {}),
+  ...(h.under ? { under: h.under } : {}), ...(h.counters ? { counters: h.counters } : {}), ...(h.attacking ? { attacking: true as const } : {}),
 });
 
 const ownersHand = alt(lit("to its owner's hand"), lit("to their owner's hand"), lit("to their owners' hands"), lit('to its owners hand'), lit("to their owner's hands"), lit('to your hand'));

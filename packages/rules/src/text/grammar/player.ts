@@ -7,6 +7,8 @@ import { alt, lit, map } from './kit.js';
 /** A player as the subject or object of an instruction. */
 export const player: P<PlayerRef> = alt<P<PlayerRef>[]>(
   map(lit('each opponent'), () => 'eachOpponent' as const),
+  // Every opponent but the player the event was about (text/settleMore.ts keeps it to events that name one).
+  map(lit('each other opponent'), () => 'eachOtherOpponent' as const),
   map(lit('each of your opponents'), () => 'eachOpponent' as const),
   map(lit('your opponents'), () => 'eachOpponent' as const),
   map(lit('each player'), () => 'eachPlayer' as const),
@@ -18,6 +20,8 @@ export const player: P<PlayerRef> = alt<P<PlayerRef>[]>(
   map(lit('the defending player'), () => 'defendingPlayer' as const),
   map(lit("its controller"), () => 'controllerOfIt' as const),
   map(lit("that creature's controller"), () => 'controllerOfIt' as const),
+  // (Without its "'s": a slip the group makes.)
+  map(lit('that creature controller'), () => 'controllerOfIt' as const),
   map(lit("that permanent's controller"), () => 'controllerOfIt' as const),
   map(lit("its owner"), () => 'ownerOfIt' as const),
   map(lit("that creature's owner"), () => 'ownerOfIt' as const),
@@ -31,6 +35,7 @@ export const PLAYER_WORDS: Readonly<Record<PlayerRef, string>> = {
   you: 'you', eachOpponent: 'each opponent', eachPlayer: 'each player', targetPlayer: 'target player',
   defendingPlayer: 'defending player', controllerOfIt: 'its controller', ownerOfIt: 'its owner',
   thatPlayer: 'that player', targetOpponent: 'target opponent',
+  eachOtherOpponent: 'each other opponent',
 };
 
 /** True for players named in the third person singular ("each opponent loses", "you lose"). */

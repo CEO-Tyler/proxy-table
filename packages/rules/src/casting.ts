@@ -8,6 +8,8 @@
 // The caster keeps turn.priority while casting (CR 117.3c gives it back anyway); nothing else
 // can be started meanwhile because the agenda is not empty.
 import type { CostSymbol } from '@proxytable/shared';
+import type { FilterEnv } from './filterMore.js';
+import { hasMore, matchesMore } from './filterMore.js';
 import { ask, dropPending, makePrompt, openPrompts, pushTask, pushTasks, takeAnswer } from './agenda.js';
 import { chars, controlledBy, controllerOf } from './characteristics.js';
 import { clone } from './clone.js';
@@ -647,7 +649,7 @@ const compare = (a: number | null, [cmp, b]: [Comparison, number]): boolean => {
 };
 
 /** Whether an object (as chars() gives it) fits a filter, for the player "you" and the source of the ability. */
-export function matchesFilter(state: GameState, d: Derived, f: ObjectFilter, you: Seat, source: ObjId | null): boolean {
+export function matchesFilter(state: GameState, d: Derived, f: ObjectFilter, you: Seat, source: ObjId | null, env?: FilterEnv): boolean {
   const lower = (list: readonly string[]): string[] => list.map((s) => s.toLowerCase());
   if (f.types && !f.types.some((x) => d.types.includes(x))) return false;
   if (f.allTypes && !f.allTypes.every((x) => d.types.includes(x))) return false;
@@ -656,7 +658,9 @@ export function matchesFilter(state: GameState, d: Derived, f: ObjectFilter, you
   if (f.supertypes && !f.supertypes.some((x) => d.supertypes.includes(x))) return false;
   if (f.colors && !f.colors.some((x) => d.colors.includes(x))) return false;
   if (f.colorless && d.colors.length > 0) return false;
-  if (f.not && matchesFilter(state, d, { ...f.not, zone: f.not.zone ?? d.zone }, you, source)) return false;
+  if (f.not && matchesFilter(state, d, { ...f.not, zone: f.not.zone ?? d.zone }, you, source, env)) return false;
+  // Counters, damage, attachments, combat and comparisons with another object (filterMore.ts).
+  if (hasMore(f) && !matchesMore(state, f, d, source, env, (g) => matchesFilter(state, d, { ...g, zone: g.zone ?? d.zone }, you, source, env))) return false;
   if (f.controller === 'you' && d.controller !== you) return false;
   if (f.controller === 'opponent' && d.controller === you) return false;
   if (f.controller === 'defendingPlayer' || f.controller === 'thatPlayer') return false;
@@ -684,6 +688,26 @@ export function spokenPlayer(state: GameState, obj: GameObject, who: 'defendingP
   if (who === 'thatPlayer') return null;
   const src = obj.stack && obj.stack.kind !== 'spell' ? obj.stack.source : obj.id;
   return state.turn.combat?.attackers.find((x) => x.id === src)?.defender ?? null;
+}
+
+/**
+ * What a target's description may ask about besides the object itself (filterMore.ts): "~" is the
+ * source as it is or last was, "it" what the trigger event was about; nothing else is known as
+ * targets are chosen (CR 601.2c).
+ */
+function targetEnv(state: GameState, lib: CardLibrary, obj: GameObject): FilterEnv {
+  return {
+    lib,
+    look: (ref) => {
+      if (ref.t === 'self') return sourceDerivedOf(state, lib, obj);
+      if (ref.t === 'enchanted' || ref.t === 'equipped') {
+        const to = sourceDerivedOf(state, lib, obj)?.attachedTo ?? null;
+        return to && 'obj' in to && findObject(state, to.obj) ? chars(state, lib, to.obj) : null;
+      }
+      const it = ref.t === 'it' ? obj.stack?.bindings.it : undefined;
+      return it && 'obj' in it && findObject(state, it.obj) ? chars(state, lib, it.obj) : null;
+    },
+  };
 }
 
 /** The source an ability on the stack speaks of as "this": the spell itself, or the ability's source. */
@@ -722,8 +746,8 @@ export function isLegalTarget(state: GameState, lib: CardLibrary, obj: GameObjec
     const seat = spokenPlayer(state, obj, filter.controller);
     if (seat === null || d.controller !== seat) return false;
     const { controller: _c, ...rest } = filter;
-    if (!matchesFilter(state, d, rest, you, sourceOf(obj))) return false;
-  } else if (!matchesFilter(state, d, filter, you, sourceOf(obj))) return false;
+    if (!matchesFilter(state, d, rest, you, sourceOf(obj), targetEnv(state, lib, obj))) return false;
+  } else if (!matchesFilter(state, d, filter, you, sourceOf(obj), targetEnv(state, lib, obj))) return false;
   // CR 702.11b hexproof, 702.18a shroud, 702.16b protection from the spell or the ability's source.
   return untargetable(state, d, you, sourceDerivedOf(state, lib, obj)) === null;
 }

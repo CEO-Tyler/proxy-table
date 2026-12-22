@@ -86,6 +86,9 @@ export function prevent(run: Run, step: StepOf<'prevent'>): Out {
   const objs = step.what ? objectsOf(run, step.what) : null;
   if (objs !== null && objs.length === 0) return 'next';
   state.shields = [...(state.shields ?? []).filter((s) => s.turn === state.turn.number), { turn: state.turn.number, combat: step.combat === true, objs, side: step.side ?? 'both' }];
-  if (objs) memo.them = objs;
+  // After "creatures other than target creature", "it" is that creature.
+  const left = step.what?.t === 'each' ? step.what.filter.notRef : undefined;
+  if (left) memo.them = objectsOf(run, left);
+  else if (objs) memo.them = objs;
   return 'next';
 }

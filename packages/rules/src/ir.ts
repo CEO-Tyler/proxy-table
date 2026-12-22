@@ -246,6 +246,8 @@ export type Ref =
   | { t: 'bound'; name: string }               // a StackData binding by name
   | { t: 'each'; filter: ObjectFilter }        // every object that matches when the instruction runs
   | { t: 'enchanted' | 'equipped' }            // what the source is attached to
+  /** "one of them", "one of those cards": the controller picks one of what of names as the instruction runs (CR 608.2d); not a target. */
+  | { t: 'oneOf'; of: Ref }
   | { t: 'player'; p: PlayerRef }
   /** What an earlier instruction of this effect did something to, where it is now: "the creatures sacrificed this way" (CR 608.2c). yours: only cards you own. */
   | { t: 'result'; of: ResultOf; only?: ObjectFilter; yours?: true };
@@ -262,7 +264,9 @@ export type PlayerRef = 'you' | 'eachOpponent' | 'eachPlayer' | 'targetPlayer' |
   /** The player the trigger event or the previous instruction was about (the 'player' binding). */
   | 'thatPlayer'
   /** A player target restricted to opponents; the step's whoRef carries the requirement. */
-  | 'targetOpponent';
+  | 'targetOpponent'
+  /** "each other opponent": every opponent but the player the event was about ('thatPlayer'). */
+  | 'eachOtherOpponent';
 
 export type Comparison = '<' | '<=' | '=' | '>=' | '>' | '!=';
 
@@ -306,6 +310,25 @@ export interface ObjectFilter {
   nameIsSelf?: true;
   /** An exact card name. */
   name?: string;
+  /** "that are equipped", "that's enchanted": an Equipment, or an Aura, is attached to it (CR 301.5, 303.4). */
+  attached?: 'equipped' | 'enchanted';
+  /** "with a bounty counter on it", "with three or more +1/+1 counters on it" (CR 122.1); kind '*' is a counter of any kind; at least one when n is absent. */
+  counters?: { kind: string; n?: [Comparison, number] };
+  /** "damaged": damage is marked on it (CR 120.3). */
+  damaged?: true;
+  /** "multicolored", "with three or more colors": how many colours it has (CR 105.2). */
+  colorCount?: [Comparison, number];
+  /** "blocking or blocked by ~": in combat against what the reference names (CR 509.1g). */
+  inCombatWith?: Ref;
+  /**
+   * "with power greater than ~'s power", "with toughness less than its power": its own stat
+   * (power when absent) against a stat of what of names (the same stat when ofStat is absent), CR 208.
+   */
+  powerVs?: { cmp: Comparison; of: Ref; stat?: 'power' | 'toughness'; ofStat?: 'power' | 'toughness' };
+  /** "each other creature", "creatures other than target creature": not the object the reference names. */
+  notRef?: Ref;
+  /** "with a +1/+1 counter on it or haste": besides every other field, at least one of these must hold. */
+  anyOf?: ObjectFilter[];
 }
 
 /** A number an instruction uses, fixed when the instruction runs (CR 608.2h) unless it sits in a static ability. */
@@ -317,6 +340,7 @@ export type Quantity =
   /** "the total power of attacking creatures", "the greatest power among creatures you control" (CR 208.3). */
   | { total: 'power' | 'toughness' | 'manaValue'; of: ObjectFilter; greatest?: true }
   | { lifeOf: PlayerRef }
+  /** kind '*': the counters of every kind together ("for each counter it had"). */
   | { countersOn: Ref; kind: string }
   | { bound: string }                                            // a numeric StackData binding ('castNth': which of its caster's spells this turn the spell that triggered was)
   | { times: number; of: Quantity }
@@ -328,7 +352,11 @@ export type Quantity =
    */
   | { result: ResultOf | ResultAmount; filter?: ObjectFilter; paid?: true }
   /** Cards in a player's zone: "the number of cards in your hand". */
-  | { cards: 'hand' | 'graveyard' | 'library'; of: PlayerRef };
+  | { cards: 'hand' | 'graveyard' | 'library'; of: PlayerRef }
+  /** "the difference", "the life you gained this turn plus 1" (the second negative): the first less the second (CR 107.1b: never below 0 where it is used as an amount). */
+  | { minus: [Quantity, Quantity] }
+  /** "for each player being attacked": the players the controller's creatures are attacking now (CR 506.2, 508.1b). */
+  | { players: 'attacked' };
 
 /** A condition: an intervening "if" (CR 603.4) or "as long as" (CR 611.3a). */
 /** What the turn's log counts (state.ts TurnLog). */

@@ -10,7 +10,7 @@ import { defenderFor } from '../combat.js';
 import type { MoveRequest, ObjId, Seat, Target } from '../state.js';
 import { findObject, getObject, hasKeyword, hasType, opponentsOf } from '../state.js';
 import type { Out, Run, StepOf } from './context.js';
-import { MANUAL, askFor, chosenOf, moveAll, objectsOf, players, quantity, whole } from './context.js';
+import { MANUAL, askFor, chosenOf, filterEnv, moveAll, objectsOf, players, quantity, whole } from './context.js';
 import { moveNoted } from './results.js';
 import { turnOver } from './permanents.js';
 
@@ -55,7 +55,7 @@ export function playerSacrifices(run: Run, step: Extract<StepIR, { op: 'playerSa
   if (n === null) return MANUAL('Each of those players sacrifices (the engine could not work out how many).');
   const seats = players(run, step.who, step.whoRef);
   const options = (seat: Seat): ObjId[] => allChars(state, lib, 'battlefield')
-    .filter((d) => d.controller === seat && matchesObjectFilter(state, { ...step.filter, controller: 'any' }, d, seat, run.self)).map((d) => d.id);
+    .filter((d) => d.controller === seat && matchesObjectFilter(state, { ...step.filter, controller: 'any' }, d, seat, run.self, filterEnv(run))).map((d) => d.id);
   if (!answers) {
     // CR 701.21a, 101.4: each player chooses, in APNAP order, then all are sacrificed at once.
     const prompts: Prompt[] = [];

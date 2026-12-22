@@ -103,6 +103,7 @@ an entry. The executors live in `effects/`, one file per group of ops:
 | `damage.ts` | gainLife, loseLife, damage, fight, prevent |
 | `choices.ts` | modal, may, choosePlayer, chooses |
 | `flow.ts` | if, flip, delayed, `_reflexive` (the trigger a "when you do" leaves) |
+| `pick.ts` | `_pick` (the choice a "one of them" leaves, `Ref` `oneOf`) |
 | `counterspells.ts` | counter, pay |
 | `byHand.ts` | manual |
 | `combat.ts` | combatRule (a combat rule for the turn: who can't block it, must block, "all creatures able to block it do so", a cost to attack or block; kept in `state.combatRules`), becomeBlocked |
@@ -950,6 +951,24 @@ a partly understood one asks only for the part that was not read.
   sent; `learnNames`, `CompileOptions.names`, `text/grammar/named.ts`): "a creature named X",
   "When X enters", "if you control both X and Y". A name the pool does not have is never guessed:
   the line stays by hand.
+- **Filters that look past the object** (`filterMore.ts`, `text/grammar/filterMore.ts`): what is
+  attached ("that are equipped", 301.5, 303.4), counters ("with a bounty counter on it", 122.1),
+  "damaged" (120.3), how many colours (105.2), "blocking or blocked by ~" (509.1g), a comparison
+  with another object ("with power greater than ~'s power"), and "other than target creature".
+  The engine has four matchers (`layers.ts`, `triggers.ts`, `casting.ts`, `statics.ts`); each
+  hands these fields to `matchesMore` with what it knows (`FilterEnv`), and a field that cannot be
+  judged with that never matches. `text/settleMore.ts` therefore keeps such a filter out of the
+  places that could not judge it (static abilities that compare, keywords, replacements): those
+  stay unread. Amounts: "the difference", "plus N" and "minus N" (`Quantity` `minus`), "for each
+  player being attacked" (506.2), every kind of counter together (`countersOn` kind `'*'`), "the
+  sacrificed creature's power" (as it last was, 608.2h, from the event of its leaving), and
+  "each other opponent" after an event that names a player.
+- **Power in an earlier layer:** a filter of a layer before 7a that reads power or toughness
+  ("creatures with power 3 or greater have trample") is matched against the power and toughness
+  the layers end with (one extra run of the layers, only when such a filter exists). A static
+  ability that changes characteristics and is *given* to a permanent ("creatures you control
+  have \"Other creatures get +1/+1\"") is still not applied: the permanent says "check this"
+  (`Derived.partial`) and `isAutomatic` is false for the ability that gives it.
 - **The text reader** reaches all of the above; `text/pipeline.test.ts` plays each addition from an
   invented card's text to the game state, and the random games of the property tests play 34
   invented cards written as text (`testing/table.ts` `TEXT_CARDS`). `text/gaps.ts` lists what the

@@ -7,6 +7,7 @@ import type {
   AbilityIR, ConditionIR, CostIR, CostPart, EffectIR, ObjectFilter, PlayerRef, Quantity, Ref, ReplacementIR, StaticIR, StepIR, TokenSpec, TriggerIR,
 } from '../ir.js';
 import { KEYWORDS } from '../keywords.js';
+import { moreAdjectives, moreSuffixes } from './explainMore.js';
 import type { Step } from '../state.js';
 import { DURATION_WORDS } from './grammar/duration.js';
 import { PLAYER_WORDS } from './grammar/player.js';
@@ -78,6 +79,7 @@ function adjectives(f: ObjectFilter): string[] {
   for (const s of f.supertypes ?? []) out.push(s);
   for (const c of f.colors ?? []) out.push(COLOR_NAMES[c]);
   if (f.colorless) out.push('colorless');
+  out.push(...moreAdjectives(f));
   const n = f.not;
   if (n) {
     for (const t of n.types ?? []) out.push('non' + t);
@@ -104,6 +106,7 @@ function suffixes(f: ObjectFilter, many: boolean): string[] {
   if (f.zone === 'graveyard') out.push(f.controller === 'you' ? 'in your graveyard' : 'in a graveyard');
   if (f.zone === 'hand' && f.controller === 'you') out.push('in your hand');
   if (f.name !== undefined) out.push('named ' + f.name);
+  out.push(...moreSuffixes(f, many, refText));
   return out;
 }
 
@@ -133,6 +136,7 @@ function refText(r: Ref): string {
     case 'equipped': return 'equipped creature';
     case 'player': return PLAYER_WORDS[r.p];
     case 'bound': return r.name === 'player' ? 'that player' : 'it';
+    case 'oneOf': return 'one of them';
     case 'result': return 'each ' + resultNoun(r.of, r.only, false) + ' this way' + (r.yours ? ' from your graveyard' : '');
   }
 }
@@ -166,12 +170,14 @@ function quantityText(q: Quantity): string {
   if ('bound' in q) return 'that many';
   if ('count' in q) return 'the number of ' + filterText(q.count, true);
   if ('stat' in q) {
-    const owner = q.of.t === 'self' ? "~'s" : q.of.t === 'enchanted' ? "enchanted creature's" : q.of.t === 'equipped' ? "equipped creature's" : 'its';
+    const owner = q.of.t === 'self' ? "~'s" : q.of.t === 'enchanted' ? "enchanted creature's" : q.of.t === 'equipped' ? "equipped creature's" : q.of.t === 'bound' && q.of.name === 'sacrificed' ? "the sacrificed permanent's" : 'its';
     return owner + ' ' + (q.stat === 'manaValue' ? 'mana value' : q.stat);
   }
   if ('total' in q) return (q.greatest ? 'the greatest ' : 'the total ') + (q.total === 'manaValue' ? 'mana value' : q.total) + (q.greatest ? ' among ' : ' of ') + filterText(q.of, true);
   if ('lifeOf' in q) return 'your life total';
-  if ('countersOn' in q) return 'the number of ' + q.kind + ' counters on ' + (q.countersOn.t === 'self' ? '~' : 'it');
+  if ('countersOn' in q) return 'the number of ' + (q.kind === '*' ? '' : q.kind + ' ') + 'counters on ' + (q.countersOn.t === 'self' ? '~' : 'it');
+  if ('minus' in q) return quantityText(q.minus[0]) + (isNum(q.minus[1]) && q.minus[1] < 0 ? ' plus ' + (0 - q.minus[1]) : ' minus ' + quantityText(q.minus[1]));
+  if ('players' in q) return 'the number of players being attacked';
   if ('cards' in q) return 'the number of cards in your ' + q.cards;
   if ('result' in q) return resultAmountText(q.result) ?? 'the number of ' + resultNoun(q.result, q.filter, true) + ' this way';
   if ('happened' in q) {
@@ -186,7 +192,7 @@ function amountText(q: Quantity): string {
   if (isNum(q)) return String(q);
   if ('x' in q) return 'X';
   if ('bound' in q) return 'that many';
-  if ('count' in q) return '1';
+  if ('count' in q || 'players' in q) return '1';
   if ('times' in q && !isNum(q.of) && 'count' in q.of && q.times > 0) return String(q.times);
   if ('result' in q && forEachResult(q) !== null) return '1';
   if ('times' in q && !isNum(q.of) && 'result' in q.of && forEachResult(q.of) !== null && q.times > 0) return String(q.times);
@@ -198,6 +204,7 @@ function amountText(q: Quantity): string {
 function amountTail(q: Quantity): string {
   if (isNum(q) || 'x' in q || 'bound' in q) return '';
   if ('count' in q) return ' for each ' + filterText(q.count);
+  if ('players' in q) return ' for each player being attacked';
   if ('times' in q && !isNum(q.of) && 'count' in q.of && q.times > 0) return ' for each ' + filterText(q.of.count);
   if ('result' in q) return forEachResult(q) ?? '';
   if ('times' in q && !isNum(q.of) && 'result' in q.of && q.times > 0) return forEachResult(q.of) ?? '';
@@ -212,7 +219,7 @@ function forEachResult(q: Extract<Quantity, { result: unknown }>): string | null
 }
 
 function equalTo(q: Quantity): string | null {
-  if (isNum(q) || 'x' in q || 'bound' in q || 'count' in q || 'times' in q) return null;
+  if (isNum(q) || 'x' in q || 'bound' in q || 'count' in q || 'times' in q || 'players' in q) return null;
   if ('result' in q && forEachResult(q) !== null) return null;
   return 'equal to ' + quantityText(q);
 }

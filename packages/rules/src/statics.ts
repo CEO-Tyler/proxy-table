@@ -15,7 +15,8 @@
 //    stored control effects that name the permanent (CR 613.1b).
 import type { AbilityIR, Comparison, ConditionIR, ObjectFilter, Quantity, StaticIR } from './ir.js';
 import type { CardLibrary } from './library.js';
-import { faceOf, findDef, printedValues } from './library.js';
+import { faceOf, findDef, manaValueOf, printedValues } from './library.js';
+import { countersOf } from './filterMore.js';
 import type { ContinuousEffect, CopiableValues, GameObject, GameState, ObjId, Seat } from './state.js';
 import { apnapOrder, happened, isPlaying, objectsIn, readTurnLog } from './state.js';
 
@@ -37,7 +38,7 @@ export function quickController(state: GameState, obj: GameObject): Seat {
 interface Printed { obj: GameObject; v: CopiableValues; controller: Seat }
 
 /** A filter against copiable values (no layers): enough for the conditions and counts of static abilities. */
-function matchesPrinted(f: ObjectFilter, p: Printed, you: Seat, source: ObjId | null, that?: Seat): boolean {
+function matchesPrinted(f: ObjectFilter, p: Printed, you: Seat, source: ObjId | null, that?: Seat, all?: readonly Printed[]): boolean {
   const v = p.v;
   const subs = v.subtypes.map((s) => s.toLowerCase());
   if (f.types && !f.types.some((t) => v.types.includes(t))) return false;
@@ -60,18 +61,53 @@ function matchesPrinted(f: ObjectFilter, p: Printed, you: Seat, source: ObjId | 
   if (f.toughness && (v.toughness === null || !cmp(v.toughness.n, f.toughness[0], f.toughness[1]))) return false;
   if (f.keyword && !v.abilities.some((a) => a.kind === 'keyword' && a.kw === f.keyword)) return false;
   if (f.zone !== undefined && f.zone !== 'battlefield') return false;
-  if (f.not && matchesPrinted(f.not, p, you, source, that)) return false;
+  if (f.not && matchesPrinted(f.not, p, you, source, that, all)) return false;
+  // Counters, damage and the number of colours are read as they are; what is attached, from the
+  // other permanents when the caller has them. Combat and comparisons with another object are not
+  // judged here (the reader keeps them out of static abilities, text/settleMore.ts).
+  if (f.counters) {
+    const n = countersOf(p.obj.counters, f.counters.kind);
+    if (f.counters.n ? !cmp(n, f.counters.n[0], f.counters.n[1]) : n < 1) return false;
+  }
+  if (f.damaged && p.obj.damage <= 0) return false;
+  if (f.colorCount && !cmp(v.colors.length, f.colorCount[0], f.colorCount[1])) return false;
+  if (f.attached) {
+    const subtype = f.attached === 'equipped' ? 'equipment' : 'aura';
+    if (!all || !all.some((x) => x.obj.attachedTo !== null && 'obj' in x.obj.attachedTo && x.obj.attachedTo.obj === p.obj.id && x.v.subtypes.some((s) => s.toLowerCase() === subtype))) return false;
+  }
+  if (f.inCombatWith || f.powerVs || f.notRef) return false;
+  if (f.anyOf && !f.anyOf.some((g) => matchesPrinted(g, p, you, source, that, all))) return false;
   return true;
 }
 
 /** A number for a static ability; null when it cannot be worked out here. */
-function quantityPrinted(state: GameState, q: Quantity, all: readonly Printed[], you: Seat, source: ObjId, that?: Seat): number | null {
+function quantityPrinted(state: GameState, q: Quantity, all: readonly Printed[], you: Seat, source: ObjId, that?: Seat, lib?: CardLibrary): number | null {
   if (typeof q === 'number') return q;
-  if ('count' in q) return all.filter((p) => matchesPrinted(q.count, p, you, source, that)).length;
+  if ('count' in q) return all.filter((p) => matchesPrinted(q.count, p, you, source, that, all)).length;
+  if ('minus' in q) {
+    const a = quantityPrinted(state, q.minus[0], all, you, source, that, lib);
+    const b = quantityPrinted(state, q.minus[1], all, you, source, that, lib);
+    return a === null || b === null ? null : a - b;
+  }
+  if ('total' in q) {
+    // "the greatest power among creature cards in your graveyard": cards outside the battlefield
+    // have their printed values (CR 208.2). On the battlefield the layers would have to run first.
+    const zone = q.of.zone;
+    if (!lib || (zone !== 'graveyard' && zone !== 'hand') || (q.of.controller !== 'you' && q.of.controller !== undefined)) return null;
+    const { zone: _z, controller: _c, ...rest } = q.of;
+    const each: number[] = [];
+    for (const o of objectsIn(state, zone)) {
+      if (q.of.controller === 'you' && o.owner !== you) continue;
+      const v = printedValues(state, lib, o);
+      if (!v || !matchesPrinted(rest, { obj: o, v, controller: o.owner }, you, source, that)) continue;
+      each.push(q.total === 'manaValue' ? manaValueOf(v.manaCost) : (q.total === 'power' ? v.power?.n : v.toughness?.n) ?? 0);
+    }
+    return q.greatest ? each.reduce((a, b) => Math.max(a, b), 0) : each.reduce((a, b) => a + b, 0);
+  }
   if ('lifeOf' in q) return q.lifeOf === 'you' ? state.players[you]?.life ?? null : q.lifeOf === 'thatPlayer' && that !== undefined ? state.players[that]?.life ?? null : null;
-  if ('countersOn' in q && q.countersOn.t === 'self') return state.objects[source]?.counters[q.kind] ?? 0;
+  if ('countersOn' in q && q.countersOn.t === 'self') return countersOf(state.objects[source]?.counters ?? {}, q.kind);
   if ('times' in q) {
-    const n = quantityPrinted(state, q.of, all, you, source, that);
+    const n = quantityPrinted(state, q.of, all, you, source, that, lib);
     return n === null ? null : n * q.times;
   }
   if ('cards' in q) return q.of === 'you' ? state.zones[q.cards][you]?.length ?? 0 : q.of === 'thatPlayer' && that !== undefined ? state.zones[q.cards][that]?.length ?? 0 : null;
@@ -88,7 +124,7 @@ function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printe
   };
   switch (c.c) {
     case 'controls': {
-      const n = all.filter((p) => matchesPrinted({ ...c.filter, controller: c.filter.controller ?? 'you' }, p, you, source, that)).length;
+      const n = all.filter((p) => matchesPrinted({ ...c.filter, controller: c.filter.controller ?? 'you' }, p, you, source, that, all)).length;
       return c.n ? cmp(n, c.n[0], c.n[1]) : n >= 1;
     }
     case 'compare': {
@@ -113,7 +149,7 @@ function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printe
         if (!to) return false;
         const { zone: _zone, attacking: _a, blocking: _b, ...rest } = c.filter;
         if (c.filter.attacking !== undefined || c.filter.blocking !== undefined) return null;
-        return matchesPrinted(rest, to, you, source, that);
+        return matchesPrinted(rest, to, you, source, that, all);
       }
       // "as long as ~ is tapped": only the source itself can be judged here.
       if (c.what.t !== 'self') return null;
@@ -123,7 +159,7 @@ function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printe
       const combat = state.turn.combat;
       if (attacking !== undefined && (combat?.attackers.some((a) => a.id === source) ?? false) !== attacking) return false;
       if (blocking !== undefined && (combat?.blockers.some((b) => b.id === source) ?? false) !== blocking) return false;
-      return matchesPrinted(f, me, you, source);
+      return matchesPrinted(f, me, you, source, undefined, all);
     }
     case 'happened': {
       const n = happened(state, c.what, c.who, you);
@@ -207,8 +243,8 @@ export function staticEffects(state: GameState, lib: CardLibrary): ContinuousEff
         let modify = mod.modify;
         if (modify.k === 'addPT' || modify.k === 'setPT') {
           // CR 613.4: a number that depends on the game is worked out each time.
-          const p = modify.power === null ? null : quantityPrinted(state, modify.power, everyone(), you, obj.id);
-          const t = modify.toughness === null ? null : quantityPrinted(state, modify.toughness, everyone(), you, obj.id);
+          const p = modify.power === null ? null : quantityPrinted(state, modify.power, everyone(), you, obj.id, undefined, lib);
+          const t = modify.toughness === null ? null : quantityPrinted(state, modify.toughness, everyone(), you, obj.id, undefined, lib);
           if ((modify.power !== null && p === null) || (modify.toughness !== null && t === null)) continue;
           modify = modify.k === 'addPT' ? { k: 'addPT', power: p ?? 0, toughness: t ?? 0 } : { k: 'setPT', power: p, toughness: t };
         }
