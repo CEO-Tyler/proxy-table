@@ -1326,7 +1326,7 @@ a spectator sees
 #252 Elm {"t":"pass"} -> ok
      events 1/1/1/1/1, seq 767; views 1ec65e52ed4530e2 f4c8b365cb3f03af 8e0ad5f68135091c ce0044901212e752 4ad428e85d47f038
 
-==== after 250 accepted actions: state 1c38cc8f4eb8a873 ====
+==== after 250 accepted actions: state e253351235ca381a ====
 Ash sees
   turn 15 (Dawn), combatDamage, priority Ash; waiting on Ash has priority
   stack (top first): Bog: Slag Mourner 1 "Whenever another creature dies, you gain 1 life."; Bog: Slag Mourner 1 "Whenever another creature dies, you gain 1 life."

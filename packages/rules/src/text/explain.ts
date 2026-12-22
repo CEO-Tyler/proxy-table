@@ -477,7 +477,7 @@ function triggerText(w: TriggerIR): string {
     case 'enters': return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' enters';
     case 'chapter': return (w.chapters ?? []).map((n) => ['', 'I', 'II', 'III', 'IV', 'V', 'VI'][n] ?? String(n)).join(', ');
     case 'dies':
-      if (w.damagedBy) return 'Whenever ' + subject + ' dealt damage by ' + (w.damagedBy === 'self' ? '~' : 'equipped creature') + ' this turn dies';
+      if (w.damagedBy) return 'Whenever ' + subject + (w.damagedInCombat ? ' dealt combat damage by ' : ' dealt damage by ') + (w.damagedBy === 'self' ? '~' : 'equipped creature') + ' this turn dies';
       return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' dies';
     case 'leaves': return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' leaves the battlefield';
     case 'attacks': return 'Whenever ' + subject + (w.oneOrMore ? ' attack' : ' attacks') + (w.alone ? ' alone' : '');

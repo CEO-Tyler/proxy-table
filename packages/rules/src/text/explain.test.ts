@@ -29,6 +29,7 @@ const MORE = [
   'Whenever ~ blocks alone, you gain 1 life.', 'Whenever ~ blocks a creature, that creature gets -1/-1 until end of turn.',
   "Whenever ~ blocks a creature, tap that creature. If it's a commander or legendary creature, its controller discards a card.", 'Whenever another creature untaps, you gain 1 life.',
   'Whenever you mill a creature card with power 4 or greater, draw a card.', 'Whenever an opponent mills a land card, you gain 1 life.',
+  'Whenever a creature dealt combat damage by ~ this turn dies, you gain 2 life.',
 ];
 
 describe('explain: IR back to English, and back again', () => {

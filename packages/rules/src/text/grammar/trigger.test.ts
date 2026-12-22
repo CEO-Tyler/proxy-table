@@ -60,6 +60,8 @@ describe('trigger conditions (CR 603.1, 603.6, 603.10)', () => {
     ['Whenever you mill a card', { ev: 'mills', whose: 'your' }],
     ['Whenever you mill one or more creature cards', { ev: 'mills', whose: 'your', oneOrMore: true, filter: { types: ['creature'] } }],
     ['Whenever a creature dealt damage by ~ this turn dies', { ev: 'dies', filter: { types: ['creature'] }, damagedBy: 'self' }],
+    ['Whenever a creature dealt combat damage by ~ this turn dies', { ev: 'dies', filter: { types: ['creature'] }, damagedBy: 'self', damagedInCombat: true }],
+    ['Whenever a creature dealt combat damage by equipped creature this turn dies', { ev: 'dies', filter: { types: ['creature'] }, damagedBy: 'attached', damagedInCombat: true }],
   ])('%s', (text, expected) => expect(parseWith(trigger, text)).toStrictEqual(expected));
 
   // The creature on the other side is only read where "that creature" can mean nothing else.

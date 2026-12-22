@@ -497,6 +497,8 @@ export interface TurnLog {
   attacked: ObjId[];
   /** For each object dealt damage this turn, the objects that dealt it (CR 120). */
   damagedBy: Record<ObjId, ObjId[]>;
+  /** The same for combat damage only (CR 510.2); absent until combat damage is dealt to an object. */
+  combatDamagedBy?: Record<ObjId, ObjId[]>;
 }
 
 /** The log of the turn being played, started when asked for the first time in that turn. */

@@ -333,6 +333,8 @@ export interface TriggerIR {
   nth?: number;
   /** For dies: only a creature dealt damage this turn by the source, or by what the source is attached to. */
   damagedBy?: 'self' | 'attached';
+  /** With damagedBy: only combat damage counts ("a creature dealt combat damage by ~ this turn dies", CR 510.2). */
+  damagedInCombat?: true;
   /** The event is about the permanent the source is attached to ("equipped creature", "enchanted creature"). */
   subject?: 'attached';
 }

@@ -234,6 +234,11 @@ function noteForTurn(state: GameState, e: GameEvent, find: (id: ObjId) => Derive
       const log = turnLog(state);
       const by = (log.damagedBy[b.to.obj] ??= []);
       if (!by.includes(b.src)) by.push(b.src);
+      if (b.combat) {
+        // Kept apart for "dealt combat damage by ~ this turn" (CR 510.2).
+        const inCombat = ((log.combatDamagedBy ??= {})[b.to.obj] ??= []);
+        if (!inCombat.includes(b.src)) inCombat.push(b.src);
+      }
       return;
     }
     default:
@@ -386,7 +391,9 @@ export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ct
       const to = src ? src.attachedTo : ctx.lki?.attachedTo ?? null;
       by = to && 'obj' in to ? to.obj : null;
     }
-    if (by === null || fact.was === undefined || !(readTurnLog(state)?.damagedBy[fact.was] ?? []).includes(by)) return false;
+    const log = readTurnLog(state);
+    const dealt = when.damagedInCombat ? log?.combatDamagedBy : log?.damagedBy;
+    if (by === null || fact.was === undefined || !(dealt?.[fact.was] ?? []).includes(by)) return false;
   }
   return true;
 }

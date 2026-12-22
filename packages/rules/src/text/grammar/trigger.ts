@@ -121,8 +121,9 @@ const objectEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
   map(seq(subject, word('enters'), theBattlefield, underYourControl), ([f, , , y]) => ({ ev: 'enters' as const, filter: withController(f, y) })),
   map(seq(subject, word('dies')), ([f]) => ({ ev: 'dies' as const, filter: f })),
   // "a creature dealt damage by ~ this turn dies" (CR 603.10a looks back at the turn).
-  map(seq(word('a', 'an'), filterPhrase, lit('dealt damage by'), alt(map(lit('~'), () => 'self' as const), map(lit('(equipped|enchanted) creature'), () => 'attached' as const)), lit('this turn dies')),
-    ([, f, , by]) => (f.plural ? null : { ev: 'dies' as const, filter: kindOf(f.f), damagedBy: by })),
+  // "dealt combat damage by": only the damage of the combat damage step counts (CR 510.2).
+  map(seq(word('a', 'an'), filterPhrase, word('dealt'), opt(word('combat')), lit('damage by'), alt(map(lit('~'), () => 'self' as const), map(lit('(equipped|enchanted) creature'), () => 'attached' as const)), lit('this turn dies')),
+    ([, f, , combat, , by]) => (f.plural ? null : { ev: 'dies' as const, filter: kindOf(f.f), damagedBy: by, ...(combat ? { damagedInCombat: true as const } : {}) })),
   map(seq(subject, lit('is put into a graveyard from the battlefield')), ([f]) => ({ ev: 'dies' as const, filter: f })),
   map(seq(subject, lit('is put into your graveyard from the battlefield')), ([f]) => ({ ev: 'dies' as const, filter: f })),
   map(seq(subject, lit('leaves the battlefield')), ([f]) => ({ ev: 'leaves' as const, filter: f })),

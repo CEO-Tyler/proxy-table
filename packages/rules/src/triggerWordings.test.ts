@@ -201,6 +201,40 @@ describe('"you mill a creature card with power 4 or greater" (CR 701.17a)', () =
   });
 });
 
+describe('"a creature dealt combat damage by equipped creature this turn dies" (CR 510.2, 700.4)', () => {
+  const blade = read('Test Reaper Blade', 'Artifact — Equipment', '{2}', 'Whenever a creature dealt combat damage by equipped creature this turn dies, you gain 2 life.\nEquip {2}');
+  const worn = placed(blade, { attachedTo: 'Test Ogre' });
+  const brawl = read('Test Brawl', 'Sorcery', '{R}', "Target creature you control fights target creature you don't control.");
+
+  it('a creature it killed in combat: yes', () => {
+    const t = playTable({ battlefield: [[vanilla('Test Ogre', '3/3'), worn], [vanilla('Their Bear', '2/2')]] });
+    fight(t, [['Test Ogre', 1]], [['Their Bear', 'Test Ogre']]);
+    expect(t.sc.find('Their Bear').zone).toBe('graveyard');
+    expect(t.life(0)).toBe(42);
+  });
+
+  it('a creature it killed with damage that was not combat damage: no', () => {
+    const t = playTable({ hands: [[brawl], []], battlefield: [[vanilla('Test Ogre', '3/3'), worn], [vanilla('Their Bear', '2/2')]] });
+    expect(triggersOf(t.cast(0, 'Test Brawl', aimAt(['Test Ogre'], ['Their Bear'])))).toBe(0);
+    expect(t.sc.find('Their Bear').zone).toBe('graveyard');
+    expect(t.life(0)).toBe(40);
+  });
+
+  it('a creature another creature killed in combat: no', () => {
+    const t = playTable({ battlefield: [[vanilla('Test Ogre', '3/3'), worn, vanilla('Test Troll', '4/4', 'Creature — Troll')], [vanilla('Their Bear', '2/2')]] });
+    fight(t, [['Test Troll', 1]], [['Their Bear', 'Test Troll']]);
+    expect(t.sc.find('Their Bear').zone).toBe('graveyard');
+    expect(t.life(0)).toBe(40);
+  });
+
+  it('without the word "combat", any damage by it counts', () => {
+    const any = read('Test Reaper Hook', 'Artifact — Equipment', '{2}', 'Whenever a creature dealt damage by equipped creature this turn dies, you gain 2 life.\nEquip {2}');
+    const t = playTable({ hands: [[brawl], []], battlefield: [[vanilla('Test Ogre', '3/3'), placed(any, { attachedTo: 'Test Ogre' })], [vanilla('Their Bear', '2/2')]] });
+    t.cast(0, 'Test Brawl', aimAt(['Test Ogre'], ['Their Bear']));
+    expect(t.life(0)).toBe(42);
+  });
+});
+
 describe('a blocker that blocks two attackers blocks once (CR 509.3a), and each one it blocks once (CR 509.3b)', () => {
   it('"whenever ~ blocks" once; "whenever ~ blocks a creature" twice', () => {
     const once = read('Test Wall', 'Creature — Wall', '{1}{W}', 'Whenever Test Wall blocks, you gain 1 life.', '0/8');
