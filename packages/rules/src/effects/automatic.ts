@@ -21,6 +21,29 @@ export function fullyAutomatic(steps: readonly StepIR[]): boolean {
   });
 }
 
+/**
+ * Whether the engine applies a replacement effect itself (replace.ts): the event and what happens
+ * instead must be a pair it carries out, with numbers it can work out. "You may ... instead" is
+ * never applied: nobody is asked whether they want it.
+ */
+export function replacementApplied(rep: import('../ir.js').ReplacementIR, nested: (abs: readonly import('../ir.js').AbilityIR[]) => boolean = () => true): boolean {
+  const a = rep.apply;
+  if (rep.optional) return false;
+  const fixed = a.k === 'change' && typeof a.by === 'number';
+  switch (rep.event) {
+    case 'enter': return a.k === 'entersTapped' || a.k === 'entersWithCounters';
+    case 'zoneChange': return a.k === 'moveInstead' || a.k === 'returnInstead';
+    case 'damage': return a.k === 'prevent' || fixed;
+    case 'token': return (a.k === 'change' && a.by === 0) || (a.k === 'also' && nested(a.token.abilities));
+    case 'counters': return fixed && rep.match.counter !== undefined && rep.match.what !== undefined;
+    case 'life': return fixed && rep.match.life === 'gain';
+    case 'draw': return fixed && a.by === 0;
+    case 'triggerFires': return fixed;
+    case 'scry': return a.k === 'instead' && a.effect.steps.length === 1 && a.effect.steps.every((s) => (s.op === 'loseLife' || s.op === 'gainLife') && typeof s.n === 'number' && s.who === 'thatPlayer');
+    default: return false;
+  }
+}
+
 /** Keywords the engine knows by name but does not carry out (the table does). */
 const KEYWORDS_BY_HAND: readonly string[] = ['crew', 'cascade'];
 
@@ -48,6 +71,7 @@ export function isAutomatic(a: import('../ir.js').AbilityIR): boolean {
     if (s.op === 'delayed') return stepsOk(s.body.steps);
     if (s.op === 'addMana') return s.restriction?.k !== 'manual';
     if (s.op === 'combatRule') return !('cost' in s.rule) || payableByEngine(s.rule.cost);
+    if (s.op === 'replace') return replacementApplied(s.rep) && (s.rep.event === 'zoneChange' ? s.what !== undefined : s.rep.event === 'damage');
     return true;
   });
   switch (a.kind) {
@@ -59,7 +83,7 @@ export function isAutomatic(a: import('../ir.js').AbilityIR): boolean {
       return a.cond?.c !== 'manual' && a.mods.every((m) => ('rule' in m
         ? m.rule.k !== 'manual' && m.rule.k !== 'castFrom' && !((m.rule.k === 'attackCost' || m.rule.k === 'blockCost') && !payableByEngine(m.rule.cost))
         : m.modify.k !== 'addAbilities' || given(m.modify.abilities)));
-    case 'replacement': return ['entersTapped', 'entersWithCounters', 'moveInstead', 'prevent'].includes(a.rep.apply.k) && (a.rep.event === 'enter' || a.rep.event === 'zoneChange' || a.rep.event === 'damage');
+    case 'replacement': return replacementApplied(a.rep, nested);
     case 'deckRule': return true;
     default: return false;
   }

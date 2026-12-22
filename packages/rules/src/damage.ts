@@ -6,7 +6,10 @@ import { makePrompt } from './agenda.js';
 import { emit } from './events.js';
 import type { Answer, Prompt } from './prompts.js';
 import type { ShieldPlan } from './shields.js';
-import { amountShields, plan } from './shields.js';
+import { amountShields, covers, plan } from './shields.js';
+import type { DamagePlan } from './replace.js';
+import { damagePlan, orderPrompt } from './replace.js';
+import { gainLife } from './replaceTasks.js';
 import { hasDeathtouch, hasLifelink } from './keywords.js';
 import { matchBody } from './layers.js';
 import type { CardLibrary } from './library.js';
@@ -40,7 +43,14 @@ function toxicOf(d: Derived): number {
  * "prevent N" applies to every hit.
  */
 function prevented(state: GameState, board: readonly Derived[], hit: Hit, target: Derived | null, combat: boolean): number {
-  if (target && protectedFrom(state, target, hit.src)) return hit.n;
+  const p = prevention(state, board, hit, target, combat);
+  return p.all ? hit.n : Math.min(hit.n, p.stop);
+}
+
+/** The same, as what prevents: all of the damage whatever its amount, or up to stop of it. */
+function prevention(state: GameState, board: readonly Derived[], hit: Hit, target: Derived | null, combat: boolean): { all: boolean; stop: number } {
+  const ALL = { all: true, stop: 0 };
+  if (target && protectedFrom(state, target, hit.src)) return ALL;
   let stop = 0;
   for (const src of board) {
     for (const entry of src.abilities) {
@@ -59,7 +69,7 @@ function prevented(state: GameState, board: readonly Derived[], hit: Hit, target
       }
       if (m.what === undefined && m.player === undefined) continue;
       const n = ir.rep.apply.n;
-      if (n === 'all') return hit.n;
+      if (n === 'all') return ALL;
       if (typeof n === 'number') stop += n;
     }
   }
@@ -67,11 +77,11 @@ function prevented(state: GameState, board: readonly Derived[], hit: Hit, target
   for (const s of state.shields ?? []) {
     if (s.turn !== state.turn.number || (s.combat && !combat)) continue;
     if (s.left !== undefined) continue;   // a shield that is used up: shields.ts
-    if (s.objs === null) return hit.n;
-    if (s.side !== 'by' && target && s.objs.includes(target.id)) return hit.n;
-    if (s.side !== 'to' && s.objs.includes(hit.src.id)) return hit.n;
+    if (s.objs === null) return ALL;
+    if (s.side !== 'by' && target && s.objs.includes(target.id)) return ALL;
+    if (s.side !== 'to' && s.objs.includes(hit.src.id)) return ALL;
   }
-  return Math.min(hit.n, stop);
+  return { all: false, stop };
 }
 
 function shieldPlan(state: GameState, board: readonly Derived[], byId: ReadonlyMap<ObjId, Derived>, hits: readonly Hit[], combat: boolean, picks: readonly number[]): ShieldPlan | null {
@@ -82,14 +92,34 @@ function shieldPlan(state: GameState, board: readonly Derived[], byId: ReadonlyM
 }
 
 /**
+ * What the effects that change damage make of the hits ("that much damage plus 1", "double that
+ * damage"; CR 614.1a), with what the affected players decided about their order (CR 616.1): the
+ * hits with their new amounts, and the plan, whose 'after' is applied to what prevention leaves.
+ */
+function replaced(state: GameState, lib: CardLibrary, board: readonly Derived[], byId: ReadonlyMap<ObjId, Derived>, hits: readonly Hit[], combat: boolean, picks: readonly number[]): { hits: Hit[]; plan: DamagePlan } {
+  const p = damagePlan(state, lib, board, byId, hits, combat, picks, (i) => {
+    const hit = hits[i] as Hit;
+    const target = 'obj' in hit.to ? byId.get(hit.to.obj) ?? null : null;
+    const some = prevention(state, board, hit, target, combat);
+    // Prevention of all of it gives nothing whatever the order: no choice to make.
+    return !some.all && (some.stop > 0 || amountShields(state).some((s) => covers(s, hit, target, combat)));
+  });
+  return { hits: hits.map((h, i) => (p.n[i] === h.n ? h : { ...h, n: p.n[i] as number })), plan: p };
+}
+
+/**
  * The decision the affected player still has to make about shields before these hits are dealt
  * (CR 615.7, 616.1), as a prompt; null when the picks settle everything. The caller asks, adds the
  * answer to picks, asks again, and passes the picks to dealDamage.
  */
 export function shieldQuestion(state: GameState, lib: CardLibrary, hits: readonly Hit[], combat: boolean, picks: readonly number[]): Prompt | null {
-  if (amountShields(state).length === 0) return null;
   const board = allChars(state, lib, 'battlefield');
-  const ask = shieldPlan(state, board, new Map(board.map((d) => [d.id, d])), hits, combat, picks)?.ask ?? null;
+  const byId = new Map(board.map((d) => [d.id, d]));
+  // First the order of the effects that change the damage (CR 616.1), then the shields.
+  const r = replaced(state, lib, board, byId, hits, combat, picks);
+  if (r.plan.ask) return orderPrompt(state, r.plan.ask);
+  if (amountShields(state).length === 0) return null;
+  const ask = shieldPlan(state, board, byId, r.hits, combat, picks.slice(r.plan.used))?.ask ?? null;
   if (!ask) return null;
   return makePrompt(state, {
     seat: ask.seat, title: 'choosing which damage to prevent',
@@ -97,8 +127,9 @@ export function shieldQuestion(state: GameState, lib: CardLibrary, hits: readonl
   });
 }
 
-/** The pick a shield prompt's answer stands for. */
+/** The pick a shield prompt's answer, or the answer about the order of replacement effects, stands for. */
 export function shieldPick(answer: Answer | undefined): number {
+  if (answer && answer.k === 'replacement') return answer.choice;
   return answer && answer.k === 'modes' && typeof answer.modes[0] === 'number' ? answer.modes[0] : 0;
 }
 
@@ -118,11 +149,13 @@ function useShields(state: GameState, hits: readonly Hit[], p: ShieldPlan): void
  * events. combat: this is combat damage (commander damage, CR 903.10a; toxic, CR 702.164c).
  * Returns what each hit really dealt, parallel to hits.
  */
-export function dealDamage(state: GameState, lib: CardLibrary, hits: readonly Hit[], combat: boolean, picks: readonly number[] = []): number[] {
+export function dealDamage(state: GameState, lib: CardLibrary, asked: readonly Hit[], combat: boolean, picks: readonly number[] = []): number[] {
   const board = allChars(state, lib, 'battlefield');
   const byId = new Map(board.map((d) => [d.id, d]));
+  // The effects that change the amounts, in the order the affected players chose (CR 614.1a, 616.1).
+  const { hits, plan: changes } = replaced(state, lib, board, byId, asked, combat, picks);
   // Shields that are used up, with what the affected players decided about them (CR 615.7, 616.1).
-  const shielded = shieldPlan(state, board, byId, hits, combat, picks);
+  const shielded = shieldPlan(state, board, byId, hits, combat, picks.slice(changes.used));
   const dealt: number[] = [];
   const bySource = new Map<ObjId, { src: Derived; n: number }>();
   // CR 101.2, 119.7, 119.8: the rules about players and counters in force as the damage is dealt.
@@ -134,6 +167,8 @@ export function dealDamage(state: GameState, lib: CardLibrary, hits: readonly Hi
     if (target && !(hasType(target, 'creature') || hasType(target, 'planeswalker') || hasType(target, 'battle'))) { dealt.push(0); continue; }   // CR 120.1
     if (!hit.unpreventable) n -= shielded ? shielded.stop[dealt.length] ?? 0 : prevented(state, board, hit, target, combat);
     if (n <= 0) { dealt.push(0); continue; }
+    // The changes its affected player put after prevention apply to what is left (CR 616.1e).
+    for (const c of changes.after[dealt.length] ?? []) n = Math.max(0, Math.floor(n * c.times) + c.by);
     dealt.push(n);
     const src = hit.src;
     const tally = bySource.get(src.id) ?? { src, n: 0 };
@@ -193,8 +228,7 @@ export function dealDamage(state: GameState, lib: CardLibrary, hits: readonly Hi
     if (n <= 0 || !hasLifelink(src.keywords)) continue;
     const p = state.players[src.controller];
     if (!p || !isPlaying(state, src.controller) || lifeLocked(state, lib, src.controller, 'gain', 'other', force)) continue;
-    p.life += n;
-    emit(state, 'public', { k: 'life', seat: src.controller, delta: n, cause: 'gain' });
+    gainLife(state, lib, src.controller, n);
   }
   return dealt;
 }

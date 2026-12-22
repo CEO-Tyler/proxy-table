@@ -1,5 +1,6 @@
 // Drawing, discarding, milling, looking at and searching a library (CR 121, 701.9, 701.13, 701.16,
 // 701.22-701.25).
+import { insteadOfScry } from './replace.js';
 import { makePrompt } from '../agenda.js';
 import { allChars } from '../characteristics.js';
 import type { StepIR } from '../ir.js';
@@ -122,6 +123,12 @@ export function scry(run: Run, step: CountStep, answers: Answer[] | null): Out {
   for (;;) {
     const seat = seats[done];
     if (seat === undefined) return 'next';
+    // "If you would scry, instead ..." (CR 614.1a): the scry does not happen for that player.
+    if (step.op === 'scry' && n > 0 && !(answers && answers[0]?.k === 'chooseObjects')) {
+      const other = insteadOfScry(run, seat, answers);
+      if (other === 'asked') { memo.scr = done; return 'asked'; }
+      if (other) { answers = null; done += 1; memo.scr = done; continue; }
+    }
     const top = topOf(state, seat, n);
     if (top.length > 0) {
       if (!answers) {

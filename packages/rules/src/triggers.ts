@@ -12,6 +12,7 @@
 // later in the batch is read from the last known information its zone event carries. Objects
 // that leave the battlefield with the same batch number on their zone events (one
 // zones.moveObjects call) left at the same time and see each other leave.
+import { extraTriggers } from './replace.js';
 import { ask, makePrompt, pushTask, takeAnswer, takeAnswers } from './agenda.js';
 import type { FilterEnv } from './filterMore.js';
 import { countersOf, hasMore, matchesMore } from './filterMore.js';
@@ -742,9 +743,14 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
   const once = new Set<string>();
   // For an ability with several events: which of them an event fitted first (CR 603.2c: one event, one trigger).
   const fitted = new Map<string, number>();
+  const board = [...live.values()];
   const add = (t: Omit<PendingTrigger, 'id'>): void => {
-    state.pendingTriggers.push({ id: newTriggerId(state), ...t });
-    added += 1;
+    // "If a triggered ability of a creature you control triggers, that ability triggers an
+    // additional time" (CR 603.2d): once more for each such effect, for an ability of a permanent.
+    const src = t.delayed === null && t.source !== null ? t.sourceLki ?? find(t.source) : null;
+    const times = 1 + (src && src.zone === 'battlefield' ? extraTriggers(state, lib, src, board) : 0);
+    for (let k = 0; k < times; k++) state.pendingTriggers.push({ id: newTriggerId(state), ...(k === 0 ? t : clone(t)) });
+    added += times;
   };
 
   for (const e of events) {

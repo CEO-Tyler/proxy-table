@@ -1,0 +1,180 @@
+// Replacement effects in general (CR 614): "instead". Static abilities of permanents, and the
+// effects a spell or ability makes for a while.
+//
+//  - a zone change: "If a creature you control would die, exile it instead", "Once each turn, if a
+//    creature you control would die, instead return it to the battlefield tapped" (CR 614.1a, 614.6);
+//  - tokens: "If one or more tokens would be created under your control, twice that many of those
+//    tokens are created instead", "... those tokens plus an additional 1/1 white Soldier creature
+//    token are created instead" (CR 111.1);
+//  - counters: "If one or more +1/+1 counters would be put on a creature you control, that many
+//    plus one +1/+1 counters are put on it instead" (CR 122.6). The kind must be said: "one or more
+//    counters" of any kind is not read (loyalty, lore and -1/-1 counters are put in other places);
+//  - damage: "If a red source you control would deal damage to a permanent or player, it deals that
+//    much damage plus 1 to that permanent or player instead", "double that damage" (CR 120);
+//  - life and cards: "If you would gain life, you gain that much life plus 1 instead", "If you would
+//    draw a card, draw two cards instead" (CR 119.9, 121.6);
+//  - scry: "If you would scry, you lose 2 life instead";
+//  - "If a triggered ability of a creature you control triggers, that ability triggers an
+//    additional time" (CR 603.2d; not a replacement effect by the rules, but read here).
+//
+// Every wording is read whole or not at all. "You may ... instead" and an "instead" with a target
+// are not read: nobody but a spell or ability on the stack can target (CR 115.1).
+import type { Duration, EventFilter, ObjectFilter, ReplacementIR, ReplacementOutcome, Ref, StepIR } from '../../ir.js';
+import type { P } from './kit.js';
+import { alt, lit, map, number, opt, punct, seq, tok, word } from './kit.js';
+import { duration } from './duration.js';
+import { filterPhrase } from './filter.js';
+import { objectRef } from './target.js';
+import { tokenPhrase } from './token.js';
+import { COLOR_WORDS } from './vocab.js';
+
+type Rep = ReplacementIR;
+const comma = opt(punct(','));
+
+/** "a creature you control", "another Soldier": one object by description. */
+const aThing: P<ObjectFilter> = alt<P<ObjectFilter>[]>(
+  map(seq(word('another'), filterPhrase), ([, f]) => (f.plural ? null : { ...f.f, other: true as const })),
+  map(seq(opt(word('a', 'an')), filterPhrase), ([, f]) => (f.plural ? null : f.f)),
+);
+const selfOr = (p: P<ObjectFilter>): P<ObjectFilter | 'self'> => alt<P<ObjectFilter | 'self'>[]>(map(lit('~'), () => 'self' as const), p);
+const counterKind: P<string> = tok((tk) => (tk.k === 'pt' ? tk.p + '/' + tk.t : tk.k === 'word' && !['counter', 'counters'].includes(tk.w) && tk.n === undefined ? tk.w : null));
+const ONCE = seq(lit('once each turn'), comma);
+
+// --- a zone change ---------------------------------------------------------------------------
+
+type Leaving = Extract<ReplacementOutcome, { k: 'moveInstead' | 'returnInstead' }>;
+const goesInstead: P<Leaving> = alt<P<Leaving>[]>(
+  map(lit('exile it'), (): Leaving => ({ k: 'moveInstead', to: 'exile' })),
+  map(seq(lit('return it to the battlefield'), opt(word('tapped')), opt(seq(word('with'), alt(map(word('a', 'an'), () => 1), number), counterKind, word('counter', 'counters'), lit('on it')))),
+    ([, tapped, c]): Leaving => ({ k: 'returnInstead', ...(tapped ? { tapped: true as const } : {}), ...(c ? { counters: { kind: c[2], n: c[1] } } : {}) })),
+);
+/** "exile it instead" or "instead exile it". */
+const insteadOf = <T>(p: P<T>): P<T> => alt<P<T>[]>(map(seq(word('instead'), p), ([, v]) => v), map(seq(p, word('instead')), ([v]) => v));
+
+const wouldDie: P<Rep> = map(seq(opt(ONCE), word('if'), selfOr(aThing), lit('would die'), comma, insteadOf(goesInstead)), ([once, , what, , , apply]): Rep =>
+  ({ event: 'zoneChange', match: { what, to: ['graveyard'] }, apply, ...(once ? { limit: 'oncePerTurn' as const } : {}) }));
+
+// --- tokens ----------------------------------------------------------------------------------
+
+/** "tokens", "creature tokens": which tokens the effect speaks of. */
+const whichTokens: P<ObjectFilter | undefined> = alt<P<ObjectFilter | undefined>[]>(
+  map(word('tokens'), () => undefined),
+  map(filterPhrase, (f) => (f.plural && f.f.token === true ? f.f : null)),
+);
+/** A token phrase after "an additional": read as the phrase without that word. */
+const additionalToken: P<{ token: Extract<ReplacementOutcome, { k: 'also' }>['token']; n: Extract<ReplacementOutcome, { k: 'also' }>['n'] }> = (t, i, c) => {
+  const a = t[i];
+  const b = t[i + 1];
+  const said = a && a.k === 'word' && (a.w === 'a' || a.w === 'an') && b && b.k === 'word' && b.w === 'additional';
+  const toks = said ? [...t.slice(0, i + 1), ...t.slice(i + 2)] : t;
+  const r = tokenPhrase(toks, i, c);
+  if (!r || r.v.tapped || r.v.attacking || r.v.attachTo || r.v.spec.copyOf) return null;
+  return { v: { token: r.v.spec, n: r.v.n }, i: r.i + (said ? 1 : 0) };
+};
+const tokensInstead: P<ReplacementOutcome> = alt<P<ReplacementOutcome>[]>(
+  map(alt(lit('twice that many of those tokens are created instead'), lit('twice that many tokens are created instead'), lit('create twice that many of those tokens instead'), lit('create twice that many tokens instead'),
+    lit('it creates twice that many of those tokens instead')), (): ReplacementOutcome => ({ k: 'change', by: 0, times: 2 })),
+  map(seq(opt(word('create')), lit('those tokens plus'), additionalToken, opt(lit('are created')), word('instead')), ([, , more]): ReplacementOutcome => ({ k: 'also', token: more.token, n: more.n })),
+);
+const tokensCreated: P<Rep> = alt<P<Rep>[]>(
+  map(seq(lit('if one or more'), whichTokens, lit('would be created under your control'), comma, tokensInstead), ([, what, , , apply]): Rep =>
+    ({ event: 'token', match: { player: 'you', ...(what ? { what } : {}) }, apply })),
+  map(seq(lit('if an effect would create one or more'), whichTokens, lit('under your control'), comma, tokensInstead), ([, what, , , apply]): Rep =>
+    ({ event: 'token', match: { player: 'you', ...(what ? { what } : {}) }, apply })),
+);
+
+// --- counters --------------------------------------------------------------------------------
+
+const more: P<{ by: number; times: number }> = alt<P<{ by: number; times: number }>[]>(
+  map(lit('twice that many'), () => ({ by: 0, times: 2 })),
+  map(seq(lit('that many plus'), number), ([, n]) => ({ by: n, times: 1 })),
+);
+const countersPut: P<Rep> = map(
+  seq(lit('if one or more'), counterKind, lit('counters would be put on'), selfOr(aThing), comma, more, counterKind, lit('counters are put on'),
+    alt(word('it'), lit('that creature'), lit('that permanent'), lit('~')), word('instead')),
+  ([, kind, , what, , m, kind2]): Rep | null => (kind !== kind2 ? null : { event: 'counters', match: { what, counter: kind }, apply: { k: 'change', by: m.by, ...(m.times !== 1 ? { times: m.times } : {}) } }));
+
+// --- damage ----------------------------------------------------------------------------------
+
+const colorWord: P<NonNullable<ObjectFilter['colors']>[number]> = tok((tk) => (tk.k === 'word' ? COLOR_WORDS[tk.w] ?? null : null));
+/** "a source", "a red source you control", "another red source you control". */
+const aSource: P<ObjectFilter> = map(
+  seq(alt(map(word('another'), () => true), map(word('a', 'an'), () => false)), opt(colorWord), word('source'), opt(alt(map(lit('you control'), () => 'you' as const), map(lit('an opponent controls'), () => 'opponent' as const)))),
+  ([other, color, , controller]): ObjectFilter => ({ ...(color ? { colors: [color] } : {}), ...(controller ? { controller } : {}), ...(other ? { other: true as const } : {}) }));
+type Recipient = Pick<EventFilter, 'recipient' | 'player' | 'what'>;
+const recipient: P<Recipient> = alt<P<Recipient>[]>(
+  map(alt(lit('a permanent or player'), lit('a permanent or a player')), (): Recipient => ({})),
+  map(lit('a player'), (): Recipient => ({ recipient: 'player' })),
+  map(lit('an opponent'), (): Recipient => ({ player: 'eachOpponent' })),
+  map(word('you'), (): Recipient => ({ player: 'you' })),
+  map(lit('a permanent'), (): Recipient => ({ recipient: 'permanent' })),
+  map(lit('a creature'), (): Recipient => ({ what: { types: ['creature'] } })),
+);
+const thatOne = alt(lit('that permanent or player'), lit('that player'), lit('that permanent'), lit('that creature'), lit('that opponent'), word('you'));
+const dealsInstead: P<{ by: number; times: number }> = map(
+  seq(lit('it deals'), alt<P<{ by: number; times: number }>[]>(
+    map(seq(lit('that much damage plus'), number), ([, n]) => ({ by: n, times: 1 })),
+    map(alt(lit('double that damage'), lit('twice that much damage')), () => ({ by: 0, times: 2 })),
+  ), opt(seq(word('to'), thatOne)), word('instead')),
+  ([, m]) => m);
+const kindOfDamage: P<boolean | undefined> = map(opt(word('combat', 'noncombat')), (w) => (w === undefined ? undefined : w === 'combat'));
+const damageRep = (source: EventFilter['source'] | undefined, combat: boolean | undefined, to: Recipient | undefined, m: { by: number; times: number }): Rep =>
+  ({ event: 'damage', match: { ...(source !== undefined ? { source } : {}), ...(combat !== undefined ? { combat } : {}), ...(to ?? {}) }, apply: { k: 'change', by: m.by, ...(m.times !== 1 ? { times: m.times } : {}) } });
+
+const wouldDeal: P<Rep> = map(
+  seq(word('if'), selfOr(alt(aSource, aThing)), lit('would deal'), kindOfDamage, word('damage'), opt(seq(word('to'), recipient)), comma, dealsInstead),
+  ([, source, , combat, , to, , m]): Rep => damageRep(source, combat, to?.[1], m));
+
+// --- life, cards, scry, triggers -------------------------------------------------------------
+
+const lifeGained: P<Rep> = map(
+  seq(lit('if you would gain life'), comma, lit('you gain'), alt<P<{ by: number; times: number }>[]>(
+    map(seq(lit('that much life plus'), number), ([, n]) => ({ by: n, times: 1 })),
+    map(lit('twice that much life'), () => ({ by: 0, times: 2 })),
+  ), word('instead')),
+  ([, , , m]): Rep => ({ event: 'life', match: { player: 'you', life: 'gain' }, apply: { k: 'change', by: m.by, ...(m.times !== 1 ? { times: m.times } : {}) } }));
+
+const cardDrawn: P<Rep> = map(seq(lit('if you would draw a card'), comma, opt(word('you')), word('draw'), number, lit('cards instead')), ([, , , , n]): Rep | null =>
+  // Each of those cards is a draw the other such effects still apply to (CR 614.5, 616.1e): n times as many, not n - 1 more.
+  (n < 2 ? null : { event: 'draw', match: { player: 'you' }, apply: { k: 'change', by: 0, times: n } }));
+
+const loses = (n: number): ReplacementOutcome => ({ k: 'instead', effect: { steps: [{ op: 'loseLife', who: 'thatPlayer', n }] } });
+const wouldScry: P<Rep> = alt<P<Rep>[]>(
+  map(seq(word('if', 'whenever'), lit("enchanted creature's controller would scry"), comma,
+    alt(map(seq(lit('that player instead loses'), number, word('life')), ([, n]) => n), map(seq(lit('that player loses'), number, lit('life instead')), ([, n]) => n))),
+  ([, , , n]): Rep => ({ event: 'scry', match: { attachedController: true }, apply: loses(n) })),
+  map(seq(lit('if you would scry'), comma, alt(map(seq(lit('you lose'), number, lit('life instead')), ([, n]) => n), map(seq(lit('instead you lose'), number, word('life')), ([, n]) => n))),
+    ([, , n]): Rep => ({ event: 'scry', match: { player: 'you' }, apply: loses(n) })),
+);
+
+const triggersAgain: P<Rep> = map(seq(lit('if a triggered ability of'), selfOr(aThing), word('triggers'), comma, lit('that ability triggers an additional time')), ([, source]): Rep =>
+  ({ event: 'triggerFires', match: { source }, apply: { k: 'change', by: 1 } }));
+
+/** A replacement ability of a permanent, read whole (static.ts hooks it in beside "~ enters tapped"). */
+export const generalReplacement: P<Rep[]> = map(alt<P<Rep>[]>(wouldDie, tokensCreated, countersPut, wouldDeal, lifeGained, cardDrawn, wouldScry, triggersAgain), (r) => [r]);
+
+// --- made by a spell or ability for a while --------------------------------------------------
+
+type Steps = StepIR[];
+const THIS_TURN = lit('this turn');
+/** References to one object, or to the objects an instruction just spoke of: what an effect made now can be fixed on (CR 611.2c). */
+const ONE: readonly Ref['t'][] = ['it', 'target', 'self', 'enchanted', 'equipped'];
+const forNow = (rep: Rep, dur: Duration, more: { what?: Ref; from?: Ref } = {}): Steps => [{ op: 'replace', rep, dur, ...more }];
+
+/** "If that creature would die this turn, exile it instead" (CR 614.1a): the creature the instruction before spoke of, or a target. */
+const diesThisTurn: P<Steps> = map(seq(word('if'), objectRef, lit('would die this turn'), comma, insteadOf(map(lit('exile it'), () => true))), ([, what]): Steps | null =>
+  (!ONE.includes(what.t) ? null : forNow({ event: 'zoneChange', match: { to: ['graveyard'] }, apply: { k: 'moveInstead', to: 'exile' } }, 'untilEOT', { what })));
+
+/** "If that creature would deal combat damage to a player this turn, it deals that much damage plus 2 instead." */
+const dealsThisTurn: P<Steps> = alt<P<Steps>[]>(
+  map(seq(word('if'), objectRef, lit('would deal'), kindOfDamage, word('damage'), opt(seq(word('to'), recipient)), THIS_TURN, comma, dealsInstead), ([, from, , combat, , to, , , m]): Steps | null =>
+    (!ONE.includes(from.t) ? null : forNow(damageRep(undefined, combat, to?.[1], m), 'untilEOT', { from }))),
+  map(seq(word('if'), alt(aSource, aThing), lit('would deal'), kindOfDamage, word('damage'), opt(seq(word('to'), recipient)), THIS_TURN, comma, dealsInstead), ([, source, , combat, , to, , , m]): Steps =>
+    forNow(damageRep(source, combat, to?.[1], m), 'untilEOT')),
+  // "Until your next upkeep, if another red source you control would deal damage ..., it deals that much damage plus 1 ... instead."
+  map(seq(duration, comma, word('if'), alt(aSource, aThing), lit('would deal'), kindOfDamage, word('damage'), opt(seq(word('to'), recipient)), comma, dealsInstead), ([dur, , , source, , combat, , to, , m]): Steps | null =>
+    (dur === 'whileSource' || dur === 'permanent' ? null : forNow(damageRep(source, combat, to?.[1], m), dur))),
+);
+
+/** The clauses effect.ts adds to its list. */
+export const replacementClauses: P<Steps>[] = [diesThisTurn, dealsThisTurn];
