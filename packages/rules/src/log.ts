@@ -123,6 +123,7 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
     case 'mana': return e.added.length === 0 ? null : who(e.seat) + ' adds ' + e.added.map((m) => (m.startsWith('{') ? m : '{' + m + '}')).join('') + '.';
     case 'attack': return capital(obj(e.obj)) + ' attacks ' + target(e.target) + '.';
     case 'block': return capital(obj(e.obj)) + ' blocks ' + obj(e.attacker) + '.';
+    case 'prevented': return e.n + ' damage to ' + target(e.to) + ' is prevented.';
     case 'attach': return e.to === null ? capital(obj(e.obj)) + ' becomes unattached.' : capital(obj(e.obj)) + ' is attached to ' + target(e.to) + '.';
     case 'control': return who(e.to) + ' gains control of ' + obj(e.obj) + ' from ' + who(e.from) + '.';
     case 'step': return 'Turn ' + e.turn + ' (' + who(e.active) + '): ' + STEP_NAMES[e.step] + '.';

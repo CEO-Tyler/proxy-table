@@ -20,7 +20,7 @@ import { payCost, planDeclarationPayment } from './costs.js';
 import type { ConditionIR, CostIR } from './ir.js';
 import { matchBody } from './layers.js';
 import { condition } from './triggers.js';
-import { dealDamage } from './damage.js';
+import { dealDamage, shieldPick, shieldQuestion } from './damage.js';
 import { emit } from './events.js';
 import {
   cantAttack, damageSteps, hasDeathtouch, hasTrample, ignoresSummoningSickness, minBlockers, tapsToAttack,
@@ -811,8 +811,8 @@ function assignProblem(body: PromptBodyOf<'assignDamage'>, answer: AnswerOf<'ass
   return null;
 }
 
-/** Deals every assignment at once (CR 510.2, 120.3): one simultaneous damage event. */
-function dealAll(state: GameState, lib: CardLibrary, plan: readonly Assignment[]): void {
+/** The hits of every assignment, dealt at once (CR 510.2, 120.3): one simultaneous damage event. */
+function hitsOf(state: GameState, lib: CardLibrary, plan: readonly Assignment[]): { src: Derived; to: Target; n: number }[] {
   // Characteristics as damage is dealt; nothing changes them until the event is over.
   const b = board(state, lib);
   const hits: { src: Derived; to: Target; n: number }[] = [];
@@ -832,8 +832,7 @@ function dealAll(state: GameState, lib: CardLibrary, plan: readonly Assignment[]
       if (r && (hasType(r, 'creature') || hasType(r, 'planeswalker'))) hits.push({ src, to, n });   // CR 120.1a
     });
   }
-  // CR 120.3: what damage does is the same for combat and for effects (damage.ts).
-  dealDamage(state, lib, hits, true);
+  return hits;
 }
 
 const planOf = (memo: Record<string, Json>): Assignment[] => (Array.isArray(memo.plan) ? (memo.plan as unknown as Assignment[]) : []);
@@ -853,7 +852,11 @@ export const dealCombatDamage: CombatModule['dealCombatDamage'] = (state, lib, t
     combat.firstStrikeStep = true;
     combat.dealtFirstStrike = damageSources(state, b0, combat, true);
   }
-  if (task.stage > 0 && state.pending) {
+  // What the affected players decided about shields that are used up (CR 615.7, 616.1), in order.
+  const picks: number[] = Array.isArray(task.memo.picks) ? [...(task.memo.picks as number[])] : [];
+  if (task.stage > 0 && state.pending && state.pending.prompts[0]?.body.k === 'modes') {
+    picks.push(shieldPick(takeAnswers(state).answers[0]));
+  } else if (task.stage > 0 && state.pending) {
     const { prompts, answers } = takeAnswers(state);
     const prompt = prompts[0];
     const answer = answers[0];
@@ -885,7 +888,14 @@ export const dealCombatDamage: CombatModule['dealCombatDamage'] = (state, lib, t
     plan.push(next.assignment);
     done.add(src);
   }
-  dealAll(state, lib, plan);
+  const hits = hitsOf(state, lib, plan);
+  const question = shieldQuestion(state, lib, hits, true, picks);
+  if (question) {
+    ask(state, question, { k: 'combatDamage', firstStrike: task.firstStrike, phase: task.phase, stage: task.stage + 1, memo: { plan: plan as unknown as Json, picks } });
+    return;
+  }
+  // CR 120.3: what damage does is the same for combat and for effects (damage.ts).
+  dealDamage(state, lib, hits, true, picks);
 };
 
 // ---------------------------------------------------------------------------------------------

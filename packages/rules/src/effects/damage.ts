@@ -1,12 +1,15 @@
 // Life, damage, fights and prevention (CR 119, 120, 615, 701.14).
 import { chars } from '../characteristics.js';
 import type { Hit } from '../damage.js';
-import { dealDamage } from '../damage.js';
+import { dealDamage, shieldPick, shieldQuestion } from '../damage.js';
+import type { Answer } from '../prompts.js';
+import type { Quantity } from '../ir.js';
+import { newId } from '../rng.js';
 import { emit } from '../events.js';
 import { lifeLocked } from '../playerRules.js';
 import { hasType } from '../state.js';
 import type { Out, Run, StepOf } from './context.js';
-import { MANUAL, derivedOf, objectsOf, players, playersOfRef, quantity, sourceDerived, whole } from './context.js';
+import { MANUAL, askFor, derivedOf, objectsOf, players, playersOfRef, quantity, sourceDerived, whole } from './context.js';
 import { began, resultLog } from './results.js';
 import { hasDeathtouch } from '../keywords.js';
 import { countersOn, findObject } from '../state.js';
@@ -31,7 +34,22 @@ export function life(run: Run, step: StepOf<'gainLife' | 'loseLife'>): Out {
   return 'next';
 }
 
-export function damage(run: Run, step: StepOf<'damage'>): Out {
+/** The picks made so far about shields (memo.scr), with the answer that just came. */
+function shieldPicks(run: Run, answers: Answer[] | null): number[] {
+  const picks = Array.isArray(run.memo.scr) ? [...(run.memo.scr as number[])] : [];
+  if (answers) picks.push(shieldPick(answers[0]));
+  return picks;
+}
+
+/** Asks the affected player what a shield that is used up prevents, when that is a choice (CR 615.7, 616.1); null when settled. */
+function askShields(run: Run, hits: readonly Hit[], picks: number[]): Out | null {
+  const q = shieldQuestion(run.state, run.lib, hits, false, picks);
+  if (!q) return null;
+  run.memo.scr = picks;
+  return askFor(run, q);
+}
+
+export function damage(run: Run, step: StepOf<'damage'>, answers: Answer[] | null = null): Out {
   const { state, lib, memo } = run;
   let n = whole(quantity(run, step.n));
   const src = step.from ? derivedOf(run, step.from) : sourceDerived(run);
@@ -58,8 +76,11 @@ export function damage(run: Run, step: StepOf<'damage'>): Out {
     const forWalker = hasType(d, 'planeswalker') ? countersOn(o, 'loyalty') : null;
     return forCreature === null ? forWalker : forWalker === null ? forCreature : Math.min(forCreature, forWalker);
   });
+  const picks = shieldPicks(run, answers);
+  const asked = askShields(run, hits, picks);
+  if (asked) return asked;
   began(run, 'damage');
-  const dealt = dealDamage(state, lib, hits, false);
+  const dealt = dealDamage(state, lib, hits, false, picks);
   // Only damage really dealt counts for "this way" (prevented damage was not dealt, CR 615.6).
   hits.forEach((h, i) => {
     const n1 = dealt[i] ?? 0;
@@ -70,7 +91,7 @@ export function damage(run: Run, step: StepOf<'damage'>): Out {
   return 'next';
 }
 
-export function fight(run: Run, step: StepOf<'fight'>): Out {
+export function fight(run: Run, step: StepOf<'fight'>, answers: Answer[] | null = null): Out {
   const { state, lib } = run;
   // CR 701.14a: each deals damage equal to its power to the other.
   const a = objectsOf(run, step.a)[0];
@@ -79,12 +100,17 @@ export function fight(run: Run, step: StepOf<'fight'>): Out {
   const da = chars(state, lib, a);
   const db = chars(state, lib, b);
   if (!hasType(da, 'creature') || !hasType(db, 'creature')) return 'next';
-  dealDamage(state, lib, [{ src: da, to: { obj: b }, n: Math.max(0, da.power ?? 0) }, { src: db, to: { obj: a }, n: Math.max(0, db.power ?? 0) }], false);
+  const hits: Hit[] = [{ src: da, to: { obj: b }, n: Math.max(0, da.power ?? 0) }, { src: db, to: { obj: a }, n: Math.max(0, db.power ?? 0) }];
+  const picks = shieldPicks(run, answers);
+  const asked = askShields(run, hits, picks);
+  if (asked) return asked;
+  dealDamage(state, lib, hits, false, picks);
   return 'next';
 }
 
 export function prevent(run: Run, step: StepOf<'prevent'>): Out {
   const { state, memo } = run;
+  if (step.n !== undefined) return shield(run, step, step.n);
   // CR 615.1: lasts for this turn; shields of earlier turns are dropped as a new one is made.
   const objs = step.what ? objectsOf(run, step.what) : null;
   if (objs !== null && objs.length === 0) return 'next';
@@ -93,5 +119,28 @@ export function prevent(run: Run, step: StepOf<'prevent'>): Out {
   const left = step.what?.t === 'each' ? step.what.filter.notRef : undefined;
   if (left) memo.them = objectsOf(run, left);
   else if (objs) memo.them = objs;
+  return 'next';
+}
+
+/**
+ * "Prevent the next N damage that would be dealt to ... this turn" (CR 615.7): a shield that is
+ * used up, for the permanents and players named as it is made. The instruction after may wait on
+ * it ("when damage is prevented this way": memo.shield).
+ */
+function shield(run: Run, step: StepOf<'prevent'>, amount: Quantity): Out {
+  const { state, memo } = run;
+  memo.shield = null;
+  const n = whole(quantity(run, amount));
+  if (n === null) return MANUAL('Prevent that damage (the engine could not work out how much).');
+  const objs = step.what ? objectsOf(run, step.what) : [];
+  const seats = [...(step.player ? players(run, step.player) : []), ...(step.what ? playersOfRef(run, step.what) : [])];
+  if (n <= 0 || (objs.length === 0 && seats.length === 0)) return 'next';
+  const id = newId(state, 'sh', (x) => (state.shields ?? []).some((s) => s.id === x));
+  state.shields = [...(state.shields ?? []).filter((s) => s.turn === state.turn.number), {
+    turn: state.turn.number, combat: step.combat === true, objs, side: 'to', left: n, id,
+    ...(seats.length > 0 ? { seats } : {}), ...(step.andPermanents ? { withPermanents: true as const } : {}),
+  }];
+  memo.shield = id;
+  if (objs.length > 0) memo.them = objs;
   return 'next';
 }

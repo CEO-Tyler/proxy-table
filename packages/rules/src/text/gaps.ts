@@ -63,6 +63,18 @@
 // and M damage to each other creature", "each other opponent", "for each player being attacked",
 // "the difference", "plus N" and "minus N", "the sacrificed creature's power", "one of them" of
 // the cards milled together, and a static "+X/+X" by an amount read from copiable values.
+// Also closed, with payments, each-player actions, mana spent, shields and named tokens: a
+// payment each of several players decides on ("For each opponent who doesn't"), a choice with
+// nothing to pay ("each opponent may have you draw a card"), one cost shared between all players,
+// "pay {X}, where X is ...", a trigger written with its moment last ("Create a token at the
+// beginning of your upkeep unless ..."), each player choosing among their own permanents in turn
+// order, "the amount of mana spent to cast it", "for each {B} spent to cast it", "if you spent mana
+// from a Treasure to activate this ability", mana "only to activate abilities of artifacts" and
+// "only to cast artifact spells or activate abilities (of artifacts)", shields that are used up
+// with "When damage is prevented this way", "one or more creatures an opponent controls attack
+// you", a pool's token card made by its name alone, a token "attached to target creature", "tapped
+// and attacking defending player", a token of no colour ("a 5/5 Dragon token"), "If you do" after
+// an exile, "the mana value of the exiled creature", "~ also gains" and "They gain".
 
 export interface IrGap {
   id: string;
@@ -95,8 +107,8 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'group-payments',
-    what: 'A payment by a group, or one with a choice in it: "each opponent may pay {2}", "any player may pay", "pay {X}" inside an effect (CR 118.12). StepIR pay names one player and a fixed cost.',
-    example: 'When ~ enters, each opponent may pay {2}. If no one does, draw a card.',
+    what: 'A choice each of several players makes that is no payment of mana and no plain yes or no: "each opponent may discard a card", "may sacrifice a creature", "may pay any amount of life" (CR 118.12, 101.4). Read: "each opponent may pay {2}" with "If no one does" / "If a player does" (one payment decides) or "For each opponent who doesn\'t" (each decides, StepIR pay each), "each opponent may have you draw a card", "unless all players pay a combined cost of {5}" (pay together) and "pay {X}, where X is ..." (pay x).',
+    example: 'When ~ enters, each opponent may discard a card. If no one does, draw a card.',
     survey: 6,
     compiledAs: 'partial: the payment is a manual step',
   },
@@ -161,7 +173,7 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'named-cards',
-    what: 'Another card spoken of by name where the reader will not say which objects are meant: a name that is no card of the same pool (the pool is the cards one player sent), a name of one word standing alone, and a bare name as what a static ability changes ("..., and Brass Warden gets +1/+1": every permanent of that name, or only yours, is a question for the group). A pool card after "named", as the subject of a trigger and in "if you control (both) X (and Y)" is read (grammar/named.ts, CompileOptions.names).',
+    what: 'Another card spoken of by name where the reader will not say which objects are meant: a name that is no card of the same pool (the pool is the cards one player sent), a name of one word standing alone, and a bare name as what a static ability changes ("..., and Brass Warden gets +1/+1": every permanent of that name, or only yours, is a question for the group). A pool card after "named", as the subject of a trigger and in "if you control (both) X (and Y)" is read (grammar/named.ts, CompileOptions.names), and so is "create Brass Lantern", a token card of the pool made by its name alone (grammar/token.ts).',
     example: 'As long as you control a creature named Brass Warden, ~ gets +1/+1 and Brass Warden gets +1/+1.',
     survey: 5,
     compiledAs: 'unread',
@@ -184,8 +196,8 @@ export const IR_GAPS: readonly IrGap[] = [
   {
     id: 'prevent-damage',
     spell: true,
-    what: 'Prevention shields that are used up: "prevent the next N damage" (CR 615.7). "Prevent all (combat) damage that would be dealt this turn" (to or by something) and a static "prevent all damage that would be dealt to ~" are read.',
-    example: 'Prevent the next 3 damage that would be dealt to any target this turn.',
+    what: 'Prevention that looks at the source or at what it prevented: "the next time a source of your choice would deal damage", "you gain that much life" (CR 615.7, 609.7). Read: "prevent all (combat) damage that would be dealt this turn" (to or by something), a static "prevent all damage that would be dealt to ~", and shields that are used up, "prevent the next N damage that would be dealt to you / to any target / to you and/or permanents you control this turn" with "When damage is prevented this way, ..." (shields.ts).',
+    example: 'The next time a source of your choice would deal damage to you this turn, prevent that damage.',
     survey: 8,
     compiledAs: 'partial or unread',
   },
@@ -243,8 +255,8 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'each-player-acts',
-    what: 'Something each of several players does with a choice of their own, or once for each opponent: "each player returns a creature they control to its owner\'s hand", "for each opponent, gain control of up to one target creature that player controls" (CR 101.4).',
-    example: 'Each player returns a creature they control to its owner\'s hand.',
+    what: 'Something done once for each opponent with a target of its own: "for each opponent, gain control of up to one target creature that player controls" (CR 115.1, 601.2c): a TargetReq is one requirement, not one for each player. Read: what each player does with a permanent of their own choice, "each player returns a creature they control to its owner\'s hand", "each player puts two +1/+1 counters on up to one creature they control" (StepIR chooses told of a group, CR 101.4).',
+    example: 'For each opponent, gain control of up to one target creature that player controls.',
     survey: 11,
     compiledAs: 'unread',
     spell: true,

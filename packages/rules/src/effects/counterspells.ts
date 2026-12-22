@@ -11,8 +11,8 @@ import type { Answer } from '../prompts.js';
 import { removeFromStack } from '../stack.js';
 import type { GameState, ObjId, Seat } from '../state.js';
 import { findObject, getObject, isPlaying } from '../state.js';
-import type { Out, Run } from './context.js';
-import { askFor, objectsOf, players } from './context.js';
+import type { Out, QStep, Run } from './context.js';
+import { MANUAL, askFor, describe, objectsOf, players, quantity, whole } from './context.js';
 import { began, noteCountered } from './results.js';
 
 // --- counterspells and payments --------------------------------------------------------------
@@ -94,9 +94,26 @@ export function counter(run: Run, step: Extract<StepIR, { op: 'counter' }>, answ
   return 'next';
 }
 
+/** A cost with its {X} given a value (CR 107.3c): X generic mana. */
+function withX(cost: CostIR, x: number): CostIR {
+  const mana = (cost.mana ?? []).flatMap((s) => (s.kind === 'x' ? (x > 0 ? [{ kind: 'generic' as const, n: x }] : []) : [s]));
+  return { ...cost, ...(cost.mana ? { mana } : {}) };
+}
+
+const isFree = (cost: CostIR): boolean => (cost.mana ?? []).length === 0 && cost.parts.length === 0 && !cost.tap && !cost.untap;
+
 export function pay(run: Run, step: Extract<StepIR, { op: 'pay' }>, answers: Answer[] | null): Out {
   const { state, memo } = run;
   const seats = players(run, step.who, step.whoRef);
+  let cost = step.cost;
+  if (step.x !== undefined) {
+    // "pay {X}, where X is ...": worked out as the payment is offered (CR 107.3c, 608.2h).
+    const x = whole(quantity(run, step.x));
+    if (x === null) return MANUAL('Offer the payment (the engine could not work out X).');
+    cost = withX(cost, x);
+  }
+  if (step.together) return payTogether(run, step, cost, seats, answers);
+  if (step.each) return payEach(run, step, cost, seats, answers);
   // One player at a time; scr is how many have answered. The first who pays decides it.
   let done = typeof memo.scr === 'number' ? memo.scr : 0;
   for (;;) {
@@ -105,15 +122,103 @@ export function pay(run: Run, step: Extract<StepIR, { op: 'pay' }>, answers: Ans
     if (answers) {
       const a = answers[0];
       answers = null;
-      if (a && a.k === 'yesNo' && a.yes && payNow(run, seat, step.cost, run.self)) return step.then?.steps ?? 'next';
-    } else if (canPayNow(run, seat, step.cost, run.self)) {
+      if (a && a.k === 'yesNo' && a.yes && payNow(run, seat, cost, run.self)) return step.then?.steps ?? 'next';
+    } else if (canPayNow(run, seat, cost, run.self)) {
       memo.scr = done;
       return askFor(run, makePrompt(state, {
         seat, for: run.obj.id, title: 'deciding whether to pay',
-        body: { k: 'yesNo', text: 'Pay ' + costText(step.cost) + '?' }, default: { k: 'yesNo', yes: false },
+        body: { k: 'yesNo', text: 'Pay ' + costText(cost) + '?' }, default: { k: 'yesNo', yes: false },
       }));
     }
     done += 1;
     memo.scr = done;
   }
+}
+
+/**
+ * "Each opponent may pay {2}. For each opponent who doesn't, ..." (CR 118.12, 101.4): every player
+ * decides, in turn order starting with the active player, before anything happens; then those
+ * who said yes pay, and for each player in the same order what follows from their answer is
+ * carried out, "that player" being that one. A cost of nothing is a plain choice.
+ */
+function payEach(run: Run, step: Extract<StepIR, { op: 'pay' }>, cost: CostIR, seats: Seat[], answers: Answer[] | null): Out {
+  const { state, memo } = run;
+  const said: boolean[] = Array.isArray(memo.scr) ? [...(memo.scr as boolean[])] : [];
+  const free = isFree(cost);
+  if (answers) {
+    const a = answers[0];
+    said.push(a !== undefined && a.k === 'yesNo' && a.yes);
+  }
+  for (;;) {
+    const seat = seats[said.length];
+    if (seat === undefined) break;
+    if (!free && !canPayNow(run, seat, cost, run.self)) { said.push(false); continue; }
+    memo.scr = said;
+    const yes = step.then ? describe(step.then) : 'nothing more';
+    const no = step.otherwise ? ' If you do not: ' + describe(step.otherwise) + '.' : '';
+    return askFor(run, makePrompt(state, {
+      seat, for: run.obj.id, title: free ? 'deciding whether to allow something' : 'deciding whether to pay',
+      body: { k: 'yesNo', text: (free ? 'Have this happen: ' + yes + '?' : 'Pay ' + costText(cost) + '?' + (step.then ? ' If you do: ' + yes + '.' : '')) + no }, default: { k: 'yesNo', yes: false },
+    }));
+  }
+  // Everyone has chosen: the payments, then what follows for each player in the same order.
+  const paid = seats.map((seat, k) => said[k] === true && (free || payNow(run, seat, cost, run.self)));
+  const before = run.st.bindings.player ?? null;
+  const out: QStep[] = [];
+  seats.forEach((seat, k) => {
+    const steps = (paid[k] ? step.then : step.otherwise)?.steps ?? [];
+    if (steps.length > 0) out.push({ op: '_player', binding: { player: seat } }, ...clone(steps));
+  });
+  if (out.length === 0) return 'next';
+  out.push({ op: '_player', binding: before });
+  return out;
+}
+
+/**
+ * "... unless all players pay a combined cost of {5}" (CR 118.12a, 101.4): each player in turn
+ * order says how much of what is left they pay, knowing what was offered before them; when the
+ * whole cost is offered everybody pays their part, otherwise nobody pays anything (CR 118.3).
+ * Only a cost of generic mana is shared out by the engine.
+ */
+function payTogether(run: Run, step: Extract<StepIR, { op: 'pay' }>, cost: CostIR, seats: Seat[], answers: Answer[] | null): Out {
+  const { state, memo } = run;
+  const symbols = cost.mana ?? [];
+  if (cost.parts.length > 0 || cost.tap || cost.untap || symbols.some((s) => s.kind !== 'generic')) return MANUAL('The players pay ' + costText(cost) + ' between them, or not: the game cannot share this cost out by itself.');
+  const total = symbols.reduce((n, s) => n + (s.kind === 'generic' ? s.n : 0), 0);
+  const offers: number[] = Array.isArray(memo.scr) ? [...(memo.scr as number[])] : [];
+  const left = (): number => total - offers.reduce((x, y) => x + y, 0);
+  const generic = (n: number): CostIR => ({ mana: n > 0 ? [{ kind: 'generic', n }] : [], parts: [] });
+  const affordable = (seat: Seat): number => {
+    for (let n = left(); n > 0; n--) if (canPayNow(run, seat, generic(n), run.self)) return n;
+    return 0;
+  };
+  if (answers) {
+    const a = answers[0];
+    const seat = seats[offers.length];
+    const max = seat === undefined ? 0 : affordable(seat);
+    offers.push(a !== undefined && a.k === 'chooseNumber' ? Math.max(0, Math.min(max, Math.floor(a.n))) : 0);
+  }
+  while (left() > 0) {
+    const seat = seats[offers.length];
+    if (seat === undefined) break;
+    const max = affordable(seat);
+    if (max === 0) { offers.push(0); continue; }
+    memo.scr = offers;
+    return askFor(run, makePrompt(state, {
+      seat, for: run.obj.id, title: 'deciding how much to pay',
+      body: { k: 'chooseNumber', min: 0, max, text: 'The players may pay ' + costText(cost) + ' between them; ' + left() + ' is still to be paid. How much of it do you pay?' + (step.otherwise ? ' If it is not paid in full: ' + describe(step.otherwise) + '.' : '') },
+      default: { k: 'chooseNumber', n: 0 },
+    }));
+  }
+  // Paid in full or not at all: everything is checked before anybody pays.
+  const payers = seats.flatMap((seat, k) => ((offers[k] ?? 0) > 0 ? [{ seat, n: offers[k] as number }] : []));
+  if (left() === 0 && payers.every((p) => canPayNow(run, p.seat, generic(p.n), run.self)) && payers.every((p) => payNow(run, p.seat, generic(p.n), run.self))) return step.then?.steps ?? 'next';
+  return step.otherwise?.steps ?? 'next';
+}
+
+/** Sets who "that player" is for the instructions that follow (the 'player' binding), or clears it. */
+export function bindPlayer(run: Run, step: Extract<QStep, { op: '_player' }>): Out {
+  if (step.binding === null) delete run.st.bindings.player;
+  else run.st.bindings.player = clone(step.binding);
+  return 'next';
 }

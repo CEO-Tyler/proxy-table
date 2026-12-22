@@ -74,7 +74,9 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `sba.ts` | 704.5a-z (the supported subset) and 704.6c/d; loop until stable | 704, 104.3 |
 | `triggers.ts` | Matches events to triggers, intervening "if", APNAP ordering prompt, delayed triggers | 603 |
 | `effects.ts`, `effects/` | The executor: one function per IR op (in `effects/`, see below), run from `stack.ts` as a resumable task that may ask mid-resolution; partial readings run what was read and ask by hand for the rest, in order; counterspells and payments inside effects; `isAutomatic(ability)` | 608.2, 610, 701, 118.12 |
-| `damage.ts` | Dealing damage, shared by combat and effects: protection and static prevention, infect, wither, toxic, deathtouch, lifelink, commander damage, planeswalkers | 120, 702.2, 702.15, 702.90 |
+| `damage.ts` | Dealing damage, shared by combat and effects: protection and static prevention, infect, wither, toxic, deathtouch, lifelink, commander damage, planeswalkers. `shieldQuestion` is the decision an affected player owes before the damage is dealt | 120, 702.2, 702.15, 702.90 |
+| `shields.ts` | Prevention shields that are used up (`PreventionShield.left`): a plan that replays the affected players' picks, which of several simultaneous hits a shield is used on and which of two prevention effects on one hit applies first; unpreventable damage leaves a shield alone; a `prevented` event for "when damage is prevented this way" | 615.7, 615.12, 615.13, 616.1 |
+| `spent.ts` | The mana spent on a spell or ability (`StackData.paid`), kept on the permanent a spell becomes only when one of its abilities asks (`GameObject.castMana`), and what produced it | 106.3, 601.2h |
 | `builtin.ts` | The predefined tokens (Treasure, Food, Clue, Blood, Gold, Map) and the abilities keywords stand for (prowess, exalted, undying, persist, ward, equip, cycling) | 111.10, 702 |
 | `prompts.ts` | `Prompt`, `PromptBody`, `PromptGroup`, `Answer` types (one answer shape per prompt kind) and `isAnswerShape`, the structural check. Legality is `answers.ts` | 101.4, 601.2 |
 | `actions.ts` | `Action` and `FixOp` unions, types only (the version check and dispatch are in `engine.ts`) | 117.1 |
@@ -101,11 +103,11 @@ an entry. The executors live in `effects/`, one file per group of ops:
 | `counters.ts` | counters, proliferate |
 | `tokens.ts` | token |
 | `mana.ts` | addMana |
-| `damage.ts` | gainLife, loseLife, damage, fight, prevent |
-| `choices.ts` | modal, may, choosePlayer, chooses |
+| `damage.ts` | gainLife, loseLife, damage, fight, prevent (all damage for the turn, or a shield that is used up) |
+| `choices.ts` | modal, may, choosePlayer, chooses (told of a group: each player in turn order, in the open, CR 101.4) |
 | `flow.ts` | if, flip, delayed, `_reflexive` (the trigger a "when you do" leaves) |
 | `pick.ts` | `_pick` (the choice a "one of them" leaves, `Ref` `oneOf`) |
-| `counterspells.ts` | counter, pay |
+| `counterspells.ts` | counter, pay (one payer decides it; `each`: every player decides in turn order, then pays, then each answer's outcome; `together`: one cost shared out, paid in full or not at all; `x`: the value of {X}), `_player` (who "that player" is for one player's outcome) |
 | `gameEnd.ts` | loseGame, winGame (always one yes/no question to the controller first, default no; a yes can be taken back with the `undoVerdict` fix), playerRule (a rule about players for a while, kept in `GameState.playerRules`) |
 | `byHand.ts` | manual |
 | `combat.ts` | combatRule (a combat rule for the turn: who can't block it, must block, "all creatures able to block it do so", a cost to attack or block; kept in `state.combatRules`), becomeBlocked |
@@ -990,7 +992,10 @@ engine and applied with fix, as before.
   other continuous effects; a static ability granted by another effect is not seen as a source.
 - 616.1: when several replacement effects apply to one event, all are applied in timestamp order
   and the affected player is not asked. 615: prevention is all-or-N per hit from static
-  abilities; shields that are used up are not modelled, and no step creates one.
+  abilities. Shields that are used up are in `shields.ts`: there the affected player is asked
+  (615.7, 616.1), with two simplifications: a pick uses a shield on as much of one hit as it can
+  stop, and everything else that prevents a hit (static abilities, protection, "prevent all")
+  is one choice together.
 - 118.12: a payment inside an effect is yes or no; the engine pays with its own mana plan and the
   first candidates for anything to be chosen.
 - 701.15: goad only forces the attack; "a player other than" is not enforced.
@@ -1049,8 +1054,9 @@ Rules knowingly simplified in this batch:
   retrigger. "Read ahead" is not supported.
 - CR 705: a coin flip is the seeded generator; "flip N coins", heads or tails called by a player
   and effects that change flips are by hand.
-- CR 615: only "prevent all" for a turn is a step. Shields that are used up ("the next 3
-  damage") and "damage can't be prevented" (615.12) are by hand.
+- CR 615: "prevent all" for a turn and shields that are used up ("the next 3 damage that would
+  be dealt to ... this turn") are steps. A shield with no "this turn", one that looks at the
+  source, and "gain that much life" are by hand.
 - CR 701.34: proliferate asks about each player with counters with a yes or no.
 - CR 122.1d: a stun counter is removed instead of untapping in the untap step and by "untap"
   effects; an untap *cost* ({Q}) ignores stun counters.

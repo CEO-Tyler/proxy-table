@@ -1,19 +1,21 @@
 // Token specifications from text: "two 1/1 white Soldier creature tokens with flying", "a
 // Treasure token", "a 2/2 red Dragon creature token named Ember with \"...\"" (CR 111.4, 111.10).
 import type { Color } from '@proxytable/shared';
-import type { AbilityIR, Quantity, TokenSpec } from '../../ir.js';
+import type { AbilityIR, Quantity, Ref, TokenSpec } from '../../ir.js';
 import { keywordAbility } from '../../ir.js';
 import type { CardType, Supertype } from '../../state.js';
 import type { P } from './kit.js';
 import { alt, lit, many, map, opt, punct, seq, tok, word } from './kit.js';
 import { keywordList, keywordRead } from './keyword.js';
+import { cardName } from './named.js';
+import { objectRef } from './target.js';
 import { count, forEach, thatMany, withForEach } from './quantity.js';
 import { COLOR_WORDS, RULES_WORDS, singular, subtypeWord, titleCase } from './vocab.js';
 
 /** The predefined tokens of CR 111.10 the compiler knows by name. */
 export const PREDEFINED_TOKENS: readonly string[] = ['Treasure', 'Food', 'Clue', 'Blood', 'Gold', 'Powerstone', 'Map', 'Junk', 'Shard'];
 
-export interface TokenRead { spec: TokenSpec; n: Quantity; tapped?: true; attacking?: true }
+export interface TokenRead { spec: TokenSpec; n: Quantity; tapped?: true; attacking?: true; attackingPlayer?: true; attachTo?: Ref }
 
 const tokenWord = word('token', 'tokens');
 
@@ -84,8 +86,10 @@ const supertype: P<Supertype> = map(word('legendary', 'snow'), (w) => w as Super
 
 /** A described token: [legendary] P/T colours subtypes types token(s) [named N] [with ...]. */
 const described: P<TokenSpec> = map(
-  seq(opt(supertype), pt, colorList, (t, i, c) => many(subtypeWord(c.ownSubtypes))(t, i, c), many(tokenType), tokenWord, nameAndAbilities),
-  ([sup, [p, tg], colors, subs, types, , { name, abilities }]) => {
+  // (No colour word: the token has no colour, CR 105.2c, 111.4.)
+  seq(opt(supertype), pt, opt(colorList), (t, i, c) => many(subtypeWord(c.ownSubtypes))(t, i, c), many(tokenType), tokenWord, nameAndAbilities),
+  ([sup, [p, tg], said, subs, types, , { name, abilities }]) => {
+    const colors = said ?? [];
     // "a 1/1 white Soldier token": a token with power and toughness is a creature (CR 111.4).
     if (subs.length === 0 && types.length === 0) return null;
     const spec: TokenSpec = {
@@ -121,21 +125,35 @@ const named: P<TokenSpec> = map(seq(predefined, opt(word('artifact')), tokenWord
   colors: [], supertypes: [], types: ['artifact'], subtypes: [name], abilities: [], predefined: name,
 }));
 
-const tappedAndAttacking: P<{ tapped?: true; attacking?: true }> = alt(
-  map(lit("that's tapped and attacking"), () => ({ tapped: true as const, attacking: true as const })),
-  map(lit("that are tapped and attacking"), () => ({ tapped: true as const, attacking: true as const })),
-  map(lit('tapped and attacking'), () => ({ tapped: true as const, attacking: true as const })),
+const tappedAndAttackingWords = alt(lit("that's tapped and attacking"), lit('that are tapped and attacking'), lit('tapped and attacking'));
+/** "... tapped and attacking", and whom when it is said: "attacking defending player" is that player, not a planeswalker the source attacks (CR 506.2). */
+const tappedAndAttacking: P<{ tapped?: true; attacking?: true; attackingPlayer?: true }> = map(
+  seq(tappedAndAttackingWords, opt(alt(lit('defending player'), lit('the defending player')))),
+  ([, whom]) => ({ tapped: true as const, attacking: true as const, ...(whom !== undefined ? { attackingPlayer: true as const } : {}) }),
 );
+
+/** "attached to target creature": the token enters attached (CR 303.4f, 301.5). */
+const attachedTo: P<Ref> = map(seq(lit('attached to'), objectRef), ([, r]) => (r.t === 'each' ? null : r));
+
+/**
+ * A token card of the same pool by its name alone: "create Brass Lantern" (CR 111.4). The name
+ * must be a card of the pool (ParseCtx.names); what the token is comes from that card (effects/tokens.ts).
+ */
+export const poolToken: P<TokenRead> = map(seq(cardName, opt(tokenWord), opt(attachedTo)), ([name, , to]) => ({
+  spec: { name, colors: [], supertypes: [], types: [], subtypes: [], abilities: [] }, n: 1, ...(to ? { attachTo: to } : {}),
+}));
 
 /** What follows "create": how many, which token, and how it enters. */
 export const tokenPhrase: P<TokenRead> = map(
-  seq(alt(count, thatMany), opt(word('tapped')), alt(named, described, plain, byName), opt(tappedAndAttacking), opt(forEach)),
-  ([n, tapped, spec, ta, each]) => {
+  seq(alt(count, thatMany), opt(word('tapped')), alt(named, described, plain, byName), opt(tappedAndAttacking), opt(attachedTo), opt(forEach)),
+  ([n, tapped, spec, ta, to, each]) => {
     const q = withForEach(n, each);
     if (q === null) return null;
     const out: TokenRead = { spec, n: q };
     if (tapped !== undefined || ta?.tapped) out.tapped = true;
     if (ta?.attacking) out.attacking = true;
+    if (ta?.attackingPlayer) out.attackingPlayer = true;
+    if (to) out.attachTo = to;
     return out;
   },
 );

@@ -15,6 +15,7 @@ import type { Token } from '../lexer.js';
 import type { P, Res } from './kit.js';
 import { alt, lit, longest, map, number, opt, seq, word } from './kit.js';
 import { counterKind } from './counterWords.js';
+import { attackYou } from './shields.js';
 import { filterPhrase, sortFilter } from './filter.js';
 import { attachedSubject, groupSubject, kindOf, knownEvent, subject, trigger as plainTrigger, whoseWord } from './trigger.js';
 
@@ -216,7 +217,8 @@ const moreEvents: P<TriggerIR> = (t, i, c) => {
 
 /** One event: what trigger.ts reads, or one of the above when it reads further; then "from exile" after "enters". */
 const oneEvent: P<TriggerIR> = (t, i, c) => {
-  const r = longest(knownEvent, moreEvents)(t, i, c);
+  // (attackYou: grammar/shields.ts, with its own care about "them".)
+  const r = longest(knownEvent, moreEvents, attackYou)(t, i, c);
   if (!r) return null;
   if (r.v.ev === 'enters' && r.v.from === undefined && r.v.subject === undefined) {
     // Not "enters from your hand": a creature that is cast enters from the stack (CR 608.3), and
