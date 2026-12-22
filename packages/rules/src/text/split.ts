@@ -64,7 +64,8 @@ export interface SplitResult { pieces: Piece[]; flavour: number[] }
 export const BULLET = /^\s*(?:•|\*|-(?=\s))\s*/;
 const QUOTE_LINE = /^"[^"]*"\s*(?:[—-]?\s*[A-Z~][\w .'~-]*)?$/;
 // A second trigger sentence, or "~ enters tapped ..." written after a mana ability on the same line.
-const NEW_TRIGGER = /(?<=[.!])\s+(?=(?:When(?!\s+you\s+do)|Whenever|At the beginning of)\b|~ enters tapped\b)/;
+// Not "When ... this turn, ...": that sets up a delayed trigger and belongs to the effect before it (CR 603.7b).
+const NEW_TRIGGER = /(?<=[.!])\s+(?=(?:When(?!\s+you\s+do)|Whenever|At the beginning of)\b(?![^.,]*\bthis turn,)|~ enters tapped\b)/;
 
 /** Lines into abilities. */
 export function splitAbilities(lines: readonly NormLine[], opts: SplitOptions = {}): SplitResult {

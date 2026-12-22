@@ -117,7 +117,9 @@ export const NO_COST: CostIR = { parts: [] };
 export interface EffectIR { steps: StepIR[] }
 
 export type StepIR =
-  | { op: 'damage'; n: Quantity; to: Ref; from?: Ref }                                   // CR 120
+  | { op: 'damage'; n: Quantity; to: Ref; from?: Ref;                                   // CR 120
+      /** "This damage can't be prevented" (CR 615.12): prevention effects and protection do not stop it. */
+      unpreventable?: true }
   | { op: 'destroy' | 'exile' | 'tap' | 'untap' | 'sacrifice' | 'returnToHand'; what: Ref;
       /** On tap only, "tap or untap target permanent": the controller chooses which as the effect resolves (CR 608.2d, 701.26). */
       orUntap?: true }   // CR 701
@@ -157,6 +159,15 @@ export type StepIR =
   | { op: 'rule'; what: Ref; rule: 'cantBlock' | 'cantAttack' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap'; dur: Duration | 'nextUntap' }
   /** CR 701.27. */
   | { op: 'transform'; what: Ref }
+  /**
+   * A combat rule made by a resolving effect for a while (CR 611.2): "can't be blocked by creatures
+   * with power 3 or greater this turn", "blocks this turn if able", "can't attack or block this turn
+   * unless their controller pays {2} for each of those creatures". thisCombat: it ends with the
+   * combat phase ("this combat"), not with the turn.
+   */
+  | { op: 'combatRule'; what: Ref; rule: CombatRuleIR; dur: Duration; thisCombat?: true }
+  /** "Target unblocked attacking creature becomes blocked" (CR 509.1h): blocked, with no creature blocking it. */
+  | { op: 'becomeBlocked'; what: Ref }
   /** "If <condition>, ... Otherwise, ..." inside an effect (CR 608.2c). */
   | { op: 'if'; cond: ConditionIR; then: EffectIR; otherwise?: EffectIR }
   | { op: 'counters'; kind: string; n: Quantity; on: Ref; remove?: true;
@@ -183,7 +194,9 @@ export type StepIR =
   | { op: 'shuffle'; who: PlayerRef }                                                     // CR 701.24
   | { op: 'move'; what: Ref; to: ZoneName; pos?: 'top' | 'bottom'; tapped?: true; transformed?: true; under?: 'you' | 'owner'; counters?: { kind: string; n: number };
       /** "onto the battlefield tapped and attacking": during its controller's combat it enters attacking (CR 508.4). */
-      attacking?: true }   // any other zone change
+      attacking?: true;
+      /** Of what the reference names, only n the controller chooses as the effect resolves ("a creature card discarded this way", "up to three ...": upTo), CR 608.2d. */
+      pick?: { n: Quantity; upTo?: true } }   // any other zone change
   | { op: 'addMana'; choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; restriction?: SpendRestrictionIR;
       /** "n mana in any combination of colors": each of the n is chosen on its own among the choices (CR 106.1). */
       combination?: true;
@@ -214,7 +227,12 @@ export type StepIR =
   | { op: 'chooses'; who: PlayerRef; whoRef?: Ref; filter: ObjectFilter; n: Quantity }
   /** whenYouDo: a reflexive triggered ability (CR 603.12), put on the stack when the player did it. */
   | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR; whenYouDo?: EffectIR; ifYouDont?: EffectIR }
-  | { op: 'delayed'; when: TriggerIR; body: EffectIR }                                    // CR 603.7
+  | { op: 'delayed'; when: TriggerIR; body: EffectIR;
+      /** "When ... this turn": it triggers every time until the turn ends, not once (CR 603.7b). */
+      /** The trigger watches only the permanents the damage instruction before it dealt damage to ("if that creature dies this way", CR 603.7c). */
+      watch?: 'damaged';
+      /** How long it waits: this turn, or ('check') only until state-based actions are next checked, which is when damage destroys (CR 704.5g, 120.6). Absent: until it triggers once. */
+      dur?: 'untilEOT' | 'check' }                                    // CR 603.7
   | { op: 'attach'; what: Ref; to: Ref }                                                  // CR 701.3
   /** One step the compiler could not read inside an otherwise read ability: makes it 'partial'. */
   | { op: 'manual'; text: string };
@@ -230,7 +248,17 @@ export type Ref =
   | { t: 'enchanted' | 'equipped' }            // what the source is attached to
   /** "one of them", "one of those cards": the controller picks one of what of names as the instruction runs (CR 608.2d); not a target. */
   | { t: 'oneOf'; of: Ref }
-  | { t: 'player'; p: PlayerRef };
+  | { t: 'player'; p: PlayerRef }
+  /** What an earlier instruction of this effect did something to, where it is now: "the creatures sacrificed this way" (CR 608.2c). yours: only cards you own. */
+  | { t: 'result'; of: ResultOf; only?: ObjectFilter; yours?: true };
+
+/**
+ * What an instruction of the resolving effect really did to objects, for "this way" (CR 608.2c,
+ * 609.3): never what it attempted. died: destroyed or sacrificed and put into a graveyard (CR 700.4).
+ */
+export type ResultOf = 'destroyed' | 'sacrificed' | 'discarded' | 'countered' | 'exiled' | 'milled' | 'returned' | 'tapped' | 'untapped' | 'died';
+/** Amounts an instruction of the resolving effect really caused (CR 119, 120.10, 122). */
+export type ResultAmount = 'lifeGained' | 'lifeLost' | 'countersRemoved' | 'damage' | 'excess';
 
 export type PlayerRef = 'you' | 'eachOpponent' | 'eachPlayer' | 'targetPlayer' | 'defendingPlayer' | 'controllerOfIt' | 'ownerOfIt'
   /** The player the trigger event or the previous instruction was about (the 'player' binding). */
@@ -270,6 +298,8 @@ export interface ObjectFilter {
   token?: boolean;
   attacking?: boolean;
   blocking?: boolean;
+  /** An attacking creature that is blocked (true) or unblocked (false), CR 509.1h; nothing else fits either. */
+  blocked?: boolean;
   commander?: boolean;
   keyword?: KeywordId;
   power?: [Comparison, number];
@@ -316,6 +346,11 @@ export type Quantity =
   | { times: number; of: Quantity }
   /** How much of it happened this turn: "the number of creatures that died this turn", "the life you gained this turn". */
   | { happened: Happening; who: 'you' | 'anyone' }                              // "2 damage for each ...": a product
+  /**
+   * What an earlier instruction of this effect did: "for each creature sacrificed this way", "the
+   * life gained this way" (CR 608.2c). paid: what was discarded or sacrificed to pay the ability's cost.
+   */
+  | { result: ResultOf | ResultAmount; filter?: ObjectFilter; paid?: true }
   /** Cards in a player's zone: "the number of cards in your hand". */
   | { cards: 'hand' | 'graveyard' | 'library'; of: PlayerRef }
   /** "the difference", "the life you gained this turn plus 1" (the second negative): the first less the second (CR 107.1b: never below 0 where it is used as an amount). */
@@ -357,6 +392,10 @@ export type ConditionIR =
    * instruction just before offered was not made (CR 118.12). Only straight after such an instruction.
    */
   | { c: 'unpaid' }
+  /** "If an artifact was destroyed this way": the instruction before did it to one or more (n) such objects (CR 608.2c). */
+  | { c: 'result'; of: ResultOf; filter?: ObjectFilter; n?: [Comparison, number]; paid?: true }
+  /** "If an opponent is dealt 6 or more damage this way": one such player was, by the damage instruction before (CR 120.3). */
+  | { c: 'dealtThisWay'; who: 'anOpponent' | 'aPlayer' | 'you'; n: [Comparison, number] }
   | { c: 'manual'; text: string };
 
 /**
@@ -371,7 +410,16 @@ export interface TriggerIR {
   ev: 'enters' | 'dies' | 'leaves' | 'attacks' | 'blocks' | 'dealsDamage' | 'dealtDamage' | 'cast' | 'step'
     | 'becomesTarget' | 'draws' | 'gainsLife' | 'mills' | 'tapped' | 'becomesBlocked' | 'untapped' | 'transforms'
     /** A chapter of the Saga itself: its lore counters reached one of chapters (CR 714.2b). */
-    | 'chapter';
+    | 'chapter'
+    /**
+     * More events. sacrificed: a player sacrificed a permanent (CR 701.21). discards: a card was
+     * discarded (CR 701.9). countersPut and counterRemoved: counters went on or came off a permanent
+     * (CR 122.1, 122.6). exiled: an object was put into exile (CR 406). leavesGraveyard and
+     * putIntoGraveyard: a card left or reached a graveyard (CR 404). losesLife: CR 119.3.
+     * activates: a player activated an ability, mana abilities included (CR 602.2, 605.1a).
+     * playsLand: CR 305.1.
+     */
+    | 'sacrificed' | 'discards' | 'countersPut' | 'counterRemoved' | 'exiled' | 'leavesGraveyard' | 'putIntoGraveyard' | 'losesLife' | 'activates' | 'playsLand';
   filter?: ObjectFilter;
   step?: Step;
   whose?: 'your' | 'each' | 'opponent';
@@ -398,6 +446,33 @@ export interface TriggerIR {
   damagedInCombat?: true;
   /** The event is about the permanent the source is attached to ("equipped creature", "enchanted creature"). */
   subject?: 'attached';
+  /**
+   * Other events that trigger the same ability ("dies or is exiled", "you cast a spell or a creature
+   * you control attacks"). One event triggers it once, whichever of them it fits (CR 603.2c).
+   */
+  or?: TriggerIR[];
+  /** The zone the object came from: "enters from exile", "cast from exile", "exiled from a graveyard", "put into a graveyard from a library". */
+  from?: ZoneName[];
+  /** With from: that zone is the ability's controller's own ("enters from your hand"). */
+  fromWhose?: 'your';
+  /**
+   * How many creatures that player attacks with at once, or blocks with for a blocks event
+   * ("attack with three or more Athletes", CR 508.1, 509.1): with oneOrMore the ones that fit
+   * filter are counted, and with defender only those attacking that player.
+   */
+  attackers?: [Comparison, number];
+  /** "~ and at least two other creatures attack": how many other creatures attack with the subject (CR 508.1). */
+  alongside?: [Comparison, number];
+  /** For attacks: the player attacked is the ability's controller, or is another player ("attacks a player other than you", CR 506.2). */
+  defender?: 'you' | 'notYou';
+  /** Damage events: only damage that is not combat damage (CR 120.2). */
+  noncombat?: true;
+  /** For countersPut and counterRemoved: only counters of this kind. */
+  counter?: string;
+  /** Only an event in the controller's own turn, or in another player's; said per event of a list ("cast a spell during an opponent's turn or attack ..."). */
+  turn?: 'your' | 'notYours';
+  /** For dies and leaves, in a delayed trigger an effect made: only these permanents, by the ids they had on the battlefield (CR 603.7c). */
+  objs?: string[];
 }
 
 /** What a static ability does: a characteristic change in one layer (CR 613.1), or a rule change (CR 613.11). */
@@ -411,7 +486,36 @@ export type StaticIR =
  */
 export type RuleModIR =
   | { k: 'cantAttack' | 'cantBlock' | 'cantBeBlocked' | 'mustAttack' | 'mustBlock' | 'doesntUntap'; affected: { filter: ObjectFilter } | Ref }
-  | { k: 'cantBeBlockedBy'; affected: { filter: ObjectFilter } | Ref; by: ObjectFilter }
+  | { k: 'cantBeBlockedBy'; affected: { filter: ObjectFilter } | Ref; by: ObjectFilter;
+      /**
+       * Exceptions to by: a creature that fits one of these may block all the same ("except by
+       * creatures with flying or reach": by is every creature, unlessBy the two kinds).
+       */
+      unlessBy?: ObjectFilter[];
+      /**
+       * Only blockers whose power compares so with the power of the creature they would block:
+       * '>' is "by creatures with greater power", '<=' is "except by creatures with greater power".
+       */
+      byPower?: Comparison }
+  /** "All creatures able to block ~ do so" (CR 509.1c): a blocking requirement on every creature that could block it. */
+  | { k: 'lure'; affected: { filter: ObjectFilter } | Ref }
+  /** "can block an additional creature each combat" (n more), "can block any number of creatures" (n null), CR 509.1a. */
+  | { k: 'extraBlocks'; affected: { filter: ObjectFilter } | Ref; n: number | null }
+  /**
+   * A cost to attack or to block (CR 508.1g-h, 509.1d-e): the affected creatures can't unless their
+   * controller pays cost for each of them. defender 'you': only for attacking the controller of the
+   * source ("Creatures can't attack you unless their controller pays {1} for each of those creatures").
+   * Only mana is paid by the engine; a cost with other parts is left to the players.
+   */
+  | { k: 'attackCost' | 'blockCost'; affected: { filter: ObjectFilter } | Ref; cost: CostIR; defender?: 'you' }
+  /**
+   * "can't attack unless ..." (CR 508.1c). A 'controls' condition whose filter says attacking is
+   * about the declaration being made: "unless a legendary Soldier is also attacking" holds when
+   * another creature declared with it fits.
+   */
+  | { k: 'cantAttackUnless'; affected: { filter: ObjectFilter } | Ref; cond: ConditionIR }
+  /** "assigns combat damage equal to its toughness rather than its power" (CR 510.1a). */
+  | { k: 'damageByToughness'; affected: { filter: ObjectFilter } | Ref }
   | { k: 'extraLandDrops'; who: PlayerRef; n: number }                                  // CR 305.2
   | { k: 'costChange'; spells: ObjectFilter; who: PlayerRef; delta: CostSymbol[]; reduce: boolean }   // CR 601.2f
   | { k: 'maxHandSize'; who: PlayerRef; n: number | null }                              // CR 402.2; null is no maximum
@@ -421,6 +525,20 @@ export type RuleModIR =
   /** On the spell itself: "As an additional cost to cast this spell, ..." (CR 601.2b, 601.2f). */
   | { k: 'additionalCost'; cost: CostIR }
   | { k: 'manual'; text: string };
+
+/**
+ * The combat rules a resolving effect can make for a while (StepIR combatRule), said of the
+ * objects the instruction names:
+ *  - cantBeBlockedBy: as the static rule of the same name (CR 509.1b);
+ *  - mustBlock: it blocks if able (CR 509.1c); whom: that creature in particular ("blocks ~ this combat if able");
+ *  - lure: every creature able to block it does so (CR 509.1c);
+ *  - attackCost, blockCost: it can't attack, or block, unless its controller pays cost for it (CR 508.1g, 509.1d).
+ */
+export type CombatRuleIR =
+  | { k: 'cantBeBlockedBy'; by: ObjectFilter; unlessBy?: ObjectFilter[]; byPower?: Comparison }
+  | { k: 'mustBlock'; whom?: Ref }
+  | { k: 'lure' }
+  | { k: 'attackCost' | 'blockCost'; cost: CostIR; /** "can't attack or block unless ...": the same cost to block as well. */ alsoBlock?: true };
 
 /** What mana may be spent on (CR 106.6); manual is shown to the player and not enforced. */
 export type SpendRestrictionIR =

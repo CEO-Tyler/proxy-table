@@ -7,7 +7,7 @@ import type { CardType, Supertype } from '../../state.js';
 import type { P } from './kit.js';
 import { alt, lit, many, map, opt, punct, seq, tok, word } from './kit.js';
 import { keywordList, keywordRead } from './keyword.js';
-import { count, forEach, withForEach } from './quantity.js';
+import { count, forEach, thatMany, withForEach } from './quantity.js';
 import { COLOR_WORDS, RULES_WORDS, singular, subtypeWord, titleCase } from './vocab.js';
 
 /** The predefined tokens of CR 111.10 the compiler knows by name. */
@@ -129,7 +129,7 @@ const tappedAndAttacking: P<{ tapped?: true; attacking?: true }> = alt(
 
 /** What follows "create": how many, which token, and how it enters. */
 export const tokenPhrase: P<TokenRead> = map(
-  seq(count, opt(word('tapped')), alt(named, described, plain, byName), opt(tappedAndAttacking), opt(forEach)),
+  seq(alt(count, thatMany), opt(word('tapped')), alt(named, described, plain, byName), opt(tappedAndAttacking), opt(forEach)),
   ([n, tapped, spec, ta, each]) => {
     const q = withForEach(n, each);
     if (q === null) return null;

@@ -263,12 +263,12 @@ export function activateNow(state: GameState, lib: CardLibrary, seat: Seat, id: 
   for (const c of info.removeCounters) {
     const left = (obj.counters[c.kind] ?? 0) - c.n;
     if (left > 0) obj.counters[c.kind] = left; else delete obj.counters[c.kind];
-    emit(state, 'public', { k: 'counters', on: { obj: id }, kind: c.kind, delta: -c.n });
+    emit(state, 'public', { k: 'counters', on: { obj: id }, kind: c.kind, delta: -c.n, by: seat });
   }
   const units = unitsOf(d, info, option);
   if (info.sacrificeSelf) moveObject(state, lib, makeMoveRequest(id, 'graveyard', 'sacrifice'));
   addMana(state, seat, units);
-  emit(state, 'public', { k: 'mana', seat, source: id, added: units.map((u) => u.type) });
+  emit(state, 'public', { k: 'mana', seat, source: id, added: units.map((u) => u.type), activated: true });
   return { ok: true };
 }
 

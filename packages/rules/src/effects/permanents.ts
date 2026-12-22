@@ -14,6 +14,7 @@ import { findObject, getObject, hasType, stamp, untapOrUnstun } from '../state.j
 import * as zones from '../zones.js';
 import type { Out, Run, StepOf } from './context.js';
 import { MANUAL, addEffect, addRule, askFor, durationOf, objectsOf, quantity } from './context.js';
+import { began, noteHere } from './results.js';
 
 export function tapOrUntap(run: Run, step: StepOf<'tap' | 'untap'>, answers: Answer[] | null): Out {
   const { state, memo } = run;
@@ -27,6 +28,7 @@ export function tapOrUntap(run: Run, step: StepOf<'tap' | 'untap'>, answers: Ans
   }
   const first = answers?.[0];
   const untap = step.op === 'untap' || (step.orUntap === true && first?.k === 'modes' && first.modes[0] === 1);
+  began(run, 'tapped', 'untapped');
   for (const id of ids) {
     const o = getObject(state, id);
     const tapped = !untap;
@@ -35,6 +37,8 @@ export function tapOrUntap(run: Run, step: StepOf<'tap' | 'untap'>, answers: Ans
     if (!tapped && !untapOrUnstun(o)) { emit(state, 'public', { k: 'counters', on: { obj: id }, kind: 'stun', delta: -1 }); continue; }
     o.status.tapped = tapped;
     emit(state, 'public', { k: untap ? 'untap' : 'tap', obj: id });
+    // What really changed (CR 608.2c): not what was already so, nor a stun counter taken off instead.
+    noteHere(run, untap ? 'untapped' : 'tapped', id);
   }
   memo.them = ids;
   return 'next';

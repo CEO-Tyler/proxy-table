@@ -95,6 +95,8 @@ interface Around {
   when?: TriggerIR;
   /** Exactly one permanent is sacrificed to pay for the ability, or was by the instruction this one hangs on. */
   sacrificed: boolean;
+  /** One of the ability's trigger events is its subject leaving the battlefield. */
+  gone?: boolean;
   /** The instruction before made several objects "it" (it spoke of each of a kind). */
   eachIt?: boolean;
 }
@@ -144,8 +146,7 @@ function settleSteps(steps: readonly StepIR[], around: Around): StepIR[] {
       out = replaceDifference(out, q);
     }
     // A permanent that has left the battlefield is in combat with nothing (CR 506.4): what it "was blocking" is not known any more.
-    const gone = around.when !== undefined && (around.when.ev === 'dies' || around.when.ev === 'leaves');
-    if (gone && own.includes('"inCombatWith"')) return byHand(step);
+    if (around.gone && own.includes('"inCombatWith"')) return byHand(step);
     // "with power greater than its toughness": its own, which no field says.
     if (ownStat(JSON.parse(own))) return byHand(step);
     if (offBattlefield(JSON.parse(own))) return byHand(step);
@@ -188,7 +189,9 @@ export function settleMore<T extends { kind: string }>(body: T, text = ''): T | 
     case 'triggered': {
       const first = b.when as TriggerIR;
       const cond = b.ifCond as ConditionIR | undefined;
-      const mine = first.filter?.nameIsSelf === true;
+      // A list of events ("dies or is exiled"): what holds for the ability must hold for each of them.
+      const events = [first, ...(first.or ?? [])];
+      const mine = events.every((w) => w.filter?.nameIsSelf === true);
       const hasIt = comparedWith({ when: first, cond }).some((r) => r.t === 'it');
       if (hasIt && !mine) return null;
       // "with toughness less than its power" is the described creature's own power, which no field
@@ -198,7 +201,7 @@ export function settleMore<T extends { kind: string }>(body: T, text = ''): T | 
       const ifCond = hasIt && cond ? itIsSelf(cond) : cond;
       if (!seenFromSource({ when, ifCond }) || moreFields({ when, ifCond }).has('notRef') || offBattlefield({ when, ifCond })) return null;
       const effect = b.effect as EffectIR;
-      return { ...b, when, ...(ifCond ? { ifCond } : {}), effect: { ...effect, steps: settleSteps(effect.steps, { when, sacrificed: false }) } } as unknown as T;
+      return { ...b, when, ...(ifCond ? { ifCond } : {}), effect: { ...effect, steps: settleSteps(effect.steps, { ...(events.length === 1 ? { when } : {}), sacrificed: false, gone: events.some((w) => w.ev === 'dies' || w.ev === 'leaves') }) } } as unknown as T;
     }
     case 'activated': {
       const cost = b.cost as { parts?: { k?: string; n?: unknown }[] } | undefined;

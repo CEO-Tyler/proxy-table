@@ -71,5 +71,5 @@ export const TYPOS: readonly TypoRule[] = [
   // "blocks": "Whenever ~ blocks a creature, ..." has its comma further on (CR 509.3b).
   re('^((?:when|whenever) ~ (?:enters|attacks|dies|blocks))\\s+(?!,|or\\b|and\\b|the\\b|under\\b|tapped\\b|with\\b|alone\\b|(?<=blocks\\s+)an?\\b)(?=[a-z~])', '$1, ', 'missing comma'),
   re('^(at the beginning of (?:your|each) (?:upkeep|end step))\\s+(?!,)(?=[a-z~])', '$1, ', 'missing comma'),
-  re('^((?:when|whenever) ~ deals combat damage to a player)\\s+(?!,)(?=[a-z~])', '$1, ', 'missing comma'),
+  re('^((?:when|whenever) ~ deals combat damage to a player)\\s+(?!,|or\\b)(?=[a-z~])', '$1, ', 'missing comma'),
 ];

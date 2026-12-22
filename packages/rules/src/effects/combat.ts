@@ -1,0 +1,54 @@
+// Combat rules made by a resolving effect, and an attacker made blocked (CR 508.1c-h, 509.1b-h, 611.2).
+import { emit } from '../events.js';
+import { newId } from '../rng.js';
+import type { CombatRuleEffect } from '../state.js';
+import { getObject } from '../state.js';
+import type { Out, Run, StepOf } from './context.js';
+import { durationOf, objectsOf } from './context.js';
+
+export function combatRule(run: Run, step: StepOf<'combatRule'>): Out {
+  const { state, memo } = run;
+  // CR 611.2c: the objects are fixed as the effect begins.
+  const ids = objectsOf(run, step.what).filter((id) => getObject(state, id).zone === 'battlefield');
+  // "blocks it this combat if able": the creature meant as the effect resolves ("it" is still what
+  // the ability was about, not the creatures this instruction names).
+  const whom = step.rule.k === 'mustBlock' && step.rule.whom ? objectsOf(run, step.rule.whom)[0] ?? null : null;
+  // "It" with nothing spoken of before: the engine cannot tell which creature is meant, so the step is asked by hand.
+  if (step.rule.k === 'mustBlock' && step.rule.whom?.t === 'it' && memo.them.length === 0) { run.blind = 'which creature must be blocked'; return 'next'; }
+  memo.them = ids;
+  if (ids.length === 0) return 'next';
+  let rule: CombatRuleEffect['rule'];
+  if (step.rule.k === 'mustBlock') {
+    // Gone, or the blocker itself: there is nothing to block.
+    if (step.rule.whom && (whom === null || ids.includes(whom))) return 'next';
+    rule = { k: 'mustBlock', whom };
+  } else {
+    const { alsoBlock: _b, ...rest } = step.rule as typeof step.rule & { alsoBlock?: true };
+    rule = JSON.parse(JSON.stringify(rest)) as CombatRuleEffect['rule'];
+  }
+  const all = state.combatRules ?? (state.combatRules = []);
+  const add = (r: CombatRuleEffect['rule']): void => {
+    all.push({
+      id: newId(state, 'c', (id) => all.some((e) => e.id === id)), rule: r, objs: [...ids], controller: run.you,
+      duration: durationOf(run, step.dur), createdTurn: state.turn.number, ...(step.thisCombat ? { combat: true as const } : {}),
+    });
+  };
+  add(rule);
+  // "can't attack or block unless ...": one cost to attack, the same to block (CR 508.1g, 509.1d).
+  if (step.rule.k === 'attackCost' && step.rule.alsoBlock) add({ ...(JSON.parse(JSON.stringify(rule)) as typeof rule), k: 'blockCost' } as CombatRuleEffect['rule']);
+  return 'next';
+}
+
+export function becomeBlocked(run: Run, step: StepOf<'becomeBlocked'>): Out {
+  const { state, memo } = run;
+  const ids = objectsOf(run, step.what);
+  // CR 509.1h: an attacking creature that is not blocked becomes blocked; no creature is blocking it.
+  for (const id of ids) {
+    const a = state.turn.combat?.attackers.find((x) => x.id === id);
+    if (!a || a.blocked) continue;
+    a.blocked = true;
+    emit(state, 'public', { k: 'becameBlocked', obj: id });
+  }
+  memo.them = ids;
+  return 'next';
+}

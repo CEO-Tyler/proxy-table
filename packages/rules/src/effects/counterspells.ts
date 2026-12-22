@@ -1,6 +1,7 @@
 // Counterspells and payments inside an effect (CR 701.6, 118.12).
 import { makePrompt } from '../agenda.js';
 import { chars } from '../characteristics.js';
+import { clone } from '../clone.js';
 import * as costs from '../costs.js';
 import type { CostIR, StepIR } from '../ir.js';
 import type { CardLibrary } from '../library.js';
@@ -11,6 +12,7 @@ import type { GameState, ObjId, Seat } from '../state.js';
 import { findObject, getObject, isPlaying } from '../state.js';
 import type { Out, Run } from './context.js';
 import { askFor, objectsOf, players } from './context.js';
+import { began, noteCountered } from './results.js';
 
 // --- counterspells and payments --------------------------------------------------------------
 
@@ -60,6 +62,7 @@ export function counter(run: Run, step: Extract<StepIR, { op: 'counter' }>, answ
   const ids = objectsOf(run, step.what).filter((id) => findObject(state, id)?.zone === 'stack' && id !== run.obj.id);
   const id = ids[0];
   if (!answers) memo.paid = null;
+  if (!answers) began(run, 'countered');
   if (id === undefined) return 'next';
   const target = getObject(state, id);
   if (step.unless) {
@@ -81,7 +84,10 @@ export function counter(run: Run, step: Extract<StepIR, { op: 'counter' }>, answ
   }
   // CR 701.6a; CR 101.2 for a spell that can't be countered.
   if (target.stack?.kind === 'spell' && cantBeCountered(state, lib, id)) return 'next';
+  const lki = clone(chars(state, lib, id));
   removeFromStack(state, lib, id, 'countered', 'graveyard');
+  // Only a spell or ability that really left the stack was countered (CR 701.6a, 608.2c).
+  if (!findObject(state, id)) noteCountered(run, id, lki, target.card);
   memo.them = [];
   return 'next';
 }

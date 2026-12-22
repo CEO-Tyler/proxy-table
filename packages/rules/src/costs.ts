@@ -334,7 +334,7 @@ export const payCost: CostsModule['payCost'] = (state, lib, seat, cost, source, 
     const have = getObject(state, source as ObjId);
     const left = (have.counters[c.kind] ?? 0) - c.n;
     if (left > 0) have.counters[c.kind] = left; else delete have.counters[c.kind];
-    emit(state, 'public', { k: 'counters', on: { obj: have.id }, kind: c.kind, delta: -c.n });
+    emit(state, 'public', { k: 'counters', on: { obj: have.id }, kind: c.kind, delta: -c.n, by: seat });
   }
   const moves = [] as ReturnType<typeof makeMoveRequest>[];
   for (const { part, objs } of parts.objects) {
@@ -432,6 +432,13 @@ function askToPay(state: GameState, lib: CardLibrary, t: TaskOf<'pay'>, ctx: Pay
 export function refreshPayPrompt(state: GameState, lib: CardLibrary): void {
   const prompt = openPrompts(state).find((p) => p.body.k === 'pay');
   const t = state.agenda.at(-1);
+  if (prompt && prompt.body.k === 'pay' && prompt.body.declaring !== undefined) {
+    // A cost to attack or block (combat.ts asks): the default pays the plan, or takes the declaration back when there is none.
+    const plan = planDeclarationPayment(state, lib, prompt.seat, prompt.body.cost, t && Array.isArray(t.memo.exclude) ? (t.memo.exclude as ObjId[]) : []);
+    prompt.body.plan = plan;
+    prompt.default = plan ? { k: 'pay', plan } : { k: 'pay', plan: null, back: true };
+    return;
+  }
   if (!prompt || prompt.body.k !== 'pay' || !t || t.k !== 'pay') return;
   if (!findObject(state, t.obj)?.stack) return;
   const plan = proposal(state, lib, t, contextOf(state, t), t.memo);
@@ -552,8 +559,21 @@ function finish(state: GameState, ctx: PayContext, paid: PaidRecord): void {
   sd.paid = paid;
 }
 
+/** The planner's proposal for a cost to attack or block (CR 508.1h, 509.1e): mana only, for nothing on the stack. */
+export function planDeclarationPayment(state: GameState, lib: CardLibrary, seat: Seat, cost: CostIR, exclude: readonly ObjId[] = []): PaymentPlan | null {
+  return planPaymentWith(state, lib, seat, cost, { x: null, forObj: null }, { exclude: [...exclude] });
+}
+
 export const checkAnswer: AnswerChecker = (state, lib, prompt, answer) => {
   if (prompt.body.k !== 'pay' || answer.k !== 'pay') return null;
+  if (prompt.body.declaring !== undefined) {
+    // Taking the declaration back is always allowed; a payment must really pay (CR 508.1i, 509.1f).
+    if (answer.back) return null;
+    const plan = answer.plan ?? planPaymentWith(state, lib, prompt.seat, prompt.body.cost, { x: null, forObj: null }, { poolOnly: true });
+    if (plan === null) return 'The mana in your pool cannot pay this cost yet.';
+    const checked = checkPlan(state, lib, prompt.seat, prompt.body.cost.mana ?? [], plan, null, null, null);
+    return checked.ok ? null : checked.reason;
+  }
   const obj = prompt.for === null ? undefined : findObject(state, prompt.for);
   if (!obj?.stack) return 'That payment is not for anything on the stack.';
   const cost = prompt.body.cost;

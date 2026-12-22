@@ -393,7 +393,7 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
         const plus = st.ability?.kind === 'activated' && st.ability.loyalty !== undefined ? (st.ability.loyaltyX === '+' ? st.x ?? 0 : st.ability.loyaltyX === '-' ? 0 : st.ability.loyalty) : 0;
         if (source && source.zone === 'battlefield' && plus > 0) {
           source.counters.loyalty = (source.counters.loyalty ?? 0) + plus;
-          emit(state, 'public', { k: 'counters', on: { obj: source.id }, kind: 'loyalty', delta: plus });
+          emit(state, 'public', { k: 'counters', on: { obj: source.id }, kind: 'loyalty', delta: plus, by: seat });
         }
         // CR 602.5b, 606.3: remember once-per-turn abilities on the source.
         if (source && limited && st.abilityIndex !== null && !source.usedAbilities.includes(st.abilityIndex)) source.usedAbilities.push(st.abilityIndex);
@@ -668,6 +668,7 @@ export function matchesFilter(state: GameState, d: Derived, f: ObjectFilter, you
   if (f.other && d.id === source) return false;
   if (f.token !== undefined && (d.kind === 'token') !== f.token) return false;
   if (f.attacking !== undefined && (state.turn.combat?.attackers.some((a) => a.id === d.id) ?? false) !== f.attacking) return false;
+  if (f.blocked !== undefined && state.turn.combat?.attackers.find((a) => a.id === d.id)?.blocked !== f.blocked) return false;   // CR 509.1h
   if (f.blocking !== undefined && (state.turn.combat?.blockers.some((b) => b.id === d.id) ?? false) !== f.blocking) return false;
   if (f.commander !== undefined && d.commander !== f.commander) return false;
   if (f.keyword && !d.keywords.includes(f.keyword)) return false;

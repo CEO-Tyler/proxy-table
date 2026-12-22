@@ -332,6 +332,16 @@ describe('a mana ability counts every counter (CR 605.3b)', () => {
   });
 });
 
+describe('with the results of an effect ("this way", CR 608.2c)', () => {
+  it('"destroy all creatures with no counters on them. You gain 1 life for each creature destroyed this way"', () => {
+    const cull = card('Test Cull', 'Sorcery', '{3}{B}', 'Destroy all creatures with no counters on them. You gain 1 life for each creature destroyed this way.');
+    const t = playTable({ hands: [[cull], []], battlefield: [[bear, placed(cub, { counters: { '+1/+1': 1 } })], [ogre, wall]] });
+    t.cast(0, 'Test Cull');
+    expect([zone(t, 'Test Bear'), zone(t, 'Test Cub'), zone(t, 'Test Ogre'), zone(t, 'Test Wall'), t.life(0)]).toStrictEqual(['graveyard', 'battlefield', 'graveyard', 'graveyard', 43]);
+    expect(byHand(t)).toBe(0);
+  });
+});
+
 describe('"one of them" (CR 608.2d, 603.2c)', () => {
   it('of the land cards milled together, the controller picks one', () => {
     const king = card('Test King', 'Enchantment', '{2}{B}', 'Whenever you mill one or more land cards, put one of them onto the battlefield tapped.');

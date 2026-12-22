@@ -14,6 +14,7 @@ import { granted } from './effect.js';
 import { filterPhrase, sortFilter } from './filter.js';
 import { count } from './quantity.js';
 import { xPump } from './staticMore.js';
+import { combatChange, combatStatic, otherThan } from './combatRules.js';
 
 type Affected = { filter: ObjectFilter } | { t: 'self' } | { t: 'enchanted' } | { t: 'equipped' };
 
@@ -23,6 +24,7 @@ export const affected: P<Affected> = alt<P<Affected>[]>(
   map(lit('enchanted (creature|permanent|land|artifact|planeswalker)'), () => ({ t: 'enchanted' as const })),
   map(lit('equipped creature'), () => ({ t: 'equipped' as const })),
   map(seq(word('each', 'all'), filterPhrase), ([, f]) => ({ filter: f.f })),
+  otherThan,
   map(filterPhrase, (f) => (f.plural ? { filter: f.f } : null)),
 );
 
@@ -52,6 +54,7 @@ const rule = (r: RuleModIR): StaticIR => ({ rule: r });
 
 /** One change: "gets +1/+1", "has flying and ward {2}", "can't block", "attacks each combat if able". */
 const change = (who: Affected): P<StaticIR[]> => alt<P<StaticIR[]>[]>(
+  combatChange(who),
   // "gains +0/+4" is a slip for "gets".
   map(seq(word('get', 'gets', 'gain', 'gains'), addPT), ([, pt]) => [pumpMod(who, pt)]),
   map(seq(word('have', 'has', 'gain', 'gains'), granted), ([, ab]) => [grantMod(who, ab)]),
@@ -136,7 +139,7 @@ const ruleChange: P<StaticRead> = alt<P<StaticRead>[]>(
   map(seq(lit('your maximum hand size is'), number), ([, n]) => ({ mods: [rule({ k: 'maxHandSize', who: 'you', n })] })),
 );
 
-export const staticAbility: P<StaticRead> = alt(affectedChanges, ruleChange, xPump);
+export const staticAbility: P<StaticRead> = alt(affectedChanges, ruleChange, combatStatic(affected), xPump);
 
 /**
  * Rules about casting the card itself, which an instant or sorcery can have too: "~ can't be

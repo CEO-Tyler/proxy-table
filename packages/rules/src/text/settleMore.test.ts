@@ -111,6 +111,12 @@ describe('left to the players where the engine could not judge them', () => {
     expect(isAutomatic(one('Protection from creatures with +1/+1 counters on them'))).toBe(true);
   });
 
+  it('a list of trigger events: what the source was in combat with is not known if one of them is its leaving', () => {
+    // Read as two abilities: the attack is carried out, the death is by hand.
+    expect(compileText('Whenever ~ attacks or dies, destroy all creatures blocking or blocked by it.').map(isAutomatic)).toStrictEqual([true, false]);
+    expect(compileText('Whenever ~ dies or is put into exile, destroy all creatures blocking or blocked by it.').some(isAutomatic)).toBe(false);
+  });
+
   it('a static amount the engine could not work out from copiable values', () => {
     expect(compileText('Enchanted creature gets +X/+X, where X is the greatest power among creatures you control.').every((ir) => !isAutomatic(ir))).toBe(true);
     expect(isAutomatic(one('Enchanted creature gets +X/+X, where X is the greatest power among creature cards in your graveyard.'))).toBe(true);

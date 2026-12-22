@@ -58,7 +58,7 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `characteristics.ts` | `chars(state, lib, id)`: copiable values, intrinsic basic-land mana abilities, then layers. `controllerOf` and `controlledBy` are how every module asks who controls a permanent now (`GameObject.controller` is only the base, before layer 2). Any cache must be unobservable: the draft changes many times within one action while `state.v` stays the same, so `v` alone is not a cache key | 109.3, 613, 305.6 |
 | `layers.ts` | Layers 1-7d pipeline, timestamps, CDAs first in each layer (`ContinuousEffect.cda`), dependency hook (613.8 is flagged, not solved). Effects come from `state.effects` and, each time, from the static abilities of permanents (`statics.ts`) | 613.1-613.8 |
 | `statics.ts` | The continuous effects of static abilities, derived from the permanents on the battlefield every time characteristics are asked for (nothing is stored): anthems, keyword grants, "equipped/enchanted creature", control, colour; conditions and counts are read from copiable values. Durations of one-shot effects end in `turn.ts` `expire` | 604, 611.3, 613 |
-| `rules.ts` | What rule-changing effects allow (613.11): can't attack/block/be blocked, must attack, doesn't untap, extra land drops, hand size, "may play it this turn", hexproof/shroud/protection (`untargetable`, `protectedFrom`), who may block whom (`mayBlock`) | 613.11, 702.11, 702.16, 702.18, 509.1b |
+| `rules.ts` | What rule-changing effects allow (613.11): can't attack/block/be blocked, must attack, doesn't untap, extra land drops, hand size, "may play it this turn", hexproof/shroud/protection (`untargetable`, `protectedFrom`), who may block whom (`mayBlock`), and the combat rules `combat.ts` asks about: must block, lure, how many it may block, costs to attack and block, combat damage by toughness | 613.11, 702.11, 702.16, 702.18, 508.1c-g, 509.1a-d, 510.1a |
 | `replace.ts` | The replacement effects the engine applies itself: enters tapped / with counters (also "unless ..." and other permanents' "enter tapped"), "would die, exile it instead". Damage prevention is in `damage.ts`; the commander's 903.9b choice in `zones.ts`. All applicable ones are applied in timestamp order; the 616.1 choice is not asked | 614, 615 |
 | `events.ts` | `GameEvent` union, a ring of the last 512 with per-event visibility. `seq` only ever goes up, also through a cancel. Events are never changed once emitted, so a draft shares them with the state it came from | 603.2, 603.10 |
 | `turn.ts` | Steps, turn-based actions, land drop count, skipping the first draw, cleanup discard, extra cleanup | 500-514, 703, 103.8 |
@@ -68,7 +68,7 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `costs.ts` | Cost model and payment: mana, {T}/{Q}, sacrifice, discard, life, counters, exile | 118, 107.3 (X) |
 | `mana.ts` | Mana pool with restrictions, mana abilities outside the stack, emptying between steps | 106, 605 |
 | `payment.ts` | Concrete auto-pay planner (which sources to tap for what) plus manual pay from pool | 601.2g-h, 118.3 |
-| `combat.ts` | Declare attackers (multiple players), blockers APNAP, requirements and restrictions, damage assignment, first-strike step, commander damage | 506-511, 802 |
+| `combat.ts` | Declare attackers (multiple players), blockers APNAP, requirements and restrictions, damage assignment, first-strike step, commander damage. Blocking requirements (509.1c) are obeyed as far as a search of the possible blocks can tell; past `MAX_BLOCK_SEARCH` any legal declaration stands and a `requirement` event names who was left out. A cost to attack or block (508.1g-j, 509.1d-g) is asked through the pay prompt (`declaring`) after the declaration is chosen and before it is made; "back" takes the declaration back | 506-511, 802 |
 | `keywords.ts` | Data table of keyword abilities: evasion, combat damage, static rule hooks | 702 |
 | `sba.ts` | 704.5a-z (the supported subset) and 704.6c/d; loop until stable | 704, 104.3 |
 | `triggers.ts` | Matches events to triggers, intervening "if", APNAP ordering prompt, delayed triggers | 603 |
@@ -106,8 +106,10 @@ an entry. The executors live in `effects/`, one file per group of ops:
 | `pick.ts` | `_pick` (the choice a "one of them" leaves, `Ref` `oneOf`) |
 | `counterspells.ts` | counter, pay |
 | `byHand.ts` | manual |
+| `combat.ts` | combatRule (a combat rule for the turn: who can't block it, must block, "all creatures able to block it do so", a cost to attack or block; kept in `state.combatRules`), becomeBlocked |
 | `context.ts` | no op: what every executor shares (`Run`, `askFor`, `objectsOf`, `players`, `quantity`, `moveAll`, ...) |
 | `automatic.ts` | no op: `fullyAutomatic` and `isAutomatic` |
+| `results.ts` | no op: what the instructions of the resolving effect really did (`Memo.res`), for "this way": `moveNoted`, `noteHere`, `began`, `resultItems`, `resultAmount` |
 
 To add an op: its member in `StepIR` (`ir.ts`); a function
 `export function myOp(run: Run, step: StepOf<'myOp'>, answers: Answer[] | null): Out` in the file of
@@ -491,6 +493,7 @@ The pipeline, applied to every face of every card (custom sets, `cards.xml` and 
    - `filter.ts`: "nontoken creature an opponent controls", "another target Athlete you control";
    - `target.ts`, `quantity.ts`, `player.ts`, `duration.ts`, `condition.ts` ("as long as you control…", "if you control…");
    - `trigger.ts`: "When ~ enters", "Whenever a creature you control dies", "At the beginning of your upkeep";
+   - `triggerEvents.ts`: more events ("you sacrifice a Treasure", "a card is exiled from a graveyard", "attack with three or more creatures") and "X or Y" lists of events; it is what `compile.ts` calls, and it falls back to `trigger.ts`;
    - `effect.ts`: a sentence is a sequence of effect clauses joined by ", then", "and", ".".
 5. **`templates/*.ts`**: the **data-driven template table**. Each entry looks like:
 
@@ -924,6 +927,26 @@ a partly understood one asks only for the part that was not read.
   ability an opponent controls targets a permanent you control" (once for each spell or ability),
   "untaps", "you mill a creature card", and "a creature dealt combat damage by ~ this turn dies"
   (the turn's log keeps combat damage apart) are read too.
+- **More trigger events** (`text/grammar/triggerEvents.ts`, matched in `triggers.ts`): a sacrifice
+  (701.21; it looks back, 603.10a), a discard (701.9), counters put on or removed from a permanent
+  (122.1; a permanent that enters with counters had them put on it by its controller, 122.6a; the
+  'counters' event says who did it when a player did), a card exiled, leaving a graveyard or put
+  into one ("from a library"), life lost (119.3), an ability activated (602.2; mana abilities
+  too, 605.1a: the 'mana' event says when it came from one), a land played (305.1), and where a
+  spell, a land or a permanent came from ("cast from exile", "enters from exile";
+  `TriggerIR.from`). "Play a card from exile" is a cast or a land (701.18b). Attacks are counted
+  ("attack with three or more Athletes", "~ and at least two other creatures attack") or told
+  from the defending side ("an opponent attacks you", "attacks a player other than you": once
+  for each such player), and damage may be noncombat only (120.2).
+- **Several events in one ability** (`TriggerIR.or`): "dies or is exiled", "you cast a spell or a
+  creature you control attacks". One event triggers the ability once, whichever of them it fits
+  (603.2c), and "triggers only once each turn" counts them together. A list is read only when
+  every event reads whole and the effect does not speak of "it", "that creature" or "they", which
+  could mean different things for different events; otherwise the first event is the trigger and
+  the rest stays in the text for the players. "Enters or attacks" and the other pairs of verbs
+  of one subject are still two abilities, as before.
+- **"When ... this turn" inside an effect** is a delayed trigger that triggers every time until
+  the turn ends (603.7b; `StepIR` delayed `dur`), not a second ability of the card.
 - **Other cards by name:** text may speak of another card of the same pool (the cards one player
   sent; `learnNames`, `CompileOptions.names`, `text/grammar/named.ts`): "a creature named X",
   "When X enters", "if you control both X and Y". A name the pool does not have is never guessed:
@@ -1068,6 +1091,31 @@ Rules knowingly simplified in this batch:
   target is a creature" (the one target of the instruction before), "If it's the third spell
   you've cast this turn" in a "whenever you cast" ability (binding `castNth`, counted when the
   spell is cast).
+- "This way" (CR 608.2c, `effects/results.ts`, `text/grammar/thisWay.ts`): the executors of
+  destroy, exile, sacrifice, discard, mill, return to hand, counter, tap, untap, life, damage and
+  counter removal write into `Memo.res` what they really did, with each object as it was. An
+  indestructible permanent was not destroyed, a spell that can't be countered was not countered,
+  a commander put into the command zone was not returned to a hand, damage that was prevented
+  was not dealt, an untapped permanent was not untapped; a token that was sacrificed counts,
+  and is no card to return afterwards (CR 111.8). The IR reads it as a condition (`result`,
+  `dealtThisWay`), an amount (`{ result }`: "for each creature sacrificed this way", "the life
+  gained this way", "the excess damage dealt this way") and an object reference (`{ t: 'result' }`:
+  "return up to two creatures sacrificed this way to the battlefield", chosen with `move.pick`).
+  `settleThisWay` keeps a phrase only where one earlier instruction of the effect can be meant;
+  with none, a discard or sacrifice in the ability's own cost is meant (`paid`); anything else
+  stays by hand.
+- "Dies this way" and "is destroyed this way" after damage: damage destroys nothing while the
+  effect resolves (CR 704.5g), so these become a delayed trigger (`delayed.watch: 'damaged'`) on
+  the permanents the damage was really dealt to (`TriggerIR.objs`). It lasts until state-based
+  actions have next been checked (`DelayedTrigger.untilChecked`, dropped in `priority.ts`), or
+  until end of turn for "dies this turn". Only after damage to one object; "each creature" is
+  left by hand.
+- "X. If C, Y instead." (`text/grammar/instead.ts`): folded into "if C, Y, otherwise X" where
+  it is plain what Y replaces: X is one instruction; or Y says all of X's instructions again; or
+  Y is one instruction of the same kind as X's last and no other. "It" in C and Y is the target
+  of X (not yet acted on when C is looked at). Short forms take the rest from X: "it deals 4
+  damage instead", "create two instead", "it gains double strike instead". Anywhere else the
+  sentence is one by-hand step inside the "if", so Y is never done on top of X.
 
 Rules knowingly simplified in this batch:
 
