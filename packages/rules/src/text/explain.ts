@@ -102,6 +102,7 @@ function suffixes(f: ObjectFilter, many: boolean): string[] {
   if (f.not?.keyword) out.push('without ' + KEYWORDS[f.not.keyword].name.toLowerCase());
   if (f.zone === 'graveyard') out.push(f.controller === 'you' ? 'in your graveyard' : 'in a graveyard');
   if (f.zone === 'hand' && f.controller === 'you') out.push('in your hand');
+  if (f.name !== undefined) out.push('named ' + f.name);
   return out;
 }
 

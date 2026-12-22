@@ -57,6 +57,25 @@ function poolSubtypes(book: KeywordBook | undefined): string[] {
   return typeof hidden === 'string' ? hidden.split(',').filter((s) => s !== '') : [];
 }
 
+/**
+ * The same for the names of the cards the book was learned from (one to a line: names have commas),
+ * so text may speak of another card of the pool by its name. CompileOptions.names gives them explicitly.
+ */
+const BOOK_NAMES = ' names';
+let lastNames: { joined: string; list: readonly string[] } = { joined: '', list: [] };
+function poolNames(book: KeywordBook | undefined): readonly string[] {
+  const hidden = book === undefined ? undefined : (book as Record<string, unknown>)[BOOK_NAMES];
+  if (typeof hidden !== 'string' || hidden === '') return [];
+  // One list for one pool, however many cards are read with it (grammar/named.ts indexes it once).
+  if (hidden !== lastNames.joined) lastNames = { joined: hidden, list: hidden.split('\n').filter((s) => s !== '') };
+  return lastNames.list;
+}
+
+/** The names of these cards (CR 201.2), for CompileOptions.names. */
+export function learnNames(cards: readonly Card[]): string[] {
+  return [...new Set(cards.map((c) => c.name.trim()).filter((n) => n !== '' && !n.includes('\n')))].sort();
+}
+
 /** The subtypes on the type lines of these cards (CR 205.3), for CompileOptions.subtypes. */
 export function learnSubtypes(cards: readonly Card[]): string[] {
   const seen = new Set<string>();
@@ -71,6 +90,8 @@ export interface CompileOptions {
   keywords?: KeywordBook;
   /** Subtypes used in the same card pool (learnSubtypes); a book from learnKeywords brings its own. */
   subtypes?: readonly string[];
+  /** Names of the cards of the same pool (learnNames); a book from learnKeywords brings its own. */
+  names?: readonly string[];
 }
 
 /** What one face is read with. */
@@ -80,6 +101,8 @@ interface FaceCtx {
   subtypes: string[];
   /** Subtypes of the whole card pool, which read as subtypes in lower case too. */
   pool: readonly string[];
+  /** Names of the cards of the whole pool, which text may speak of. */
+  names: readonly string[];
   book: KeywordBook;
   typos: TypoRule[];
   notes: string[];
@@ -196,6 +219,7 @@ export function learnKeywords(cards: readonly Card[], base: KeywordBook = {}): K
     }
   }
   Object.defineProperty(book, BOOK_SUBTYPES, { value: [...seen].sort().join(','), enumerable: false, writable: true, configurable: true });
+  Object.defineProperty(book, BOOK_NAMES, { value: [...new Set([...poolNames(base), ...learnNames(cards)])].sort().join('\n'), enumerable: false, writable: true, configurable: true });
   return book;
 }
 
@@ -747,6 +771,7 @@ function actionSteps(f: FaceCtx, word: string): StepIR[] | null {
 function parseCtxFor(f: FaceCtx): ParseCtx {
   return {
     ownSubtypes: [...f.subtypes, ...f.pool],
+    names: f.names,
     action: (word: string): StepIR[] | null => actionSteps(f, word),
     compileQuoted: (text: string): AbilityIR[] => {
       if (f.depth > 2) return [];
@@ -774,6 +799,7 @@ export function compileFace(printed: Card, file?: OverrideFile | null, opts: Com
   const f: FaceCtx = {
     name: card.name, isSpell: tl.types.includes('instant') || tl.types.includes('sorcery'), subtypes: tl.subtypes,
     pool: opts.subtypes ?? poolSubtypes(opts.keywords),
+    names: opts.names ?? poolNames(opts.keywords),
     book, typos: typosFrom(file), notes: [], depth: 0,
   };
   const over: CardOverride | undefined = cardOverride(file, card.name);
@@ -827,16 +853,16 @@ export function compileCard(card: Card, overrides?: OverrideFile | null, opts: C
 /** Compiles many cards, learning invented keywords from all of them first. */
 export function compileCards(cards: readonly Card[], overrides?: OverrideFile | null, opts: CompileOptions = {}): CompiledCard[] {
   const book = learnKeywords(cards, { ...lowerKeys(overrides?.keywords ?? {}), ...(opts.keywords ?? {}) });
-  return cards.map((card) => compileCard(card, overrides, { ...opts, keywords: book, subtypes: opts.subtypes ?? learnSubtypes(cards) }));
+  return cards.map((card) => compileCard(card, overrides, { ...opts, keywords: book, subtypes: opts.subtypes ?? learnSubtypes(cards), names: opts.names ?? learnNames(cards) }));
 }
 
 /** Reads text alone, as abilities of a nameless permanent ("~" is the card): tests and explain. */
-export function compileText(text: string, opts: { isSpell?: boolean; subtypes?: string[]; keywords?: KeywordBook } = {}): AbilityIR[] {
+export function compileText(text: string, opts: { isSpell?: boolean; subtypes?: string[]; keywords?: KeywordBook; names?: readonly string[] } = {}): AbilityIR[] {
   const card: Card = {
     name: '~', text, typeLine: opts.isSpell ? 'Instant' : 'Creature' + (opts.subtypes?.length ? ' — ' + opts.subtypes.join(' ') : ''),
     mainType: opts.isSpell ? 'Instant' : 'Creature', manaCost: '', cmc: 0, colors: [], colorIdentity: [], layout: 'normal',
     side: 'front', isToken: false, related: [], printings: [],
   };
-  return compileFace(card, null, opts.keywords ? { keywords: opts.keywords } : {}).abilities;
+  return compileFace(card, null, { ...(opts.keywords ? { keywords: opts.keywords } : {}), ...(opts.names ? { names: opts.names } : {}) }).abilities;
 }
 

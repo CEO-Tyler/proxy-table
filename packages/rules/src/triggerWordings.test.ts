@@ -1,10 +1,12 @@
 // Trigger wordings read from invented card text and played through engine.apply: each trigger is
 // seen to fire exactly when its words say, and not otherwise (CR 603.2, 506.5, 509.3, 701.17, 701.26).
+import type { Card } from '@proxytable/shared';
 import { describe, expect, it } from 'vitest';
 import { isAutomatic } from './effects.js';
 import type { GameEvent } from './events.js';
 import { aimAt, fight, playTable, written } from './testing/play.js';
 import { basic, placed, type CardSpec } from './testing/scenario.js';
+import { compileCard } from './text/compile.js';
 
 /** A written card every ability of which the engine carries out by itself. */
 const read = (name: string, type: string, cost: string, text: string, pt?: string): CardSpec => {
@@ -12,6 +14,13 @@ const read = (name: string, type: string, cost: string, text: string, pt?: strin
   expect(card.extra.length, name).toBeGreaterThan(0);
   expect(card.extra.map((a) => [a.conf, isAutomatic(a)]), name + ': ' + text).toStrictEqual(card.extra.map(() => ['understood', true]));
   return card;
+};
+/** The same, read knowing the names of the cards of its pool (CompileOptions.names). */
+const readWith = (names: readonly string[], name: string, type: string, cost: string, text: string, pt?: string): CardSpec => {
+  const card = written(name, type, cost, text, pt === undefined ? {} : { pt });
+  const extra = compileCard({ ...card.card, cmc: 0, printings: [] } as unknown as Card, null, { names }).faces[0]?.abilities ?? [];
+  expect(extra.map((a) => [a.conf, isAutomatic(a)]), name + ': ' + text).toStrictEqual(extra.map(() => ['understood', true]));
+  return { ...card, extra };
 };
 const vanilla = (name: string, pt: string, type = 'Creature — Bear') => written(name, type, '{1}{G}', '', { pt });
 const triggersOf = (events: readonly GameEvent[]) => events.filter((e) => e.e.k === 'trigger').length;
@@ -257,5 +266,47 @@ describe('a blocker that blocks two attackers blocks once (CR 509.3a), and each 
       fight(t, []);
       expect(t.life(0), name).toBe(40 + gained);
     }
+  });
+});
+
+describe('another card of the pool by its name (CR 201.2)', () => {
+  const POOL = ['Brass Warden', 'Tin Sentry', 'Test Squire', 'Test Herald', 'Test Banneret'];
+  const brass = vanilla('Brass Warden', '2/2', 'Creature — Golem');
+  const tin = vanilla('Tin Sentry', '1/1', 'Creature — Golem');
+
+  it('"When Brass Warden enters": that card and no other', () => {
+    const squire = readWith(POOL, 'Test Squire', 'Creature — Human', '{W}', 'Whenever Brass Warden enters, you gain 1 life.', '1/1');
+    const t = playTable({ hands: [[brass, tin], []], battlefield: [[squire], []] });
+    expect(triggersOf(t.cast(0, 'Tin Sentry'))).toBe(0);
+    expect(triggersOf(t.cast(0, 'Brass Warden'))).toBe(1);
+    expect(t.life(0)).toBe(41);
+  });
+
+  it('"a creature named Brass Warden attacks"', () => {
+    const herald = readWith(POOL, 'Test Herald', 'Creature — Human', '{W}', 'Whenever a creature named Brass Warden attacks, you gain 1 life.', '1/1');
+    const t = playTable({ battlefield: [[herald, brass, tin], []] });
+    fight(t, [['Tin Sentry', 1]]);
+    expect(t.life(0)).toBe(40);
+    const with_ = playTable({ battlefield: [[herald, brass, tin], []] });
+    fight(with_, [['Brass Warden', 1]]);
+    expect(with_.life(0)).toBe(41);
+  });
+
+  it('"if you control both Brass Warden and Tin Sentry" needs both, and yours', () => {
+    const banneret = readWith(POOL, 'Test Banneret', 'Creature — Human', '{W}', 'Whenever Test Banneret attacks, if you control both Brass Warden and Tin Sentry, you gain 1 life.', '1/1');
+    const one = playTable({ battlefield: [[banneret, brass], [tin]] });
+    fight(one, [['Test Banneret', 1]]);
+    expect(one.life(0)).toBe(40);
+    const both = playTable({ battlefield: [[banneret, brass, tin], []] });
+    fight(both, [['Test Banneret', 1]]);
+    expect(both.life(0)).toBe(41);
+  });
+
+  it('a name that is not a card of the pool is not read', () => {
+    const text = 'Whenever Copper Golem enters, you gain 1 life.';
+    const card = written('Test Squire', 'Creature — Human', '{W}', text, { pt: '1/1' });
+    const known = compileCard({ ...card.card, cmc: 0, printings: [] } as unknown as Card, null, { names: POOL }).faces[0]?.abilities ?? [];
+    expect(known.map((a) => a.kind)).toStrictEqual(['unread']);
+    expect(card.extra.map((a) => a.kind)).toStrictEqual(['unread']);
   });
 });

@@ -11,6 +11,7 @@ import type { CardType, Supertype, ZoneName } from '../../state.js';
 import type { P } from './kit.js';
 import { alt, lit, many, map, not, number, opt, punct, seq, tok, word } from './kit.js';
 import { CARD_TYPES, COLOR_WORDS, SUPERTYPES, keywordName, singular, subtypeWord } from './vocab.js';
+import { namedSuffix } from './named.js';
 
 type Adj =
   | { tapped: boolean } | { attacking: true } | { blocking: true } | { token: boolean } | { supertype: Supertype }
@@ -170,6 +171,8 @@ const suffix: P<Suffix> = alt<P<Suffix>[]>(
   map(lit('(in|from) your hand'), () => ({ zone: 'hand' as const, controller: 'you' as const })),
   map(lit('on the battlefield'), () => ({ zone: 'battlefield' as const })),
   map(lit('other than ~'), () => ({ other: true as const })),
+  // "named Brass Warden": a card of the same pool, by its name (named.ts).
+  namedSuffix,
 );
 
 function addNot(f: ObjectFilter, part: ObjectFilter): ObjectFilter | null {

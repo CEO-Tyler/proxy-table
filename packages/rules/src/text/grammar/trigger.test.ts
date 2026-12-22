@@ -76,4 +76,16 @@ describe('trigger conditions (CR 603.1, 603.6, 603.10)', () => {
     ['Whenever ~ becomes blocked by a Gloomkin, you gain 1 life.', { ev: 'becomesBlocked', filter: self }],
   ])('the trigger of: %s', (text, expected) => expect(trigger(lex(text), 0, PLAIN_CTX)?.v).toStrictEqual(expected));
 
+  // Another card of the pool as the subject (named.ts): only a name the pool has, of two words or more.
+  const pool = { ...PLAIN_CTX, names: ['Brass Warden', 'Mara, the Quiet', 'Ruin'] };
+  it.each<[string, TriggerIR | null]>([
+    ['When Brass Warden enters', { ev: 'enters', filter: { name: 'Brass Warden' } }],
+    ['When Brass Warden enters the battlefield', { ev: 'enters', filter: { name: 'Brass Warden' } }],
+    ['Whenever Mara, the Quiet attacks', { ev: 'attacks', filter: { name: 'Mara, the Quiet' } }],
+    ['Whenever a creature named Mara, the Quiet dies', { ev: 'dies', filter: { types: ['creature'], name: 'Mara, the Quiet' } }],
+    ['Whenever a creature named Ruin dies', { ev: 'dies', filter: { types: ['creature'], name: 'Ruin' } }],
+    ['When Ruin enters', null],
+    ['When Tin Sentry enters', null],
+    ['Whenever a creature named Tin Sentry dies', null],
+  ])('with the names of the pool: %s', (text, expected) => expect(parseWith(trigger, text, pool)).toStrictEqual(expected));
 });
