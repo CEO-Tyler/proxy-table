@@ -6,6 +6,7 @@
 // are next checked and before any trigger is put on the stack (the agenda runs first), as the
 // question about a planeswalker's loyalty is (zones.askLoyalty), so nothing sees the permanent
 // between entering and the answer.
+import { putCounters } from './replaceTasks.js';
 import { ask, makePrompt, takeAnswers } from './agenda.js';
 import { chars } from './characteristics.js';
 import { emit } from './events.js';
@@ -55,8 +56,7 @@ export function runRiot(state: GameState, lib: CardLibrary, t: Task): void {
     const d = chars(state, lib, id);
     if (answer.yes) {
       // CR 122.6: a counter it enters with is a counter put on it.
-      obj.counters['+1/+1'] = (obj.counters['+1/+1'] ?? 0) + 1;
-      emit(state, 'public', { k: 'counters', on: { obj: obj.id }, kind: '+1/+1', delta: 1, by: d.controller });
+      putCounters(state, lib, obj.id, '+1/+1', 1, d.controller);
     } else {
       // "It gains haste": for as long as it stays on the battlefield (the effect names this object only, CR 400.7).
       state.effects.push({

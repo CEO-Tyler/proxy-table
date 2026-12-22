@@ -1,0 +1,130 @@
+// Replaced amounts that may need a question first (CR 616.1): counters put on a permanent, life
+// gained, a card drawn. Where one effect at most changes the amount, the event is carried out at
+// once. Where two or more do, the affected player is asked which applies first, by a task of its
+// own, and the event is carried out when the order is known: before state-based actions are next
+// checked, because the agenda runs first (as zones.askLoyalty).
+//
+// The task is a 'custom' task of the zones module named 'replCounters', 'replLife' or
+// 'replDraw'; its memo holds the event and the picks so far (replace.ts replays them).
+import { ask, takeAnswers } from './agenda.js';
+import { chars } from './characteristics.js';
+import { changeCounters } from './effects/counters.js';
+import { emit } from './events.js';
+import type { CardLibrary } from './library.js';
+import { lifeLocked } from './playerRules.js';
+import type { OrderAsk, Picker } from './replace.js';
+import { amountPlan, counterEffects, drawEffects, lifeGainEffects, markUsed, orderPrompt } from './replace.js';
+import type { GameState, Json, ObjId, Seat, Task } from './state.js';
+import { findObject, isPlaying } from './state.js';
+
+const NAMES: readonly string[] = ['replCounters', 'replLife', 'replDraw'];
+export const isReplaceTask = (t: Task): boolean => t.k === 'custom' && NAMES.includes(t.name);
+
+const picksOf = (t: Task): number[] => (Array.isArray(t.memo.picks) ? (t.memo.picks as Json[]).filter((x): x is number => typeof x === 'number') : []);
+
+/** Runs the task now, or beneath the task that waits for the open prompts (agenda.ts): that one must stay on top. */
+function start(state: GameState, lib: CardLibrary, t: Task, draw: DrawOn): void {
+  if (state.pending) state.agenda.splice(Math.max(0, state.agenda.length - 1), 0, t);
+  else runReplaceTask(state, lib, t, draw);
+}
+
+/** How zones goes on with a draw once the order is known (zones.ts hands itself in, so that this file does not import it). */
+export type DrawOn = (state: GameState, lib: CardLibrary, seat: Seat, n: number, picks: number[]) => void;
+
+/**
+ * Puts n counters of a kind on a permanent as an effect or a rule says (CR 122.6), after "twice
+ * that many" and "that many plus one" (CR 614.1a). put: how many of the n are on it already (a
+ * permanent that entered with them): only the difference is added.
+ */
+export function putCounters(state: GameState, lib: CardLibrary, on: ObjId, kind: string, n: number, by?: Seat, put = 0): void {
+  if (n <= 0 || !findObject(state, on)) return;
+  const plan = amountPlan(counterEffects(state, lib, chars(state, lib, on), kind), n, { picks: [], used: 0 });
+  if (!plan.ask) {
+    for (const c of plan.applied) markUsed(state, c);
+    changeCounters(state, { obj: on }, kind, plan.n - put, by);
+    return;
+  }
+  start(state, lib, { k: 'custom', module: 'zones', name: 'replCounters', stage: 0, memo: { obj: on, kind, n, put, by: by ?? null, picks: [] } }, () => undefined);
+}
+
+/** A player gains n life (CR 119.3) after "that much plus 1" and "twice that much" (CR 614.1a). The caller has checked that they can gain life. */
+export function gainLife(state: GameState, lib: CardLibrary, seat: Seat, n: number): void {
+  if (n <= 0) return;
+  const plan = amountPlan(lifeGainEffects(state, lib, seat), n, { picks: [], used: 0 });
+  if (!plan.ask) {
+    for (const c of plan.applied) markUsed(state, c);
+    gained(state, seat, plan.n);
+    return;
+  }
+  start(state, lib, { k: 'custom', module: 'zones', name: 'replLife', stage: 0, memo: { seat, n, picks: [] } }, () => undefined);
+}
+
+function gained(state: GameState, seat: Seat, n: number): void {
+  const p = state.players[seat];
+  if (!p || n <= 0) return;
+  p.life += n;
+  emit(state, 'public', { k: 'life', seat, delta: n, cause: 'gain' });
+}
+
+/**
+ * How many cards one draw of this player becomes (CR 121.6, 614.11: "draw two cards instead"), or
+ * the question about the order of the effects on it.
+ */
+export function drawCount(state: GameState, lib: CardLibrary, seat: Seat, picks: readonly number[]): { n: number } | { ask: OrderAsk } {
+  const cands = drawEffects(state, lib, seat);
+  if (cands.length === 0) return { n: 1 };
+  const plan = amountPlan(cands, 1, { picks, used: 0 });
+  if (plan.ask) return { ask: { seat, options: plan.ask } };
+  for (const c of plan.applied) markUsed(state, c);
+  return { n: plan.n };
+}
+
+/** A draw of left cards that stopped at a question about its first card: asked now, or once the open prompts are answered. */
+export function deferDraw(state: GameState, lib: CardLibrary, seat: Seat, left: number, draw: DrawOn): void {
+  start(state, lib, { k: 'custom', module: 'zones', name: 'replDraw', stage: 0, memo: { seat, left, picks: [] } }, draw);
+}
+
+/** The task: takes the answer that came, then asks the next question or carries the event out (the stage rule, agenda.ts). */
+export function runReplaceTask(state: GameState, lib: CardLibrary, t: Task, draw: DrawOn): void {
+  if (t.k !== 'custom') return;
+  const picks = picksOf(t);
+  if (t.stage >= 1 && state.pending) {
+    const a = takeAnswers(state).answers[0];
+    if (a && a.k === 'replacement') picks.push(a.choice);
+  }
+  const p: Picker = { picks, used: 0 };
+  const again = (q: OrderAsk, about: ObjId | null): void => ask(state, orderPrompt(state, q, about), { ...t, stage: t.stage + 1, memo: { ...t.memo, picks } });
+  const seat = typeof t.memo.seat === 'number' ? t.memo.seat : -1;
+  if (t.name === 'replCounters') {
+    const id = typeof t.memo.obj === 'string' ? t.memo.obj : '';
+    const kind = typeof t.memo.kind === 'string' ? t.memo.kind : '';
+    const n = typeof t.memo.n === 'number' ? t.memo.n : 0;
+    const obj = findObject(state, id);
+    // Gone meanwhile: the counters are put on nothing (CR 400.7).
+    if (!obj || obj.zone !== 'battlefield') return;
+    const d = chars(state, lib, id);
+    const plan = amountPlan(counterEffects(state, lib, d, kind), n, p);
+    if (plan.ask) { again({ seat: d.controller, options: plan.ask.map((o) => o + ' (' + kind + ' counters on ' + d.name + ')') }, id); return; }
+    for (const c of plan.applied) markUsed(state, c);
+    changeCounters(state, { obj: id }, kind, plan.n - (typeof t.memo.put === 'number' ? t.memo.put : 0), typeof t.memo.by === 'number' ? t.memo.by : undefined);
+    return;
+  }
+  if (!isPlaying(state, seat)) return;
+  if (t.name === 'replLife') {
+    const n = typeof t.memo.n === 'number' ? t.memo.n : 0;
+    if (lifeLocked(state, lib, seat, 'gain')) return;
+    const plan = amountPlan(lifeGainEffects(state, lib, seat), n, p);
+    if (plan.ask) { again({ seat, options: plan.ask.map((o) => o + ' (' + n + ' life)') }, null); return; }
+    for (const c of plan.applied) markUsed(state, c);
+    gained(state, seat, plan.n);
+    return;
+  }
+  if (t.name === 'replDraw') {
+    const left = typeof t.memo.left === 'number' ? t.memo.left : 0;
+    if (left <= 0) return;
+    // (Not drawCount: the draw itself counts a "once each turn" effect as used.)
+    const first = amountPlan(drawEffects(state, lib, seat), 1, p);
+    if (first.ask) { again({ seat, options: first.ask.map((o) => o + ' (a card you would draw)') }, null); return; }
+    draw(state, lib, seat, left, picks);
+  }
+}

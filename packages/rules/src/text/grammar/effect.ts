@@ -39,6 +39,7 @@ import { chanceClauses, chanceSentences, rollTable } from './chance.js';
 import { keywordActions } from './keywordsMore.js';
 import { alsoDeals, spellDeals } from './alsoDeals.js';
 import { endsInWideSearch, libraryAcross, libraryClauses, orHalves, shuffleIfSearched } from './library.js';
+import { replacementClauses } from './replacement.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -397,6 +398,8 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   ...libraryClauses,
   lazy(() => playerSteps),
   combatClause,
+  // "If that creature would die this turn, exile it instead" (replacement.ts).
+  ...replacementClauses,
 );
 
 /** Words between clauses: ", then", "and", ",". Filler words cost nothing (docs section 3.1). */

@@ -14,23 +14,45 @@ import { MANUAL, askFor, derivedOf, objectsOf, players, playersOfRef, quantity, 
 import { began, resultLog } from './results.js';
 import { hasDeathtouch } from '../keywords.js';
 import { countersOn, findObject } from '../state.js';
+import type { Applicable } from '../replace.js';
+import { amountPlan, lifeGainEffects, markUsed, orderPrompt } from '../replace.js';
 
-export function life(run: Run, step: StepOf<'gainLife' | 'loseLife'>): Out {
+export function life(run: Run, step: StepOf<'gainLife' | 'loseLife'>, answers: Answer[] | null = null): Out {
   const { state } = run;
   const n = whole(quantity(run, step.n));
   if (n === null) return MANUAL('Change the life totals (the engine could not work out the amount).');
   // After the amount is worked out: "you gain life equal to the life gained this way" speaks of the instruction before.
   began(run, step.op === 'gainLife' ? 'lifeGained' : 'lifeLost');
   if (n === 0) return 'next';
-  for (const seat of players(run, step.who, step.whoRef)) {
+  // CR 119.7, 119.8: a player who can't gain life, or whose life total can't change, stays where they are.
+  const seats = players(run, step.who, step.whoRef).filter((seat) => state.players[seat] && !lifeLocked(state, run.lib, seat, step.op === 'gainLife' ? 'gain' : 'lose'));
+  // "If you would gain life, you gain that much plus 1 instead" (CR 614.1a): each player's amount,
+  // in the order that player chose when two or more effects change it (CR 616.1; picks in memo.scr).
+  const amounts = seats.map(() => n);
+  if (step.op === 'gainLife') {
+    const picks = Array.isArray(run.memo.scr) ? [...(run.memo.scr as number[])] : [];
+    if (answers && answers[0]?.k === 'replacement') picks.push(answers[0].choice);
+    const p = { picks, used: 0 };
+    const applied: Applicable[] = [];
+    for (const [i, seat] of seats.entries()) {
+      const plan = amountPlan(lifeGainEffects(state, run.lib, seat), n, p);
+      if (plan.ask) {
+        run.memo.scr = picks;
+        return askFor(run, orderPrompt(state, { seat, options: plan.ask.map((o) => o + ' (' + n + ' life)') }));
+      }
+      amounts[i] = plan.n;
+      applied.push(...plan.applied);
+    }
+    for (const c of applied) markUsed(state, c);
+  }
+  for (const [i, seat] of seats.entries()) {
     const p = state.players[seat];
-    if (!p) continue;
-    // CR 119.7, 119.8: a player who can't gain life, or whose life total can't change, stays where they are.
-    if (lifeLocked(state, run.lib, seat, step.op === 'gainLife' ? 'gain' : 'lose')) continue;
+    const gets = amounts[i] ?? n;
+    if (!p || gets <= 0) continue;
     // CR 119.3.
-    p.life += step.op === 'gainLife' ? n : -n;
-    emit(state, 'public', { k: 'life', seat, delta: step.op === 'gainLife' ? n : -n, cause: step.op === 'gainLife' ? 'gain' : 'loss' });
-    if (step.op === 'gainLife') resultLog(run).lifeGained += n; else resultLog(run).lifeLost += n;
+    p.life += step.op === 'gainLife' ? gets : -gets;
+    emit(state, 'public', { k: 'life', seat, delta: step.op === 'gainLife' ? gets : -gets, cause: step.op === 'gainLife' ? 'gain' : 'loss' });
+    if (step.op === 'gainLife') resultLog(run).lifeGained += gets; else resultLog(run).lifeLost += gets;
   }
   return 'next';
 }
