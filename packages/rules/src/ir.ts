@@ -118,7 +118,9 @@ export interface EffectIR { steps: StepIR[] }
 
 export type StepIR =
   | { op: 'damage'; n: Quantity; to: Ref; from?: Ref }                                   // CR 120
-  | { op: 'destroy' | 'exile' | 'tap' | 'untap' | 'sacrifice' | 'returnToHand'; what: Ref }   // CR 701
+  | { op: 'destroy' | 'exile' | 'tap' | 'untap' | 'sacrifice' | 'returnToHand'; what: Ref;
+      /** On tap only, "tap or untap target permanent": the controller chooses which as the effect resolves (CR 608.2d, 701.26). */
+      orUntap?: true }   // CR 701
   /** CR 701.6. unless: "unless its controller pays ..." (CR 118.12): that player may pay to stop it. */
   | { op: 'counter'; what: Ref; unless?: CostIR }
   /**
@@ -126,10 +128,14 @@ export type StepIR =
    * is not enough ("target opponent" is a target with its requirement; who then says 'targetPlayer'
    * or 'targetOpponent' for the reader).
    */
-  | { op: 'draw' | 'discard' | 'mill' | 'scry' | 'surveil'; who: PlayerRef; whoRef?: Ref; n: Quantity }
+  | { op: 'draw' | 'discard' | 'mill' | 'scry' | 'surveil'; who: PlayerRef; whoRef?: Ref; n: Quantity;
+      /** On discard only, "discard a black card": only cards that fit may be discarded (CR 701.9). */
+      filter?: ObjectFilter }
   | { op: 'gainLife' | 'loseLife'; who: PlayerRef; whoRef?: Ref; n: Quantity }            // CR 119
   /** "Each opponent sacrifices a creature": the player chooses what (CR 701.21). */
-  | { op: 'playerSacrifices'; who: PlayerRef; whoRef?: Ref; filter: ObjectFilter; n: Quantity }
+  | { op: 'playerSacrifices'; who: PlayerRef; whoRef?: Ref; filter: ObjectFilter; n: Quantity;
+      /** "sacrifices all creatures they control": every one that fits, whatever n says; nothing is chosen. */
+      all?: true }
   /**
    * A payment inside an effect (CR 118.12). The player may pay cost: if they do, then is carried
    * out, otherwise otherwise is ("you may pay {2}. If you do, ..."; "... unless that player pays {1}").
@@ -142,8 +148,11 @@ export type StepIR =
   | { op: 'dig'; who: PlayerRef; n: Quantity; take: Quantity; filter?: ObjectFilter; to: 'hand' | 'battlefield'; rest: 'bottom' | 'top' | 'graveyard'; reveal?: true;
       /** Only the cards taken are revealed ("Look at ... You may reveal a creature card from among them"); reveal shows them all. */
       revealTaken?: true }
-  /** Exile the top n cards of a library; who may play them for the duration ("impulse draw"). */
-  | { op: 'impulse'; who: PlayerRef; n: Quantity; dur: 'untilEOT' | 'untilYourNextTurn' }
+  /**
+   * Exile the top n cards of a library; who may play them for the duration ("impulse draw").
+   * untilEndOfYourNextTurn: through the cleanup step of that player's next turn (CR 611.2b, 514.2).
+   */
+  | { op: 'impulse'; who: PlayerRef; n: Quantity; dur: 'untilEOT' | 'untilYourNextTurn' | 'untilEndOfYourNextTurn' }
   /** A rule change made by a resolving effect for a while (CR 611.2): "can't block this turn". */
   | { op: 'rule'; what: Ref; rule: 'cantBlock' | 'cantAttack' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap'; dur: Duration | 'nextUntap' }
   /** CR 701.27. */
@@ -172,7 +181,9 @@ export type StepIR =
   | { op: 'goad'; what: Ref }                                                             // CR 701.15
   | { op: 'search'; who: PlayerRef; filter: ObjectFilter; to: ZoneName; n: Quantity; reveal?: true; tapped?: true }   // CR 701.23
   | { op: 'shuffle'; who: PlayerRef }                                                     // CR 701.24
-  | { op: 'move'; what: Ref; to: ZoneName; pos?: 'top' | 'bottom'; tapped?: true; transformed?: true; under?: 'you' | 'owner'; counters?: { kind: string; n: number } }   // any other zone change
+  | { op: 'move'; what: Ref; to: ZoneName; pos?: 'top' | 'bottom'; tapped?: true; transformed?: true; under?: 'you' | 'owner'; counters?: { kind: string; n: number };
+      /** "onto the battlefield tapped and attacking": during its controller's combat it enters attacking (CR 508.4). */
+      attacking?: true }   // any other zone change
   | { op: 'addMana'; choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; restriction?: SpendRestrictionIR;
       /** "n mana in any combination of colors": each of the n is chosen on its own among the choices (CR 106.1). */
       combination?: true;
@@ -195,6 +206,8 @@ export type StepIR =
   /**
    * "Target opponent chooses a creature they control": that player picks n of their own permanents
    * as the effect resolves (CR 608.2d); the instructions after it speak of "it" or "them".
+   * With filter.zone 'hand' the choice is among the cards in that player's hand, asked in private
+   * ("put a land card from your hand onto the battlefield").
    */
   | { op: 'chooses'; who: PlayerRef; whoRef?: Ref; filter: ObjectFilter; n: Quantity }
   /** whenYouDo: a reflexive triggered ability (CR 603.12), put on the stack when the player did it. */

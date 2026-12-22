@@ -54,12 +54,16 @@ export function discard(run: Run, step: CountStep, answers: Answer[] | null): Ou
   const n = whole(quantity(run, step.n));
   if (n === null) return MANUAL('Discard the cards (the engine could not work out how many).');
   const seats = players(run, step.who, step.whoRef);
+  // "Discard a black card": only the cards of the hand that fit.
+  const only = step.op === 'discard' ? step.filter : undefined;
+  const handOf = (seat: Seat): ObjId[] => (only === undefined ? [...zoneList(state, 'hand', seat)]
+    : allChars(state, run.lib, 'hand').filter((d) => d.owner === seat && matchBody(state, { ...only, controller: 'any' }, d, seat, run.self)).map((d) => d.id));
   if (!answers) {
     // CR 701.9a, 101.4a: each player chooses in secret, all at once.
     const prompts: Prompt[] = [];
     const asked: Seat[] = [];
     for (const seat of seats) {
-      const hand = [...zoneList(state, 'hand', seat)];
+      const hand = handOf(seat);
       if (hand.length <= n || n === 0) continue;
       asked.push(seat);
       prompts.push(makePrompt(state, {
@@ -76,7 +80,7 @@ export function discard(run: Run, step: CountStep, answers: Answer[] | null): Ou
   const asked = Array.isArray(memo.scr) ? (memo.scr as Seat[]) : [];
   const all: ObjId[] = [];
   for (const seat of seats) {
-    const hand = [...zoneList(state, 'hand', seat)];
+    const hand = handOf(seat);
     const k = asked.indexOf(seat);
     let chosen = k >= 0 ? chosenOf(answers, k).filter((id) => hand.includes(id)) : [];
     chosen = [...new Set(chosen)];

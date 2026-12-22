@@ -643,8 +643,11 @@ export interface RuleEffect {
   objs: ObjId[];
   /** Who made it; for 'mayPlay', who may play the cards. */
   controller: Seat;
-  /** nextUntap: ends once the untap step it speaks of has passed. */
-  duration: EffectDuration | 'nextUntap';
+  /**
+   * nextUntap: ends once the untap step it speaks of has passed. untilEndOfYourNextTurn: ends in
+   * the cleanup step of the controller's first turn after the one it was made in (CR 611.2b, 514.2).
+   */
+  duration: EffectDuration | 'nextUntap' | 'untilEndOfYourNextTurn';
   createdTurn: number;
 }
 
