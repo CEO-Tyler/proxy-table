@@ -265,6 +265,8 @@ export function condition(state: GameState, lib: CardLibrary, c: ConditionIR, ct
     case 'result': case 'dealtThisWay': case 'spentFrom': return null;
     // CR 702.33d-e: the spell itself, or the permanent it became; of anything else it is not said.
     case 'kicked': return ctx.source === null ? null : wasKicked(findObject(state, ctx.source));
+    // CR 702.138c: the permanent was cast for its escape cost (stack.ts marks it as it enters).
+    case 'escaped': return ctx.source === null ? null : (findObject(state, ctx.source)?.designations ?? []).includes('escaped');
     case 'manual': return null;
   }
 }
@@ -315,6 +317,8 @@ interface Fact {
   from?: ZoneName;
   /** With from: whose zone that was (the owner of the card). */
   zoneOwner?: Seat;
+  /** For a cast: the object whose ability or effect let the card be cast (StackData.way.via). */
+  via?: ObjId;
   /** For counters put or removed: their kind. */
   counter?: string;
   /** For counters removed: how many of that kind the object had left afterwards. */
@@ -500,8 +504,11 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null, around: Arou
     case 'cast': {
       const subject = find(b.obj);
       // Where it was cast from (CR 601.2a), for "cast a spell from exile".
-      const from = findObject(around.state, b.obj)?.stack?.castFrom ?? undefined;
-      return [{ ...base, ev: 'cast', subject, player: b.controller, bindings: { it: { obj: b.obj }, player: { player: b.controller } }, ...(from === undefined ? {} : { from, zoneOwner: subject?.owner ?? b.controller }) }];
+      const cast = findObject(around.state, b.obj)?.stack;
+      const from = cast?.castFrom ?? undefined;
+      // Who let it be cast from there, for "a spell cast this way" (castWays.ts).
+      const via = cast?.way?.via;
+      return [{ ...base, ev: 'cast', subject, player: b.controller, bindings: { it: { obj: b.obj }, player: { player: b.controller } }, ...(from === undefined ? {} : { from, zoneOwner: subject?.owner ?? b.controller }), ...(via === undefined ? {} : { via }) }];
     }
     case 'activate': {
       // CR 602.2b: the ability is activated; the event is about its source, as it is or last was.
@@ -639,6 +646,8 @@ export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ct
   }
   if (when.from && (fact.from === undefined || !when.from.includes(fact.from))) return false;
   if (when.fromWhose === 'your' && fact.zoneOwner !== ctx.controller) return false;
+  // "Whenever you cast a spell this way": only by a permission this ability's source gave.
+  if (when.thisWay && (ctx.source === null || fact.via !== ctx.source)) return false;
   if (when.noncombat && fact.combat) return false;
   if (when.counter !== undefined && fact.counter !== when.counter) return false;
   if (when.last && fact.left !== 0) return false;

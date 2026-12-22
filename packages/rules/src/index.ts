@@ -45,6 +45,15 @@ export { eventsFor } from './view.js';
 /** isAutomatic(ability): whether the engine carries out the whole ability with nothing left to resolve by hand. effects.ts. */
 export { isAutomatic } from './effects.js';
 
+/**
+ * castDuringResolution(state, lib, seat, card, { free, via }, resume, declined): casts a card while a
+ * spell or ability resolves (CR 608.2g), with or without paying its mana cost; castNowProblem says
+ * why it cannot be. castWays lists the ways a card may be cast now (CR 601.2b, 118.9). casting.ts, castWays.ts.
+ */
+export { castDuringResolution, castNowProblem } from './casting.js';
+export { castWays, grantCast, seenTopCards } from './castWays.js';
+export type { WayOption } from './castWays.js';
+
 /** checkDeck(lib, deck): the deck-building warnings of a Commander deck (CR 903.5, 702.124). commander.ts. */
 export { checkDeck } from './commander.js';
 

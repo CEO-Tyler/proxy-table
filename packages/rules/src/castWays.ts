@@ -1,0 +1,385 @@
+// Ways to cast a card (CR 601.2a-b, 601.3, 118.8, 118.9, 305.1): where a card may be cast or played
+// from besides the hand, and what may be paid for it instead of, or on top of, its mana cost.
+//
+// One mechanism for all of them. A PERMISSION lets a player cast (or play) a card from a zone:
+// the hand and the command zone by the rules (CR 601.2a, 903.8); a graveyard by flashback (CR
+// 702.34) or escape (CR 702.138) or the card's own "you may cast ~ from your graveyard"; a
+// graveyard or the top of a library by a static ability on the battlefield (RuleModIR castFrom);
+// any zone by a resolved effect that named the cards (RuleEffect 'mayPlay': "you may play them this
+// turn", "you may cast that card this turn"). A WAY is a permission with what is paid: the mana
+// cost, an alternative cost (only one for a spell, CR 118.9a), or nothing in its place ("without
+// paying its mana cost", itself an alternative cost). Additional costs, cost changes and the
+// commander tax apply to every way (CR 118.9d, 601.2f, 903.8).
+//
+// casting.ts asks here which ways a card has (castWays), offers the card when one of them can be
+// paid, and, when there are several, asks which as the spell is cast (CR 601.2b) with the 'way'
+// task, the same kind of question kicker.ts asks. The way chosen is kept on the spell
+// (StackData.way): costs.ts takes the cost from it, the pay prompt names it (wayNotes), stack.ts
+// reads flashback and escape from it, and triggers.ts reads who gave the permission ("a spell
+// cast this way").
+//
+// Hidden information (CR 401.2, 401.5): the top card of a library is offered only to a player who
+// may see it, by a reveal or by "you may look at the top card of your library any time"
+// (seenTopCards, which view.ts uses for what that seat is shown, and nobody else).
+import type { CostSymbol } from '@proxytable/shared';
+import { ask, makePrompt, takeAnswers } from './agenda.js';
+import { chars } from './characteristics.js';
+import { clone } from './clone.js';
+import { canPay } from './costs.js';
+import type { AbilityIR, CostIR, ObjectFilter, RuleModIR } from './ir.js';
+import { matchBody } from './layers.js';
+import type { CardLibrary } from './library.js';
+import { newId } from './rng.js';
+import { ruleBoard } from './rules.js';
+import type { CastWay, Derived, GameObject, GameState, ObjId, RuleEffect, Seat, Task, ZoneName } from './state.js';
+import { findObject, isCommander, objectsIn, zoneList } from './state.js';
+import { costText } from './text/explain.js';
+import { condition } from './triggers.js';
+
+/** One way a card can be cast now. way null: the ordinary way, its mana cost from where cards are cast. */
+export interface WayOption { way: CastWay | null; text: string }
+
+type CastFrom = Extract<RuleModIR, { k: 'castFrom' }>;
+
+function playerMatches(who: string, controller: Seat, seat: Seat): boolean {
+  if (who === 'you') return controller === seat;
+  if (who === 'eachOpponent') return controller !== seat;
+  return who === 'eachPlayer';
+}
+
+/** Whether a card fits the description of a permission, wherever the card is ("creature spells", "lands"). */
+function fits(state: GameState, f: ObjectFilter, d: Derived, controller: Seat, source: ObjId): boolean {
+  const { zone: _zone, ...rest } = f;
+  if (rest.nameIsSelf) return d.id === source;
+  return matchBody(state, rest, d, controller, source);
+}
+
+/** The top card of a seat's library, or null (CR 401.1). */
+function topCard(state: GameState, seat: Seat): ObjId | null {
+  const list = zoneList(state, 'library', seat);
+  return list[list.length - 1] ?? null;
+}
+
+/**
+ * The cards on top of libraries that seat may look at by "you may look at the top card of your
+ * library any time" (CR 401.5): the top card of each player the ability's who names, for the
+ * controller of the permanent that says so, and for nobody else.
+ */
+export function seenTopCards(state: GameState, lib: CardLibrary, seat: Seat | null): ObjId[] {
+  if (seat === null || seat < 0 || seat >= state.seats || state.zones.battlefield.length === 0) return [];
+  const out: ObjId[] = [];
+  for (const m of ruleBoard(state, lib).mods) {
+    if (m.rule.k !== 'lookAtTop' || m.src.controller !== seat || m.rule.who !== 'you') continue;
+    const top = topCard(state, seat);
+    if (top !== null && !out.includes(top)) out.push(top);
+  }
+  return out;
+}
+
+/** Whether seat may know which card this card of a hidden zone is (CR 401.2, 401.5, 701.20). */
+function seesHidden(state: GameState, lib: CardLibrary, seat: Seat, obj: GameObject): boolean {
+  return obj.revealedTo === 'all' || obj.revealedTo.includes(seat) || seenTopCards(state, lib, seat).includes(obj.id);
+}
+
+/** The effects in force that let seat play this very object (RuleEffect 'mayPlay'). */
+function grants(state: GameState, seat: Seat, id: ObjId): RuleEffect[] {
+  return state.ruleEffects.filter((e) => e.rule === 'mayPlay' && e.controller === seat && e.objs.includes(id));
+}
+
+/** The static abilities on the battlefield that let seat cast or play this card from where it is. */
+function staticsFor(state: GameState, lib: CardLibrary, seat: Seat, obj: GameObject, d: Derived): { rule: CastFrom; src: ObjId }[] {
+  const zone = obj.zone;
+  if (zone !== 'graveyard' && zone !== 'library' && zone !== 'exile') return [];
+  if (obj.owner !== seat) return [];
+  // CR 401.5: of a library only its top card, and only for a player who may see it.
+  if (zone === 'library' && (topCard(state, seat) !== obj.id || !seesHidden(state, lib, seat, obj))) return [];
+  const out: { rule: CastFrom; src: ObjId }[] = [];
+  for (const m of ruleBoard(state, lib).mods) {
+    if (m.rule.k !== 'castFrom' || m.rule.zone !== zone || !playerMatches(m.rule.who, m.src.controller, seat)) continue;
+    if (fits(state, m.rule.cards, d, seat, m.src.id)) out.push({ rule: m.rule, src: m.src.id });
+  }
+  return out;
+}
+
+/** The card's own "You may cast ~ from your graveyard" (a static ability that works there, CR 113.6). */
+function ownZoneRule(obj: GameObject, abilities: readonly AbilityIR[]): boolean {
+  return abilities.some((a) => a.kind === 'static' && a.zone === obj.zone && a.mods.some((m) => 'rule' in m && m.rule.k === 'castFrom' && m.rule.zone === obj.zone && m.rule.cards.nameIsSelf === true));
+}
+
+/** plain: from the hand or the command zone, where the rules let a card be cast with nothing said (CR 601.2a, 903.8). */
+interface Permission { via?: ObjId; free?: true; less?: CostSymbol[]; plain?: true }
+
+const WORDS: Record<string, string> = { flashback: 'flashback', escape: 'escape', spectacle: 'spectacle', alternative: 'alternative' };
+
+function altWay(tag: string, cost: CostIR, p: Permission): WayOption {
+  const way: CastWay = { cost: 'alt', alt: clone(cost), tag, label: 'for its ' + (WORDS[tag] ?? tag) + ' cost, ' + costText(cost) + ', rather than its mana cost' };
+  if (p.via !== undefined) way.via = p.via;
+  if (p.less) way.less = clone(p.less);
+  return { way, text: 'Pay its ' + (WORDS[tag] ?? tag) + ' cost ' + costText(cost) + ' rather than its mana cost' };
+}
+
+/**
+ * Every way seat could cast this card now, as the face whose values d and abilities are: by
+ * where it is and who allows that, and by what may be paid (CR 601.2a-b, 118.9). Timing, rules
+ * that forbid and whether it can be paid are the caller's (casting.castProblem, playableActions).
+ * noManaCost: the face has no mana cost (CR 202.1b), which nobody can pay (CR 118.6); only a way
+ * with another cost is left then. The ordinary way, when there is one, comes first.
+ */
+export function castWays(state: GameState, lib: CardLibrary, seat: Seat, obj: GameObject, d: Derived, abilities: readonly AbilityIR[], manaCost: readonly CostSymbol[], noManaCost: boolean): WayOption[] {
+  const out: WayOption[] = [];
+  if (obj.kind !== 'card' || obj.owner !== seat) return out;
+  const zone = obj.zone;
+  const perms: Permission[] = [];
+  if (zone === 'hand' || (zone === 'command' && isCommander(state, obj))) perms.push({ plain: true });
+  else {
+    if (zone === 'graveyard') {
+      // CR 702.34a flashback, 702.138a escape: each is its own permission and its own cost.
+      for (const a of abilities) {
+        if (a.kind === 'keyword' && (a.kw === 'flashback' || a.kw === 'escape') && a.cost) out.push(altWay(a.kw, a.cost, {}));
+      }
+    }
+    if (ownZoneRule(obj, abilities)) perms.push({ via: obj.id });
+    for (const s of staticsFor(state, lib, seat, obj, d)) perms.push({ via: s.src });
+    for (const e of grants(state, seat, obj.id)) {
+      const p: Permission = {};
+      if (e.cast?.source !== undefined) p.via = e.cast.source;
+      if (e.cast?.free) p.free = true;
+      if (e.cast?.less) p.less = e.cast.less;
+      perms.push(p);
+    }
+  }
+  for (const p of perms) {
+    if (p.free) {
+      // CR 118.9: "without paying its mana cost" is an alternative cost, so no other may be chosen with it (CR 118.9a).
+      const way: CastWay = { cost: 'free', label: 'without paying its mana cost' };
+      if (p.via !== undefined) way.via = p.via;
+      out.push({ way, text: 'Cast it without paying its mana cost' });
+      continue;
+    }
+    if (!noManaCost) {
+      const text = 'Pay its mana cost ' + costText({ mana: [...manaCost], parts: [] });
+      if (p.plain) out.push({ way: null, text });
+      else {
+        // Said on the spell even with nothing more to say: a card with flashback cast from the graveyard by another permission is not exiled (CR 702.34a).
+        const way: CastWay = { cost: 'normal', label: p.less ? 'cast this way: ' + costText({ mana: p.less, parts: [] }) + ' less' : '' };
+        if (p.via !== undefined) way.via = p.via;
+        if (p.less) way.less = clone(p.less);
+        out.push({ way, text });
+      }
+    }
+    // The card's own alternative costs, with their conditions (CR 118.9, 702.137a).
+    for (const a of abilities) {
+      if (a.kind === 'keyword' && a.kw === 'spectacle' && a.cost) {
+        // CR 702.137a: only if an opponent lost life this turn.
+        if (condition(state, lib, { c: 'happened', what: 'lifeLost', who: 'opponent' }, { controller: seat, source: obj.id }) === true) out.push(altWay('spectacle', a.cost, p));
+      } else if (a.kind === 'static') {
+        for (const m of a.mods) {
+          if (!('rule' in m) || m.rule.k !== 'altCost') continue;
+          if (m.rule.from !== undefined && m.rule.from !== zone) continue;
+          // A condition the engine cannot judge offers nothing: the players pay by hand (a fix).
+          if (m.rule.cond && condition(state, lib, m.rule.cond, { controller: seat, source: obj.id }) !== true) continue;
+          if (a.cond && condition(state, lib, a.cond, { controller: seat, source: obj.id }) !== true) continue;
+          out.push(altWay('alternative', m.rule.cost, p));
+        }
+      }
+    }
+  }
+  // The same way by two permissions is one way; the ordinary one first.
+  const seen = new Set<string>();
+  const unique = out.filter((o) => { const k = JSON.stringify(o.way); if (seen.has(k)) return false; seen.add(k); return true; });
+  return [...unique.filter((o) => o.way === null), ...unique.filter((o) => o.way !== null)];
+}
+
+/** Whether anything at all could let seat cast or play this card from where it is: the quick question before the exact one. */
+export function zonePermits(state: GameState, lib: CardLibrary, seat: Seat, obj: GameObject): boolean {
+  if (obj.kind !== 'card' || obj.owner !== seat) return false;
+  if (obj.zone === 'hand') return true;
+  if (obj.zone === 'command') return isCommander(state, obj);
+  if (obj.zone === 'stack' || obj.zone === 'battlefield') return false;
+  // CR 401.2, 401.5: of a library only the top card, and only for a player who may see it: a card
+  // this player may not see is refused the same way whatever it is, so the refusal says nothing of it.
+  if (obj.zone === 'library' && (topCard(state, seat) !== obj.id || !seesHidden(state, lib, seat, obj))) return false;
+  if (grants(state, seat, obj.id).length > 0) return true;
+  const d = chars(state, lib, obj.id);
+  const abilities = d.abilities.map((a) => a.ir);
+  if (obj.zone === 'graveyard' && abilities.some((a) => a.kind === 'keyword' && (a.kw === 'flashback' || a.kw === 'escape'))) return true;
+  if (ownZoneRule(obj, abilities)) return true;
+  return ruleBoard(state, lib).mods.some((m) => m.rule.k === 'castFrom' && m.rule.zone === obj.zone && playerMatches(m.rule.who, m.src.controller, seat));
+}
+
+/**
+ * Whether seat may play this land card from where it is (CR 305.1, 116.2a): from the hand, by an
+ * effect that says "play" of this very card, or by a static ability that lets lands be played
+ * from that zone ("you may play lands from your graveyard", "play cards from the top of your library").
+ */
+export function mayPlayLandFrom(state: GameState, lib: CardLibrary, seat: Seat, obj: GameObject, d: Derived): boolean {
+  if (obj.kind !== 'card' || obj.owner !== seat) return false;
+  if (obj.zone === 'hand') return true;
+  if (grants(state, seat, obj.id).some((e) => !e.cast?.spellsOnly)) return true;
+  return staticsFor(state, lib, seat, obj, d).some((s) => s.rule.play === true || (s.rule.cards.types ?? []).includes('land'));
+}
+
+/** CR 601.3b: a static ability lets seat cast this spell as though it had flash. */
+export function flashPermitted(state: GameState, lib: CardLibrary, seat: Seat, d: Derived): boolean {
+  if (state.zones.battlefield.length === 0) return false;
+  return ruleBoard(state, lib).mods.some((m) => m.rule.k === 'flashFor' && playerMatches(m.rule.who, m.src.controller, seat) && fits(state, m.rule.spells, d, seat, m.src.id));
+}
+
+/** The cards outside the hand and the command zone that seat might cast or play now (casting.playableActions asks each exactly). */
+export function castableElsewhere(state: GameState, lib: CardLibrary, seat: Seat): GameObject[] {
+  const out: GameObject[] = [];
+  const mods = state.zones.battlefield.length === 0 ? [] : ruleBoard(state, lib).mods.filter((m): m is typeof m & { rule: CastFrom } => m.rule.k === 'castFrom' && playerMatches(m.rule.who, m.src.controller, seat));
+  const yard = mods.some((m) => m.rule.zone === 'graveyard');
+  for (const o of objectsIn(state, 'graveyard', seat)) {
+    if (yard || grants(state, seat, o.id).length > 0) { out.push(o); continue; }
+    const abilities = chars(state, lib, o.id).abilities.map((a) => a.ir);
+    if (abilities.some((a) => a.kind === 'keyword' && (a.kw === 'flashback' || a.kw === 'escape')) || ownZoneRule(o, abilities)) out.push(o);
+  }
+  const exiled = mods.some((m) => m.rule.zone === 'exile');
+  for (const o of objectsIn(state, 'exile')) if (o.owner === seat && (exiled || grants(state, seat, o.id).length > 0)) out.push(o);
+  const top = topCard(state, seat);
+  const topObj = top === null ? undefined : findObject(state, top);
+  // CR 401.2: never a card of the library that seat may not see, not even as an offer.
+  if (topObj && (mods.some((m) => m.rule.zone === 'library') || grants(state, seat, topObj.id).length > 0) && seesHidden(state, lib, seat, topObj)) out.push(topObj);
+  return out;
+}
+
+/** What a way has its caster pay before additional costs, tax and cost changes: mana and other parts (CR 118.9, 601.2f). */
+export function wayCost(way: CastWay | null | undefined, manaCost: readonly CostSymbol[]): CostIR {
+  if (way && way.cost === 'alt' && way.alt) return clone(way.alt);
+  // CR 118.9: nothing is paid in place of the mana cost; that is a cost of no mana, not an unpayable one.
+  if (way && way.cost === 'free') return { mana: [], parts: [] };
+  return { mana: clone([...manaCost]), parts: [] };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The question which way (CR 601.2b)
+// ---------------------------------------------------------------------------------------------
+
+/** The task that asks which way the spell is cast: only with two or more ways. options are kept in the task (the card has left its zone by then). */
+export function wayTask(spell: ObjId, options: readonly WayOption[]): Task | null {
+  if (options.length < 2) return null;
+  return { k: 'custom', module: 'casting', name: 'way', stage: 0, memo: { obj: spell, options: clone(options) as unknown as import('./state.js').Json } };
+}
+
+/** Whether a queued task is a question of castWays.ts about this spell (casting.abandonCast drops it with the cast). */
+export function isWayTask(t: Task | undefined, obj: ObjId): boolean {
+  return t !== undefined && t.k === 'custom' && t.module === 'casting' && (t.name === 'way' || t.name === 'extra') && t.memo.obj === obj;
+}
+
+/** The 'way' task: one choice among the ways, the first (the ordinary way when there is one) as the default. */
+export function runWay(state: GameState, _lib: CardLibrary, t: Task): void {
+  const id = typeof t.memo.obj === 'string' ? t.memo.obj : '';
+  const obj = findObject(state, id);
+  const st = obj?.stack;
+  if (!obj || !st || state.casting?.obj !== id) {
+    if (state.pending !== null && t.stage > 0) state.pending = null;
+    return;
+  }
+  const options = (Array.isArray(t.memo.options) ? t.memo.options : []) as unknown as WayOption[];
+  if (t.stage >= 1) {
+    const answer = takeAnswers(state).answers[0];
+    const picked = answer?.k === 'modes' ? options[answer.modes[0] ?? 0] : undefined;
+    const way = (picked ?? options[0])?.way ?? null;
+    if (way) st.way = clone(way); else delete st.way;
+    return;
+  }
+  if (options.length < 2) return;
+  const prompt = makePrompt(state, {
+    seat: obj.controller, for: obj.id, title: 'choosing how to cast a spell',
+    body: { k: 'modes', min: 1, max: 1, texts: options.map((o) => o.text) },
+    default: { k: 'modes', modes: [0] },
+  });
+  ask(state, prompt, { ...t, stage: 1 });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Optional additional costs (CR 118.8, 601.2b): "As an additional cost to cast this spell, you may ..."
+// ---------------------------------------------------------------------------------------------
+
+/** The optional additional costs of a spell, in the order its abilities list them. */
+export function optionalCosts(state: GameState, lib: CardLibrary, id: ObjId): CostIR[] {
+  const out: CostIR[] = [];
+  for (const a of chars(state, lib, id).abilities) {
+    if (a.ir.kind !== 'static') continue;
+    for (const m of a.ir.mods) if ('rule' in m && m.rule.k === 'additionalCost' && m.rule.optional) out.push(m.rule.cost);
+  }
+  return out;
+}
+
+/** The task that asks whether the optional additional costs are paid, or null for a spell with none the engine can pay. */
+export function extraTask(state: GameState, lib: CardLibrary, spell: ObjId): Task | null {
+  const all = optionalCosts(state, lib, spell);
+  if (all.length === 0 || !all.every((c) => c.parts.every((p) => p.k !== 'unread'))) return null;
+  // Asked only when one of them could be paid at all: a cost that cannot be paid cannot be chosen (CR 601.2b, 118.3).
+  const caster = findObject(state, spell)?.controller;
+  if (caster === undefined || !all.some((c) => canPay(state, lib, caster, c, spell))) return null;
+  return { k: 'custom', module: 'casting', name: 'extra', stage: 0, memo: { obj: spell } };
+}
+
+/** The 'extra' task: yes or no for one optional additional cost, a choice among several. No is always possible, and is the default. */
+export function runExtra(state: GameState, lib: CardLibrary, t: Task): void {
+  const id = typeof t.memo.obj === 'string' ? t.memo.obj : '';
+  const obj = findObject(state, id);
+  const st = obj?.stack;
+  if (!obj || !st || state.casting?.obj !== id) {
+    if (state.pending !== null && t.stage > 0) state.pending = null;
+    return;
+  }
+  const all = optionalCosts(state, lib, id);
+  if (t.stage >= 1) {
+    const answer = takeAnswers(state).answers[0];
+    if (answer?.k === 'yesNo') st.extras = answer.yes ? [0] : [];
+    else if (answer?.k === 'modes') st.extras = [...new Set(answer.modes)].filter((i) => i >= 0 && i < all.length).sort((a, b) => a - b);
+    else st.extras = [];
+    return;
+  }
+  if (all.length === 0) return;
+  const name = chars(state, lib, id).name;
+  const first = all[0] as CostIR;
+  const prompt = all.length === 1
+    ? makePrompt(state, {
+      seat: obj.controller, for: obj.id, title: 'deciding whether to pay an additional cost',
+      body: { k: 'yesNo', text: 'Additional cost: ' + costText(first) + ' as you cast ' + name + '? It is added to what the spell costs.' },
+      default: { k: 'yesNo', yes: false },
+    })
+    : makePrompt(state, {
+      seat: obj.controller, for: obj.id, title: 'choosing which additional costs to pay',
+      body: { k: 'modes', min: 0, max: all.length, texts: all.map((c) => 'Additional cost: ' + costText(c)) },
+      default: { k: 'modes', modes: [] },
+    });
+  ask(state, prompt, { ...t, stage: 1 });
+}
+
+/** What the pay prompt says of how the spell is cast (PromptBody pay.changes), or nothing. */
+export function wayNotes(state: GameState, lib: CardLibrary, obj: GameObject | undefined): string[] {
+  const st = obj?.stack;
+  if (!obj || !st || st.kind !== 'spell') return [];
+  const out: string[] = [];
+  if (st.way && st.way.label !== '') out.push(st.way.label);
+  const chosen = st.extras ?? [];
+  if (chosen.length > 0) {
+    const all = optionalCosts(state, lib, obj.id);
+    for (const i of chosen) if (all[i]) out.push('additional cost: ' + costText(all[i] as CostIR));
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Permissions made by resolved effects
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Lets seat play (cast, and unless spellsOnly play as lands) these very objects for a while: "you
+ * may play them this turn", "you may cast that card this turn" (CR 611.2). The permission is the
+ * objects': a card that changes zones is a new object without it (CR 400.7).
+ */
+export function grantCast(state: GameState, objs: readonly ObjId[], seat: Seat, duration: RuleEffect['duration'], cast: NonNullable<RuleEffect['cast']> = {}): void {
+  if (objs.length === 0) return;
+  const e: RuleEffect = { id: newId(state, 'r', (id) => state.ruleEffects.some((x) => x.id === id)), rule: 'mayPlay', objs: [...objs], controller: seat, duration, createdTurn: state.turn.number };
+  if (Object.keys(cast).length > 0) e.cast = clone(cast);
+  state.ruleEffects.push(e);
+}
+
+/** Whether zone is one whose cards only some players may see (CR 400.2). */
+export const hiddenZone = (zone: ZoneName): boolean => zone === 'hand' || zone === 'library';

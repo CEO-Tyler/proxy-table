@@ -50,7 +50,9 @@ export const STAGE4_KEYWORDS = [
  * keywordEnters.ts (riot's choice, vanishing's counters) and kicker.ts. rampage, renown and
  * vanishing take n (vanishing may have none, CR 702.63b); kicker takes a cost.
  */
-export const MORE_KEYWORDS = ['riot', 'melee', 'rampage', 'renown', 'vanishing', 'kicker'] as const;
+export const MORE_KEYWORDS = ['riot', 'melee', 'rampage', 'renown', 'vanishing', 'kicker',
+  // Alternative costs with a condition (castWays.ts): both take a cost.
+  'spectacle', 'escape'] as const;
 export const KEYWORD_IDS: readonly KeywordId[] = [...STAGE1_KEYWORDS, ...STAGE4_KEYWORDS, ...MORE_KEYWORDS];
 export type Stage1Keyword = (typeof STAGE1_KEYWORDS)[number];
 export type Stage4Keyword = (typeof STAGE4_KEYWORDS)[number];
@@ -198,7 +200,24 @@ export type StepIR =
    * Exile the top n cards of a library; who may play them for the duration ("impulse draw").
    * untilEndOfYourNextTurn: through the cleanup step of that player's next turn (CR 611.2b, 514.2).
    */
-  | { op: 'impulse'; who: PlayerRef; n: Quantity; dur: 'untilEOT' | 'untilYourNextTurn' | 'untilEndOfYourNextTurn' }
+  | { op: 'impulse'; who: PlayerRef; n: Quantity; dur: 'untilEOT' | 'untilYourNextTurn' | 'untilEndOfYourNextTurn';
+      /** "You may play that card without paying its mana cost" (CR 118.9). */
+      free?: true;
+      /** "Spells you cast this way cost {2} less to cast" (CR 601.2f). */
+      less?: CostSymbol[] }
+  /**
+   * A permission to cast (play: or play, lands too) the cards what names, for a while (CR 601.2a,
+   * 601.3, 305.1): "you may cast that card this turn", "for as long as it remains exiled"
+   * ('permanent': the permission is the object's, and a card that changes zones is a new object,
+   * CR 400.7). free: without paying its mana cost (CR 118.9). Only the controller's own cards.
+   */
+  | { op: 'mayCast'; what: Ref; dur: 'untilEOT' | 'untilYourNextTurn' | 'untilEndOfYourNextTurn' | 'permanent'; play?: true; free?: true }
+  /**
+   * "You may cast that card without paying its mana cost": the controller casts one of the cards
+   * what names while this effect resolves (CR 608.2g: timing by card type does not matter), or does
+   * not when optional. The spell is "it" afterwards; "if you do" after it is the condition couldNot.
+   */
+  | { op: 'castNow'; what: Ref; free?: true; optional?: true }
   /** A rule change made by a resolving effect for a while (CR 611.2): "can't block this turn". */
   | { op: 'rule'; what: Ref; rule: 'cantBlock' | 'cantAttack' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap'
       /** Its activated abilities can't be activated, mana abilities included (detain, CR 701.35a, 605.1a). */
@@ -585,6 +604,8 @@ export type ConditionIR =
   | { c: 'result'; of: ResultOf; filter?: ObjectFilter; n?: [Comparison, number]; paid?: true }
   /** "If an opponent is dealt 6 or more damage this way": one such player was, by the damage instruction before (CR 120.3). */
   | { c: 'dealtThisWay'; who: 'anOpponent' | 'aPlayer' | 'you'; n: [Comparison, number] }
+  /** "unless it escaped" (CR 702.138c): said of the permanent itself; it was cast from a graveyard for its escape cost. */
+  | { c: 'escaped' }
   /** "If you spent mana from a Treasure to activate this ability": mana that such a permanent produced paid for it (CR 106.4, 601.2h). of as in Quantity spent. */
   | { c: 'spentFrom'; filter: ObjectFilter; of: 'this' | 'source' }
   /**
@@ -686,6 +707,8 @@ export interface TriggerIR {
    */
   of?: PlayerRef;
   seat?: number;
+  /** For a cast: only a spell cast by a permission the source of this ability gave ("whenever you cast a spell from exile this way"; StackData.way.via). */
+  thisWay?: true;
 }
 
 /** What a static ability does: a characteristic change in one layer (CR 613.1), or a rule change (CR 613.11). */
@@ -761,11 +784,25 @@ export type RuleModIR =
    */
   | { k: 'lifeCantChange'; who: PlayerRef; only?: 'gain' | 'lose'; exceptCombatDamage?: true }
   | { k: 'maxHandSize'; who: PlayerRef; n: number | null }                              // CR 402.2; null is no maximum
-  | { k: 'castFrom'; zone: ZoneName; cards: ObjectFilter; who: PlayerRef }
+  /**
+   * "You may cast creature spells from the top of your library", "you may play lands from your
+   * graveyard" (CR 601.2a, 601.3, 305.1): zone 'library' is its top card only. play: "play", so a
+   * land that fits may be played from there too (a filter that names lands says so by itself).
+   */
+  | { k: 'castFrom'; zone: ZoneName; cards: ObjectFilter; who: PlayerRef; play?: true }
+  /** "You may cast creature spells as though they had flash" (CR 601.3b). */
+  | { k: 'flashFor'; spells: ObjectFilter; who: PlayerRef }
+  /** "You may look at the top card of your library any time" (CR 401.5): only those players see it (view.ts). */
+  | { k: 'lookAtTop'; who: PlayerRef }
+  /**
+   * On the card itself: "You may cast ~ for {W}{U} if ..." (CR 118.9): a cost that may be paid
+   * rather than the mana cost while cond holds, from the zone from when said.
+   */
+  | { k: 'altCost'; cost: CostIR; cond?: ConditionIR; from?: ZoneName }
   /** On the spell itself (the static ability's zone is 'stack'): CR 101.2, "can't be countered". */
   | { k: 'cantBeCountered' }
-  /** On the spell itself: "As an additional cost to cast this spell, ..." (CR 601.2b, 601.2f). */
-  | { k: 'additionalCost'; cost: CostIR }
+  /** On the spell itself: "As an additional cost to cast this spell, ..." (CR 601.2b, 601.2f). optional: "you may ..." (CR 118.8), asked as the spell is cast. */
+  | { k: 'additionalCost'; cost: CostIR; optional?: true }
   /**
    * On the spell itself: "Cast this spell only if ...", "only during combat" (CR 601.3, 101.2). It
    * can't be cast while cond does not hold, or outside the steps of during (in your own turn with yourTurn).

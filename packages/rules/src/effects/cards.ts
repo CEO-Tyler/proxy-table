@@ -15,6 +15,7 @@ import type { Out, Run, StepOf } from './context.js';
 import { MANUAL, addRule, askFor, chosenOf, moveAll, players, quantity, showTo, sourceDerived, topOf, whole } from './context.js';
 import { moveNoted } from './results.js';
 import { randomizeBottom } from './looks.js';
+import { grantCast } from '../castWays.js';
 
 export function draw(run: Run, step: StepOf<'draw'>): Out {
   const { state, lib } = run;
@@ -46,7 +47,8 @@ export function impulse(run: Run, step: StepOf<'impulse'>): Out {
   const seat = players(run, step.who)[0];
   if (n === null || seat === undefined) return MANUAL('Exile the cards from the top of the library; they may be played for the time the card says.');
   const moved = moveAll(run, topOf(state, seat, n), 'exile', 'effect');
-  addRule(state, 'mayPlay', moved, seat, step.dur);
+  // What the permission says beyond "play them", and whose ability gave it ("a spell cast this way"): castWays.ts.
+  grantCast(state, moved, seat, step.dur, { ...(step.free ? { free: true as const } : {}), ...(step.less ? { less: step.less } : {}), ...(run.self !== null ? { source: run.self } : {}) });
   memo.them = moved;
   return 'next';
 }

@@ -19,7 +19,7 @@ import * as costs from './costs.js';
 import { announcedReqs, applyDivision, divisionPrompt } from './division.js';
 import { emit } from './events.js';
 import { randomModes } from './random.js';
-import type { AbilityOf, Comparison, Confidence, KeywordId, ObjectFilter, StepIR, TargetReq } from './ir.js';
+import type { AbilityIR, AbilityOf, Comparison, Confidence, KeywordId, ObjectFilter, StepIR, TargetReq } from './ir.js';
 import { minConfidence } from './ir.js';
 import type { CardLibrary } from './library.js';
 import { faceOf, getDef, isModalDfc } from './library.js';
@@ -27,7 +27,7 @@ import { manaSources } from './mana.js';
 import { activateForbidden, castForbidden, landDropsFromEffects, playLandForbidden, targetForbidden } from './playerRules.js';
 import { givePriority } from './priority.js';
 import { activationLimitProblem, castOnlyProblem, mayActivate } from './restrictions.js';
-import { extraLandDrops, mayPlayFromExile, untargetable } from './rules.js';
+import { extraLandDrops, untargetable } from './rules.js';
 import type { CardType, CastStage, Derived, GameObject, GameState, ObjId, Seat, Target, Task } from './state.js';
 import {
   cardOf, findObject, getObject, isCommander, isPlaying, isSummoningSick, livingSeats, makeMoveRequest, makeStackData, objectsIn,
@@ -38,6 +38,8 @@ import { condition } from './triggers.js';
 import { chosenModes, noModeLeft, noteModes } from './turnFacts.js';
 import * as zones from './zones.js';
 import { isKickerTask, kickerTask, runKicker, settleKicked, withKicker } from './kicker.js';
+import type { WayOption } from './castWays.js';
+import { castWays, castableElsewhere, extraTask, flashPermitted, isWayTask, mayPlayLandFrom, runExtra, runWay, wayCost, wayTask, zonePermits } from './castWays.js';
 
 const no = (reason: string): Refusal => ({ ok: false, reason, fix: null });
 
@@ -138,12 +140,10 @@ export function castProblem(state: GameState, lib: CardLibrary, seat: Seat, id: 
   if (busy !== null) return busy;
   const obj = findObject(state, id);
   if (!obj || obj.kind !== 'card' || obj.owner !== seat) return 'That is not a card you can cast.';
-  // From hand, a commander from the command zone (CR 903.8), a card with flashback from the
-  // graveyard (CR 702.34a), or a card an effect lets this player play from exile.
-  const elsewhere = (obj.zone === 'command' && isCommander(state, obj))
-    || (obj.zone === 'graveyard' && face === obj.face && chars(state, lib, id).keywords.includes('flashback'))
-    || (obj.zone === 'exile' && mayPlayFromExile(state, seat, id));
-  if (!(obj.zone === 'hand' || elsewhere)) return 'You can cast a card only from your hand, or your commander from the command zone.';
+  // From hand, a commander from the command zone (CR 903.8), or from wherever something lets this
+  // player cast it (castWays.ts): flashback and escape from the graveyard (CR 702.34a, 702.138a),
+  // a static ability ("from the top of your library"), an effect ("you may play it this turn").
+  if (!zonePermits(state, lib, seat, obj)) return 'You can cast a card only from your hand, or your commander from the command zone.';
   const wrongFace = faceProblem(state, lib, obj, face);
   if (wrongFace !== null) return wrongFace;
   const info = faceInfo(state, lib, obj, face);
@@ -151,23 +151,37 @@ export function castProblem(state: GameState, lib: CardLibrary, seat: Seat, id: 
   if (info.types.length === 0) return noCardType(info.name);
   // CR 305.9: a land is played, never cast.
   if (info.types.includes('land')) return 'A land is played, not cast.';
+  const { d, abilities } = faceChars(state, lib, obj, face, info);
+  // CR 601.2a-b, 118.9: with what it may be cast from there. No mana cost is a cost nobody can
+  // pay, not a cost of nothing (CR 118.6, 202.1b; {0} is CR 118.5): only another cost a rule
+  // gives the spell lets it be cast then (flashback, "without paying its mana cost").
+  if (castWays(state, lib, seat, obj, d, abilities, info.manaCost, info.noManaCost).length === 0) {
+    if (info.noManaCost && castWays(state, lib, seat, obj, d, abilities, info.manaCost, false).length > 0) return info.name + ' has no mana cost, so it cannot be cast by paying for it.';
+    return 'You can cast a card only from your hand, or your commander from the command zone.';
+  }
   // CR 601.3, 101.2: a rule in force that says this player can't cast it.
-  const base = chars(state, lib, id);
-  const banned = castForbidden(state, lib, seat, face === obj.face ? base : { ...base, name: info.name, types: info.types, keywords: info.keywords, manaCost: info.manaCost }, obj.zone);
+  const banned = castForbidden(state, lib, seat, d, obj.zone);
   if (banned !== null) return banned;
   // CR 601.3: the card's own "Cast this spell only if ...", "only during combat".
-  const own = cardOf(state, obj);
-  const only = castOnlyProblem(state, lib, seat, obj, info.name, face === obj.face ? base.abilities.map((a) => a.ir) : own ? faceOf(getDef(lib, own.def), face).abilities : []);
+  const only = castOnlyProblem(state, lib, seat, obj, info.name, abilities);
   if (only !== null) return only;
-  if (info.noManaCost) {
-    // CR 118.6, 202.1b: no mana cost is a cost nobody can pay, not a cost of nothing ({0}, CR
-    // 118.5). Only another cost a rule gives the spell lets it be cast: flashback (CR 118.9, 702.34a).
-    const flashback = obj.zone === 'graveyard' ? chars(state, lib, id).abilities.find((a) => a.ir.kind === 'keyword' && a.ir.kw === 'flashback')?.ir : undefined;
-    if (!(flashback && flashback.kind === 'keyword' && flashback.cost)) return info.name + ' has no mana cost, so it cannot be cast by paying for it.';
-  }
-  // CR 117.1a: an instant any time with priority; CR 702.8a: flash the same.
-  if (info.types.includes('instant') || info.keywords.includes('flash')) return null;
+  // CR 117.1a: an instant any time with priority; CR 702.8a: flash the same; CR 601.3b: "as though it had flash".
+  if (info.types.includes('instant') || info.keywords.includes('flash') || flashPermitted(state, lib, seat, d)) return null;
   return sorcerySpeedProblem(state, seat, 'cast ' + info.name);
+}
+
+/** The values and abilities of the face a card would be cast as: as it is when that face is up, else as printed. */
+function faceChars(state: GameState, lib: CardLibrary, obj: GameObject, face: 'front' | 'back', info: FaceInfo): { d: Derived; abilities: AbilityIR[] } {
+  const base = chars(state, lib, obj.id);
+  if (face === obj.face) return { d: base, abilities: base.abilities.map((a) => a.ir) };
+  const own = cardOf(state, obj);
+  return { d: { ...base, name: info.name, types: info.types, keywords: info.keywords, manaCost: info.manaCost }, abilities: own ? faceOf(getDef(lib, own.def), face).abilities : [] };
+}
+
+/** The ways seat could cast the card now (castWays.ts), for a card castProblem has let through. */
+function waysOf(state: GameState, lib: CardLibrary, seat: Seat, obj: GameObject, face: 'front' | 'back', info: FaceInfo): WayOption[] {
+  const { d, abilities } = faceChars(state, lib, obj, face, info);
+  return castWays(state, lib, seat, obj, d, abilities, info.manaCost, info.noManaCost);
 }
 
 /** Why the seat cannot play the land now, or null (CR 116.2a, 305.1-305.3). */
@@ -175,13 +189,15 @@ export function playLandProblem(state: GameState, lib: CardLibrary, seat: Seat, 
   const busy = priorityProblem(state, seat);
   if (busy !== null) return busy;
   const obj = findObject(state, id);
-  if (!obj || obj.kind !== 'card' || obj.owner !== seat || !(obj.zone === 'hand' || (obj.zone === 'exile' && mayPlayFromExile(state, seat, id)))) return 'You can play a land only from your hand.';
+  // From hand, or from where an effect or a static ability lets this player play it (CR 305.1; castWays.ts).
+  if (!obj || obj.kind !== 'card' || obj.owner !== seat || !zonePermits(state, lib, seat, obj)) return 'You can play a land only from your hand.';
   const wrongFace = faceProblem(state, lib, obj, face);
   if (wrongFace !== null) return wrongFace;
   const info = faceInfo(state, lib, obj, face);
   if (info === null) return 'That card has no such face.';
   if (info.types.length === 0) return noCardType(info.name);
   if (!info.types.includes('land')) return info.name + ' is not a land.';
+  if (!mayPlayLandFrom(state, lib, seat, obj, faceChars(state, lib, obj, face, info).d)) return 'You can play a land only from your hand.';
   const timing = sorcerySpeedProblem(state, seat, 'play a land');
   if (timing !== null) return timing;
   const player = state.players[seat];
@@ -253,7 +269,8 @@ export const startCast: CastingModule['startCast'] = (state, lib, seat, id, face
   for (const a of chars(state, lib, id).abilities) {
     if (a.ir.kind !== 'static') continue;
     for (const m of a.ir.mods) {
-      if (!('rule' in m) || m.rule.k !== 'additionalCost') continue;
+      // (An optional one is asked about, and may be declined: castWays.ts.)
+      if (!('rule' in m) || m.rule.k !== 'additionalCost' || m.rule.optional) continue;
       for (const part of m.rule.cost.parts) {
         if (part.k === 'life' || part.k === 'removeCounters' || part.k === 'unread' || part.what.t === 'self') continue;
         const n = typeof part.n === 'number' ? part.n : 1;
@@ -263,6 +280,8 @@ export const startCast: CastingModule['startCast'] = (state, lib, seat, id, face
   }
   const info = faceInfo(state, lib, card, face) as FaceInfo;
   const from = card.zone;
+  // CR 601.2b: the ways it may be cast, worked out while the card is still where it is cast from.
+  const ways = waysOf(state, lib, seat, card, face, info);
 
   // CR 734.1: what to go back to. Taken before anything moves.
   const checkpoint = clone(state);
@@ -273,13 +292,100 @@ export const startCast: CastingModule['startCast'] = (state, lib, seat, id, face
   spell.face = face;
   spell.controller = seat;
   spell.stack = makeStackData({ kind: 'spell', text: info.text, confidence: info.confidence, castFrom: from });
+  // One way only: that is how it is cast. Several: the caster says which first (CR 601.2b, 118.9a).
+  const only = ways.length === 1 ? ways[0]?.way : null;
+  if (only) spell.stack.way = clone(only);
   state.casting = { obj: spell.id, seat, checkpoint };
-  // CR 601.2b, 702.33a: whether it is kicked is said first; the modes and targets follow from it.
-  const kicker = kickerTask(state, lib, spell.id);
-  if (kicker) pushTasks(state, [kicker, task({ k: 'cast', obj: spell.id, sub: 'modes' })]);
-  else pushTask(state, task({ k: 'cast', obj: spell.id, sub: 'modes' }));
+  queueCast(state, lib, spell.id, ways);
   return { ok: true };
 };
+
+/**
+ * Queues what is asked as a spell begins to be cast (CR 601.2b), in order: which way it is cast
+ * (an alternative cost, castWays.ts), whether its optional additional costs and its kicker are
+ * paid (CR 118.8, 702.33a), then the sub-steps from the modes on, which follow from those answers.
+ */
+function queueCast(state: GameState, lib: CardLibrary, spell: ObjId, ways: readonly WayOption[]): void {
+  const first = [wayTask(spell, ways), extraTask(state, lib, spell), kickerTask(state, lib, spell)].filter((t): t is Task => t !== null);
+  pushTasks(state, [...first, task({ k: 'cast', obj: spell, sub: 'modes' })]);
+}
+
+/**
+ * Why seat cannot cast this card while a spell or ability resolves, or null (CR 608.2g): timing
+ * by card type does not matter then, everything else does. free: without paying its mana cost,
+ * so a card with no mana cost can be cast too (CR 118.9; a cost of nothing in its place).
+ */
+export function castNowProblem(state: GameState, lib: CardLibrary, seat: Seat, id: ObjId, opts: { free?: boolean; face?: 'front' | 'back' } = {}): string | null {
+  const face = opts.face ?? 'front';
+  if (state.casting !== null) return 'Another spell is in the middle of being cast.';
+  const obj = findObject(state, id);
+  if (!obj || obj.kind !== 'card' || obj.zone === 'stack' || obj.zone === 'battlefield') return 'That is not a card that can be cast.';
+  const wrongFace = faceProblem(state, lib, obj, face);
+  if (wrongFace !== null) return wrongFace;
+  const info = faceInfo(state, lib, obj, face);
+  if (info === null) return 'That card has no such face.';
+  if (info.types.length === 0) return noCardType(info.name);
+  if (info.types.includes('land')) return 'A land is played, not cast.';
+  const { d, abilities } = faceChars(state, lib, obj, face, info);
+  const banned = castForbidden(state, lib, seat, d, obj.zone);
+  if (banned !== null) return banned;
+  const only = castOnlyProblem(state, lib, seat, obj, info.name, abilities);
+  if (only !== null) return only;
+  if (!opts.free && info.noManaCost) return info.name + ' has no mana cost, so it cannot be cast by paying for it.';
+  // CR 601.2c: what it would need to target must be there.
+  const asSpell: GameObject = { ...obj, face, controller: seat, stack: makeStackData({ kind: 'spell', text: info.text, confidence: info.confidence, castFrom: obj.zone }) };
+  if (face === obj.face && !targetsThere(state, lib, seat, asSpell)) return 'There is no legal target for ' + info.name + '.';
+  return null;
+}
+
+/**
+ * Begins casting a card WHILE A SPELL OR ABILITY RESOLVES (CR 608.2g): "you may cast that card
+ * without paying its mana cost", and what cascade, suspend and the like will call. The card goes
+ * to the stack and the usual sub-steps follow (modes, targets, additional costs, the payment: CR
+ * 601.2b-h); when it has been cast (CR 601.2i) nobody receives priority, and the task resume(spell)
+ * runs: the effect that asked goes on, with the new spell above it on the stack.
+ *
+ *  - free: without paying its mana cost: an alternative cost of nothing (CR 118.9), so no other
+ *    alternative cost can be chosen, X is 0 (CR 107.3b), and additional costs, cost increases and
+ *    the commander tax are still paid (CR 118.9d, 601.2f, 903.8). Not free: its mana cost.
+ *  - via: the object that lets it be cast, for "a spell cast this way" (StackData.way.via).
+ *  - declined: the task to run when the cast is taken back (the player cancels, or it turns out
+ *    illegal, CR 601.2e, 734.1): the state is put back to how it was at this call, with declined
+ *    queued, so the effect goes on as though the card had not been cast.
+ *
+ * Call castNowProblem first; this refuses the same things. seat need not own the card (the spell
+ * is theirs to control, CR 108.4; where it goes afterwards is its owner's zone), but only casts
+ * of a player's own cards are played in tests so far. Nothing here asks whether seat wants to:
+ * the caller has asked.
+ */
+export function castDuringResolution(
+  state: GameState, lib: CardLibrary, seat: Seat, id: ObjId, opts: { free?: boolean; via?: ObjId | null; face?: 'front' | 'back' },
+  resume: (spell: ObjId) => Task, declined: Task,
+): Refusal | { ok: true; spell: ObjId } {
+  const problem = castNowProblem(state, lib, seat, id, opts);
+  if (problem !== null) return no(problem);
+  const face = opts.face ?? 'front';
+  const card = getObject(state, id);
+  const info = faceInfo(state, lib, card, face) as FaceInfo;
+  const from = card.zone;
+  // CR 734.1: what to go back to: this very moment, with the effect set to go on without the cast.
+  pushTask(state, declined);
+  const checkpoint = clone(state);
+  state.agenda.pop();
+  const moved = zones.moveObject(state, lib, makeMoveRequest(id, 'stack', 'cast', { commanderChoiceMade: true }));
+  if (moved.k !== 'moved' || moved.obj === null) throw new Error('castDuringResolution: ' + id + ' did not move to the stack');
+  const spell = getObject(state, moved.obj);
+  spell.face = face;
+  spell.controller = seat;
+  spell.stack = makeStackData({ kind: 'spell', text: info.text, confidence: info.confidence, castFrom: from });
+  const via = opts.via ?? undefined;
+  if (opts.free) spell.stack.way = { cost: 'free', label: 'without paying its mana cost', ...(via !== undefined ? { via } : {}) };
+  else if (via !== undefined) spell.stack.way = { cost: 'normal', label: '', via };
+  state.casting = { obj: spell.id, seat, checkpoint, nested: true };
+  pushTask(state, resume(spell.id));
+  queueCast(state, lib, spell.id, []);
+  return { ok: true, spell: spell.id };
+}
 
 export const startActivate: CastingModule['startActivate'] = (state, lib, seat, id, index) => {
   const problem = activateProblem(state, lib, seat, id, index);
@@ -319,7 +425,11 @@ export const playLand: CastingModule['playLand'] = (state, lib, seat, id, face) 
 
 export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
   // The custom task is the question whether the spell is kicked (kicker.ts).
-  if ((t as Task).k === 'custom') return runKicker(state, lib, t as Task);
+  // Or which way it is cast, or whether an optional additional cost is paid (castWays.ts).
+  if ((t as Task).k === 'custom') {
+    const name = (t as unknown as { name: string }).name;
+    return name === 'way' ? runWay(state, lib, t as Task) : name === 'extra' ? runExtra(state, lib, t as Task) : runKicker(state, lib, t as Task);
+  }
   const obj = findObject(state, t.obj);
   const st = obj?.stack;
   if (!obj || !st) {
@@ -443,9 +553,11 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
         noteModes(state, st);
         emit(state, 'public', { k: 'activate', obj: obj.id, controller: seat });
       }
+      const nested = state.casting?.obj === obj.id && state.casting.nested === true;
       if (state.casting?.obj === obj.id) state.casting = null;
-      // CR 117.3c: the player who cast it receives priority.
-      givePriority(state, seat);
+      // CR 117.3c: the player who cast it receives priority. CR 608.2g: not one cast while
+      // something resolves; that effect goes on (castDuringResolution).
+      if (!nested) givePriority(state, seat);
       return;
     }
   }
@@ -511,7 +623,8 @@ function withModeCosts(state: GameState, lib: CardLibrary, obj: GameObject, step
 function hasX(state: GameState, lib: CardLibrary, obj: GameObject): boolean {
   const st = obj.stack;
   if (!st) return false;
-  const mana = st.kind === 'spell' ? chars(state, lib, obj.id).manaCost : st.ability?.kind === 'activated' ? st.ability.cost.mana ?? [] : [];
+  // CR 107.3b: a spell cast without paying its mana cost, or for another cost without X, has an X of 0 and nobody is asked.
+  const mana = st.kind === 'spell' ? wayCost(st.way, chars(state, lib, obj.id).manaCost).mana ?? [] : st.ability?.kind === 'activated' ? st.ability.cost.mana ?? [] : [];
   // CR 107.3: X in a mana cost, or a loyalty cost of X counters.
   return mana.some((sym) => sym.kind === 'x') || (st.ability?.kind === 'activated' && st.ability.loyaltyX !== undefined);
 }
@@ -553,7 +666,7 @@ export function abandonCast(state: GameState): void {
   const casting = state.casting;
   if (!casting) return;
   const mine = (t: GameState['agenda'][number] | undefined): boolean =>
-    t !== undefined && (((t.k === 'cast' || t.k === 'pay') && t.obj === casting.obj) || isKickerTask(t, casting.obj));
+    t !== undefined && (((t.k === 'cast' || t.k === 'pay') && t.obj === casting.obj) || isKickerTask(t, casting.obj) || isWayTask(t, casting.obj));
   if (state.pending !== null && mine(state.agenda[state.agenda.length - 1])) dropPending(state);
   state.agenda = state.agenda.filter((t) => !mine(t));
   state.casting = null;
@@ -887,9 +1000,9 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
     hints.push({ action: { t: 'pass' }, obj: null, label: 'Pass' });
     const cards = [
       ...objectsIn(state, 'hand', seat), ...objectsIn(state, 'command').filter((o) => o.owner === seat && isCommander(state, o)),
-      // CR 702.34a flashback; cards an effect lets this player play from exile.
-      ...objectsIn(state, 'graveyard', seat).filter((o) => chars(state, lib, o.id).keywords.includes('flashback')),
-      ...objectsIn(state, 'exile').filter((o) => mayPlayFromExile(state, seat, o.id)),
+      // Cards something lets this player cast or play from a graveyard, from exile or from the top of
+      // their library (castWays.ts): only ever a card this player may see (CR 401.2).
+      ...castableElsewhere(state, lib, seat),
     ];
     for (const card of cards) {
       const def = cardOf(state, card);
@@ -901,10 +1014,16 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
         } else if (castProblem(state, lib, seat, card.id, face) === null) {
           const info = faceInfo(state, lib, card, face) as FaceInfo;
           const tax = def && card.zone === 'command' ? commanderTax(state, def.key) : 0;
+          // Offered when one of the ways it may be cast can be paid (CR 601.2b, 118.9): its mana cost,
+          // an alternative cost, or nothing. CR 903.8: the commander tax is added to any of them.
           // CR 601.2f: with the cost changes in force (those that count targets are settled when it is cast).
-          const mana: CostSymbol[] = costs.changedMana(state, lib, seat, face === card.face ? chars(state, lib, card.id) : null, tax > 0 ? [...info.manaCost, { kind: 'generic', n: tax }] : [...info.manaCost]);
+          const payable = waysOf(state, lib, seat, card, face, info).some(({ way }) => {
+            const base = wayCost(way, info.manaCost);
+            const mana: CostSymbol[] = costs.changedMana(state, lib, seat, face === card.face ? chars(state, lib, card.id) : null, tax > 0 ? [...(base.mana ?? []), { kind: 'generic', n: tax }] : [...(base.mana ?? [])], way?.less ?? []);
+            return costs.canPay(state, lib, seat, { mana, parts: base.parts }, card.id);
+          });
           const asSpell: GameObject = { ...card, face, controller: seat, stack: makeStackData({ kind: 'spell', text: info.text, confidence: info.confidence, castFrom: card.zone }) };
-          if (costs.canPay(state, lib, seat, { mana, parts: [] }, card.id) && (face === 'back' || targetsThere(state, lib, seat, asSpell))) {
+          if (payable && (face === 'back' || targetsThere(state, lib, seat, asSpell))) {
             hints.push({ action: { t: 'cast', obj: card.id, face }, obj: card.id, label: 'Cast' });
           }
         }

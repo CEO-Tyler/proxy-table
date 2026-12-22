@@ -193,6 +193,7 @@ function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printe
     case 'couldNot': case 'unpaid': return null;
     case 'result': case 'dealtThisWay': case 'spentFrom': return null;
     case 'kicked': return (state.objects[source]?.designations ?? []).includes('kicked');
+    case 'escaped': return (state.objects[source]?.designations ?? []).includes('escaped');   // CR 702.138c
     case 'manual': return null;
   }
 }

@@ -317,8 +317,8 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'cast-permissions',
-    what: 'Casting as though it had flash, and casting or playing from a zone by a static ability that is enforced (CR 601.3). RuleModIR castFrom is read but not enforced.',
-    example: 'You may cast creature spells as though they had flash.',
+    what: 'Permissions to cast that castWays.ts does not keep (CR 601.3): cards exiled with a permanent ("you may play cards exiled with ~"), a card another player owns, "for as long as it remains exiled", mana of any type to cast it. Flash for others, the top of the library, a graveyard and effects that name their cards are read and enforced.',
+    example: 'You may play cards exiled with ~.',
     survey: 5,
     compiledAs: 'unread',
   },
