@@ -44,6 +44,7 @@ import { endsInWideSearch, libraryAcross, libraryClauses, orHalves, shuffleIfSea
 import { becomeAcross, becomeClauses, underLeadingDuration } from './become.js';
 import { turnClauses, turnSentences } from './turns.js';
 import { replacementClauses } from './replacement.js';
+import { copyClauses, foldCopies } from './copies.js';
 import { chosenAmong, chosenHowMany } from './library.js';
 import { how } from './zoneMove.js';
 import { linkClauses } from './linked.js';
@@ -395,6 +396,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   ...moreClauses,
   ...controlClauses,
   ...castClauses,
+  ...copyClauses,   // "copy that spell", a token copy "except ..." (copies.ts)
   ...laterClauses,
   // "~ also gains ...", "They gain ..." (subjects.ts).
   lazy(() => longest(...subjectClauses)),
@@ -892,7 +894,7 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
       out.steps = had ? [...out.steps.slice(0, start), ...defined] : [...out.steps, { op: 'manual', text: sliceText(text, toks, e, e0) }];
     }
   }
-  out.steps = joinTokenFollowers(out.steps);
+  out.steps = foldCopies(joinTokenFollowers(out.steps), sliceText(text, toks, from, to));   // "You may choose new targets for the copy" (copies.ts)
   return out;
 }
 

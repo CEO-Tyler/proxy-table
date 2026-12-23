@@ -183,8 +183,8 @@ export const IR_GAPS: readonly IrGap[] = [
   {
     id: 'copy',
     spell: true,
-    what: 'Copying a spell or ability (CR 707.10) and copies with changes ("except it\'s a 1/1"). A plain token copy of an object is read (TokenSpec.copyOf).',
-    example: 'Copy target instant or sorcery spell. You may choose new targets for the copy.',
+    what: 'Copies still without a reading: "becomes a copy of" and "enters as a copy of" (CR 707.2, 613.2a), a copy of an activated or triggered ability, a copy with a stated new target ("the copy targets that opponent", CR 707.10e), and exceptions that are not plain ("except it\'s a Food artifact and loses all creature types"). (Read and carried out: copying a spell with or without new targets, storm, cascade, a copy another player may make, token copies with the exceptions "isn\'t legendary", "is a 1/1", "is a Spirit in addition to its other types", "has haste": grammar/copies.ts, copies.ts, effects/copies.ts.)',
+    example: 'Target creature you control becomes a copy of another target creature until end of turn.',
     survey: 14,
     compiledAs: 'unread or partial',
   },
@@ -197,8 +197,8 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'other-cr-keywords',
-    what: 'CR keyword abilities not in KeywordId (crew is read as a keyword but is not automatic: 3 abilities): storm, multikicker, suspend, escape, spectacle, ascend, crew, cascade and others (CR 702). (Carried out: riot, melee, rampage, renown, vanishing and kicker with one or several costs, and the keyword actions connive and detain: keywordAbilities.ts, keywordEnters.ts, kicker.ts, grammar/keywordsMore.ts. Not read: "Kicker A and/or B", "target creature connives" for a creature that may be another player\'s, "it was kicked".)',
-    example: 'Storm',
+    what: 'CR keyword abilities not in KeywordId (crew is read as a keyword but is not automatic: 3 abilities): multikicker, suspend, ascend, crew and others (CR 702). (Carried out: storm and cascade (copyKeywords.ts), escape and spectacle (castWays.ts), riot, melee, rampage, renown, vanishing and kicker with one or several costs, and the keyword actions connive and detain: keywordAbilities.ts, keywordEnters.ts, kicker.ts, grammar/keywordsMore.ts. Not read: "Kicker A and/or B", "target creature connives" for a creature that may be another player\'s, "it was kicked".)',
+    example: 'Convoke',
     survey: 27,
     compiledAs: 'unread, with why naming the keyword',
   },

@@ -52,7 +52,9 @@ export const STAGE4_KEYWORDS = [
  */
 export const MORE_KEYWORDS = ['riot', 'melee', 'rampage', 'renown', 'vanishing', 'kicker',
   // Alternative costs with a condition (castWays.ts): both take a cost.
-  'spectacle', 'escape'] as const;
+  'spectacle', 'escape',
+  // A cast trigger that copies the spell (copyKeywords.ts, CR 702.40); cascade (CR 702.85) is carried out the same way.
+  'storm'] as const;
 export const KEYWORD_IDS: readonly KeywordId[] = [...STAGE1_KEYWORDS, ...STAGE4_KEYWORDS, ...MORE_KEYWORDS];
 export type Stage1Keyword = (typeof STAGE1_KEYWORDS)[number];
 export type Stage4Keyword = (typeof STAGE4_KEYWORDS)[number];
@@ -233,6 +235,24 @@ export type StepIR =
    * not when optional. The spell is "it" afterwards; "if you do" after it is the condition couldNot.
    */
   | { op: 'castNow'; what: Ref; free?: true; optional?: true }
+  /**
+   * "Copy target instant or sorcery spell", "copy that spell", "copy it for each ..." (CR 707.10):
+   * n copies (one when absent) of the spell what names are put onto the stack. A copy is not cast.
+   * It has the spell's copiable values and the decisions made for it (modes, X, targets, kicker,
+   * how an amount is divided). newTargets: "you may choose new targets for the copy" (CR 707.10c).
+   * by: the player who makes and controls the copies when it is not the controller of this effect
+   * ("that player may copy this spell"). optional: "may copy": that player is asked first.
+   * A copy of a permanent spell becomes a token as it resolves (CR 707.10f, 608.3f).
+   */
+  | { op: 'copySpell'; what: Ref; n?: Quantity; newTargets?: true; by?: PlayerRef; optional?: true }
+  /**
+   * Cascade as it resolves (CR 702.85a): the controller exiles cards from the top of their library
+   * until a nonland card with lesser mana value than the spell's, may cast it without paying its
+   * mana cost, and puts the other cards exiled this way on the bottom in a random order. of: the
+   * spell whose mana value counts when it is not the source of the ability ("spells you cast have
+   * cascade", read as a trigger of the permanent that says so).
+   */
+  | { op: 'cascade'; of?: Ref }
   /** A rule change made by a resolving effect for a while (CR 611.2): "can't block this turn". */
   | { op: 'rule'; what: Ref; rule: 'cantBlock' | 'cantAttack' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap'
       /** Its activated abilities can't be activated, mana abilities included (detain, CR 701.35a, 605.1a). */
@@ -1033,6 +1053,13 @@ export interface TokenSpec {
   def?: DefKey;
   /** "A token that's a copy of ...": the copiable values of that object (CR 707.2, 111.4). */
   copyOf?: Ref;
+  /**
+   * With copyOf, "except it isn't legendary", "except it's a 1/1", "except it's a Spirit in addition
+   * to its other types", "except it has haste" (CR 707.9): changes made as part of the copying,
+   * so they are copiable values of the token (CR 707.9a-b), applied in order. Only modifications
+   * that need nothing worked out: removeTypes, addTypes, setTypes, setPT with numbers, setColors, addAbilities.
+   */
+  except?: { mods: Modification[] };
 }
 
 /** How long a one-shot effect's continuous part lasts (CR 611.2a); state.EffectDuration is the stored form. */

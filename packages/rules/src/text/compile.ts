@@ -42,6 +42,7 @@ import { keywordRead } from './grammar/keyword.js';
 import { affected, entersReplacement, entersTappedUnless, spellRule, staticAbility } from './grammar/static.js';
 import { namesPlayer, trigger } from './grammar/triggerEvents.js';
 import { thisWayTrigger } from './grammar/casts.js';
+import { spellsHaveCascade } from './grammar/copies.js';
 import { ifOtherwise, takeTriggerLimit, unchosenModes } from './grammar/triggerLimits.js';
 import { KEYWORD_IDS } from '../ir.js';
 import { KEYWORDS } from '../keywords.js';
@@ -174,7 +175,7 @@ const NOT_A_KEYWORD = /\b(?:you|your|target|each|draw|add|create|deal|deals|gain
  * still a keyword list: the others are read, this one is left by hand.
  */
 export const OTHER_KEYWORDS: readonly string[] = [
-  'storm', 'multikicker', 'suspend', 'convoke',
+  'multikicker', 'suspend', 'convoke',
   'escape', 'spectacle', 'ascend', 'fading', 'bushido', 'afflict', 'annihilator',
   'banding', 'flanking', 'evolve', 'extort', 'dethrone',
   'mentor', 'training', 'myriad', 'battle cry', 'provoke', 'ninjutsu', 'bestow', 'dash', 'echo', 'emerge', 'entwine', 'evoke',
@@ -340,7 +341,7 @@ function numberEffect(effect: EffectIR): EffectIR {
       case 'draw': case 'discard': case 'mill': case 'scry': case 'surveil': case 'gainLife': case 'loseLife': case 'playerSacrifices': return who(s);
       case 'pay': { const w = who(s); return drop({ ...w, then: opt(s.then), otherwise: opt(s.otherwise) }); }
       case 'if': return drop({ ...s, then: steps(s.then), otherwise: opt(s.otherwise) });
-      case 'rule': case 'transform': case 'mayCast': case 'castNow': return { ...s, what: ref(s.what) };
+      case 'rule': case 'transform': case 'mayCast': case 'castNow': case 'copySpell': return { ...s, what: ref(s.what) };
       case 'combatRule': { const what = ref(s.what); return s.rule.k === 'mustBlock' && s.rule.whom ? { ...s, what, rule: { ...s.rule, whom: ref(s.rule.whom) } } : { ...s, what }; }
       case 'becomeBlocked': return { ...s, what: ref(s.what) };
       case 'prevent': return s.what ? { ...s, what: ref(s.what) } : s;
@@ -441,6 +442,8 @@ function settleThatPlayer(body: AbilityBody): AbilityBody {
           else out = { op: 'manual', text: cap(effectText({ steps: [s] })) };
         }
         if ('who' in s && (s.who === 'targetPlayer' || s.who === 'targetOpponent')) st.named = true;
+        // "~ deals 2 damage to target player. Then that player ...": the one player the first instruction targeted (CR 608.2c).
+        if (s.op === 'damage' && st.prev === undefined && s.to.t === 'target' && s.to.req.what === 'player' && s.to.req.max === 1) st.named = true;
       }
     }
     st.prev = out;
@@ -737,6 +740,9 @@ function readAbility(written: string, modes: readonly string[], f: FaceCtx, c: P
     return { bodies: [{ kind: 'replacement', rep: { event: 'enter', match: { what: 'self' }, apply: { k: 'manual', text: strip(text) } } }],
       why: 'a condition on a replacement effect has no place in the IR yet' };
   }
+  // "Legendary spells you cast have cascade": carried out as a trigger for each such spell (grammar/copies.ts).
+  const cascading = whole(spellsHaveCascade)(toks, 0, c);
+  if (cascading) return { bodies: [cascading.v] };
   // Static (CR 604).
   const st = whole(staticAbility)(toks, 0, c);
   if (st) return { bodies: [{ kind: 'static', mods: st.v.mods, ...(st.v.cond ? { cond: st.v.cond } : {}), ...(st.v.zone ? { zone: st.v.zone } : {}) }] };

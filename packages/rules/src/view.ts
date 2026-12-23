@@ -117,7 +117,8 @@ function leastOf(list: readonly Confidence[]): Confidence {
 /** The card definition an object shows, as the view names it: its card's, its token's, or none. */
 function defKeyOf(state: GameState, obj: GameObject): DefKey | null {
   if (obj.card !== null) return state.cards[obj.card]?.def ?? null;
-  return obj.tokenDef?.def ?? null;
+  // A copy of a spell shows the card it copies (CR 707.10).
+  return obj.tokenDef?.def ?? obj.stack?.copy?.def ?? null;
 }
 
 function readingOf(lib: CardLibrary, key: DefKey): ReadingView | null {
@@ -250,6 +251,7 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
       modes: [...s.modes],
       confidence: s.confidence,
       inProgress: !s.complete,
+      ...(obj.kind === 'spellCopy' ? { copy: true as const } : {}),
     };
   };
 

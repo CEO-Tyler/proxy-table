@@ -57,6 +57,12 @@ export { castDuringResolution, castNowProblem } from './casting.js';
 export { castWays, grantCast, seenTopCards } from './castWays.js';
 export type { WayOption } from './castWays.js';
 
+/**
+ * copySpellOnStack(state, lib, spell, controller): puts a copy of a spell on the stack (CR 707.10), not
+ * cast; copyProblem says why a spell cannot be copied by the game. copies.ts.
+ */
+export { copyProblem, copySpellOnStack } from './copies.js';
+
 /** checkDeck(lib, deck): the deck-building warnings of a Commander deck (CR 903.5, 702.124). commander.ts. */
 export { checkDeck } from './commander.js';
 

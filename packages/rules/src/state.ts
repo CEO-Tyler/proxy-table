@@ -366,6 +366,11 @@ export interface StackData {
   way?: CastWay;
   /** The optional additional costs its caster chose to pay, by their order on the card (CR 118.8, 601.2b). Absent before the caster has said. */
   extras?: number[];
+  /**
+   * On a copy of a spell (CR 707.10; the object's kind is 'spellCopy'): the card definition the
+   * spell it copies had, so a view can show its picture. Absent on everything else.
+   */
+  copy?: { def: DefKey | null };
 }
 
 /** How a spell is being cast (StackData.way, castWays.ts). */

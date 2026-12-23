@@ -285,7 +285,42 @@ const CASES: Case[] = [
     without: { 'Hid Ant': [], 'Hid Bee': 'all', 'Hid Cat': [1] },
     after: { 'Hid Ant': [0], 'Hid Bee': 'all', 'Hid Cat': [1] },
   },
+  // Cascade (CR 702.85a): each card exiled from the top is public as it is exiled (CR 406.3); the
+  // card under the one found is never seen, and the cards put back are hidden again.
+  {
+    what: 'cascade: the cards exiled are public, the card found is cast, the rest goes to the bottom',
+    play: run({
+      hands: [[written('Test Tumbler', 'Creature — Ogre', '{3}{R}', 'Cascade', { pt: '3/3' })], [], []],
+      libraries: [[basic('Forest', 'Hid Grove'), written('Hid Titan', 'Creature — Giant', '{5}{G}{G}', '', { pt: '7/7' }), bear('Hid Ant'), bear('Hid Bee'), bear('Hid Cat')], [bear('Hid Dog')], []],
+    }, cast('Test Tumbler', say(true))),
+    allowed: { 'Hid Grove': 'all', 'Hid Titan': 'all', 'Hid Ant': 'all', 'Hid Bee': [], 'Hid Cat': [], 'Hid Dog': [] },
+    without: { 'Hid Grove': 'all', 'Hid Titan': [0, 1, 2], 'Hid Ant': 'all', 'Hid Bee': [], 'Hid Cat': [], 'Hid Dog': [] },
+    after: { 'Hid Grove': [], 'Hid Titan': [], 'Hid Ant': 'all', 'Hid Bee': [], 'Hid Cat': [], 'Hid Dog': [] },
+  },
+  {
+    what: 'cascade declined: the card found goes back with the others',
+    play: run({
+      hands: [[written('Test Tumbler', 'Creature — Ogre', '{3}{R}', 'Cascade', { pt: '3/3' })], [], []],
+      libraries: [[basic('Forest', 'Hid Grove'), bear('Hid Ant'), bear('Hid Bee')], [], []],
+    }, cast('Test Tumbler', say(false))),
+    allowed: { 'Hid Grove': 'all', 'Hid Ant': 'all', 'Hid Bee': [] },
+    without: { 'Hid Grove': [1, 2], 'Hid Ant': 'all', 'Hid Bee': [] },
+    after: { 'Hid Grove': [], 'Hid Ant': [], 'Hid Bee': [] },
+  },
+  {
+    what: 'cascade given by a permanent ("spells you cast have cascade")',
+    play: run({
+      hands: [[bear('Test Caller')], [], []],
+      battlefield: [[written('Test Banner', 'Enchantment', '{2}{R}', 'Creature spells you cast have cascade.')], [], []],
+      libraries: [[written('Hid Titan', 'Creature — Giant', '{5}{G}{G}', '', { pt: '7/7' }), written('Hid Rite', 'Sorcery', '{R}', 'You gain 1 life.'), bear('Hid Bee')], [], []],
+    }, cast('Test Caller', say(true))),
+    // (The card found is no creature spell: one would cascade in turn and exile the next card too.)
+    allowed: { 'Hid Titan': 'all', 'Hid Rite': 'all', 'Hid Bee': [] },
+    without: { 'Hid Titan': 'all', 'Hid Rite': [0], 'Hid Bee': [] },
+    after: { 'Hid Titan': [], 'Hid Rite': 'all', 'Hid Bee': [] },
+  },
 ];
+const CASCADE_CASE = 18;
 
 describe('a look, reveal or search shows a card to the seats it names and to nobody else', () => {
   for (const c of CASES) {
@@ -339,6 +374,36 @@ describe('a look, reveal or search shows a card to the seats it names and to nob
       for (const id of ids) expect(view.includes('"' + id + '"'), String(v)).toBe(false);
     }
     expect(JSON.stringify(viewFor(during.state, t.sc.lib, 0)).includes('"' + ids[0] + '"')).toBe(true);
+  });
+
+  it('cascade: no event says where on the bottom each exiled card went, and the card under the one found was in no event at all', () => {
+    const c = CASES[CASCADE_CASE] as Case;
+    const { t, frames } = c.play();
+    const last = frames[frames.length - 1] as Frame;
+    const library = last.state.zones.library[0] ?? [];
+    expect(t.names(library.slice(0, 2)).sort()).toStrictEqual(['Hid Grove', 'Hid Titan']);
+    expect(t.names(library.slice(2))).toStrictEqual(['Hid Cat', 'Hid Bee']);
+    const sent = JSON.stringify(frames.flatMap((f) => VIEWERS.flatMap((v) => [eventsFor(f.state, t.sc.lib, v, f.events), viewFor(f.state, t.sc.lib, v)])));
+    for (const id of library) expect(sent.includes('"' + id + '"')).toBe(false);
+    // While they were in exile everyone was shown them: the exile zone of a frame in between names both.
+    const during = frames.find((f) => f.state.pending?.prompts.some((p) => p.body.k === 'yesNo')) as Frame;
+    for (const v of VIEWERS) {
+      const view = JSON.stringify(viewFor(during.state, t.sc.lib, v));
+      expect(['Hid Grove', 'Hid Titan', 'Hid Ant'].every((n) => view.includes(n)), String(v)).toBe(true);
+      expect(view.includes('Hid Bee')).toBe(false);
+    }
+  });
+
+  it('a cascade that showed the next card of the library would be caught: the same scan on a state so changed', () => {
+    const c = CASES[CASCADE_CASE] as Case;
+    const { t, frames } = c.play();
+    const during = frames.find((f) => f.state.pending?.prompts.some((p) => p.body.k === 'yesNo')) as Frame;
+    expect(leaks(t, [during], c.allowed)).toStrictEqual([]);
+    const wrong: GameState = JSON.parse(JSON.stringify(during.state));
+    const top = (wrong.zones.library[0] ?? []).slice(-1)[0] as string;
+    (wrong.objects[top] as GameState['objects'][string]).revealedTo = 'all';
+    const found = leaks(t, [{ state: wrong, events: during.events }], c.allowed);
+    expect(found.some((f) => f.includes('Hid Bee'))).toBe(true);
   });
 
   it('cards put on the bottom in a random order: no event says which went where', () => {

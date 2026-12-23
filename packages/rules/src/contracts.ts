@@ -413,6 +413,8 @@ export interface StackItemView {
   confidence: Confidence;
   /** Still being cast or activated (CR 601.2a-h). */
   inProgress: boolean;
+  /** A copy of a spell (CR 707.10): not a card, and it ceases to exist when it leaves the stack. Absent otherwise. */
+  copy?: true;
 }
 
 export type CombatView = CombatState;
