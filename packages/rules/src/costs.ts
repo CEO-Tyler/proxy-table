@@ -25,6 +25,7 @@ import { emptyPaid, findObject, getObject, makeMoveRequest, playerOf, zoneList }
 import { moveObjects } from './zones.js';
 import { kickerNotes } from './kicker.js';
 import { wayCost, wayNotes } from './castWays.js';
+import { crewText, suggestCrew, totalPower } from './crew.js';
 
 // ---------------------------------------------------------------------------------------------
 // The total cost (CR 601.2f)
@@ -229,7 +230,9 @@ function checkParts(
       objs = [source];
     } else {
       objs = [...(chosen[i] ?? [])];
-      if (objs.length !== n) return refuse('Choose exactly ' + n + ' to ' + WORD[part.k] + '.');
+      // CR 702.122a: crew taps any number, whose power adds up to the total or more.
+      const crew = part.k === 'tapOther' ? part.totalPower : undefined;
+      if (crew === undefined && objs.length !== n) return refuse('Choose exactly ' + n + ' to ' + WORD[part.k] + '.');
       for (const id of objs) {
         if (!usable(state, lib, seat, part, source, id, part.what.filter)) return refuse('One of the things chosen to ' + WORD[part.k] + ' does not qualify.');
       }
@@ -237,6 +240,9 @@ function checkParts(
     for (const id of objs) {
       if (taken.has(id)) return refuse('The same object cannot be chosen twice for a cost.');
       taken.add(id);
+    }
+    if (part.k === 'tapOther' && part.totalPower !== undefined && totalPower(state, lib, objs) < part.totalPower) {
+      return refuse('Tap creatures with total power ' + part.totalPower + ' or more.');
     }
     objects.push({ part, objs });
   }
@@ -408,6 +414,8 @@ export function canPayFor(state: GameState, lib: CardLibrary, seat: Seat, cost: 
     else if (part.k === 'removeCounters') {
       const obj = source === null ? undefined : findObject(state, source);
       if (!obj || (obj.counters[part.kind] ?? 0) < n) return false;
+    } else if (part.k === 'tapOther' && part.totalPower !== undefined) {
+      if (suggestCrew(state, lib, candidatesFor(state, lib, seat, part, source), part.totalPower) === null) return false;
     } else if (candidatesFor(state, lib, seat, part, source).length < (part.what.t === 'self' ? 1 : n)) return false;
   }
   if (life > playerOf(state, seat).life) return false;
@@ -526,10 +534,24 @@ export const runTask: TaskRunner<'pay'> = (state, lib, t) => {
   if (t.stage === 0) {
     if (isEmptyCost(t.cost)) { finish(state, ctx, emptyPaid()); return; }
     const choose = choosingParts(t.cost, ctx.x);
-    const doable = choose.every((c) => candidatesFor(state, lib, ctx.seat, c.part, ctx.source).length >= c.n);
+    const crewOf = (c: (typeof choose)[number]): number | undefined => (c.part.k === 'tapOther' ? c.part.totalPower : undefined);
+    const doable = choose.every((c) => {
+      const from = candidatesFor(state, lib, ctx.seat, c.part, ctx.source);
+      const need = crewOf(c);
+      return need === undefined ? from.length >= c.n : suggestCrew(state, lib, from, need) !== null;
+    });
     if (choose.length > 0 && doable) {
       const prompts: Prompt[] = choose.map((c) => {
         const from = candidatesFor(state, lib, ctx.seat, c.part, ctx.source);
+        const need = crewOf(c);
+        // CR 702.122a: any number of them, as long as their power adds up (crew.ts checks the answer).
+        if (need !== undefined) {
+          return makePrompt(state, {
+            seat: ctx.seat, title: 'choosing creatures to crew with', for: ctx.obj,
+            body: { k: 'chooseObjects', from, min: 0, max: from.length, text: crewText(need), totalPower: need },
+            default: { k: 'chooseObjects', objs: suggestCrew(state, lib, from, need) ?? [] },
+          });
+        }
         return makePrompt(state, {
           seat: ctx.seat, title: DOING[c.part.k], for: ctx.obj, private: c.part.k === 'discard',
           body: { k: 'chooseObjects', from, min: c.n, max: c.n, text: SAY[c.part.k] },

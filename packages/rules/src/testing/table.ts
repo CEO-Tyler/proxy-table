@@ -179,6 +179,9 @@ export const TEXT_CARDS: readonly (readonly [name: string, type: string, cost: s
   ['Hush', 'Instant', '{1}{P}', '', 'Target player skips their next combat phase this turn.'],
   ['Dusk', 'Instant', '{2}{P}', '', 'End the turn.'],
   ['Recall', 'Instant', '{1}{P}', '', 'End the combat phase.'],
+  // Crew and suspend (CR 702.122, 702.62): a cost paid with creatures' power, a card that waits in exile and is cast from there.
+  ['Cart', 'Artifact — Vehicle', '{2}', '3/2', 'Crew 1'],
+  ['Sleeper', 'Creature — Beast', '{3}{P}', '3/3', 'Suspend 2—{P}'],
 ];
 
 /** The text cards of a seat, compiled; names carry the colour word and the seat as the stock deck's do. */

@@ -44,6 +44,7 @@ import { endsInWideSearch, libraryAcross, libraryClauses, orHalves, shuffleIfSea
 import { becomeAcross, becomeClauses, underLeadingDuration } from './become.js';
 import { turnClauses, turnSentences } from './turns.js';
 import { designationClauses } from './designations.js';
+import { suspendClauses, suspendSentences } from './suspend.js';
 import { replacementClauses } from './replacement.js';
 import { copyClauses, foldCopies } from './copies.js';
 import { chosenAmong, chosenHowMany } from './library.js';
@@ -357,7 +358,7 @@ function cardFilter(f: NonNullable<Extract<StepIR, { op: 'dig' }>['filter']>): N
 }
 
 /** Instructions that run over a full stop; effectBody tries them at the start of each sentence. */
-const acrossSentences: P<Steps> = alt(castsAcross, impulse, dig, combatSentences, chanceSentences, libraryAcross, becomeAcross, lazy(() => turnSentences));
+const acrossSentences: P<Steps> = alt(castsAcross, impulse, dig, combatSentences, chanceSentences, libraryAcross, becomeAcross, lazy(() => turnSentences), suspendSentences);
 
 /** An invented keyword action the cards explain in reminder text: "loot", "recruit twice". */
 const actionWord: P<Steps> = (toks, i, c) => {
@@ -413,6 +414,8 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   ...turnClauses,
   // "you become the monarch", 'you get an emblem with "..."' (designations.ts).
   ...designationClauses,
+  // "exile target creature with three time counters on it. If it doesn't have suspend, it gains suspend" (suspend.ts).
+  ...suspendClauses,
   lazy(() => playerSteps),
   combatClause,
   // "If that creature would die this turn, exile it instead" (replacement.ts).

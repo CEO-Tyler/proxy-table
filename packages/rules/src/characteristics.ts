@@ -9,6 +9,7 @@
 // compute many objects with one pass.
 import type { CharacteristicsModule } from './contracts.js';
 import { expandKeywords } from './builtin.js';
+import { gainedSuspend } from './suspend.js';
 import { applyChosen } from './chosen.js';
 import { applyLayers, applyLayersAmong, setCopiable } from './layers.js';
 import type { CardLibrary } from './library.js';
@@ -70,6 +71,7 @@ export const chars: CharacteristicsModule['chars'] = (state, lib, id) => {
   applyLayersAmong(state, lib, { [id]: d }, () => objectsIn(state, 'battlefield').filter((o) => o.id !== id).map((o) => baseDerived(state, lib, o)));
   // CR 702: the abilities keywords stand for (ward, prowess, equip, ...), after the layers.
   expandKeywords(d);
+  gainedSuspend(state, d);   // CR 702.62: an exiled card that was given suspend
   return d;
 };
 
@@ -96,6 +98,6 @@ export const allChars: CharacteristicsModule['allChars'] = (state, lib, zone = '
   const base: Record<ObjId, Derived> = {};
   const out = objects.map((obj) => (base[obj.id] = baseDerived(state, lib, obj)));
   applyLayers(state, lib, base);
-  for (const d of out) expandKeywords(d);
+  for (const d of out) { expandKeywords(d); gainedSuspend(state, d); }
   return out;
 };

@@ -82,7 +82,9 @@ export type PromptBody =
   /** "You may ...". */
   | { k: 'yesNo'; text: string }
   /** Choose between min and max of these objects: discard, sacrifice, search. */
-  | { k: 'chooseObjects'; from: ObjId[]; min: number; max: number; text: string }
+  | { k: 'chooseObjects'; from: ObjId[]; min: number; max: number; text: string;
+      /** Crew (CR 702.122a): the objects chosen must have this much power between them, or more (crew.ts checks the answer). */
+      totalPower?: number }
   | { k: 'choosePlayer'; options: Seat[]; text: string }
   | { k: 'chooseColor'; options: Color[]; text: string }
   | { k: 'chooseNumber'; min: number; max: number; text: string }

@@ -65,6 +65,8 @@ export const KEYWORDS: KeywordsModule['KEYWORDS'] = {
   storm: info('storm', 'Storm', '702.40', 4),
   // The city's blessing (blessing.ts).
   ascend: info('ascend', 'Ascend', '702.131', 4),
+  // A special action from the hand and two abilities that work in exile (suspend.ts).
+  suspend: info('suspend', 'Suspend', '702.62', 4, 'cost'),
 };
 
 const squash = (text: string): string => text.toLowerCase().replace(/[^a-z]/g, '');

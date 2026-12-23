@@ -276,7 +276,7 @@ export class RulesController {
       this.draftOf = null;
       return null;
     }
-    if (this.draftOf?.id !== prompt.id || JSON.stringify(this.draftOf.prompt.body) !== JSON.stringify(prompt.body)) this.draftOf = new PromptDraft(prompt);
+    if (this.draftOf?.id !== prompt.id || JSON.stringify(this.draftOf.prompt.body) !== JSON.stringify(prompt.body)) this.draftOf = new PromptDraft(prompt, (id) => this.view?.battlefield.find((o) => o.id === id)?.rules?.pt?.[0] ?? 0);
     return this.draftOf;
   }
 

@@ -459,6 +459,12 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
   their name in the dock) first: the creatures you click next attack that player. Then press the big
   button.
 - **Blocking.** Click one of your creatures, then the attacker it blocks. Then press the big button.
+- **Vehicles.** Click the Vehicle and choose **Crew**. The game asks which of your untapped creatures to
+  tap: each name shows its power, and the dock adds them up as you pick. Creatures that came in this
+  turn may crew. The Vehicle is a creature until the end of the turn.
+- **Suspend.** A card with suspend in your hand offers **Suspend** next to **Cast** whenever you could
+  cast it. It goes to exile, face up, with its time counters. The game takes one counter off at each of
+  your upkeeps and casts the card for free when the last one comes off.
 - **Arrows** show what is going on: red from each attacker to the player it attacks, light blue from each
   blocker to the creature it blocks, gold from a spell on the stack to its targets. Dashed arrows are
   what you have picked but not confirmed yet.
