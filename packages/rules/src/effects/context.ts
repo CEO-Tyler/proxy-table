@@ -26,7 +26,9 @@ export type QStep = StepIR | { op: '_reflexive'; effect: EffectIR; text: string 
   /** The controller picks one of what of names; it becomes "it" for the instruction that follows (Ref oneOf, effects/pick.ts). */
   | { op: '_pick'; of: Ref }
   /** "That player" for the instructions that follow is this one, or nobody (a payment each player decides on, effects/counterspells.ts). */
-  | { op: '_player'; binding: Binding | null };
+  | { op: '_player'; binding: Binding | null }
+  /** The end of the turn, or of the combat phase, put off until the effect's other instructions are done (effects/turns.ts). */
+  | { op: '_endTurn'; combat: boolean };
 
 export interface Memo {
   obj: ObjId | null;

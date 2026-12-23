@@ -34,7 +34,7 @@ const KNOWN_LOWER = new Set(KNOWN_SUBTYPES.map((s) => s.toLowerCase()));
 
 /** Plurals that do not end in a plain s (CR 205.3 subtypes in the plural). */
 const IRREGULAR_PLURALS: Readonly<Record<string, string>> = {
-  elves: 'elf', dwarves: 'dwarf', wolves: 'wolf', allies: 'ally', fungi: 'fungus', mice: 'mouse', oxen: 'ox',
+  elves: 'elf', dwarves: 'dwarf', wolves: 'wolf', werewolves: 'werewolf', allies: 'ally', fungi: 'fungus', mice: 'mouse', oxen: 'ox',
   sphinxes: 'sphinx', foxes: 'fox', fishes: 'fish', zombies: 'zombie', faeries: 'faerie', djinn: 'djinn',
   merfolk: 'merfolk', pegasi: 'pegasus', thieves: 'thief', leeches: 'leech', witches: 'witch', plains: 'plains',
   treefolk: 'treefolk', octopi: 'octopus', cyclopes: 'cyclops', homunculi: 'homunculus', mercenaries: 'mercenary',

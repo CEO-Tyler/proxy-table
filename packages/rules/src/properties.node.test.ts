@@ -14,8 +14,8 @@ import { combatDecks, newTable, TEXT_CARDS } from './testing/table.js';
 import { apply } from './engine.js';
 import { describe as describeEvent } from './log.js';
 
-/** Cards of TEXT_CARDS whose text has nothing to do on most boards (no -1/-1 counters to remove, no counters to proliferate). */
-const OFTEN_NOTHING: readonly string[] = ['Balm', 'Tide'];
+/** Cards of TEXT_CARDS whose text has nothing to do on most boards (no -1/-1 counters to remove, no counters to proliferate, no combat phase to end: CR 725.2g). */
+const OFTEN_NOTHING: readonly string[] = ['Balm', 'Tide', 'Recall'];
 
 const RUNS = Math.max(1, Number(process.env.RULES_PROPERTY_RUNS ?? '') || 3);
 const ACTIONS = 160;

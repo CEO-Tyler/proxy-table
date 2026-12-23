@@ -9,7 +9,7 @@
 // compute many objects with one pass.
 import type { CharacteristicsModule } from './contracts.js';
 import { expandKeywords } from './builtin.js';
-import { applyLayers, setCopiable } from './layers.js';
+import { applyLayers, applyLayersAmong, setCopiable } from './layers.js';
 import type { CardLibrary } from './library.js';
 import { printedValues } from './library.js';
 import type { CopiableValues, Derived, GameObject, GameState, ObjId, Seat } from './state.js';
@@ -63,7 +63,8 @@ function baseDerived(state: GameState, lib: CardLibrary, obj: GameObject): Deriv
 
 export const chars: CharacteristicsModule['chars'] = (state, lib, id) => {
   const d = baseDerived(state, lib, getObject(state, id));
-  applyLayers(state, lib, { [id]: d });
+  // The other permanents are worked out too only when the answer depends on them (CR 613.8, layers.ts).
+  applyLayersAmong(state, lib, { [id]: d }, () => objectsIn(state, 'battlefield').filter((o) => o.id !== id).map((o) => baseDerived(state, lib, o)));
   // CR 702: the abilities keywords stand for (ward, prowess, equip, ...), after the layers.
   expandKeywords(d);
   return d;

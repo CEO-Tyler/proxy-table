@@ -1,0 +1,133 @@
+// Extra turns and phases, skipping, ending the turn (CR 500.7, 500.8, 500.11, 614.10, 725), as
+// instructions of an effect and as static abilities. Each wording is read whole or not at all: a
+// turn or a phase too many, or one too few, is not something the table shrugs off.
+import type { ConditionIR, PlayerRef, SkipWhat, StaticIR, StepIR } from '../../ir.js';
+import type { P } from './kit.js';
+import { alt, lazy, lit, map, number, opt, punct, seq, word } from './kit.js';
+import { asLongAs } from './condition.js';
+import { counterKind } from './counterWords.js';
+import { clause } from './effect.js';
+import { player } from './player.js';
+import { objectRef } from './target.js';
+
+type Steps = StepIR[];
+type Phases = ('combat' | 'main')[];
+const one = (s: StepIR): Steps => [s];
+
+// ---------------------------------------------------------------------------------------------
+// Extra turns (CR 500.7)
+// ---------------------------------------------------------------------------------------------
+
+/** "Take an extra turn after this one", "target player takes two extra turns after this one". Without "after this one" nothing says where the turn goes: not read. */
+const extraTurn: P<Extract<StepIR, { op: 'extraTurn' }>> = map(
+  seq(opt(player), word('take', 'takes'), alt(map(lit('an extra turn'), () => 1), map(seq(number, lit('extra turns')), ([n]) => n)), lit('after this one')),
+  ([p, , n]) => (n < 1 ? null : { op: 'extraTurn' as const, who: p ?? 'you', ...(n > 1 ? { n } : {}) }),
+);
+
+/**
+ * "Take an extra turn after this one. At the beginning of that turn's end step, you lose the game.":
+ * the second sentence is about that one turn (CR 603.7), so the two are read together; what
+ * happens then is one instruction, read whole.
+ */
+const extraTurnWithEndStep: P<Steps> = map(
+  seq(extraTurn, punct('.'), lit("at the beginning of that turn's end step"), opt(punct(',')), lazy(() => clause)),
+  ([turn, , , , then]) => (then.length === 0 || then.some((s) => s.op === 'manual' || s.op === 'may') ? null : one({ ...turn, atEndStep: { steps: then } })),
+);
+
+// ---------------------------------------------------------------------------------------------
+// Extra phases (CR 500.8)
+// ---------------------------------------------------------------------------------------------
+
+const afterThis = alt(lit('after this phase'), lit('after this main phase'), lit('after this combat phase'), lit('after this one'));
+const thereIs = alt(lit('there is'), lit("there's"));
+const phases: P<Phases> = alt<P<Phases>[]>(
+  map(lit('an additional combat phase followed by an additional main phase'), () => ['combat', 'main']),
+  map(lit('an additional combat phase'), () => ['combat']),
+  map(lit('an additional main phase'), () => ['main']),
+);
+
+const extraPhase: P<Steps> = alt<P<Steps>[]>(
+  map(seq(afterThis, opt(punct(',')), thereIs, phases), ([, , , list]) => one({ op: 'extraPhase', phases: list })),
+  map(seq(thereIs, phases, afterThis), ([, list]) => one({ op: 'extraPhase', phases: list })),
+  // "untap it after this phase and there is an additional combat phase after this one": it untaps as that phase begins.
+  map(seq(word('untap'), objectRef, lit('after this phase'), opt(punct(',')), word('and'), thereIs, phases, opt(afterThis)), ([, what, , , , , list]) =>
+    one({ op: 'extraPhase', phases: list, untap: what })),
+);
+
+// ---------------------------------------------------------------------------------------------
+// Skipping (CR 500.11, 614.10)
+// ---------------------------------------------------------------------------------------------
+
+const stepOrPhase: P<Exclude<SkipWhat, 'turn'>> = alt<P<Exclude<SkipWhat, 'turn'>>[]>(
+  map(lit('draw (step|steps)'), () => 'draw' as const),
+  map(lit('untap (step|steps)'), () => 'untap' as const),
+  map(alt(lit('upkeep (step|steps)'), word('upkeep', 'upkeeps')), () => 'upkeep' as const),
+  map(lit('combat (phase|phases)'), () => 'combat' as const),
+);
+const skipUnit: P<SkipWhat> = alt<P<SkipWhat>[]>(map(word('turn', 'turns'), () => 'turn' as const), stepOrPhase);
+
+/** "Skip your next turn", "target player skips their next two draw steps", "... skips their next combat phase this turn". */
+const skipNext: P<Steps> = map(
+  seq(opt(player), word('skip', 'skips'), word('your', 'their'), word('next'), opt(number), skipUnit, opt(lit('this turn'))),
+  ([p, , whose, , n, unit, thisTurn]) => {
+    const who: PlayerRef = p ?? 'you';
+    // "You skip their", "that player skips your": not a sentence about one player.
+    if ((who === 'you') !== (whose === 'your')) return null;
+    if (n !== undefined && n < 1) return null;
+    if (thisTurn !== undefined && unit === 'turn') return null;
+    return one({ op: 'skip', who, unit, ...(n !== undefined && n > 1 ? { n } : {}), ...(thisTurn !== undefined ? { thisTurn: true as const } : {}) });
+  },
+);
+
+// ---------------------------------------------------------------------------------------------
+// Ending the turn, leaving combat (CR 725, 506.4)
+// ---------------------------------------------------------------------------------------------
+
+const ending: P<Steps> = alt<P<Steps>[]>(
+  map(lit('end the turn'), () => one({ op: 'endTurn' })),
+  map(lit('end the combat phase'), () => one({ op: 'endCombat' })),
+);
+
+/**
+ * "Untap all creatures that attacked this turn" (CR 508.1): what goes with an additional combat
+ * phase. "You control" may follow; the creatures are those the turn's log has as declared attackers.
+ */
+const untapAttacked: P<Steps> = map(
+  seq(word('untap'), word('all', 'each'), word('creatures', 'creature'), opt(lit('you control')), lit('that attacked this turn')),
+  ([, , , yours]) => one({ op: 'untap', what: { t: 'each', filter: { types: ['creature'], ...(yours !== undefined ? { controller: 'you' as const } : {}), attackedThisTurn: true } } }),
+);
+
+const leaveCombat: P<Steps> = map(seq(word('remove'), objectRef, lit('from combat')), ([, what]) => one({ op: 'removeFromCombat', what }));
+
+/** The clauses of this file; effect.ts lists them. */
+export const turnClauses: P<Steps>[] = [map(extraTurn, one), extraPhase, skipNext, ending, leaveCombat, untapAttacked];
+
+/** Instructions of this file that run over a full stop. */
+export const turnSentences: P<Steps> = extraTurnWithEndStep;
+
+// ---------------------------------------------------------------------------------------------
+// Static abilities (CR 614.10): "skip your draw step", "players skip their untap steps"
+// ---------------------------------------------------------------------------------------------
+
+type Group = 'you' | 'eachOpponent' | 'eachPlayer';
+const others: P<Group> = alt<P<Group>[]>(
+  map(alt(lit('all players'), lit('each player'), word('players')), () => 'eachPlayer' as const),
+  map(alt(lit('your opponents'), lit('each opponent'), lit('each of your opponents'), word('opponents')), () => 'eachOpponent' as const),
+);
+const skipRule: P<StaticIR[]> = alt<P<StaticIR[]>[]>(
+  map(seq(opt(word('you')), word('skip'), word('your'), stepOrPhase), ([, , , what]) => [{ rule: { k: 'skip' as const, who: 'you' as const, what } }]),
+  map(seq(others, word('skip', 'skips'), word('their'), stepOrPhase), ([who, , , what]) => [{ rule: { k: 'skip' as const, who, what } }]),
+);
+
+/** "as long as ~ has fewer than five charge counters on it": the one condition of this kind condition.ts does not read. */
+const fewerCounters: P<ConditionIR> = map(
+  seq(lit('as long as ~ has fewer than'), number, counterKind, word('counter', 'counters'), lit('on it')),
+  ([, n, kind]) => ({ c: 'compare' as const, a: { countersOn: { t: 'self' as const }, kind }, cmp: '<' as const, b: n }),
+);
+
+/** A static ability that makes players skip a step or the combat phase of every turn, with "as long as ..." before or after it. */
+export const skipStatic: P<{ mods: StaticIR[]; cond?: ConditionIR }> = alt<P<{ mods: StaticIR[]; cond?: ConditionIR }>[]>(
+  map(seq(alt(asLongAs, fewerCounters), punct(','), skipRule), ([cond, , mods]) => ({ mods, cond })),
+  map(seq(skipRule, asLongAs), ([mods, cond]) => ({ mods, cond })),
+  map(skipRule, (mods) => ({ mods })),
+);

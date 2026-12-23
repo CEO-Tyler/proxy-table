@@ -36,6 +36,7 @@ import { draw, mill, shuffle, impulse, discard, scry, search, dig } from './effe
 import { destroy, exile, sacrifice, playerSacrifices, returnToHand, move } from './effects/zones.js';
 import { tapOrUntap, pump, grant, goad, rule, transform, attachStep } from './effects/permanents.js';
 import { control, exchangeControl } from './effects/control.js';
+import { become } from './effects/become.js';
 import { counters, proliferate } from './effects/counters.js';
 import { makeTokens } from './effects/tokens.js';
 import { mana } from './effects/mana.js';
@@ -49,6 +50,7 @@ import { chooseValue, roll } from './effects/chance.js';
 import { combatRule, becomeBlocked } from './effects/combat.js';
 import { designate } from './effects/designations.js';
 import { endLooks, look, revealUntil } from './effects/looks.js';
+import { endTurn, extraPhase, extraTurn, removeFromCombat, skip } from './effects/turns.js';
 import { castNow, mayCast } from './effects/casts.js';
 import { replace } from './effects/replace.js';
 
@@ -152,7 +154,7 @@ export function fingerprint(state: GameState, self: ObjId): number {
   const text = JSON.stringify([
     Object.entries(state.objects).filter(([id]) => id !== self), { ...state.zones, stack: state.zones.stack.filter((id) => id !== self) },
     state.players, state.effects, state.replacements, state.ruleEffects, state.shields ?? [], state.playerRules ?? [], state.combatRules ?? [], state.delayed, state.pendingTriggers,
-    state.turn.combat, state.turn.extraTurns, state.stage,
+    state.turn.combat, state.turn.extraTurns, state.turn.extraPhases ?? [], state.turn.skips ?? [], state.stage,
   ]);
   // FNV-1a, 32 bits.
   let h = 0x811c9dc5;
@@ -198,6 +200,7 @@ const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   grant,
   control,
   exchangeControl,
+  become,
   fight,
   goad,
   search,
@@ -226,6 +229,7 @@ const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   becomeBlocked,
   look,
   revealUntil,
+  extraTurn, extraPhase, endTurn, endCombat: endTurn, _endTurn: endTurn, skip, removeFromCombat,
   mayCast,
   castNow,
   replace,

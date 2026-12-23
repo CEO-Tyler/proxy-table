@@ -23,7 +23,7 @@ const alsoClause: P<Steps> = (t, i, c) => {
 };
 
 /** What "they" may be said of here: only things done to objects, never to players ("they gain 2 life" is somebody). */
-const OF_OBJECTS: readonly string[] = ['pump', 'grant', 'rule'];
+const OF_OBJECTS: readonly string[] = ['pump', 'grant', 'rule', 'become'];
 
 /** Verbs a sentence begins with when it is an instruction about objects, which "They" in the next sentence then are. */
 const OBJECT_VERBS: ReadonlySet<string> = new Set(['untap', 'tap', 'create', 'return', 'put']);

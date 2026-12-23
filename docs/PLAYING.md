@@ -500,7 +500,8 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
   the stack, whose turn it is. Every fix is written in the log for everyone. **Go to a step** takes the
   game to any step of the turn, back as well as forward, also in the middle of an attack: attackers and
   blockers leave the fight (and untap when you go back), what is on the stack stays, and the log says
-  what was undone.
+  what was undone. If a card had given somebody an extra turn or an extra combat that had not
+  started yet, changing whose turn it is by hand cancels it, and the log says so.
 - **A card that says a player wins or loses the game** never does it by itself. The player whose card it is
   gets one question, with the card's words and who would win or lose: **No** (the usual answer) leaves the
   game as it is, **Yes** does what the card says. A Yes given by mistake can be taken back by anyone: **Fix…**,
