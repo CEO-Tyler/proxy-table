@@ -368,24 +368,34 @@ describe('a filter on power in an earlier layer sees the final power (CR 613.8)'
 });
 
 describe('a filter on power in the layer that changes power (CR 613.8, the roadmap\'s "power 4 or greater get +1/+1")', () => {
-  it('is applied in timestamp order, and the permanent it may be wrong about says "check this"', () => {
+  it('waits for the effect that changes what it applies to (CR 613.8a-b), whichever came first', () => {
     const elite = card('Test Elite', 'Enchantment', '{2}{G}', 'Creatures you control with power 3 or greater get +1/+1.');
     const anthem = card('Test Anthem', 'Enchantment', '{1}{W}{W}', 'Creatures you control get +1/+1.');
     const t = playTable({ battlefield: [[elite, anthem, bear, ogre], []] });
-    // The Ogre is 4/4 whatever the order: +1/+1 twice. The Bear is 3/3 or 4/4 by the order: flagged.
+    // The Ogre is 4/4 and gets +1/+1 twice. The Bear is 3/3 with the anthem, which makes it one of
+    // the creatures with power 3 or greater: the anthem applies first, although it came later.
     expect([d(t, 'Test Ogre').power, d(t, 'Test Ogre').toughness]).toStrictEqual([6, 6]);
-    expect(d(t, 'Test Bear').partial).toBe(true);
+    expect([d(t, 'Test Bear').power, d(t, 'Test Bear').partial]).toStrictEqual([4, false]);
     const alone = playTable({ battlefield: [[elite, bear, ogre], []] });
     expect([d(alone, 'Test Bear').power, d(alone, 'Test Bear').partial, d(alone, 'Test Ogre').power]).toStrictEqual([2, false, 5]);
   });
 });
 
-describe('a static ability a permanent is given is not applied, and says so', () => {
-  it('"creatures you control have \"Other creatures you control get +1/+1.\"" is read, but left to the players', () => {
+describe('a static ability a permanent is given (CR 613.1f, 613.7a)', () => {
+  it('"creatures you control have \"Other creatures you control get +1/+1.\"": each of them pumps the others', () => {
     const drill = written('Test Sergeant', 'Enchantment', '{1}{W}', 'Creatures you control have "Other creatures you control get +1/+1."');
     expect(readings(drill)).toStrictEqual(['understood']);
-    expect(drill.extra.every(isAutomatic)).toBe(false);
+    expect(drill.extra.every(isAutomatic)).toBe(true);
     const t = playTable({ battlefield: [[drill, bear, cub], []] });
-    expect([d(t, 'Test Bear').power, d(t, 'Test Bear').partial]).toStrictEqual([2, true]);
+    // Two creatures: each gets +1/+1 from the other one's ability, none from its own.
+    expect([d(t, 'Test Bear').power, d(t, 'Test Bear').toughness, d(t, 'Test Bear').partial]).toStrictEqual([3, 3, false]);
+  });
+
+  it('one that would change types is not applied, and the permanent says "check this"', () => {
+    const odd = written('Test Wardrobe', 'Enchantment', '{1}{U}', 'Creatures you control have "Other creatures you control are Wizards in addition to their other types."');
+    expect(readings(odd)).toStrictEqual(['understood']);
+    expect(odd.extra.every(isAutomatic)).toBe(false);
+    const t = playTable({ battlefield: [[odd, bear, cub], []] });
+    expect([d(t, 'Test Bear').subtypes.includes('Wizard'), d(t, 'Test Bear').partial]).toStrictEqual([false, true]);
   });
 });

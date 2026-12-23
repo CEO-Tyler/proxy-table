@@ -27,6 +27,7 @@ import type {
   Quantity,
   ReplacedEvent,
   ReplacementOutcome,
+  SkipWhat,
   SpendRestrictionIR,
   TriggerIR,
 } from './ir.js';
@@ -187,6 +188,8 @@ export interface Derived {
   attachedTo: Target | null;
   /** True when two effects in one layer may depend on each other (CR 613.8): show "check this". */
   partial: boolean;
+  /** What was chosen for it as it entered (GameObject.chosen), so last known information has it (CR 608.2h); absent when nothing was. */
+  chosen?: Record<string, Json>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -227,6 +230,13 @@ export interface GameObject {
   owner: Seat;
   /** Meaningful on the battlefield and the stack (CR 108.4); elsewhere it equals owner. */
   controller: Seat;
+  /**
+   * On the battlefield, while a control-changing effect gives the permanent to another player
+   * than controller: that player, as control.settleControl last saw it (CR 613.1b). Who controls
+   * it NOW is still characteristics.controllerOf; this is the memory a change is told by, and
+   * what summoning sickness compares with. Absent: controller.
+   */
+  heldBy?: Seat;
   /** The zone the object is in; always consistent with GameState.zones (checked by invariants). */
   zone: ZoneName;
   /** Which face is up (CR 712). */
@@ -275,6 +285,20 @@ export interface GameObject {
    * 702.33d-e). Absent when it has none.
    */
   designations?: string[];
+  /** What this permanent's linked abilities exiled or chose (CR 607.2; linked.ts). A new object has none (CR 400.7). Absent when it has none. */
+  linked?: LinkedObjects;
+}
+
+/**
+ * The objects a permanent's linked abilities speak of (CR 607.2a, 607.2d), by the ids they had
+ * when they were exiled or chosen: one that changed zones since is a new object and no longer
+ * meant (CR 400.7). held: the exiled cards that come back when the permanent leaves the
+ * battlefield, and the zone each returns to (CR 610.3).
+ */
+export interface LinkedObjects {
+  exiled?: ObjId[];
+  chosen?: ObjId[];
+  held?: { id: ObjId; to: ZoneName }[];
 }
 
 /** What kind of thing a stack object is. */
@@ -493,6 +517,12 @@ export interface CombatState {
   firstStrikeStep: boolean;
   /** Creatures that dealt damage in the first-strike step (CR 510.4, 702.7c). */
   dealtFirstStrike: ObjId[];
+  /**
+   * Attackers and blockers that are creatures only through an effect (a land that became one):
+   * noted while they are, so that one that stops being a creature is removed from combat (CR
+   * 506.4) and a permanent a fix put there, creature or not, is left alone. Absent when there is none.
+   */
+  animated?: ObjId[];
 }
 
 export interface TurnState {
@@ -512,11 +542,32 @@ export interface TurnState {
   extraCleanup: boolean;
   /** Seats with extra turns waiting, next first (CR 500.7). */
   extraTurns: Seat[];
+  /**
+   * What was set up for each waiting extra turn ("at the beginning of that turn's end step"),
+   * entry for entry with extraTurns; absent while no waiting turn has anything. turnOrder.ts keeps
+   * the two lists in step.
+   */
+  extraTurnRiders?: (ExtraTurnRider | null)[];
+  /** The turn being played is an extra one (CR 500.7); after: the seat the normal turn order goes on from when it is over. */
+  extra?: { after: Seat };
+  /** Extra phases still to come directly after the phase being played, next first (CR 500.8: the most recently made first). */
+  extraPhases?: ExtraPhase[];
+  /** The phase being played is an extra one (CR 500.8); resume: the step the turn goes on with once no extra phase is left. */
+  extraPhase?: { resume: Step };
+  /** Turns, steps and phases players are still to skip, each used up by one skip (CR 614.10a). */
+  skips?: SkipEffect[];
   /** The player who took the first turn (CR 103.1). */
   startingPlayer: Seat;
   /** What has happened this turn, for "if you cast a spell this turn" and the like; absent until something has. */
   log?: TurnLog;
 }
+
+/** An extra phase waiting (CR 500.8). untap: permanents that untap as it begins. */
+export interface ExtraPhase { phase: 'combat' | 'main'; untap?: ObjId[] }
+/** One turn, step or phase a player is still to skip (CR 614.10). turn: only in the turn of that number ("this turn"). by: the name of what said so, for the log. */
+export interface SkipEffect { seat: Seat; what: SkipWhat; turn?: number; by: string }
+/** A delayed trigger for the end step of one extra turn (CR 603.7), made when that turn begins. */
+export type ExtraTurnRider = Pick<DelayedTrigger, 'controller' | 'source' | 'effect' | 'bindings' | 'confidence' | 'text'>;
 
 /**
  * What has happened in one turn, kept by triggers.collect as it reads the events: enough for the
@@ -644,7 +695,9 @@ export const LAYERS: readonly Layer[] = ['1', '2', '3', '4', '5', '6', '7a', '7b
 export type Modification =
   | { k: 'copy'; values: CopiableValues }                                            // 1
   | { k: 'control'; to: Seat }                                                       // 2
-  | { k: 'setTypes'; supertypes: Supertype[] | null; types: CardType[] | null; subtypes: string[] | null }   // 4 (CR 205.1a)
+  | { k: 'setTypes'; supertypes: Supertype[] | null; types: CardType[] | null; subtypes: string[] | null;   // 4 (CR 205.1a)
+      /** With subtypes: only the creature types are replaced ("becomes a Frog"); the subtypes of its other card types stay (CR 205.1a). */
+      creatureTypes?: true }
   | { k: 'addTypes'; supertypes: Supertype[]; types: CardType[]; subtypes: string[] }                       // 4 (CR 205.1b)
   | { k: 'removeTypes'; supertypes: Supertype[]; types: CardType[]; subtypes: string[] }                    // 4
   | { k: 'setColors'; colors: Color[] }                                              // 5
@@ -692,6 +745,11 @@ export interface ContinuousEffect {
   createdTurn: number;
   /** static: derived from a static ability of a permanent (never stored in GameState.effects). */
   origin: 'resolved' | 'fix' | 'static';
+  /**
+   * "For as long as you control ~" (CR 611.2b): with duration 'whileSource', it also ends when
+   * controller no longer controls source. control.settleControl ends it.
+   */
+  youControl?: true;
 }
 
 /** A replacement or prevention effect that is not derived from a static ability (CR 614, 615). */
@@ -885,6 +943,8 @@ export interface MoveRequest {
   commanderChoiceMade: boolean;
   /** What the controller of the object answered so far about the order of the replacement effects on this move (CR 616.1; replace.ts). */
   replPicks?: number[];
+  /** A replacement effect of this permanent is why the object goes to exile, and its card speaks of what it exiled (CR 607.2a; linked.ts). */
+  linkTo?: ObjId;
 }
 export type MoveCause =
   | 'draw' | 'play' | 'cast' | 'resolve' | 'countered' | 'destroy' | 'sacrifice' | 'discard' | 'mill'
@@ -1032,6 +1092,12 @@ export interface GameState {
   verdict?: GameVerdict;
   /** Combat rules from resolved effects (CR 611.2): blocking restrictions and requirements, attack and block costs; absent until one is made. */
   combatRules?: CombatRuleEffect[];
+  /**
+   * What permanents that have left the battlefield had exiled or chosen, by the id each had there,
+   * for their abilities that still trigger or resolve ("When ~ leaves the battlefield, return the
+   * exiled card", CR 603.10a, 607.2a; linked.ts). Absent until one left.
+   */
+  leftLinks?: Record<ObjId, LinkedObjects>;
   delayed: DelayedTrigger[];
   /** Triggered, not yet on the stack (CR 603.3). */
   pendingTriggers: PendingTrigger[];
@@ -1318,7 +1384,8 @@ export function apnapOrder(state: GameState, from: Seat = state.turn.active): Se
  */
 export function isSummoningSick(state: GameState, obj: GameObject): boolean {
   if (obj.controlSinceTurn < 0) return false;
-  return obj.controlSinceTurn >= playerOf(state, obj.controller).lastTurn;
+  // The player who controls it now, also by a control-changing effect (heldBy, CR 613.1b).
+  return obj.controlSinceTurn >= playerOf(state, obj.heldBy ?? obj.controller).lastTurn;
 }
 
 export function hasKeyword(d: Derived, kw: KeywordId): boolean {
@@ -1495,6 +1562,10 @@ export function invariants(state: GameState, lib?: CardLibrary): string[] {
   if (!count(turn.number)) say('turn.number is ' + turn.number);
   if (!turn.passes.every(seatOk) || new Set(turn.passes).size !== turn.passes.length) say('turn.passes has a seat out of range or twice');
   if (!turn.extraTurns.every(seatOk)) say('turn.extraTurns has a seat out of range');
+  if (turn.extraTurnRiders && turn.extraTurnRiders.length !== turn.extraTurns.length) say('turn.extraTurnRiders is not as long as turn.extraTurns');
+  if (turn.extra && !seatOk(turn.extra.after)) say('turn.extra.after is out of range');
+  if (turn.skips && !turn.skips.every((s) => seatOk(s.seat))) say('turn.skips has a seat out of range');
+  if (turn.extraPhase && !STEPS.includes(turn.extraPhase.resume)) say('turn.extraPhase.resume is ' + turn.extraPhase.resume);
   if (turn.combat) {
     const ids = [...turn.combat.attackers.map((a) => a.id), ...turn.combat.blockers.map((b) => b.id)];
     if (new Set(ids).size !== ids.length) say('combat lists a creature twice');

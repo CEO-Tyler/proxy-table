@@ -13,13 +13,15 @@ export const duration: P<Duration> = alt<P<Duration>[]>(
   map(alt(lit('until the end of your next turn'), lit('until end of your next turn')), () => 'untilEndOfYourNextTurn' as const),
   map(alt(lit('until the beginning of your next end step'), lit('until your next end step')), () => 'untilYourNextEndStep' as const),
   map(alt(lit('until the beginning of your next upkeep'), lit('until your next upkeep')), () => 'untilYourNextUpkeep' as const),
-  map(lit('for as long as you control ~'), () => 'whileSource' as const),
+  // CR 611.2b: it also ends when another player gains control of the source.
+  map(alt(lit('for as long as you control ~'), lit('as long as you control ~')), () => 'whileYouControlSource' as const),
   map(lit('for as long as ~ remains on the battlefield'), () => 'whileSource' as const),
+  map(alt(lit('until ~ leaves the battlefield'), lit('for as long as ~ is on the battlefield')), () => 'whileSource' as const),
 );
 
 export const DURATION_WORDS: Readonly<Record<Duration, string>> = {
   untilEOT: 'until end of turn', untilYourNextTurn: 'until your next turn',
-  whileSource: 'for as long as you control ~', permanent: '',
+  whileSource: 'until ~ leaves the battlefield', whileYouControlSource: 'for as long as you control ~', permanent: '',
   untilEndOfYourNextTurn: 'until the end of your next turn', untilYourNextEndStep: 'until the beginning of your next end step',
   untilYourNextUpkeep: 'until the beginning of your next upkeep',
 };

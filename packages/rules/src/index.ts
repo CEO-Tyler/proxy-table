@@ -23,6 +23,9 @@ export * from './clone.js';
 export * from './rng.js';
 export * from './typeLine.js';
 export type * from './contracts.js';
+/** What was chosen for a permanent as it entered ("As ~ enters, choose a color", CR 614.12): the stored choice read safely, and in words. chosen.ts. */
+export { chosenWords, readChosen } from './chosen.js';
+export type { Chosen } from './chosen.js';
 
 /**
  * newGame(lib, setup, seed): a new game ready for its first decision (CR 103).

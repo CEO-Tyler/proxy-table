@@ -2,12 +2,28 @@
 import type { Card } from '@proxytable/shared';
 import { describe, expect, it } from 'vitest';
 import { fakeRulesLink, obj, objRules, seatView } from '../../testing/rulesKit.js';
-import { keywordWords, ptShown } from './cardRules.js';
+import { useFakeDom } from '../../testing/tableKit.js';
+import { chosenLabel, keywordWords, ptShown, rulesBadges } from './cardRules.js';
 import { RulesController } from './controller.js';
+
+useFakeDom();
 
 describe('a card\'s tooltip', () => {
   it('names keywords in words', () => {
     expect(['firstStrike', 'doubleStrike', 'flying'].map(keywordWords)).toEqual(['first strike', 'double strike', 'flying']);
+  });
+});
+
+describe('the choice made as a permanent entered', () => {
+  it('is said on the card in words, a chosen player by name; nothing for a permanent with no choice', () => {
+    const who = (seat: number): string => ['Ann', 'Bo'][seat] ?? '?';
+    expect(chosenLabel({ chosen: { color: 'R' } }, who)).toBe('chose red');
+    expect(chosenLabel({ chosen: { types: ['Elf', 'Goblin'] } }, who)).toBe('chose Elf and Goblin');
+    expect(chosenLabel({ chosen: { player: 1 } }, who)).toBe('chose Bo');
+    expect(chosenLabel({ chosen: { word: 'Dawn' } }, who)).toBe('chose Dawn');
+    expect(chosenLabel({ chosen: { name: 'Amber Idol' } }, who)).toBe('chose "Amber Idol"');
+    expect(chosenLabel({}, who)).toBeNull();
+    expect(chosenLabel({ chosen: {} }, who)).toBeNull();
   });
 });
 
@@ -32,5 +48,18 @@ describe('the P/T badge', () => {
     ];
     const rules = new RulesController(fakeRulesLink(seatView({ battlefield: tokens })).link, { card: () => undefined });
     expect(tokens.map((o) => ptShown(rules, o))).toEqual([false, true]);
+  });
+});
+
+describe('a card exiled with a permanent', () => {
+  it('says which permanent, also when the card is face down, and nothing on any other exiled card', () => {
+    const keeper = obj('k', 'Copper Warden', { rules: objRules('Copper Warden') });
+    const held = obj('x1', 'Dawn Recruit', { zone: 'exile', owner: 1, rules: objRules('Dawn Recruit'), exiledWith: 'k' });
+    const hidden = obj('x2', null, { zone: 'exile', owner: 1, faceDown: true, exiledWith: 'k' });
+    const loose = obj('x3', 'Amber Idol', { zone: 'exile', owner: 1, rules: objRules('Amber Idol') });
+    const rules = new RulesController(fakeRulesLink(seatView({ battlefield: [keeper], exile: [held, hidden, loose] })).link, { card: () => undefined });
+    const badges = (o: typeof held): string[] => rulesBadges(rules, { iid: o.id, ref: null, owner: o.owner, tapped: false, faceDown: o.faceDown, counters: {}, token: false, commander: false }, 'exile')
+      .filter((b) => b.className.includes('r-exiled-with')).map((b) => b.textContent ?? '');
+    expect([held, hidden, loose].map(badges)).toEqual([['with Copper Warden'], ['with Copper Warden'], []]);
   });
 });

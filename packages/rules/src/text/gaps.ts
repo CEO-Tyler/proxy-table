@@ -63,6 +63,13 @@
 // and M damage to each other creature", "each other opponent", "for each player being attacked",
 // "the difference", "plus N" and "minus N", "the sacrificed creature's power", "one of them" of
 // the cards milled together, and a static "+X/+X" by an amount read from copiable values.
+// Also closed, with turns and phases (grammar/turns.ts): extra turns "after this one", also with
+// one instruction "at the beginning of that turn's end step"; additional combat and main phases
+// "after this phase"; "end the turn" and "end the combat phase"; a player's next turn, draw, untap
+// or upkeep step or combat phase skipped, and the same every turn by a static ability; "remove
+// ... from combat"; "untap all creatures that attacked this turn". Still by hand: an extra turn
+// or phase in a sentence of its own after "If you do, ..." (settleTurns.ts: the card does not say
+// whether it was paid for).
 // Also closed, with later times and restrictions: "until the end of your next turn", "until the
 // beginning of your next end step" and "until your next upkeep" on control, pumps and grants; a
 // permanent just exiled that returns "under their control at the beginning of their next end
@@ -93,6 +100,19 @@
 // you", a pool's token card made by its name alone, a token "attached to target creature", "tapped
 // and attacking defending player", a token of no colour ("a 5/5 Dragon token"), "If you do" after
 // an exile, "the mana value of the exiled creature", "~ also gains" and "They gain".
+// Also closed, with control (control.ts, grammar/control.ts): "gain control of ... until ~ leaves
+// the battlefield", "for as long as you control ~" ending when the source changes hands too,
+// "exchange control of A and B" and "of two target creatures" (all or nothing, CR 701.12),
+// "target opponent gains control of ...", the Aura's "You control enchanted creature", "return it
+// to the battlefield under their control" after "choose an opponent", and "As ~ enters, choose an
+// opponent, ~ enters under their control".
+// Also closed, with layers 4 to 7 (grammar/become.ts): "becomes a 2/2 red and white Clown creature
+// until end of turn. It's still a land.", "loses all abilities and becomes a green Elk creature
+// with base power and toughness 3/3", "becomes a black Zombie in addition to its other colors and
+// types", "loses indestructible until end of turn", "has base power 0", "switch that creature's
+// power and toughness", and as static abilities "creatures with haste lose haste", "other
+// creatures have base power and toughness 1/1", "enchanted land is a 4/4 Giant creature. It's
+// still a land." and "equipped creature gets +10/+0 and loses all abilities".
 
 export interface IrGap {
   id: string;
@@ -198,7 +218,7 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'chosen-object-ref',
-    what: 'An object chosen without targeting that a later ability speaks of ("when the chosen creature dies"): nothing remembers the choice once the ability has resolved, so a choice an ability ends on is not read. Read: sacrifices chosen by a player (playerSacrifices), a player choosing among their own permanents, "choose an opponent" / "choose a player" (choosePlayer), a card of a kind you put from your own hand onto the battlefield, and an object of any player chosen as the effect resolves and used at once ("choose a creature an opponent controls. Destroy it.", "tap up to two creatures", "exile up to two cards from a graveyard": chooses with any / upTo).',
+    what: 'An object chosen without targeting that a later ability speaks of ("when the chosen creature dies"): a choice an ability ends on is read only when another ability of the same card speaks of "the chosen creature" or "the chosen permanent" (it is then kept on the permanent, linked.ts, CR 607.2d); otherwise nothing would use it. Read: sacrifices chosen by a player (playerSacrifices), a player choosing among their own permanents, "choose an opponent" / "choose a player" (choosePlayer), a card of a kind you put from your own hand onto the battlefield, and an object of any player chosen as the effect resolves and used at once ("choose a creature an opponent controls. Destroy it.", "tap up to two creatures", "exile up to two cards from a graveyard": chooses with any / upTo).',
     example: 'When ~ enters, choose a creature an opponent controls.',
     survey: 6,
     compiledAs: 'partial: manual step',
@@ -243,9 +263,9 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'becomes-and-loses',
-    what: 'A permanent that becomes something else or loses abilities for a while: "becomes a 3/3 artifact creature", "loses all abilities", base power and toughness set by an effect, power and toughness switched (CR 613.1d-f, 613.4).',
-    example: '{2}: ~ becomes a 3/3 Golem artifact creature until end of turn.',
-    survey: 17,
+    what: 'A "becomes" the reader will not decide: a new card type with the old ones lost and no creature type said ("becomes an artifact and loses all other card types"), a colour said with "in addition to its other types" (as well as its colours, or instead of them?), quoted abilities it has while it is something else, "becomes a copy", a type of the player\'s choice (CR 205.1a-b, 105.3, 707). Read (grammar/become.ts, StepIR become): "becomes a 3/3 Golem artifact creature until end of turn", "becomes a 2/2 red Clown creature. It\'s still a land", "loses all abilities and becomes a green Elk creature with base power and toughness 3/3", "loses indestructible", base power and toughness set, power and toughness switched, and the same as static abilities ("Other creatures have base power and toughness 1/1").',
+    example: '{2}: ~ becomes an artifact and loses all other card types until end of turn.',
+    survey: 3,
     compiledAs: 'partial or unread',
   },
   {
@@ -265,9 +285,9 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'extra-turns-and-phases',
-    what: 'Extra turns, additional combat phases, ending the turn or the combat, and skipped steps or turns (CR 500.7, 500.8, 723).',
-    example: 'Take an extra turn after this one.',
-    survey: 13,
+    what: 'What is said about one extra turn beyond a single instruction for its end step ("skip the untap step of that turn"), extra steps (CR 500.9), an extra phase "after your next combat phase", a turn skipped by a static ability, and controlling another player\'s turn. Read: "take an extra turn after this one" (also with "at the beginning of that turn\'s end step, ..."), "after this phase, there is an additional combat phase [followed by an additional main phase]", "end the turn", "end the combat phase", "skips their next turn / draw step / untap step / upkeep / combat phase", static "skip your draw step", and "remove ... from combat" (CR 500.7, 500.8, 500.11, 614.10, 725).',
+    example: 'Take an extra turn after this one. Skip the untap step of that turn.',
+    survey: 4,
     compiledAs: 'unread',
     spell: true,
   },
@@ -288,23 +308,23 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'exile-until-leaves',
-    what: 'Exile "until ~ leaves the battlefield" and what is "exiled with" a permanent (CR 610.3, 607.2a): the engine does not remember which cards a permanent exiled.',
-    example: 'When ~ enters, exile target creature an opponent controls until ~ leaves the battlefield.',
+    what: 'What is left of exile "until ~ leaves the battlefield" and of what is "exiled with" a permanent (CR 610.3, 607.2a). Read (linked.ts): the exile with that duration, "the exiled card" and "cards exiled with ~" in another ability of the same permanent, a count of them in a static ability, a card put back from among them. Not read: a mass exile that would take the source itself, the duration on an instant or sorcery, a count of linked cards inside an effect, casting or playing the exiled cards, and "exiled with" on a card none of whose read abilities exiles.',
+    example: 'When ~ enters, exile all creatures until ~ leaves the battlefield.',
     survey: 9,
     compiledAs: 'partial: manual step',
   },
   {
     id: 'control-changes',
-    what: 'Gaining control for a duration tied to something, exchanging control, and giving control away (CR 701.12, 720).',
-    example: 'Exchange control of two target creatures.',
-    survey: 8,
-    compiledAs: 'unread',
+    what: 'Gaining control of one permanent of each opponent at once, with a target for each player (CR 115.1, 613.1b). Closed: control until the source leaves, exchanges, giving control away, an Aura that gives control, entering under a chosen opponent.',
+    example: 'For each opponent, gain control of up to one target creature that player controls.',
+    survey: 1,
+    compiledAs: 'partial: manual step',
     spell: true,
   },
   {
     id: 'as-enters-choices',
-    what: 'A choice made as a permanent enters and remembered on it: a creature type, a colour, a named side ("choose Sun or Moon"), CR 614.12, 607.2d.',
-    example: 'As ~ enters, choose a creature type.',
+    what: 'Choices made as a permanent enters other than those text/enterChoice.ts reads (a colour, one or more creature types, a card name, a player, an opponent, anchor words whose every word labels a line): a number, a basic land type, a card type, a nonland card name, a choice that also says how it enters ("choose an opponent; it enters under their control"), and a mention of the choice in a condition, a cost or a replacement effect (CR 614.12, 607.2d).',
+    example: 'As ~ enters, choose a basic land type.',
     survey: 7,
     compiledAs: 'unread',
   },

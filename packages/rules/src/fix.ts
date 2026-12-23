@@ -10,8 +10,11 @@
 import type { Action, FixOp, FixOf } from './actions.js';
 import { dropPending, pushTask } from './agenda.js';
 import { chars, controllerOf } from './characteristics.js';
+import { chosenProblem, writeChosen } from './chosen.js';
 import { clone, findNonJson } from './clone.js';
 import { defenderFor, removeFromCombat } from './combat.js';
+import { noteController } from './control.js';
+import { dropExtraPhases, dropExtraTurns, phaseWords, seatWord } from './turnOrder.js';
 import type { FixModule, Outcome, Refusal } from './contracts.js';
 import { emit } from './events.js';
 import type { KeywordId } from './ir.js';
@@ -111,6 +114,7 @@ function problem(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): str
       if (typeof op.kind !== 'string' || op.kind === '' || op.kind.length > 40 || !inRange(op.delta, -MAX_N, MAX_N)) return 'That is not a number of counters.';
       return c.target(op.on);
     case 'damage': return c.onBattlefield(op.obj) ?? (inRange(op.set, 0, 1000) ? null : 'That is not an amount of damage.');
+    case 'choice': return c.onBattlefield(op.obj) ?? chosenProblem(op.chosen, state.seats);
     case 'pt':
       return c.obj(op.obj) ?? (inRange(op.power, -1000, 1000) && inRange(op.toughness, -1000, 1000) ? null : 'That is not a power and toughness.');
     case 'keyword': return c.obj(op.obj) ?? ((KEYWORD_IDS as readonly string[]).includes(op.kw) ? null : 'There is no such keyword.');
@@ -364,8 +368,27 @@ function setStep(state: GameState, lib: CardLibrary, op: FixOf<'setStep'>): void
     combat.dealtFirstStrike = [];
   }
 
+  // Extra phases (CR 500.8) were made "after this phase": once the players move the turn by hand
+  // none of them comes by itself any more, and the turn goes on from the new step as usual.
+  const inExtraPhase = turn.extraPhase !== undefined;
+  const waitingPhases = dropExtraPhases(state);
+  if (waitingPhases.length > 0) notes.push('Dropped: ' + phaseWords(waitingPhases) + ' that had not begun yet.');
+  if (inExtraPhase) notes.push('The game was in an extra phase; from here the turn goes on as a normal one.');
+
   turn.step = op.step;
   if (op.active !== null && op.active !== turn.active) {
+    // Extra turns (CR 500.7) were made "after this one", the turn the players are now leaving:
+    // the turn stops being an extra one, the turns still waiting are dropped, and the turn order
+    // goes on from the player the turn is given to.
+    if (turn.extra) {
+      delete turn.extra;
+      notes.push('This was an extra turn of ' + seatWord(turn.active) + '; the turn order now goes on from ' + seatWord(op.active) + '.');
+    }
+    const waitingTurns = dropExtraTurns(state);
+    if (waitingTurns.length > 0) {
+      notes.push('Dropped: the extra ' + (waitingTurns.length === 1 ? 'turn' : 'turns') + ' waiting for ' + waitingTurns.map(seatWord).join(', ')
+        + '. To have one played after all, go to that player\'s turn by hand when it should come.');
+    }
     turn.active = op.active;
     // CR 302.6: this is that player's turn now, so what they already control can attack and tap.
     const p = state.players[op.active];
@@ -419,6 +442,8 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
     case 'counters': setCounters(state, op.on, op.kind, op.delta); return;
     // Setting marked damage is bookkeeping, not damage being dealt (CR 120.3): no 'damage' event.
     case 'damage': (findObject(state, op.obj) as GameObject).damage = op.set; return;
+    // The choice made as it entered (CR 614.12): what its other abilities read from then on.
+    case 'choice': writeChosen(findObject(state, op.obj) as GameObject, op.chosen); return;
     case 'pt':
       // CR 613.4b (set, layer 7b) and 613.4c (add, layer 7c).
       if (op.mode === 'add') addEffect(state, seat, op.obj, '7c', { k: 'addPT', power: op.power, toughness: op.toughness }, op.until);
@@ -444,6 +469,7 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
         removeFromCombat(state, obj.id);
       }
       if (from !== op.to) emit(state, 'public', { k: 'control', obj: obj.id, from, to: op.to });
+      noteController(state, lib, obj);   // said and done here: control.settleControl has nothing to add
       return;
     }
     case 'attach': {

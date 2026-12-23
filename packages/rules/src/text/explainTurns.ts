@@ -1,0 +1,39 @@
+// The words for extra turns and phases, skipping, ending the turn and leaving combat (explain.ts).
+import type { EffectIR, PlayerRef, Ref, RuleModIR, SkipWhat, StepIR } from '../ir.js';
+
+type TurnStep = Extract<StepIR, { op: 'extraTurn' | 'extraPhase' | 'endTurn' | 'endCombat' | 'skip' | 'removeFromCombat' }>;
+export interface TurnWords { ref: (r: Ref) => string; player: (p: PlayerRef) => string; chain: (e: EffectIR) => string }
+
+const NUMBERS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const num = (n: number): string => NUMBERS[n] ?? String(n);
+const UNIT: Readonly<Record<SkipWhat, [string, string]>> = {
+  turn: ['turn', 'turns'], untap: ['untap step', 'untap steps'], upkeep: ['upkeep step', 'upkeep steps'], draw: ['draw step', 'draw steps'], combat: ['combat phase', 'combat phases'],
+};
+const phasesText = (phases: readonly ('combat' | 'main')[]): string =>
+  phases.map((p) => 'an additional ' + p + ' phase').join(' followed by ');
+
+export function turnStepText(s: TurnStep, w: TurnWords): string {
+  switch (s.op) {
+    case 'extraTurn': {
+      const n = s.n ?? 1;
+      const turns = n === 1 ? 'an extra turn' : num(n) + ' extra turns';
+      const first = (s.who === 'you' ? 'take ' : w.player(s.who) + ' takes ') + turns + ' after this one';
+      return s.atEndStep ? first + ". At the beginning of that turn's end step, " + w.chain(s.atEndStep) : first;
+    }
+    case 'extraPhase':
+      return s.untap ? 'untap ' + w.ref(s.untap) + ' after this phase and there is ' + phasesText(s.phases) : 'after this phase, there is ' + phasesText(s.phases);
+    case 'endTurn': return 'end the turn';
+    case 'endCombat': return 'end the combat phase';
+    case 'skip': {
+      const n = s.n ?? 1;
+      const unit = UNIT[s.unit][n === 1 ? 0 : 1];
+      return (s.who === 'you' ? 'skip your next ' : w.player(s.who) + ' skips their next ') + (n === 1 ? '' : num(n) + ' ') + unit + (s.thisTurn ? ' this turn' : '');
+    }
+    case 'removeFromCombat': return 'remove ' + w.ref(s.what) + ' from combat';
+  }
+}
+
+export function skipRuleText(r: Extract<RuleModIR, { k: 'skip' }>): string {
+  if (r.who === 'you') return 'Skip your ' + UNIT[r.what][0];
+  return (r.who === 'eachOpponent' ? 'Your opponents' : 'Players') + ' skip their ' + UNIT[r.what][1];
+}

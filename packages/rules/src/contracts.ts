@@ -94,6 +94,7 @@
 //     with its default at once [agenda.ask].
 // 25. payCost names the stack object it pays for (forObj): spending restrictions are checked
 //     against it (CR 106.6). There is no hidden "the cast in progress" default.
+import type { Chosen } from './chosen.js';
 import type { Color } from '@proxytable/shared';
 import type { Action, FixOp } from './actions.js';
 import type { GameEvent } from './events.js';
@@ -277,7 +278,9 @@ export interface SeatView {
   viewer: Seat | null;
   stage: GameState['stage'];
   result: GameResult | null;
-  turn: { number: number; active: Seat; step: Step; priority: Seat | null };
+  turn: { number: number; active: Seat; step: Step; priority: Seat | null;
+    /** The turn is an extra one (CR 500.7), the phase being played is an extra one (CR 500.8); absent when neither. */
+    extra?: { turn?: true; phase?: true } };
   players: PlayerView[];
   /** Public zones in full, in zone order. A face-down object the viewer may not look at has def null. */
   battlefield: ObjectView[];
@@ -346,8 +349,17 @@ export interface ObjectView {
   tapped: boolean;
   faceDown: boolean;
   counters: Record<string, number>;
+  /** What was chosen for the permanent as it entered ("choose a color", CR 614.12): public, like the permanent. Absent when nothing was, and for an object the viewer may not know. */
+  chosen?: Chosen;
   /** The engine's reading of the object (CardView.rules in docs section 5.2); null when def is null. */
   rules: ObjectRulesView | null;
+  /**
+   * For a card in exile: the permanent on the battlefield whose ability exiled it and still speaks
+   * of it ("until ~ leaves the battlefield", "exiled with ~", CR 607.2a, 610.3). Public also for a
+   * card exiled face down: which card it is stays hidden (def null), that it lies under that
+   * permanent does not (CR 406.3). Absent for every other object.
+   */
+  exiledWith?: ObjId;
 }
 
 /** A token as it was made (CR 111.4): its own characteristics, as card data writes them. */

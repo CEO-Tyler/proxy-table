@@ -199,6 +199,7 @@
 .badge.r-refund { background: var(--pt-surface-3); color: var(--pt-text); }
 .badge.r-pick { background: var(--pt-gold); color: #2a1f00; }
 .badge.r-sick { color: var(--muted); }
+.badge.r-exiled-with { color: var(--muted); }
 .badge.r-check { color: var(--warn); }
 .badge.r-loyalty { font-weight: 700; }
 /* Opponents' cards are small: smaller labels, so the card still shows. */

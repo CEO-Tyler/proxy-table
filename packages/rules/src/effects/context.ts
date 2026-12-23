@@ -4,6 +4,7 @@
 import { ask } from '../agenda.js';
 import { effectSteps, isLegalTarget, sourceDerivedOf, targetSlots } from '../casting.js';
 import { allChars, chars, controllerOf } from '../characteristics.js';
+import { chosenFor } from '../chosen.js';
 import { emit } from '../events.js';
 import type { Duration, EffectIR, ObjectFilter, PlayerRef, Quantity, Ref, StepIR } from '../ir.js';
 import { isLaterWords, laterDuration } from '../later.js';
@@ -20,13 +21,16 @@ import * as zones from '../zones.js';
 import { manaSpent } from '../spent.js';
 import type { ResultLog } from './results.js';
 import { resultAmount, resultObjects } from './results.js';
+import { linkedObjects } from './linked.js';
 
 /** An instruction in the queue: the IR's own, or the reflexive trigger a "when you do" leaves behind (CR 603.12). */
 export type QStep = StepIR | { op: '_reflexive'; effect: EffectIR; text: string }
   /** The controller picks one of what of names; it becomes "it" for the instruction that follows (Ref oneOf, effects/pick.ts). */
   | { op: '_pick'; of: Ref }
   /** "That player" for the instructions that follow is this one, or nobody (a payment each player decides on, effects/counterspells.ts). */
-  | { op: '_player'; binding: Binding | null };
+  | { op: '_player'; binding: Binding | null }
+  /** The end of the turn, or of the combat phase, put off until the effect's other instructions are done (effects/turns.ts). */
+  | { op: '_endTurn'; combat: boolean };
 
 export interface Memo {
   obj: ObjId | null;
@@ -139,6 +143,7 @@ export function objectsOf(run: Run, ref: Ref): ObjId[] {
     }
     case 'player': return [];
     case 'result': return resultObjects(run, ref.of, ref.only, ref.yours);
+    case 'linked': return linkedObjects(run, ref);
   }
 }
 
@@ -188,6 +193,11 @@ export function players(run: Run, who: PlayerRef, whoRef?: Ref): Seat[] {
       return that.length === 0 ? [] : opponentsOf(state, run.you).filter((s) => !that.includes(s));
     }
     case 'eachPlayer': return apnapOrder(state);
+    case 'chosenPlayer': {
+      // The player chosen for the source as it entered (chosen.ts), or the one it last had (CR 608.2h); nobody when none was.
+      const seat = chosenFor(state, run.self, run.st.sourceLki).player;
+      return seat === undefined ? [] : alive([seat]);
+    }
     case 'targetPlayer': case 'targetOpponent': {
       // Without a whoRef (IR written by hand): the first player among the targets.
       for (let i = 0; i < run.st.targets.length; i++) {
@@ -362,7 +372,9 @@ export const whole = (n: number | null): number | null => (n === null ? null : M
 
 export function durationOf(run: Run, dur: Duration): EffectDuration {
   if (isLaterWords(dur)) return laterDuration(run.state, run.you, dur);
-  return dur === 'whileSource' && run.self === null ? 'untilEOT' : dur;
+  // "For as long as you control ~" is stored as whileSource with ContinuousEffect.youControl (addEffect).
+  const d = dur === 'whileYouControlSource' ? 'whileSource' : dur;
+  return d === 'whileSource' && run.self === null ? 'untilEOT' : d;
 }
 
 export function addEffect(run: Run, layer: ContinuousEffect['layer'], objs: ObjId[], modify: Modification, dur: Duration): void {
@@ -373,6 +385,7 @@ export function addEffect(run: Run, layer: ContinuousEffect['layer'], objs: ObjI
     layer, timestamp: stamp(state), source: run.self, controller: run.you,
     // CR 611.2c: the set of objects is fixed when the effect begins.
     affected: { locked: [...objs] }, modify, cda: false, duration: durationOf(run, dur), createdTurn: state.turn.number, origin: 'resolved',
+    ...(dur === 'whileYouControlSource' && run.self !== null ? { youControl: true as const } : {}),
   });
 }
 
@@ -412,7 +425,7 @@ export function describe(e: EffectIR): string {
     draw: 'draw', discard: 'discard', mill: 'mill', scry: 'scry', surveil: 'surveil', gainLife: 'gain life', loseLife: 'lose life',
     damage: 'deal damage', destroy: 'destroy', exile: 'exile', sacrifice: 'sacrifice', playerSacrifices: 'sacrifice', returnToHand: 'return to hand',
     move: 'move a card', tap: 'tap', untap: 'untap', counters: 'put or remove counters', token: 'create a token', pump: 'change power and toughness',
-    grant: 'grant an ability', control: 'gain control', fight: 'fight', flip: 'flip a coin', roll: 'roll a die', chooseValue: 'make a choice', proliferate: 'proliferate', prevent: 'prevent damage', goad: 'goad', search: 'search a library', shuffle: 'shuffle', addMana: 'add mana',
+    grant: 'grant an ability', control: 'gain control', exchangeControl: 'exchange control', fight: 'fight', flip: 'flip a coin', roll: 'roll a die', chooseValue: 'make a choice', proliferate: 'proliferate', prevent: 'prevent damage', goad: 'goad', search: 'search a library', shuffle: 'shuffle', addMana: 'add mana',
     modal: 'choose a mode', choosePlayer: 'choose a player', chooses: 'have a player choose', may: 'an optional part', delayed: 'something later', attach: 'attach', counter: 'counter a spell', pay: 'pay a cost',
     loseGame: 'a player loses the game', winGame: 'a player wins the game', playerRule: 'change what players may do',
     combatRule: 'change how a creature may attack or block', becomeBlocked: 'make an attacker blocked',

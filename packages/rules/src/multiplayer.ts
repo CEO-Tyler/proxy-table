@@ -14,6 +14,7 @@ import {
   findObject, isPlaying, livingSeats, makeMoveRequest, objectsIn, playerOf, ZONE_NAMES,
 } from './state.js';
 import { moveOn } from './priority.js';
+import { dropExtraTurns, dropSkips } from './turnOrder.js';
 import * as zones from './zones.js';
 
 /** One player leaving, and why. */
@@ -99,7 +100,8 @@ function dropTheirWork(state: GameState, seats: readonly Seat[]): void {
   const theirs = (s: Seat): boolean => seats.includes(s);
   state.pendingTriggers = state.pendingTriggers.filter((t) => !theirs(t.controller));
   state.delayed = state.delayed.filter((d) => !theirs(d.controller));
-  state.turn.extraTurns = state.turn.extraTurns.filter((s) => !theirs(s));
+  dropExtraTurns(state, theirs);
+  dropSkips(state, (s) => theirs(s.seat));
   if (state.casting && theirs(state.casting.seat)) state.casting = null;
 
   // A cast or payment whose spell or ability is gone has nothing left to do: drop it, and the

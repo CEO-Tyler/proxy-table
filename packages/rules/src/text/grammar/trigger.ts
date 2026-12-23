@@ -7,6 +7,7 @@ import { alt, lit, map, opt, seq, word } from './kit.js';
 import { filterPhrase, sortFilter } from './filter.js';
 import { ordinal } from './condition.js';
 import { bareCardName } from './named.js';
+import { linkedSubject } from './linked.js';
 import { KNOWN_SUBTYPES } from './vocab.js';
 
 const SELF: ObjectFilter = { nameIsSelf: true };
@@ -14,6 +15,8 @@ const SELF: ObjectFilter = { nameIsSelf: true };
 /** The object a trigger is about: "~", another card of the pool by its name, or "a(nother) <filter>". */
 export const subject: P<ObjectFilter> = alt<P<ObjectFilter>[]>(
   map(lit('~'), () => SELF),
+  // "When the chosen creature dies" (linked.ts, CR 607.2d).
+  linkedSubject,
   // "When Brass Warden enters": any object with that name, whoever controls it (named.ts).
   map(bareCardName, (name): ObjectFilter => ({ name })),
   map(seq(word('a', 'an'), filterPhrase), ([, f]) => (f.plural ? null : f.f)),
@@ -161,7 +164,9 @@ const playerEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
   map(lit('you cast ~'), () => ({ ev: 'cast' as const, filter: SELF, whose: 'your' as const })),
   map(seq(whoseWord, word('cast', 'casts'), word('a', 'an'), filterPhrase), ([w, , , f]) => {
     const filter: ObjectFilter = { ...f.f };
-    if (filter.zone !== 'stack') return null;
+    // ("an instant or sorcery" without "spell": what is cast is a spell, and only a spell is either, CR 304.1, 307.1.)
+    const bare = filter.zone === undefined && Object.keys(filter).length === 1 && (filter.types ?? []).length > 0 && (filter.types ?? []).every((x) => x === 'instant' || x === 'sorcery');
+    if (filter.zone !== 'stack' && !bare) return null;
     delete filter.zone;
     return Object.keys(filter).length === 0 ? { ev: 'cast' as const, whose: w } : { ev: 'cast' as const, filter: sortFilter(filter), whose: w };
   }),

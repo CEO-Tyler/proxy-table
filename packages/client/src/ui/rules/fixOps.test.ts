@@ -33,7 +33,7 @@ describe('the fix forms', () => {
   it('cover every fix the engine has', () => {
     // FixKind in actions.ts; a kind added there without a form shows up here.
     const all: FixKind[] = [
-      'move', 'tap', 'counters', 'damage', 'pt', 'keyword', 'control', 'attach', 'transform', 'removeFromCombat', 'addAttacker', 'addBlocker',
+      'move', 'tap', 'counters', 'damage', 'choice', 'pt', 'keyword', 'control', 'attach', 'transform', 'removeFromCombat', 'addAttacker', 'addBlocker',
       'removeStackItem', 'addStackItem', 'token', 'life', 'commanderDamage', 'commanderCasts', 'addMana', 'draw', 'mill', 'shuffle', 'reveal', 'look',
       'setStep', 'setPriority', 'reaskPrompt', 'undoVerdict', 'endGame',
     ];
@@ -127,6 +127,7 @@ describe('the fix forms', () => {
       tap: { obj: land.id, tapped: true },
       counters: { on: { obj: creature.id }, kind: '+1/+1', delta: 1 },
       damage: { obj: creature.id, set: 1 },
+      choice: { obj: creature.id, color: 'r', types: 'Elf, Goblin', player: 1 - a, word: '', name: '' },
       pt: { obj: creature.id, mode: 'add', power: 2, toughness: 2, until: 'endOfTurn' },
       keyword: { obj: creature.id, kw: 'flying', grant: true, until: 'endOfTurn' },
       control: { obj: creature.id, to: 1 - a, until: 'permanent' },
@@ -166,6 +167,9 @@ describe('the fix forms', () => {
       expect(what, kind).not.toMatch(/malformed|not a valid|unknown|undefined|NaN/i);
     }
     expect(outcome.life).toBe('done');
+    // The choice made as a permanent entered: set by the form, and on the card for everyone.
+    expect(outcome.choice).toBe('done');
+    expect(w.view(1 - a).battlefield.find((o) => o.id === creature.id)?.chosen).toStrictEqual({ color: 'R', types: ['Elf', 'Goblin'], player: 1 - a });
     expect(outcome.token).toBe('done');
     expect(outcome.move).toBe('done');
     expect(outcome.reveal).toBe('done');

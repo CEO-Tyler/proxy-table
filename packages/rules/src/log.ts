@@ -5,6 +5,7 @@
 // can see it, "a face-down card" when it is face down, and "a card" otherwise. It only ever
 // describes public events (events.visibleTo(event, null)); an event only some seats may know
 // about has no line at all.
+import { chosenWords, hasChoice, readChosen } from './chosen.js';
 import type { FixOp } from './actions.js';
 import type { LogModule } from './contracts.js';
 import type { EventOf, GameEvent } from './events.js';
@@ -153,7 +154,8 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
     case 'target': return e.targets.length === 0 ? null : capital(obj(e.obj)) + ' targets ' + e.targets.map(target).join(', ') + '.';
     case 'transform': return capital(obj(e.obj)) + ' transforms.';
     case 'loop': return 'The engine stopped a loop: fix the board by hand, or end the game.';
-    case 'note': return e.text;
+    // A note written by the engine knows a player only as "Seat 2": the table reads the name.
+    case 'note': return e.text.replace(/\bSeat (\d+)\b/g, (seat: string, n: string) => names[Number(n) - 1] ?? seat);
     case 'noEffect': return capital(obj(e.obj)) + ' changes nothing as it resolves. If it should have, use a fix.';
     case 'requirement': return capital(obj(e.obj)) + (e.what === 'attack' ? ' had to attack' : ' had to block') + ' if able and was left out. The game did not check whether it could have: use a fix if it should be in combat.';
     case 'becameBlocked': return capital(obj(e.obj)) + ' becomes blocked.';
@@ -172,6 +174,7 @@ function fixText(state: GameState, lib: CardLibrary, op: FixOp, who: (s: Seat) =
     case 'tap': return (op.tapped ? 'taps ' : 'untaps ') + obj(op.obj);
     case 'counters': return (op.delta >= 0 ? 'puts ' : 'removes ') + count(Math.abs(op.delta), op.kind + ' counter') + (op.delta >= 0 ? ' on ' : ' from ') + target(op.on);
     case 'damage': return 'sets the damage on ' + obj(op.obj) + ' to ' + op.set;
+    case 'choice': return hasChoice(readChosen(op.chosen)) ? 'sets what was chosen for ' + obj(op.obj) + ' to ' + chosenWords(readChosen(op.chosen), who) : 'clears what was chosen for ' + obj(op.obj);
     case 'pt': return (op.mode === 'add' ? 'gives ' + obj(op.obj) + ' ' + signed(op.power) + '/' + signed(op.toughness) : 'makes ' + obj(op.obj) + ' ' + op.power + '/' + op.toughness) + until(op.until);
     case 'keyword': return (op.grant ? 'gives ' + obj(op.obj) + ' ' : 'takes ' + op.kw + ' from ' + obj(op.obj)) + (op.grant ? op.kw : '') + until(op.until);
     case 'control': return 'gives ' + who(op.to) + ' control of ' + obj(op.obj) + until(op.until);

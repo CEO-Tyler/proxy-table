@@ -2,6 +2,7 @@
 // summoning sickness) as badges, the glow for what can be played or picked, a click that does the
 // card's action, and the right-click menu with its actions and fixes (for any card, anyone's).
 import type { CardView, Zone } from '@proxytable/shared';
+import { chosenWords } from '@proxytable/rules';
 import type { Action, ActionHint, ObjectView } from '@proxytable/rules';
 import { pileOf } from '../cards.js';
 import { h } from '../dom.js';
@@ -50,6 +51,11 @@ export function ptShown(rules: RulesController, obj: ObjectView): boolean {
   return printedPt(rules, obj) !== pt[0] + '/' + pt[1];
 }
 
+/** What was chosen for a permanent as it entered ("choose a color"), in words for its badge; null when nothing was. */
+export function chosenLabel(obj: Pick<ObjectView, 'chosen'>, who: (seat: number) => string): string | null {
+  return obj.chosen && Object.keys(obj.chosen).length > 0 ? 'chose ' + chosenWords(obj.chosen, who) : null;
+}
+
 /** The engine's facts about a card as small labels. */
 export function rulesBadges(rules: RulesController, card: CardView, zone: Zone): HTMLElement[] {
   const obj = rules.object(card.iid);
@@ -70,6 +76,8 @@ export function rulesBadges(rules: RulesController, card: CardView, zone: Zone):
     const blocks = asked.k === 'blockers' ? (draft.blocks.get(id) ?? []) : [];
     if (blocks.length > 0) out.push(h('span.badge.r-block.planned', { title: 'Will block when you confirm' }, '🛡 ' + blocks.map((a) => objName(names, a)).join(', ')));
   }
+  // A card in exile that a permanent exiled and still speaks of ("until it leaves the battlefield", "exiled with it"), face down or not.
+  if (obj?.exiledWith !== undefined) out.push(h('span.badge.r-exiled-with', { title: 'Exiled with ' + objName(names, obj.exiledWith) }, 'with ' + objName(names, obj.exiledWith)));
   if (!obj || !r) return out;
   if (zone === 'battlefield') {
     if (r.pt && isCreature(obj) && !obj.faceDown && ptShown(rules, obj)) {
@@ -82,6 +90,9 @@ export function rulesBadges(rules: RulesController, card: CardView, zone: Zone):
     if (r.attacking) out.push(h('span.badge.r-attack', { title: 'Attacking' }, '⚔ ' + targetName(names, r.attacking)));
     if (r.blocking.length > 0) out.push(h('span.badge.r-block', { title: 'Blocking' }, '🛡 ' + r.blocking.map((id) => objName(names, id)).join(', ')));
     if (r.attachedTo) out.push(h('span.badge.r-attached', { title: 'Attached' }, 'on ' + targetName(names, r.attachedTo)));
+    // CR 614.12: what was chosen for it as it entered is public.
+    const chose = chosenLabel(obj, (s) => seatName(names, s));
+    if (chose !== null) out.push(h('span.badge.r-chosen', { title: 'Chosen as it entered the battlefield (the fix tool can change it)' }, chose));
     if (r.partial) out.push(h('span.badge.r-check', { title: 'Two effects may depend on each other: check this card' }, 'check'));
   }
   return out;
