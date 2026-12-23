@@ -48,7 +48,8 @@ export class PromptDraft {
   order: string[] = [];
   text = '';
 
-  constructor(readonly prompt: Prompt) {
+  /** power: the power of a creature on the table, for a cost paid with total power (crew, CR 702.122a); null when the caller cannot say. */
+  constructor(readonly prompt: Prompt, readonly power: ((id: string) => number) | null = null) {
     this.id = prompt.id;
     const body = prompt.body as Prompt['body'] & Record<string, unknown>;
     const d = clone(prompt.default) as Answer & Record<string, unknown>;
@@ -301,6 +302,12 @@ export class PromptDraft {
     this.bump();
   }
 
+  /** The total power of the picked creatures, or null when it is not known here. */
+  totalPower(): number | null {
+    const power = this.power;
+    return power === null ? null : this.objs.reduce((sum, id) => sum + power(id), 0);
+  }
+
   /** Why the draft cannot be sent yet, or null when it can. The engine still has the last word. */
   problem(): string | null {
     const b = this.prompt.body;
@@ -311,8 +318,11 @@ export class PromptDraft {
       }
       case 'bottom':
         return this.objs.length === b.n ? null : 'Choose ' + b.n + ' card' + (b.n === 1 ? '' : 's') + '.';
-      case 'chooseObjects':
-        return this.objs.length >= b.min && this.objs.length <= b.max ? null : 'Choose ' + rangeText(b.min, b.max) + '.';
+      case 'chooseObjects': {
+        if (this.objs.length < b.min || this.objs.length > b.max) return 'Choose ' + rangeText(b.min, b.max) + '.';
+        const total = this.totalPower();
+        return b.totalPower === undefined || total === null || total >= b.totalPower ? null : 'Total power ' + total + ': ' + b.totalPower + ' or more is needed.';
+      }
       case 'modes':
         return this.modes.length >= b.min && this.modes.length <= b.max ? null : 'Choose ' + rangeText(b.min, b.max) + ' modes.';
       case 'x':

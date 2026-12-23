@@ -52,6 +52,7 @@ import { designate } from './effects/designations.js';
 import { endLooks, look, revealUntil } from './effects/looks.js';
 import { endTurn, extraPhase, extraTurn, removeFromCombat, skip } from './effects/turns.js';
 import { castNow, mayCast } from './effects/casts.js';
+import { castSuspended, suspend } from './effects/suspend.js';
 import { replace } from './effects/replace.js';
 import { link } from './effects/linked.js';
 
@@ -235,6 +236,7 @@ const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   mayCast,
   castNow,
   replace,
+  suspend, castSuspended,
 };
 
 function exec(run: Run, step: QStep, answers: Answer[] | null): Out {

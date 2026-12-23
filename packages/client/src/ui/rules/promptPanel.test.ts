@@ -4,8 +4,9 @@
 import type { Answer, Prompt } from '@proxytable/rules';
 import { describe, expect, it } from 'vitest';
 import { asFake, type FakeElement } from '../../testing/fakeDom.js';
-import { fakeRules, obj, prompt, roomOf, rulesPlayer, rulesUi, seatView } from '../../testing/rulesKit.js';
+import { fakeRules, obj, objRules, prompt, roomOf, rulesPlayer, rulesUi, seatView } from '../../testing/rulesKit.js';
 import { useFakeDom } from '../../testing/tableKit.js';
+import { hintLabel } from './cardRules.js';
 import { modeTexts, renderPrompt } from './promptPanel.js';
 
 useFakeDom();
@@ -301,6 +302,33 @@ describe('the question panel', () => {
     expect(p.answer()).toEqual({ k: 'chooseObjects', objs: ['h1', 'h2'] });
     p.primary();
     expect(p.answer()).toEqual({ k: 'chooseObjects', objs: ['h1', 'h2'] });
+  });
+
+  it('crewing a Vehicle: each creature is named with its power, the total is shown, and too little power is not sent', () => {
+    const crewers = [
+      obj('c1', 'Dawn Recruit', { rules: objRules('Dawn Recruit', { types: ['creature'], pt: [1, 1] }) }),
+      obj('c2', 'Hill Ogre', { rules: objRules('Hill Ogre', { types: ['creature'], pt: [3, 3] }) }),
+    ];
+    const body = { k: 'chooseObjects' as const, from: ['c1', 'c2'], min: 0, max: 2, text: 'Tap creatures with total power 3 or more.', totalPower: 3 };
+    const p = panel(prompt(body, { k: 'chooseObjects', objs: ['c2'] }), { battlefield: crewers });
+    expect(p.root.textContent).toContain('Tap creatures with total power 3 or more.');
+    expect(p.root.textContent).toContain('Total power 3 of 3');
+    expect(p.label()).toBe('Confirm');
+    // Swap the 3/3 for the 1/1: not enough, so the big button offers the suggestion instead.
+    p.root.button('Hill Ogre (power 3)').click();
+    p.root.button('Dawn Recruit (power 1)').click();
+    expect(p.root.textContent).toContain('Total power 1 of 3');
+    expect(p.root.find('problem', (el) => el.className === 'r-problem').textContent).toBe('Total power 1: 3 or more is needed.');
+    expect(p.label()).toBe('Use the suggestion');
+    p.root.button('Hill Ogre (power 3)').click();
+    expect(p.root.textContent).toContain('Total power 4 of 3');
+    p.primary();
+    expect(p.answer()).toEqual({ k: 'chooseObjects', objs: ['c1', 'c2'] });
+  });
+
+  it('offers crew as an ability to activate and suspend under its own name', () => {
+    expect(hintLabel({ obj: 'v1', label: 'Crew 2', action: { t: 'activate', obj: 'v1', ability: 0 } } as never)).toBe('Activate: Crew 2');
+    expect(hintLabel({ obj: 'h1', label: 'Suspend 2 (exile it from your hand with 2 time counters)', action: { t: 'activate', obj: 'h1', ability: 1 } } as never)).toBe('Suspend 2 (exile it from your hand with 2 time counters)');
   });
 
   it('cards only shown (nothing to choose) are named, with no count and nothing to click but the big button', () => {

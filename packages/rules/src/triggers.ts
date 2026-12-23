@@ -285,7 +285,7 @@ interface Candidate {
   /** For an object that left: the seq of its zone event and the batch number of the simultaneous move it belongs to. */
   left: { seq: number; run: number } | null;
   /** A card in a graveyard: only its abilities that trigger from there are looked at (CR 113.6); entered is then when it arrived. */
-  zone?: 'graveyard';
+  zone?: 'graveyard' | 'exile';
 }
 
 /** What one event is about, for matching. */
@@ -696,13 +696,21 @@ function candidates(state: GameState, lib: CardLibrary, events: readonly GameEve
   for (const d of characteristics.allChars(state, lib, 'graveyard')) {
     if (d.abilities.some((a) => a.ir.kind === 'triggered' && a.ir.zone === 'graveyard')) out.push({ d, entered: arrived.get(d.id) ?? -1, left: null, zone: 'graveyard' });
   }
+  // The same for exiled cards: the abilities of a suspended card (CR 702.62a; suspend.ts).
+  if (state.zones.exile.length > 0) {
+    const exiled = new Map<ObjId, number>();
+    for (const e of events) if (e.e.k === 'zone' && e.e.to === 'exile' && e.e.new !== null) exiled.set(e.e.new, e.seq);
+    for (const d of characteristics.allChars(state, lib, 'exile')) {
+      if (d.abilities.some((a) => a.ir.kind === 'triggered' && a.ir.zone === 'exile')) out.push({ d, entered: exiled.get(d.id) ?? -1, left: null, zone: 'exile' });
+    }
+  }
   return { pool: out, runs };
 }
 
 /** Whether a candidate saw an event: there right after it, or for a look-back event right before it. */
 function saw(c: Candidate, e: GameEvent, fact: Fact, runOf: (seq: number) => number): boolean {
   // From a graveyard: only what happened after the card got there (it sees no leaving it was part of, CR 603.10a).
-  if (c.zone === 'graveyard') return c.entered < e.seq;
+  if (c.zone !== undefined) return c.entered < e.seq;
   if (fact.looksBack) {
     if (c.entered >= e.seq) return false;
     return c.left === null || c.left.run >= runOf(e.seq);
@@ -779,7 +787,7 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
           if (a.ir.kind !== 'triggered') return;
           const ir = a.ir;
           // CR 113.6: an ability works from the battlefield unless it says where else.
-          if ((ir.zone === 'graveyard') !== (c.zone === 'graveyard')) return;
+          if ((ir.zone === 'graveyard') !== (c.zone === 'graveyard') || (ir.zone === 'exile') !== (c.zone === 'exile')) return;
           const ctx: Ctx = { controller: c.d.controller, source: c.d.id, lki: c.left !== null ? c.d : null, lib };
           if (!isPlaying(state, ctx.controller)) return;
           const all = eventsOf(ir.when);

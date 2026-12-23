@@ -8,6 +8,7 @@
 // instructions (text/grammar/keywordsMore.ts).
 import type { AbilityIR, AbilityOf, KeywordId, ObjectFilter } from './ir.js';
 import { dataSpan } from './ir.js';
+import { crewAbilities, suspendAbilities } from './keywordCrewSuspend.js';
 
 type Triggered = Omit<AbilityOf<'triggered'>, 'conf' | 'span'>;
 const made = (text: string, body: Triggered): AbilityIR => freeze({ ...body, conf: 'understood' as const, span: dataSpan(text) });
@@ -74,13 +75,15 @@ const BY_N = new Map<string, AbilityIR[]>();
 const NONE: AbilityIR[] = [];
 
 /** Keywords moreKeywordAbilities makes abilities for. */
-export const MORE_ABILITY_KEYWORDS: readonly KeywordId[] = ['melee', 'rampage', 'renown', 'vanishing'];
+export const MORE_ABILITY_KEYWORDS: readonly KeywordId[] = ['melee', 'rampage', 'renown', 'vanishing', 'crew', 'suspend'];
 
 /** The abilities one instance of a keyword stands for; none for a keyword that works some other way. */
 export function moreKeywordAbilities(a: AbilityOf<'keyword'>): readonly AbilityIR[] {
   switch (a.kw) {
     case 'melee': return MELEE;
     case 'vanishing': return VANISHING;
+    case 'crew': return crewAbilities(a);
+    case 'suspend': return suspendAbilities(a);
     case 'rampage': case 'renown': {
       // A number that was not read (data only: the reader always gives one) makes nothing rather than a guess.
       if (a.n === undefined || !Number.isInteger(a.n) || a.n < 1) return NONE;

@@ -61,6 +61,8 @@ export const KEYWORDS: KeywordsModule['KEYWORDS'] = {
   // Alternative costs with a condition (castWays.ts).
   spectacle: info('spectacle', 'Spectacle', '702.137', 4, 'cost'),
   escape: info('escape', 'Escape', '702.138', 4, 'cost'),
+  // A special action from the hand and two abilities that work in exile (suspend.ts).
+  suspend: info('suspend', 'Suspend', '702.62', 4, 'cost'),
 };
 
 const squash = (text: string): string => text.toLowerCase().replace(/[^a-z]/g, '');

@@ -52,7 +52,9 @@ export const STAGE4_KEYWORDS = [
  */
 export const MORE_KEYWORDS = ['riot', 'melee', 'rampage', 'renown', 'vanishing', 'kicker',
   // Alternative costs with a condition (castWays.ts): both take a cost.
-  'spectacle', 'escape'] as const;
+  'spectacle', 'escape',
+  // Suspend N—cost (suspend.ts): n and a cost; neither on a card that was given suspend in exile (CR 702.62).
+  'suspend'] as const;
 export const KEYWORD_IDS: readonly KeywordId[] = [...STAGE1_KEYWORDS, ...STAGE4_KEYWORDS, ...MORE_KEYWORDS];
 export type Stage1Keyword = (typeof STAGE1_KEYWORDS)[number];
 export type Stage4Keyword = (typeof STAGE4_KEYWORDS)[number];
@@ -92,7 +94,13 @@ export type AbilityIR = { conf: Confidence; span: Span; why?: string;
       /** "Activate only twice each turn" (CR 602.5b): how many times each turn; once is limit. */
       perTurn?: number;
       /** "Any player may activate this ability", "any opponent may ..." (CR 602.2, 113.8): who besides, or instead of, the source's controller. The player who activates it controls it on the stack. */
-      who?: 'anyOpponent' | 'anyPlayer' }
+      who?: 'anyOpponent' | 'anyPlayer';
+      /**
+       * Not an activated ability by the rules but a special action written like one (CR 116.2f): once
+       * its cost is paid it is carried out at once, without the stack. suspend: exile the card from
+       * its owner's hand with n time counters, any time they could cast it (CR 702.62a; suspend.ts).
+       */
+      special?: { k: 'suspend'; n: number } }
   /**
    * "When / Whenever / At" (CR 113.3c, 603). ifCond is an intervening "if" (CR 603.4). limit:
    * "This ability triggers only once each turn" (CR 603.2h).
@@ -128,7 +136,12 @@ export type AbilityOf<K extends AbilityKind> = Extract<AbilityIR, { kind: K }>;
  */
 export interface CostIR { mana?: CostSymbol[]; tap?: true; untap?: true; parts: CostPart[] }
 export type CostPart =
-  | { k: 'sacrifice' | 'discard' | 'exile' | 'returnToHand' | 'tapOther'; what: Selection; n: Quantity }
+  | { k: 'sacrifice' | 'discard' | 'exile' | 'returnToHand' | 'tapOther'; what: Selection; n: Quantity;
+      /**
+       * On tapOther only, crew (CR 702.122a): any number of the untapped permanents that fit, with
+       * total power this much or more; n is then not used (crew.ts).
+       */
+      totalPower?: number }
   | { k: 'life'; n: Quantity }
   | { k: 'removeCounters'; kind: string; n: Quantity }
   /** A cost the compiler could not read: the ability is at best 'partial' and is paid by hand. */
@@ -465,6 +478,17 @@ export type StepIR =
   | { op: 'skip'; who: PlayerRef; whoRef?: Ref; unit: SkipWhat; n?: number; thisTurn?: true }
   /** "Remove target creature from combat" (CR 506.4): it stops attacking, blocking, being blocked. */
   | { op: 'removeFromCombat'; what: Ref }
+  /**
+   * "Exile target creature with three time counters on it. If it doesn't have suspend, it gains
+   * suspend" (CR 702.62): the cards are exiled face up with n time counters each; gain: one that
+   * has no suspend has it for as long as it stays exiled (effects/suspend.ts).
+   */
+  | { op: 'suspend'; what: Ref; n: Quantity; gain?: true }
+  /**
+   * What suspend's last ability does (CR 702.62a): the card's owner casts it from exile without
+   * paying its mana cost, if able; a creature spell cast this way has haste (suspend.ts).
+   */
+  | { op: 'castSuspended' }
   /** One step the compiler could not read inside an otherwise read ability: makes it 'partial'. */
   | { op: 'manual'; text: string };
 export type StepOp = StepIR['op'];
