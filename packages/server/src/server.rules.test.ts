@@ -348,7 +348,7 @@ describe('a rules room over WebSockets', () => {
     await c.join('AUTO', 'Ann', undefined, { mode: 'rules' });
     const cards = [
       ...rulesCards('S0'),
-      { name: 'S0V000', text: 'Crew 1', typeLine: 'Artifact — Vehicle', mainType: 'Artifact', manaCost: '{2}', colors: [], colorIdentity: [], pt: '2/2', layout: 'normal', side: 'front' as const, isToken: false, related: [] },
+      { name: 'S0V000', text: 'Cascade', typeLine: 'Creature — Beast', mainType: 'Creature', manaCost: '{2}', colors: [], colorIdentity: [], pt: '2/2', layout: 'normal', side: 'front' as const, isToken: false, related: [] },
     ];
     c.send({ t: 'rulesCards', cards, reset: true });
     const deck = rulesDeck('S0');
@@ -358,7 +358,7 @@ describe('a rules room over WebSockets', () => {
     expect(byName('S0N001')).toMatchObject({ reading: 'full', automatic: true });
     expect(byName('S0L000')).toMatchObject({ automatic: true });
     expect(byName('S0U000')).toMatchObject({ reading: 'none', automatic: false });
-    // Crew is understood, but the table resolves it by hand.
+    // Cascade is understood, but the table resolves it by hand.
     expect(byName('S0V000').automatic).toBe(false);
   });
 
