@@ -1,8 +1,12 @@
 import { XMLParser } from 'fast-xml-parser';
 import type { Card } from './types.js';
 
-/** Which part of the deck an entry sits in: Cockatrice's `main`, `side`, `Commander` and `tokens` zones. */
-export type DeckZone = 'main' | 'side' | 'commander' | 'tokens';
+/**
+ * Which part of the deck an entry sits in. Cockatrice has four top-level zones (main, side, tokens
+ * and maybeboard, here 'maybe': cards being considered, never played) and lets a deck nest zones of
+ * its own inside a board; the group keeps its commanders in one called Commander, here 'commander'.
+ */
+export type DeckZone = 'main' | 'side' | 'commander' | 'tokens' | 'maybe';
 
 /** One `<card>` line of a deck: a card name, the printing it was added from, and how many copies. */
 export interface DeckEntry {
@@ -15,12 +19,23 @@ export interface DeckEntry {
   /** Copies, at least 1. */
   count: number;
   zone: DeckZone;
+  /** The card's uuid attribute (the printing's provider id), when the file has one. */
+  uuid?: string;
+  /**
+   * The name of the deck's own zone the entry sits in, as written ("Commander" for a commander),
+   * when it is not directly in one of Cockatrice's four zones.
+   */
+  customZone?: string;
 }
 
 export interface DeckList {
   name: string;
   format: string;
   bannerCard?: string;
+  /** The deck's comments, trimmed; absent when the file has none. */
+  comments?: string;
+  /** The deck's tags, in order; absent when the file has none. */
+  tags?: string[];
   /** In document order. */
   entries: DeckEntry[];
 }
@@ -67,19 +82,28 @@ function textOf(children: OrderedNode[]): string {
   return out;
 }
 
-/** Zone names match case-insensitively; anything unknown counts as main. */
-function zoneFromName(name: string | undefined): DeckZone {
+/**
+ * Zone names match case-insensitively. A zone Cockatrice does not know is one of the deck's own:
+ * its cards belong to the board it sits in (the main deck when it sits in none).
+ */
+function zoneFromName(name: string | undefined, enclosing: DeckZone): DeckZone {
   switch (name?.trim().toLowerCase()) {
+    case 'main':
+      return 'main';
     case 'side':
       return 'side';
     case 'commander':
       return 'commander';
     case 'tokens':
       return 'tokens';
+    case 'maybeboard':
+      return 'maybe';
     default:
-      return 'main';
+      return enclosing;
   }
 }
+
+const STANDARD_ZONES: ReadonlySet<string> = new Set(['main', 'side', 'tokens', 'maybeboard']);
 
 /** A missing or unreadable `number` means one copy. */
 function countOf(raw: string | undefined): number {
@@ -91,22 +115,28 @@ function countOf(raw: string | undefined): number {
  * Collects the cards among `nodes` into `entries`. Zones may nest (a real Commander deck has its
  * `Commander` zone inside `main`); a card belongs to its nearest enclosing zone.
  */
-function collectEntries(nodes: OrderedNode[], zone: DeckZone, entries: DeckEntry[]): void {
+function collectEntries(nodes: OrderedNode[], zone: DeckZone, entries: DeckEntry[], customZone?: string): void {
   for (const node of nodes) {
     const tag = tagOf(node);
     if (tag === 'zone') {
-      collectEntries(childrenOf(node, 'zone'), zoneFromName(attrOf(node, 'name')), entries);
+      const zoneName = attrOf(node, 'name');
+      const own = zoneName !== undefined && zoneName.trim() !== '' && !STANDARD_ZONES.has(zoneName.trim().toLowerCase());
+      collectEntries(childrenOf(node, 'zone'), zoneFromName(zoneName, zone), entries, own ? zoneName : undefined);
     } else if (tag === 'card') {
       const name = attrOf(node, 'name') ?? '';
       const count = countOf(attrOf(node, 'number'));
       if (name.trim() === '' || count < 1) continue;
-      entries.push({
+      const entry: DeckEntry = {
         name,
         set: attrOf(node, 'setShortName')?.trim() ?? '',
         num: attrOf(node, 'collectorNumber')?.trim() ?? '',
         count,
         zone,
-      });
+      };
+      const uuid = attrOf(node, 'uuid')?.trim() ?? '';
+      if (uuid !== '') entry.uuid = uuid;
+      if (customZone !== undefined) entry.customZone = customZone;
+      entries.push(entry);
     }
   }
 }
@@ -135,6 +165,19 @@ export function parseCod(xml: string): DeckList {
         // A card name like the entries', so not trimmed either.
         const banner = textOf(childrenOf(node, 'bannerCard'));
         if (banner.trim() !== '') deck.bannerCard = banner;
+        break;
+      }
+      case 'comments': {
+        const comments = textOf(childrenOf(node, 'comments')).trim();
+        if (comments !== '') deck.comments = comments;
+        break;
+      }
+      case 'tags': {
+        const tags = childrenOf(node, 'tags')
+          .filter((child) => tagOf(child) === 'tag')
+          .map((child) => textOf(childrenOf(child, 'tag')).trim())
+          .filter((tag) => tag !== '');
+        if (tags.length > 0) deck.tags = tags;
         break;
       }
     }

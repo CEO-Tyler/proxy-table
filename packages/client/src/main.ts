@@ -1,10 +1,35 @@
 // The app entry: load the player's cards, then into the lobby.
 import './ui/styles.css';
+import type { CardIndex } from './data/cardIndex.js';
 import { defaultStore } from './data/kvStore.js';
 import { createSeatStore } from './net/seatStore.js';
+import { openDeckEditor } from './ui/deckEditor/index.js';
 import { loadFromFolder } from './ui/folderScreen.js';
 import { enterLobby } from './ui/lobby.js';
 import { Overrides } from './ui/overrides.js';
+
+/**
+ * The home screen's Deck editor button: the editor opens over the whole window and the home screen,
+ * with its live room list, is still there underneath when the player comes back.
+ */
+function deckEditorOpener(index: CardIndex): () => void {
+  let open = false;
+  return () => {
+    if (open) return;
+    open = true;
+    const layer = document.createElement('div');
+    layer.className = 'deck-editor-layer';
+    layer.style.cssText = 'position:fixed;inset:0;z-index:50;background:var(--pt-bg,#0d1017)';
+    document.body.append(layer);
+    openDeckEditor(layer, {
+      index,
+      onClose: () => {
+        layer.remove();
+        open = false;
+      },
+    });
+  };
+}
 
 export async function startApp(root: HTMLElement): Promise<void> {
   const params = new URLSearchParams(location.search);
@@ -17,12 +42,13 @@ export async function startApp(root: HTMLElement): Promise<void> {
   if (import.meta.env.DEV && params.has('fixtures')) {
     // The real lobby and game server, with invented cards and decks instead of a Cockatrice folder.
     const { fixtureServices } = await import('./demo/fixtures.js');
-    enterLobby(fixtureServices(root));
+    const services = fixtureServices(root);
+    enterLobby({ ...services, onDeckEditor: deckEditorOpener(services.index) });
     return;
   }
   const overrides = await Overrides.load(defaultStore());
   const index = await loadFromFolder(root, { rejoining: createSeatStore().session()?.room });
-  enterLobby({ root, index, overrides });
+  enterLobby({ root, index, overrides, onDeckEditor: deckEditorOpener(index) });
 }
 
 const root = document.getElementById('app');

@@ -1,8 +1,46 @@
 # To do
 
-Open work as of 2026-12-20. Remove an item when it is done; the history is in git.
+Open work as of 2026-12-21. Remove an item when it is done; the history is in git.
 
-## Rules engine (branch `feature/rules-engine`)
+## From playtests (20 and 21 December 2026)
+
+Taken from the group's own notes. Priorities are theirs where they gave one. Causes marked "guess"
+have not been looked into yet.
+
+Bugs in a rules game:
+1. Planeswalkers go straight to the graveyard when they resolve. Guess: they enter without their
+   loyalty counters (CR 306.5b), so the 0-loyalty rule (CR 704.5i) removes them.
+2. "Each other creature you control that's a Fungus or Saproling gets +1/+1" gave a Saproling
+   nothing. The static ability is not applied; check how the line is read.
+3. A Treasure token could not be sacrificed for mana.
+4. A trigger that adds X mana "in any combination of colors", restricted to casting spells and kept
+   until end of turn, gave no mana and did not ask for it to be done by hand.
+5. Once in the attack step, the fix tool cannot take the game back to an earlier step. A fix must
+   always be able to.
+6. A token made by a real Magic card (a 3/3 Beast) was drawn by the app instead of using the
+   token's own picture from the card database.
+
+Bugs when watching:
+7. Playmats do not update live for a watcher.
+8. A watcher sees their own playmat instead of the watched player's.
+9. Opening the watched player's graveyard or exile labels the window as "yours".
+
+Wanted, in the group's order:
+10. Very high: a bell button to ding another player.
+11. A played card should pop up large enough that nobody skips past it by mistake.
+12. A compendium: hovering a keyword says what it does.
+13. Watchers may see players' hands, at least as a room setting.
+14. Low: make it obvious which card was just drawn.
+15. Low: house rules in the room settings, starting with how many free mulligans.
+16. Very low: suggest "keep" or "mulligan" for an opening hand (lands and ramp).
+17. Ideas: a playmat slideshow from a folder of pictures; see the table from another player's side
+    by clicking their board, or follow whoever's turn it is.
+
+Already there: a Commander deck check (asked for as "super low priority"). The waiting room of a
+rules table and the deck editor both list what makes a deck illegal, including colour identity.
+It is advice only and does not yet run for a free table.
+
+## Rules engine
 
 State and design are in `docs/RULES-ENGINE.md`; what the text reader cannot read yet is counted in
 `packages/rules/src/text/gaps.ts`.

@@ -43,10 +43,10 @@ describe('parseCod', () => {
     expect(plain.format).toBe('');
   });
 
-  it('matches zone names case-insensitively and falls back to main for unknown ones', () => {
-    const zones = ['MAIN', 'commander', 'Tokens', 'SIDE', 'Maybeboard'];
-    const body = zones.map((z, i) => `<zone name="${z}"><card number="1" name="${'ABCDE'[i]}"/></zone>`).join('');
-    expect(parsed(body)).toEqual([['A', 'main', 1], ['B', 'commander', 1], ['C', 'tokens', 1], ['D', 'side', 1], ['E', 'main', 1]]);
+  it('matches zone names case-insensitively, reads the maybeboard, and falls back to main for unknown ones', () => {
+    const zones = ['MAIN', 'commander', 'Tokens', 'SIDE', 'Maybeboard', 'Elsewhere'];
+    const body = zones.map((z, i) => `<zone name="${z}"><card number="1" name="${'ABCDEF'[i]}"/></zone>`).join('');
+    expect(parsed(body)).toEqual([['A', 'main', 1], ['B', 'commander', 1], ['C', 'tokens', 1], ['D', 'side', 1], ['E', 'maybe', 1], ['F', 'main', 1]]);
   });
 
   it('reads a zone nested inside another zone, as in a real Commander deck file', () => {

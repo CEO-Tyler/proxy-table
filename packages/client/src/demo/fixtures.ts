@@ -1,7 +1,7 @@
 // Dev server only (`?fixtures`): a card index of invented cards with two decks, so that two browser
 // tabs can play each other through the real lobby and game server without a Cockatrice folder.
 import type { DeckList, DeckZone } from '@proxytable/shared';
-import { DeckLoadError, type CardIndex } from '../data/cardIndex.js';
+import { DeckLoadError, withMyDecks, type CardIndex } from '../data/cardIndex.js';
 import { Overrides } from '../ui/overrides.js';
 import { demoIndex, MISSING_CARD } from './demoCards.js';
 
@@ -50,5 +50,6 @@ export function fixtureIndex(): CardIndex {
 }
 
 export function fixtureServices(root: HTMLElement) {
-  return { root, index: fixtureIndex(), overrides: new Overrides(null) };
+  // With the decks built in the deck editor, as a real folder's index has them.
+  return { root, index: withMyDecks(fixtureIndex()), overrides: new Overrides(null) };
 }
