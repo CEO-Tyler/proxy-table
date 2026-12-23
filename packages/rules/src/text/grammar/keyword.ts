@@ -8,6 +8,7 @@ import { cost } from './cost.js';
 import { filterPhrase } from './filter.js';
 import { COLOR_WORDS, PLAIN_KEYWORDS, keywordName } from './vocab.js';
 import { moreGrantable, moreKeywordReads } from './keywordsMore.js';
+import { castKeywordReads } from './casts.js';
 
 /** A keyword with its parameter, as the fields of a keyword AbilityIR. */
 export interface KeywordRead { kw: KeywordId; n?: number; cost?: CostIR; filter?: ObjectFilter; arg?: string }
@@ -46,6 +47,7 @@ export const keywordRead: P<KeywordRead> = alt<P<KeywordRead>[]>(
   map(seq(word('enchant'), filterPhrase), ([, f]) => ({ kw: 'enchant' as const, filter: f.f })),
   map(seq(lit('partner with'), restOfLine), ([, name]) => ({ kw: 'partnerWith' as const, arg: name })),
   ...moreKeywordReads,
+  ...castKeywordReads,
   map(keywordName, (kw) => (PLAIN_KEYWORDS.has(kw) || kw === 'partner' ? { kw } : null)),
 );
 

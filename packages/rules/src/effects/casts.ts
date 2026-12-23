@@ -1,0 +1,88 @@
+// Permissions to cast, and casting while an effect resolves (CR 601.2a, 601.3, 608.2g, 118.9):
+// "you may cast that card this turn", "you may cast it without paying its mana cost".
+// castWays.ts keeps the permissions and says what they cost; casting.castDuringResolution casts.
+import { makePrompt } from '../agenda.js';
+import { castDuringResolution, castNowProblem } from '../casting.js';
+import { grantCast, hiddenZone } from '../castWays.js';
+import { chars } from '../characteristics.js';
+import type { Answer } from '../prompts.js';
+import type { Json, ObjId } from '../state.js';
+import { findObject } from '../state.js';
+import type { Memo, Out, Run, StepOf } from './context.js';
+import { MANUAL, askFor, objectsOf } from './context.js';
+
+/** The cards a reference names that are the controller's own: a permission is given for those only (the rest is said by hand). */
+function ownCards(run: Run, ids: readonly ObjId[]): { mine: ObjId[]; others: boolean } {
+  const mine = ids.filter((id) => { const o = findObject(run.state, id); return o !== undefined && o.kind === 'card' && o.owner === run.you; });
+  return { mine, others: mine.length < ids.length };
+}
+
+/** "You may cast that card this turn", "you may play it until the end of your next turn" (CR 611.2): a permission, for as long as it says. */
+export function mayCast(run: Run, step: StepOf<'mayCast'>): Out {
+  const { state, memo } = run;
+  const { mine, others } = ownCards(run, objectsOf(run, step.what));
+  // Another player's card: where it goes and who may see it is not worked out here. By hand, never half done.
+  if (others) return MANUAL("You may cast or play that card as the effect says: the game does this by itself only for your own cards.");
+  grantCast(state, mine, run.you, step.dur, {
+    ...(step.free ? { free: true as const } : {}), ...(step.play ? {} : { spellsOnly: true as const }), ...(run.self !== null ? { source: run.self } : {}),
+  });
+  memo.them = mine;
+  return 'next';
+}
+
+/**
+ * "You may cast that card without paying its mana cost" (CR 608.2g): one of the cards named is
+ * cast now, while this effect resolves. Asked first when optional or when there are several;
+ * a card that cannot be cast (a land, no legal target, a rule that forbids) is not offered. When
+ * the cast is taken back, the effect goes on as though the player had said no. Afterwards "it" is
+ * the spell, and "if you do" (the condition couldNot) sees whether anything was cast.
+ */
+export function castNow(run: Run, step: StepOf<'castNow'>, answers: Answer[] | null): Out {
+  const { state, lib, memo } = run;
+  if (memo.sub === 1) {
+    // Back from the cast: the spell is on the stack above this, or it is gone again.
+    const scr = memo.scr as { spell?: string } | null;
+    const spell = scr && typeof scr.spell === 'string' ? findObject(state, scr.spell) : undefined;
+    memo.them = spell && spell.zone === 'stack' && spell.stack?.complete ? [spell.id] : [];
+    return 'next';
+  }
+  const free = step.free === true;
+  const named = ownCards(run, objectsOf(run, step.what));
+  if (named.others) return MANUAL('Cast that card as the effect says: the game does this by itself only for your own cards.');
+  const cands = named.mine.filter((id) => castNowProblem(state, lib, run.you, id, { free }) === null);
+  if (cands.length === 0) { memo.them = []; return 'next'; }
+  let chosen: ObjId | undefined;
+  const how = free ? ' without paying its mana cost' : '';
+  if (!answers) {
+    const secret = cands.some((id) => { const o = findObject(state, id); return o !== undefined && hiddenZone(o.zone) && o.revealedTo !== 'all'; });
+    if (cands.length > 1) {
+      return askFor(run, makePrompt(state, {
+        seat: run.you, for: run.obj.id, title: 'choosing a card to cast', private: secret,
+        body: { k: 'chooseObjects', from: cands, min: step.optional ? 0 : 1, max: 1, text: (step.optional ? 'You may cast one of these' : 'Cast one of these') + how + '.' },
+        default: { k: 'chooseObjects', objs: step.optional ? [] : cands.slice(0, 1) },
+      }));
+    }
+    if (step.optional) {
+      const name = chars(state, lib, cands[0] as ObjId).name;
+      return askFor(run, makePrompt(state, {
+        seat: run.you, for: run.obj.id, title: 'deciding whether to cast a card', private: secret,
+        body: { k: 'yesNo', text: 'Cast ' + (secret ? 'that card' : name) + how + '?' }, default: { k: 'yesNo', yes: false },
+      }));
+    }
+    chosen = cands[0];
+  } else {
+    const a = answers[0];
+    if (a?.k === 'yesNo') chosen = a.yes ? cands[0] : undefined;
+    else if (a?.k === 'chooseObjects') chosen = a.objs.find((id) => cands.includes(id)) ?? (step.optional ? undefined : cands[0]);
+    else chosen = step.optional ? undefined : cands[0];
+  }
+  if (chosen === undefined) { memo.them = []; return 'next'; }
+  // The effect as it goes on when the cast is taken back (CR 734.1): past this instruction, nothing cast.
+  const without: Memo = { ...memo, q: memo.q.slice(1), sub: 0, scr: null, asked: null, them: [], ...(typeof memo.pre === 'number' ? { pre: null, did: false } : {}) };
+  const asJson = (m: Memo): Record<string, Json> => JSON.parse(JSON.stringify(m)) as Record<string, Json>;
+  const began = castDuringResolution(state, lib, run.you, chosen, { free, via: run.self },
+    (spell) => ({ ...run.t, memo: asJson({ ...memo, sub: 1, scr: { spell }, asked: null }) }),
+    { ...run.t, memo: asJson(without) });
+  if (!began.ok) { memo.them = []; return 'next'; }
+  return 'asked';
+}
