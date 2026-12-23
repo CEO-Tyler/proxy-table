@@ -820,6 +820,15 @@ function compilePiece(p: Piece, f: FaceCtx, override?: LineOverride): AbilityIR[
     }
     if (out.length > 0) return out;
   }
+  // "Flying, Siphon": a list with one word nobody explained beside keywords the engine knows. Those
+  // still count (CR 702.1); the other word stays unread under its own name.
+  const mixed = items === null && piece.reminders.length === 0 ? splitKeywordList(piece.text, (item) => readKnownKeyword(item, c) !== null || /^[A-Za-z][A-Za-z'-]*$/.test(strip(item))) : null;
+  if (mixed && mixed.length > 1 && mixed.some((item) => readKnownKeyword(item, c) !== null)) {
+    return mixed.map((item): AbilityIR => {
+      const known = readKnownKeyword(item, c);
+      return known ? { kind: 'keyword', ...known, conf: 'understood', span } : unread(strip(item), span, 'a keyword the engine does not know');
+    });
+  }
   // "Word: definition", the other way the group explains a keyword it made up.
   const defLine = definitionLine(piece.text);
   if (defLine) {

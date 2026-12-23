@@ -467,6 +467,8 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
   const t = toks.slice(0, to);
   const steps: StepIR[] = [];
   let i = from;
+  /** Where the clause before began, when it was "~ deals damage ..." with the source named. */
+  let namedSelf: number | null = null;
   while (i < to) {
     const j = at(t, i, joiner, c);
     if (j !== null && steps.length > 0) { i = j; continue; }
@@ -506,7 +508,12 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
     }
     const r = clause(t, i, c);
     if (r && (r.i === to || at(t, r.i, joiner, c) !== null || at(t, r.i, end, c) !== null)) {
-      steps.push(...r.v);
+      // "~ deals 2 damage to each opponent and put a +1/+1 counter on it": the sentence is about the
+      // source and the damage went to players, so "it" is the source (CR 608.2c), whatever an
+      // earlier sentence did to another object.
+      const about = steps.length > 0 && before === steps[steps.length - 1] && namedSelf !== null && before?.op === 'damage' && !('from' in before) && before.to.t === 'player';
+      steps.push(...(about && r.v.length === 1 && r.v[0]?.op === 'counters' && r.v[0].on.t === 'it' ? [{ ...r.v[0], on: { t: 'self' as const } }] : r.v));
+      namedSelf = steps.length > 0 && r.v.length === 1 && r.v[0]?.op === 'damage' && at(t, i, lit('~'), c) !== null ? i : null;
       i = r.i;
       continue;
     }
@@ -521,8 +528,11 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
         continue;
       }
     }
-    // Not read: skip to the next joiner after which a clause reads, and keep the words.
-    let k = i + 1;
+    // Not read: skip to the next joiner after which a clause reads, and keep the words. A sentence
+    // that begins with a condition nobody read ("If this is the second time ..., X") stays whole: X
+    // on its own would be done whether or not the condition holds (CR 608.2c).
+    const first = t[i];
+    let k = i === from && first?.k === 'word' && first.w === 'if' ? to : i + 1;
     while (k < to) {
       const jj = at(t, k, joiner, c);
       if (jj !== null && jj < to && clause(t, jj, c) !== null) break;
