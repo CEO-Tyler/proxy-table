@@ -68,6 +68,36 @@ export const FIX_FORMS: { [K in FixKind]?: FixForm } = {
       { key: 'delta', label: 'How many (negative removes)', kind: 'int', initial: 1 },
     ],
   },
+  choice: {
+    label: 'Set what was chosen as it entered',
+    group: 'Cards',
+    fields: [
+      { key: 'obj', label: 'Permanent', kind: 'obj' },
+      { key: 'color', label: 'Color (one letter of W U B R G; blank: none)', kind: 'text', initial: '' },
+      { key: 'types', label: 'Creature types (commas between; blank: none)', kind: 'text', initial: '' },
+      { key: 'player', label: 'Player (none: no player)', kind: 'seatOrNone', initial: null },
+      { key: 'word', label: 'Word the card offers (blank: none)', kind: 'text', initial: '' },
+      { key: 'name', label: 'Card name (blank: none)', kind: 'text', initial: '' },
+    ],
+    // Only what was filled in is sent; a form left empty clears the choice.
+    build: (v) => {
+      const color = String(v.color ?? '').trim().toUpperCase();
+      const types = String(v.types ?? '').split(',').map((t) => t.trim()).filter((t) => t !== '');
+      const word = String(v.word ?? '').trim();
+      const name = String(v.name ?? '').trim();
+      return {
+        op: 'choice',
+        obj: String(v.obj ?? ''),
+        chosen: {
+          ...(color !== '' ? { color: color as 'W' } : {}),
+          ...(types.length > 0 ? { types } : {}),
+          ...(typeof v.player === 'number' ? { player: v.player } : {}),
+          ...(word !== '' ? { word } : {}),
+          ...(name !== '' ? { name } : {}),
+        },
+      };
+    },
+  },
   damage: { label: 'Set marked damage', group: 'Cards', fields: [{ key: 'obj', label: 'Permanent', kind: 'obj' }, { key: 'set', label: 'Damage', kind: 'int', initial: 0 }] },
   pt: {
     label: 'Change power and toughness',

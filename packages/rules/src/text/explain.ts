@@ -1,6 +1,7 @@
 // The ability IR back to canonical English (docs/RULES-ENGINE.md section 3.2, step 7), for confirm
 // prompts, the "Engine reads:" panel and the round-trip tests: compile(explain(ir)) gives ir back
 // (spans aside) for everything the compiler produces. "~" stands for the card.
+import { enterChoiceText } from './enterChoice.js';
 import type { ReplaceWords } from './explainReplace.js';
 import { replaceStep, replacementMore } from './explainReplace.js';
 import type { Color, CostSymbol, ManaChoice } from '@proxytable/shared';
@@ -293,7 +294,8 @@ function manaGroup(c: ManaChoice): string {
 
 function addManaText(s: Extract<StepIR, { op: 'addMana' }>): string {
   let body: string;
-  if (s.choices === 'commanderIdentity') body = "one mana of any color in your commander's color identity";
+  if (s.choices === 'chosenColor') body = (s.n === 1 ? 'one' : amountText(s.n)) + ' mana of the chosen color';
+  else if (s.choices === 'commanderIdentity') body = "one mana of any color in your commander's color identity";
   else if (s.combination) body = amountText(s.n) + ' mana in any combination of ' + (s.choices === 'anyColor' ? 'colors' : s.choices.map(manaGroup).join(' and/or '));
   else if (s.choices === 'anyColor') body = s.n === 1 ? 'one mana of any color' : amountText(s.n) + ' mana of any one color';
   else {
@@ -1031,7 +1033,7 @@ function objectCantText(r: Extract<RuleModIR, { k: 'objectCant' }>): string {
 /** A cost change (CR 601.2f); turn: one made by an effect for the turn. */
 function costChangeText(r: Extract<RuleModIR, { k: 'costChange' }>, turn: boolean): string {
   const spells = filterText({ ...r.spells, zone: 'stack' }, r.nth === undefined);
-  const cast = r.who === 'you' ? ' you cast' : r.who === 'eachOpponent' ? ' your opponents cast' : '';
+  const cast = (r.who === 'you' ? ' you cast' : r.who === 'eachOpponent' ? ' your opponents cast' : '') + (r.targetsChosenPlayer ? ' that target the chosen player' : '');
   const subject = r.self ? '~ costs' : r.nth !== undefined ? 'The first ' + spells + ' you cast each turn costs' : cap(spells) + cast + (turn && cast !== '' ? ' this turn' : '') + ' cost';
   const dir = r.reduce ? ' less' : ' more';
   const amount = r.delta.map(symbolText).join('');
@@ -1053,6 +1055,7 @@ function replacementText(r: ReplacementIR): string {
   if (more !== null) return more;
   const subject = r.match.what === 'self' || r.match.what === undefined ? '~ enters' : cap(filterText(r.match.what, true)) + ' enter';
   switch (r.apply.k) {
+    case 'chooseAsEnters': return enterChoiceText(r.apply);
     case 'entersTapped': return subject + ' tapped' + (r.unless ? ' unless ' + conditionText(r.unless) : '');
     case 'entersWithCounters': return subject + ' with ' + (r.apply.n === 1 ? 'a' : amountText(r.apply.n)) + ' ' + r.apply.kind + ' ' + (r.apply.n === 1 ? 'counter' : 'counters') + ' on it';
     case 'manual': return r.apply.text;
@@ -1084,6 +1087,11 @@ function onlyIfText(c: ConditionIR): string {
 
 /** One ability in canonical card English. */
 export function explainAbility(a: AbilityIR): string {
+  // An anchor word's ability (CR 614.12b): the word, then the ability.
+  if (a.onlyIfWord !== undefined) {
+    const { onlyIfWord, ...rest } = a;
+    return onlyIfWord + ' — ' + explainAbility(rest as AbilityIR);
+  }
   switch (a.kind) {
     case 'keyword': return keywordText(a);
     case 'spell': return effectText(a.effect);

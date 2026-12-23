@@ -13,6 +13,7 @@
 // rules a resolved effect made for a while (GameState.playerRules).
 import type { CostSymbol } from '@proxytable/shared';
 import { allChars, chars } from './characteristics.js';
+import { chosenFor } from './chosen.js';
 import { clone } from './clone.js';
 import type { GameEvent } from './events.js';
 import { emit } from './events.js';
@@ -324,6 +325,13 @@ function counted(state: GameState, lib: CardLibrary, q: Quantity, controller: Se
   return null;
 }
 
+/** Whether the player chosen for source (chosen.ts) is among the targets of the spell. No choice, or no targets yet: no. */
+function targetsChosen(state: GameState, spell: ObjId, source: ObjId | null): boolean {
+  const seat = chosenFor(state, source).player;
+  const targets = findObject(state, spell)?.stack?.targets ?? [];
+  return seat !== undefined && targets.some((list) => list.some((t) => 'player' in t && t.player === seat));
+}
+
 /** What changes the cost of a spell: the mana added, the mana taken off, and each change in words for the pay prompt. */
 export interface CostChanges { add: CostSymbol[]; reduce: CostSymbol[]; notes: string[] }
 
@@ -363,6 +371,8 @@ export function spellCostChanges(state: GameState, lib: CardLibrary, d: Derived,
     if (rule.k !== 'costChange' || rule.self) continue;
     const who = f.seats !== null ? f.seats.includes(caster) : rule.who === 'you' ? caster === f.controller : rule.who === 'eachOpponent' ? caster !== f.controller : rule.who === 'eachPlayer';
     if (!who || !fits(state, rule.spells, { ...d, controller: caster }, f)) continue;
+    // "Spells you cast that target the chosen player": the player chosen for the source is among the spell's targets (CR 601.2c, 614.12).
+    if (rule.targetsChosenPlayer && !targetsChosen(state, d.id, f.source)) continue;
     if (rule.nth !== undefined) {
       const before = castThisTurn(state, caster, rule.spells);
       if (before === null || before !== rule.nth - 1) continue;

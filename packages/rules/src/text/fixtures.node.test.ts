@@ -28,6 +28,7 @@ function plainChoices(a: AbilityIR, identity: readonly Color[]): ManaChoice[] | 
   if (a.effect.steps.length !== 1 || s?.op !== 'addMana' || s.restriction || typeof s.n !== 'number') return null;
   const n = s.n;
   const times = (c: ManaChoice): ManaChoice => Array.from({ length: n }, () => c).flat();
+  if (s.choices === 'chosenColor') return null;
   if (s.choices === 'anyColor') return COLORS.map((c) => times([c]));
   if (s.choices === 'commanderIdentity') return identity.map((c) => times([c]));
   return s.choices.map(times);

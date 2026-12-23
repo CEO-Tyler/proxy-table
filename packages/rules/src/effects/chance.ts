@@ -2,6 +2,7 @@
 // generator in the state (rng.ts) and is an event everyone sees; what the card does with the
 // result or with the choice is the "if" instructions that follow (the 'rolled' and 'chosenValue' bindings).
 import { makePrompt } from '../agenda.js';
+import { rememberWord } from '../enterChoice.js';
 import { emit } from '../events.js';
 import type { Answer } from '../prompts.js';
 import { nextInt } from '../rng.js';
@@ -61,6 +62,8 @@ export function chooseValue(run: Run, step: StepOf<'chooseValue'>, answers: Answ
   // A number chosen from a list is that number; a word is its place in the list.
   run.st.bindings.chosenValue = { n: step.of === 'number' ? (step.values?.[at] ?? 0) : at };
   if (step.of === 'number') run.st.bindings.amount = { n: step.values?.[at] ?? 0 };
+  // "When ~ enters, choose Dawn or Dusk.": the source remembers the word (enterChoice.ts).
+  if (step.of === 'word' && step.remember) rememberWord(state, run.lib, run.self, options[at] as string);
   say(options[at] as string);
   return 'next';
 }

@@ -8,6 +8,7 @@
 // A hidden object never appears at all, not even by id: counts stand in for it.
 import { openPrompts } from './agenda.js';
 import { chars, controllerOf } from './characteristics.js';
+import { chosenOf, hasChoice } from './chosen.js';
 import { clone } from './clone.js';
 import { tax } from './commander.js';
 import type { ActionHint, ObjectRulesView, ObjectView, PlayerView, ReadingView, StackItemView, TokenPrint, ViewModule } from './contracts.js';
@@ -208,6 +209,8 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
       tapped: obj.status.tapped,
       faceDown: obj.status.faceDown,
       counters: { ...obj.counters },
+      // CR 614.12: a choice made as it entered is public for a permanent the viewer may know.
+      ...(values && obj.zone === 'battlefield' && hasChoice(chosenOf(obj)) ? { chosen: chosenOf(obj) } : {}),
       rules: values ? rulesOf(obj) : null,
     };
   };

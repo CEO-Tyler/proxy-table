@@ -4,6 +4,7 @@
 import { ask } from '../agenda.js';
 import { effectSteps, isLegalTarget, sourceDerivedOf, targetSlots } from '../casting.js';
 import { allChars, chars, controllerOf } from '../characteristics.js';
+import { chosenFor } from '../chosen.js';
 import { emit } from '../events.js';
 import type { Duration, EffectIR, ObjectFilter, PlayerRef, Quantity, Ref, StepIR } from '../ir.js';
 import { isLaterWords, laterDuration } from '../later.js';
@@ -188,6 +189,11 @@ export function players(run: Run, who: PlayerRef, whoRef?: Ref): Seat[] {
       return that.length === 0 ? [] : opponentsOf(state, run.you).filter((s) => !that.includes(s));
     }
     case 'eachPlayer': return apnapOrder(state);
+    case 'chosenPlayer': {
+      // The player chosen for the source as it entered (chosen.ts), or the one it last had (CR 608.2h); nobody when none was.
+      const seat = chosenFor(state, run.self, run.st.sourceLki).player;
+      return seat === undefined ? [] : alive([seat]);
+    }
     case 'targetPlayer': case 'targetOpponent': {
       // Without a whoRef (IR written by hand): the first player among the targets.
       for (let i = 0; i < run.st.targets.length; i++) {

@@ -4,7 +4,7 @@
 // never assumed (section 3.1): a manual step or an unread cost part makes it 'partial'; a target
 // phrase that was not understood makes it 'none' (targets are never guessed); a line nothing
 // reads is an 'unread' ability with its words kept.
-import { anchored } from './anchors.js';
+import { anchoredTo, chosenSentences, enterChoiceLine, expandAnchors, settleChoices } from './enterChoice.js';
 import type { Card } from '@proxytable/shared';
 import type { AbilityIR, CompiledCard, CompiledFace, Confidence, CostIR, CostPart, EffectIR, PlayerRef, Ref, Span, StepIR } from '../ir.js';
 import { minConfidence } from '../ir.js';
@@ -1006,7 +1006,9 @@ export function compileFace(printed: Card, file?: OverrideFile | null, opts: Com
   const header = (l: { line: number; text: string }): boolean => ignored.has(l.line) && MODE_HEADER.test(l.text);
   for (const l of lines) if (header(l)) f.notes.push('line ' + l.line + ' asks for a choice of modes and cannot be left out');
   const kept = lines.filter((l) => !ignored.has(l.line) || header(l));
-  const { pieces, flavour } = splitAbilities(kept, { spell: f.isSpell });
+  const { pieces: split, flavour } = splitAbilities(kept, { spell: f.isSpell });
+  // Anchor words written as bullets under their header become lines of their own (enterChoice.ts).
+  const { pieces, offered } = f.isSpell ? { pieces: split, offered: [] } : expandAnchors(split);
   for (const l of lines) f.notes.push(...l.notes);
   if (flavour.length > 0) f.notes.push('flavour text on line ' + flavour.join(', ') + ' left out');
   const abilities: AbilityIR[] = [];
@@ -1022,7 +1024,8 @@ export function compileFace(printed: Card, file?: OverrideFile | null, opts: Com
     }
     try {
       // (A line under an anchor word is not an ability that simply applies: anchors.ts.)
-      const made = anchored(compilePiece(p, f, lo), p.label, card.text);
+      // ("As ~ enters, choose ..." is read by enterChoice.ts, which also says what a line under an anchor word is.)
+      const made = (lo || f.isSpell ? null : enterChoiceLine(p, spanOf(p), offered)) ?? anchoredTo(lo ? compilePiece(p, f, lo) : chosenSentences(p, (q) => compilePiece(q, f)), p.label, offered, card.text);
       // On a permanent each line is an ability of its own (CR 113.2c). A line that reads as none,
       // and that begins "Then" or speaks of "that creature" without saying which, goes on from the
       // triggered or activated ability on the line above (CR 608.2c), whatever comes of reading
@@ -1048,8 +1051,10 @@ export function compileFace(printed: Card, file?: OverrideFile | null, opts: Com
       open = null;
     }
   }
-  const summary = abilities.reduce<Confidence>((acc, a) => minConfidence(acc, a.conf), 'understood');
-  return { abilities, summary, notes: [...new Set(f.notes)] };
+  // What speaks of a choice made as the card enters is kept only where that choice is made and followed (enterChoice.ts).
+  const settled = settleChoices(abilities);
+  const summary = settled.reduce<Confidence>((acc, a) => minConfidence(acc, a.conf), 'understood');
+  return { abilities: settled, summary, notes: [...new Set(f.notes)] };
 }
 
 function lowerKeys(r: Record<string, string>): KeywordBook {

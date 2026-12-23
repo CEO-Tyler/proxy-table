@@ -94,6 +94,7 @@
 //     with its default at once [agenda.ask].
 // 25. payCost names the stack object it pays for (forObj): spending restrictions are checked
 //     against it (CR 106.6). There is no hidden "the cast in progress" default.
+import type { Chosen } from './chosen.js';
 import type { Color } from '@proxytable/shared';
 import type { Action, FixOp } from './actions.js';
 import type { GameEvent } from './events.js';
@@ -346,6 +347,8 @@ export interface ObjectView {
   tapped: boolean;
   faceDown: boolean;
   counters: Record<string, number>;
+  /** What was chosen for the permanent as it entered ("choose a color", CR 614.12): public, like the permanent. Absent when nothing was, and for an object the viewer may not know. */
+  chosen?: Chosen;
   /** The engine's reading of the object (CardView.rules in docs section 5.2); null when def is null. */
   rules: ObjectRulesView | null;
 }

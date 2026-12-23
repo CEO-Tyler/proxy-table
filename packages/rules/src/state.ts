@@ -187,6 +187,8 @@ export interface Derived {
   attachedTo: Target | null;
   /** True when two effects in one layer may depend on each other (CR 613.8): show "check this". */
   partial: boolean;
+  /** What was chosen for it as it entered (GameObject.chosen), so last known information has it (CR 608.2h); absent when nothing was. */
+  chosen?: Record<string, Json>;
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -7,6 +7,7 @@
 // A field that cannot be judged with what the caller knows never matches: nothing is guessed. The
 // reader keeps such filters out of the places that could not judge them (text/settleMore.ts).
 import type { Comparison, ObjectFilter, Ref } from './ir.js';
+import { asksChosen, chosenFits, chosenFor } from './chosen.js';
 import type { CardLibrary } from './library.js';
 import { printedValues } from './library.js';
 import type { Derived, GameState, ObjId } from './state.js';
@@ -30,7 +31,7 @@ const compare = (a: number, cmp: Comparison, b: number): boolean =>
 export function hasMore(f: ObjectFilter): boolean {
   return f.attached !== undefined || f.counters !== undefined || f.damaged !== undefined || f.colorCount !== undefined
     || f.inCombatWith !== undefined || f.powerVs !== undefined || f.notRef !== undefined || f.anyOf !== undefined || f.enteredThisTurn !== undefined
-    || f.designation !== undefined;
+    || f.designation !== undefined || asksChosen(f);
 }
 
 /** The counters of a kind on an object; '*' is every kind together (CR 122.1). */
@@ -101,5 +102,7 @@ export function matchesMore(state: GameState, f: ObjectFilter, d: Derived, sourc
     if (other !== null && other.id === d.id) return false;
   }
   if (f.anyOf && !f.anyOf.some(again)) return false;
+  // "of the chosen type": what was chosen for the source as it entered, or what it last had (chosen.ts, CR 614.12, 608.2h).
+  if (asksChosen(f) && !chosenFits(f, d, chosenFor(state, source, source !== null && state.objects[source] ? null : env?.look?.({ t: 'self' }) ?? null))) return false;
   return true;
 }
