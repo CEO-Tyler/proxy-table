@@ -208,4 +208,19 @@ describe('the rules table', () => {
     expect(t.menuItem('Concede').disabled).toBe(true);
     expect(t.menuItem('d6').disabled).toBe(true);
   });
+
+  it("names the piles of the seat a spectator watches from after that player, not 'Your'", () => {
+    const t = open(seatView({ viewer: null, myActions: [], hand: [] }), { spectator: true });
+    const viewer = (): FakeElement => t.root.find('pile viewer', (el) => el.className === 'pile-viewer');
+    t.root.find('the graveyard below', (el) => el.getAttribute('aria-label') === 'Graveyard: look through it').click();
+    expect(viewer().hidden).toBe(false);
+    expect(viewer().textContent).toContain("Ann's graveyard");
+    expect(viewer().textContent).not.toContain('Your graveyard');
+    t.root.find('the exile below', (el) => el.getAttribute('aria-label') === 'Exile: look through it').click();
+    expect(viewer().textContent).toContain("Ann's exile");
+    // A seated player still reads "Your".
+    const seated = open(playable);
+    seated.root.find('the graveyard below', (el) => el.getAttribute('aria-label') === 'Graveyard: look through it').click();
+    expect(seated.root.find('pile viewer', (el) => el.className === 'pile-viewer').textContent).toContain('Your graveyard');
+  });
 });

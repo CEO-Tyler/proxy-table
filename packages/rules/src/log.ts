@@ -153,7 +153,8 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
     case 'target': return e.targets.length === 0 ? null : capital(obj(e.obj)) + ' targets ' + e.targets.map(target).join(', ') + '.';
     case 'transform': return capital(obj(e.obj)) + ' transforms.';
     case 'loop': return 'The engine stopped a loop: fix the board by hand, or end the game.';
-    case 'note': return e.text;
+    // A note written by the engine knows a player only as "Seat 2": the table reads the name.
+    case 'note': return e.text.replace(/\bSeat (\d+)\b/g, (seat: string, n: string) => names[Number(n) - 1] ?? seat);
     case 'noEffect': return capital(obj(e.obj)) + ' changes nothing as it resolves. If it should have, use a fix.';
     case 'requirement': return capital(obj(e.obj)) + (e.what === 'attack' ? ' had to attack' : ' had to block') + ' if able and was left out. The game did not check whether it could have: use a fix if it should be in combat.';
     case 'becameBlocked': return capital(obj(e.obj)) + ' becomes blocked.';

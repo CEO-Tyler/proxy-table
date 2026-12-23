@@ -18,6 +18,8 @@ import { count } from './quantity.js';
 import { xPump } from './staticMore.js';
 import { castOnly } from './activateOnly.js';
 import { combatChange, combatStatic, otherThan } from './combatRules.js';
+import { becomeChange } from './become.js';
+import { skipStatic } from './turns.js';
 import { generalReplacement } from './replacement.js';
 
 type Affected = { filter: ObjectFilter } | { t: 'self' } | { t: 'enchanted' } | { t: 'equipped' };
@@ -79,6 +81,8 @@ const change = (who: Affected): P<StaticIR[]> => alt<P<StaticIR[]>[]>(
   map(seq(alt(lit("doesn't untap during"), lit("don't untap during"), lit('does not untap during')),
     alt(lit('your untap step'), lit("its controller's untap step"), lit("it's controller's untap step"), lit("their controller's untap step"))),
   () => [rule({ k: 'doesntUntap', affected: who })]),
+  // "lose haste", "loses all abilities", "have base power and toughness 1/1", "is a 4/4 Giant creature" (become.ts).
+  lazy(() => becomeChange(who)),
 );
 
 /** Bare keywords after a joiner: "gets +2/+2 and trample" (the verb left out). */
@@ -151,7 +155,7 @@ const ruleChange: P<StaticRead> = alt<P<StaticRead>[]>(
   ...castStatics,   // "as though they had flash", "look at the top card of your library any time" (grammar/casts.ts)
 );
 
-export const staticAbility: P<StaticRead> = longest(alt(affectedChanges, ruleChange, combatStatic(affected), xPump), lazy(() => playerRuleStatic as P<StaticRead>), lazy(() => costChangeStatic as P<StaticRead>));
+export const staticAbility: P<StaticRead> = longest(alt(affectedChanges, ruleChange, combatStatic(affected), xPump), lazy(() => playerRuleStatic as P<StaticRead>), lazy(() => costChangeStatic as P<StaticRead>), lazy(() => skipStatic as P<StaticRead>));
 
 /**
  * Rules about casting the card itself, which an instant or sorcery can have too: "~ can't be

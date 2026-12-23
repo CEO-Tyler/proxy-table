@@ -192,7 +192,9 @@ export class Overlays {
     this.pileKey = key;
     const cards = [...p.zones[target.zone]].reverse(); // newest first
     const shown = filterCards(cards, ui.index, this.pileFilter.value);
-    const whose = p.seat === ui.view.seat ? 'Your' : `${p.name}'s`;
+    // Someone watching a rules game sees a player's seat from below: its piles are that player's.
+    const mine = p.seat === ui.view.seat && ui.rules?.spectator !== true;
+    const whose = mine ? 'Your' : `${p.name}'s`;
     setText(this.pileTitle, `${whose} ${ZONE_NAME[target.zone]}`);
     setText(this.pileCount, shown.length === cards.length ? `${cards.length} card${cards.length === 1 ? '' : 's'}` : `${shown.length} of ${cards.length} cards`);
     setChildren(this.pileGrid, shown.map((c) => ui.card('viewer', c, target.zone)));
@@ -201,7 +203,7 @@ export class Overlays {
     this.pileGrid.hidden = shown.length === 0;
     // A filter box is worth its room from a handful of cards on.
     this.pileFilter.hidden = cards.length < 6 && this.pileFilter.value === '';
-    this.pileHint.hidden = p.seat !== ui.view.seat || cards.length === 0;
+    this.pileHint.hidden = !mine || cards.length === 0;
     this.pileEl.hidden = false;
   }
 

@@ -26,6 +26,7 @@ import { cost as wholeCost, costPart, buildCost } from './grammar/cost.js';
 import { CAST_NTH, THAT_TARGET, condition, ifAttached, ifCond, unless } from './grammar/condition.js';
 import { effectBody } from './grammar/effect.js';
 import { mendOffer, momentFirst } from './grammar/payments.js';
+import { settleBecome } from './grammar/become.js';
 import { settleSpent } from './grammar/spent.js';
 import { settleThisWay } from './grammar/thisWay.js';
 import { inferZone } from './grammar/laterTimes.js';
@@ -34,6 +35,7 @@ import { RULES_WORDS } from './grammar/vocab.js';
 import { conditionText, effectText } from './explain.js';
 import { numberOthers, settleMore } from './settleMore.js';
 import { settleChance } from './settleChance.js';
+import { settleTurns } from './settleTurns.js';
 import type { KeywordRead } from './grammar/keyword.js';
 import { keywordRead } from './grammar/keyword.js';
 import { affected, entersReplacement, entersTappedUnless, spellRule, staticAbility } from './grammar/static.js';
@@ -342,7 +344,7 @@ function numberEffect(effect: EffectIR): EffectIR {
       case 'damage': return s.from ? { ...s, from: ref(s.from), to: ref(s.to) } : { ...s, to: ref(s.to) };
       case 'destroy': case 'exile': case 'tap': case 'untap': case 'sacrifice': case 'returnToHand': case 'counter': case 'goad': case 'control':
         return { ...s, what: ref(s.what) };
-      case 'pump': case 'grant': case 'move': return { ...s, what: ref(s.what) };
+      case 'pump': case 'grant': case 'move': case 'become': return { ...s, what: ref(s.what) };
       case 'counters': return { ...s, on: ref(s.on) };
       case 'fight': { const a = ref(s.a); return { ...s, a, b: ref(s.b) }; }
       case 'attach': { const what = ref(s.what); return { ...s, what, to: ref(s.to) }; }
@@ -354,7 +356,10 @@ function numberEffect(effect: EffectIR): EffectIR {
         return w.whoRef ? { ...copied, underRef: w.whoRef } : copied;
       }
       case 'may': return drop({ ...s, body: steps(s.body), ifYouDo: opt(s.ifYouDo), whenYouDo: later(s.whenYouDo), ifYouDont: opt(s.ifYouDont) });
-      case 'chooses': case 'loseGame': case 'winGame': case 'playerRule': case 'look': case 'revealUntil': return who(s);
+      case 'chooses': case 'loseGame': case 'winGame': case 'playerRule': case 'look': case 'revealUntil': case 'skip': return who(s);
+      case 'extraTurn': return drop({ ...who(s), atEndStep: later(s.atEndStep) });
+      case 'extraPhase': return s.untap ? { ...s, untap: ref(s.untap) } : s;
+      case 'removeFromCombat': return { ...s, what: ref(s.what) };
       case 'flip': return drop({ ...s, win: opt(s.win), lose: opt(s.lose) });
       case 'modal': return { ...s, modes: s.modes.map(steps) };
       case 'delayed': return { ...s, body: later(s.body) as EffectIR };
@@ -508,7 +513,9 @@ function finish(unsettled: AbilityBody, span: Span, extraWhy?: string): AbilityI
   // Dice, random picks, chosen values and divided amounts, checked as a whole (settleChance.ts).
   const chance = more === null ? null : settleChance(more);
   // "Spent to cast it" only where "it" is surely the ability's own source (grammar/spent.ts).
-  const body = chance === null ? null : settleSpent(chance);
+  // And "it becomes" right after the ability spoke of its own source is that source (grammar/become.ts).
+  // An extra turn or phase in a sentence of its own after "If you do, ..." (settleTurns.ts).
+  const body = chance === null ? null : settleTurns(settleBecome(settleSpent(chance)), (s) => effectText({ steps: [s] }));
   if (body === null) return unread(span.text, span, 'a description the engine cannot judge here');
   const numbered = inferZone(settleThisWay(settleResults(settleInsteadOf(numberTargets(body))), { conditionText, effectText }));
   const draft = { ...numbered, conf: 'understood', span } as AbilityIR;
@@ -596,6 +603,8 @@ function readActivated(text: string, toks: readonly Token[], colon: number, c: P
   let loyaltyX: '+' | '-' | undefined;
   const second = before[1];
   if (before.length === 1 && first && first.k === 'num') {
+    // "0070:" is no loyalty cost (a mana cost that lost its symbols, most likely): not guessed.
+    if (first.to - first.from > String(first.n).length + first.sign.length) return null;
     loyalty = first.sign === '-' ? -first.n : first.n;
   } else if (before.length === 2 && first && first.k === 'punct' && first.p === '-' && second?.k === 'num') {
     loyalty = -second.n;
@@ -819,6 +828,15 @@ function compilePiece(p: Piece, f: FaceCtx, override?: LineOverride): AbilityIR[
       if (inv && Object.hasOwn(f.book, inv.name)) out.push(...compileDefinition(inv.name, f.book[inv.name] as string, span, f, items.length === 1 ? piece.modes : []));
     }
     if (out.length > 0) return out;
+  }
+  // "Flying, Siphon": a list with one word nobody explained beside keywords the engine knows. Those
+  // still count (CR 702.1); the other word stays unread under its own name.
+  const mixed = items === null && piece.reminders.length === 0 ? splitKeywordList(piece.text, (item) => readKnownKeyword(item, c) !== null || /^[A-Za-z][A-Za-z'-]*$/.test(strip(item))) : null;
+  if (mixed && mixed.length > 1 && mixed.some((item) => readKnownKeyword(item, c) !== null)) {
+    return mixed.map((item): AbilityIR => {
+      const known = readKnownKeyword(item, c);
+      return known ? { kind: 'keyword', ...known, conf: 'understood', span } : unread(strip(item), span, 'a keyword the engine does not know');
+    });
   }
   // "Word: definition", the other way the group explains a keyword it made up.
   const defLine = definitionLine(piece.text);

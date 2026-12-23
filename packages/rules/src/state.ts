@@ -27,6 +27,7 @@ import type {
   Quantity,
   ReplacedEvent,
   ReplacementOutcome,
+  SkipWhat,
   SpendRestrictionIR,
   TriggerIR,
 } from './ir.js';
@@ -490,6 +491,12 @@ export interface CombatState {
   firstStrikeStep: boolean;
   /** Creatures that dealt damage in the first-strike step (CR 510.4, 702.7c). */
   dealtFirstStrike: ObjId[];
+  /**
+   * Attackers and blockers that are creatures only through an effect (a land that became one):
+   * noted while they are, so that one that stops being a creature is removed from combat (CR
+   * 506.4) and a permanent a fix put there, creature or not, is left alone. Absent when there is none.
+   */
+  animated?: ObjId[];
 }
 
 export interface TurnState {
@@ -509,11 +516,32 @@ export interface TurnState {
   extraCleanup: boolean;
   /** Seats with extra turns waiting, next first (CR 500.7). */
   extraTurns: Seat[];
+  /**
+   * What was set up for each waiting extra turn ("at the beginning of that turn's end step"),
+   * entry for entry with extraTurns; absent while no waiting turn has anything. turnOrder.ts keeps
+   * the two lists in step.
+   */
+  extraTurnRiders?: (ExtraTurnRider | null)[];
+  /** The turn being played is an extra one (CR 500.7); after: the seat the normal turn order goes on from when it is over. */
+  extra?: { after: Seat };
+  /** Extra phases still to come directly after the phase being played, next first (CR 500.8: the most recently made first). */
+  extraPhases?: ExtraPhase[];
+  /** The phase being played is an extra one (CR 500.8); resume: the step the turn goes on with once no extra phase is left. */
+  extraPhase?: { resume: Step };
+  /** Turns, steps and phases players are still to skip, each used up by one skip (CR 614.10a). */
+  skips?: SkipEffect[];
   /** The player who took the first turn (CR 103.1). */
   startingPlayer: Seat;
   /** What has happened this turn, for "if you cast a spell this turn" and the like; absent until something has. */
   log?: TurnLog;
 }
+
+/** An extra phase waiting (CR 500.8). untap: permanents that untap as it begins. */
+export interface ExtraPhase { phase: 'combat' | 'main'; untap?: ObjId[] }
+/** One turn, step or phase a player is still to skip (CR 614.10). turn: only in the turn of that number ("this turn"). by: the name of what said so, for the log. */
+export interface SkipEffect { seat: Seat; what: SkipWhat; turn?: number; by: string }
+/** A delayed trigger for the end step of one extra turn (CR 603.7), made when that turn begins. */
+export type ExtraTurnRider = Pick<DelayedTrigger, 'controller' | 'source' | 'effect' | 'bindings' | 'confidence' | 'text'>;
 
 /**
  * What has happened in one turn, kept by triggers.collect as it reads the events: enough for the
@@ -641,7 +669,9 @@ export const LAYERS: readonly Layer[] = ['1', '2', '3', '4', '5', '6', '7a', '7b
 export type Modification =
   | { k: 'copy'; values: CopiableValues }                                            // 1
   | { k: 'control'; to: Seat }                                                       // 2
-  | { k: 'setTypes'; supertypes: Supertype[] | null; types: CardType[] | null; subtypes: string[] | null }   // 4 (CR 205.1a)
+  | { k: 'setTypes'; supertypes: Supertype[] | null; types: CardType[] | null; subtypes: string[] | null;   // 4 (CR 205.1a)
+      /** With subtypes: only the creature types are replaced ("becomes a Frog"); the subtypes of its other card types stay (CR 205.1a). */
+      creatureTypes?: true }
   | { k: 'addTypes'; supertypes: Supertype[]; types: CardType[]; subtypes: string[] }                       // 4 (CR 205.1b)
   | { k: 'removeTypes'; supertypes: Supertype[]; types: CardType[]; subtypes: string[] }                    // 4
   | { k: 'setColors'; colors: Color[] }                                              // 5
@@ -1492,6 +1522,10 @@ export function invariants(state: GameState, lib?: CardLibrary): string[] {
   if (!count(turn.number)) say('turn.number is ' + turn.number);
   if (!turn.passes.every(seatOk) || new Set(turn.passes).size !== turn.passes.length) say('turn.passes has a seat out of range or twice');
   if (!turn.extraTurns.every(seatOk)) say('turn.extraTurns has a seat out of range');
+  if (turn.extraTurnRiders && turn.extraTurnRiders.length !== turn.extraTurns.length) say('turn.extraTurnRiders is not as long as turn.extraTurns');
+  if (turn.extra && !seatOk(turn.extra.after)) say('turn.extra.after is out of range');
+  if (turn.skips && !turn.skips.every((s) => seatOk(s.seat))) say('turn.skips has a seat out of range');
+  if (turn.extraPhase && !STEPS.includes(turn.extraPhase.resume)) say('turn.extraPhase.resume is ' + turn.extraPhase.resume);
   if (turn.combat) {
     const ids = [...turn.combat.attackers.map((a) => a.id), ...turn.combat.blockers.map((b) => b.id)];
     if (new Set(ids).size !== ids.length) say('combat lists a creature twice');
