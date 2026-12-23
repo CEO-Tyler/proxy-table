@@ -263,6 +263,9 @@ const choiceFirst: P<Steps> = (t, i, c) => {
   return stopAt?.k === 'punct' && stopAt.p === '.' && t.slice(r.i + 1).some((tk) => tk.k === 'word') ? r : null;
 };
 
+/** For the linked choices and exiles of grammar/linked.ts. */
+export { chosen as chosenAmong, howMany as chosenHowMany };
+
 /** Clauses of one sentence (effect.ts clause). */
 export const libraryClauses: P<Steps>[] = [looks, putAway, searches, chosenVerb];
 /** Instructions that run over a full stop (effect.ts acrossSentences). */

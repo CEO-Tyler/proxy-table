@@ -16,6 +16,8 @@ export interface ParseCtx {
   readonly action?: (word: string) => StepIR[] | null;
   /** The names of the cards in the same pool (learnNames): lets text speak of another card by its name. */
   readonly names?: readonly string[];
+  /** What the card's own text says about linked abilities (text/links.ts linkWords): "the chosen creature" somewhere on it. */
+  readonly links?: { readonly chosen?: true };
 }
 
 export const PLAIN_CTX: ParseCtx = { ownSubtypes: [], compileQuoted: () => [] };

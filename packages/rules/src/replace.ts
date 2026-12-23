@@ -504,7 +504,7 @@ export function replaceLeaving(state: GameState, lib: CardLibrary, obj: GameObje
     if ('ask' in next) return { ask: { seat: me.controller, options: next.ask } };
     const a = next.one.rep.apply;
     done.push(next.one);
-    if (a.k === 'moveInstead') cur = { ...cur, to: a.to };
+    if (a.k === 'moveInstead') cur = { ...cur, to: a.to, ...(a.linked && a.to === 'exile' && next.one.source !== null ? { linkTo: next.one.source } : {}) };
     else if (a.k === 'returnInstead') {
       // CR 110.2a: it comes back under its owner's control.
       // It was not destroyed or sacrificed after all: the move is this effect's.

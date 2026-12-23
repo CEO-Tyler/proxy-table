@@ -33,6 +33,7 @@ import { settleInstead } from './grammar/instead.js';
 import { RULES_WORDS } from './grammar/vocab.js';
 import { conditionText, effectText } from './explain.js';
 import { numberOthers, settleMore } from './settleMore.js';
+import { linkFace, linkWords } from './links.js';
 import { settleChance } from './settleChance.js';
 import type { KeywordRead } from './grammar/keyword.js';
 import { keywordRead } from './grammar/keyword.js';
@@ -117,6 +118,8 @@ interface FaceCtx {
   typos: TypoRule[];
   notes: string[];
   depth: number;
+  /** What the card's text says about linked abilities (links.ts). */
+  links?: { chosen?: true };
 }
 
 const strip = (s: string): string => s.replace(/[.;]\s*$/, '').trim();
@@ -968,6 +971,7 @@ function parseCtxFor(f: FaceCtx): ParseCtx {
   return {
     ownSubtypes: [...f.subtypes, ...f.pool],
     names: f.names,
+    ...(f.links ? { links: f.links } : {}),
     action: (word: string): StepIR[] | null => actionSteps(f, word),
     compileQuoted: (text: string): AbilityIR[] => {
       if (f.depth > 2) return [];
@@ -996,7 +1000,7 @@ export function compileFace(printed: Card, file?: OverrideFile | null, opts: Com
     name: card.name, isSpell: tl.types.includes('instant') || tl.types.includes('sorcery'), subtypes: tl.subtypes,
     pool: opts.subtypes ?? poolSubtypes(opts.keywords),
     names: opts.names ?? poolNames(opts.keywords),
-    book, typos: typosFrom(file), notes: [], depth: 0,
+    book, typos: typosFrom(file), notes: [], depth: 0, links: linkWords(card.text),
   };
   const over: CardOverride | undefined = cardOverride(file, card.name);
   const lines = normalizeText(card.text, { name: card.name, subtypes: tl.subtypes, typos: f.typos });
@@ -1048,8 +1052,10 @@ export function compileFace(printed: Card, file?: OverrideFile | null, opts: Com
       open = null;
     }
   }
-  const summary = abilities.reduce<Confidence>((acc, a) => minConfidence(acc, a.conf), 'understood');
-  return { abilities, summary, notes: [...new Set(f.notes)] };
+  // Abilities of one card that speak of each other's exiles and choices (CR 607.2; links.ts).
+  const linked = linkFace(abilities);
+  const summary = linked.reduce<Confidence>((acc, a) => minConfidence(acc, a.conf), 'understood');
+  return { abilities: linked, summary, notes: [...new Set(f.notes)] };
 }
 
 function lowerKeys(r: Record<string, string>): KeywordBook {

@@ -70,6 +70,8 @@ export function rulesBadges(rules: RulesController, card: CardView, zone: Zone):
     const blocks = asked.k === 'blockers' ? (draft.blocks.get(id) ?? []) : [];
     if (blocks.length > 0) out.push(h('span.badge.r-block.planned', { title: 'Will block when you confirm' }, '🛡 ' + blocks.map((a) => objName(names, a)).join(', ')));
   }
+  // A card in exile that a permanent exiled and still speaks of ("until it leaves the battlefield", "exiled with it"), face down or not.
+  if (obj?.exiledWith !== undefined) out.push(h('span.badge.r-exiled-with', { title: 'Exiled with ' + objName(names, obj.exiledWith) }, 'with ' + objName(names, obj.exiledWith)));
   if (!obj || !r) return out;
   if (zone === 'battlefield') {
     if (r.pt && isCreature(obj) && !obj.faceDown && ptShown(rules, obj)) {

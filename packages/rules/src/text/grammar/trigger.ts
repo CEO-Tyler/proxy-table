@@ -7,6 +7,7 @@ import { alt, lit, map, opt, seq, word } from './kit.js';
 import { filterPhrase, sortFilter } from './filter.js';
 import { ordinal } from './condition.js';
 import { bareCardName } from './named.js';
+import { linkedSubject } from './linked.js';
 import { KNOWN_SUBTYPES } from './vocab.js';
 
 const SELF: ObjectFilter = { nameIsSelf: true };
@@ -14,6 +15,8 @@ const SELF: ObjectFilter = { nameIsSelf: true };
 /** The object a trigger is about: "~", another card of the pool by its name, or "a(nother) <filter>". */
 export const subject: P<ObjectFilter> = alt<P<ObjectFilter>[]>(
   map(lit('~'), () => SELF),
+  // "When the chosen creature dies" (linked.ts, CR 607.2d).
+  linkedSubject,
   // "When Brass Warden enters": any object with that name, whoever controls it (named.ts).
   map(bareCardName, (name): ObjectFilter => ({ name })),
   map(seq(word('a', 'an'), filterPhrase), ([, f]) => (f.plural ? null : f.f)),

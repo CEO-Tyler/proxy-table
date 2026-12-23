@@ -374,9 +374,11 @@ describe('objects chosen as an effect resolves, without a target', () => {
     expect(field(t, 1)).toStrictEqual(['Test Ant']);
   });
 
-  it('a choice the ability ends on is left to the players: nothing would remember it', () => {
+  it('a choice the ability ends on is left to the players, unless another ability of the card speaks of the chosen creature (linkedPlay.test.ts)', () => {
+    const lone = written('Test Mark', 'Enchantment', '{B}', 'When Test Mark enters, choose a creature an opponent controls.');
+    expect(readings(lone)).not.toContain('understood');
     const mark = written('Test Mark', 'Enchantment', '{B}', 'When Test Mark enters, choose a creature an opponent controls.\nWhen the chosen creature dies, draw a card.');
-    expect(readings(mark)).not.toContain('understood');
+    expect(readings(mark)).toStrictEqual(['understood', 'understood']);
   });
 
   it('"return a creature card from your graveyard to your hand"', () => {

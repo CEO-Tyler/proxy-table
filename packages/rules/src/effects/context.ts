@@ -20,6 +20,7 @@ import * as zones from '../zones.js';
 import { manaSpent } from '../spent.js';
 import type { ResultLog } from './results.js';
 import { resultAmount, resultObjects } from './results.js';
+import { linkedObjects } from './linked.js';
 
 /** An instruction in the queue: the IR's own, or the reflexive trigger a "when you do" leaves behind (CR 603.12). */
 export type QStep = StepIR | { op: '_reflexive'; effect: EffectIR; text: string }
@@ -139,6 +140,7 @@ export function objectsOf(run: Run, ref: Ref): ObjId[] {
     }
     case 'player': return [];
     case 'result': return resultObjects(run, ref.of, ref.only, ref.yours);
+    case 'linked': return linkedObjects(run, ref);
   }
 }
 

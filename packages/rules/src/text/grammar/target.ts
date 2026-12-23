@@ -6,6 +6,7 @@ import type { P } from './kit.js';
 import { alt, lit, map, number, opt, seq, word } from './kit.js';
 import { filterPhrase, sortFilter } from './filter.js';
 import { RULES_WORDS } from './vocab.js';
+import { linkedRef } from './linked.js';
 
 const req = (what: TargetReq['what'], min: number, max: number, extra: Partial<TargetReq> = {}): TargetReq =>
   ({ what, ...extra, min, max, text: '' });
@@ -87,6 +88,8 @@ export const objectRef: P<Ref> = alt<P<Ref>[]>(
   oneOfThem,
   eachRef,
   itRef,
+  // "the exiled card", "the chosen creature" (linked.ts, CR 607.2).
+  linkedRef,
   bareEach,
 );
 

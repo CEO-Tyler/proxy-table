@@ -144,6 +144,11 @@ function refText(r: Ref): string {
     case 'bound': return r.name === 'player' ? 'that player' : 'it';
     case 'oneOf': return 'one of them';
     case 'result': return 'each ' + resultNoun(r.of, r.only, false) + ' this way' + (r.yours ? ' from your graveyard' : '');
+    // "the exiled card", "a creature card with mana value X or less exiled with ~", "the chosen creature" (CR 607.2).
+    case 'linked':
+      if (r.key === 'chosen') return 'the chosen creature';
+      if (r.only === undefined && r.mvX === undefined) return 'the exiled card';
+      return article(r.only ? filterText({ ...r.only, zone: 'exile' }, false) : 'card') + (r.mvX ? ' with mana value X' + (r.mvX === '<=' ? ' or less' : r.mvX === '>=' ? ' or greater' : '') : '') + ' exiled with ~';
   }
 }
 
@@ -434,7 +439,10 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       const fixed = s.unpreventable ? ". This damage can't be prevented" : '';
       return one((eq ? src + ' damage ' + eq + ' to ' + refText(s.to) : src + ' ' + amountText(s.n) + ' damage to ' + refText(s.to) + amountTail(s.n)) + fixed);
     }
-    case 'destroy': case 'exile': case 'tap': case 'untap': case 'counter': case 'goad': return one((s.op === 'tap' && s.orUntap ? 'tap or untap' : s.op) + ' ' + refText(s.what));
+    case 'destroy': case 'exile': case 'tap': case 'untap': case 'counter': case 'goad': return one((s.op === 'tap' && s.orUntap ? 'tap or untap' : s.op) + ' ' + refText(s.what)
+      + (s.op === 'exile' && s.faceDown ? ' face down' : '') + (s.op === 'exile' && s.until ? ' until ~ leaves the battlefield' : ''));
+    // What was just chosen is "the chosen creature" for the card's other abilities (CR 607.2d).
+    case 'link': return one('it is the chosen creature from now on');
     case 'sacrifice': return one('sacrifice ' + refText(s.what));
     case 'returnToHand': return one('return ' + refText(s.what) + " to its owner's hand");
     case 'draw': {

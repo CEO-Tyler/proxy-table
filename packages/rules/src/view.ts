@@ -21,6 +21,7 @@ import type { CardLibrary, DefKey } from './library.js';
 import { findDef, printedValues } from './library.js';
 import type { CombatState, GameObject, GameState, ObjId, Seat, Target } from './state.js';
 import { HIDDEN_ZONES, findObject, hasKeyword, hasType, isSummoningSick, objectsIn, zoneList } from './state.js';
+import { exiledWith } from './linked.js';
 
 /**
  * Whether a seat (null: a spectator) may know which card an object is, where it is now. The one
@@ -143,6 +144,8 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
   }
   const readings: Record<DefKey, ReadingView> = {};
   const combat = state.turn.combat;
+  // Which permanent each exiled card was exiled with (linked.ts, CR 607.2a).
+  const withWhat = exiledWith(state);
 
   const rulesOf = (obj: GameObject): ObjectRulesView | null => {
     if (obj.kind === 'ability' || obj.kind === 'emblem') return null;
@@ -209,6 +212,7 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
       faceDown: obj.status.faceDown,
       counters: { ...obj.counters },
       rules: values ? rulesOf(obj) : null,
+      ...(obj.zone === 'exile' && withWhat[obj.id] !== undefined ? { exiledWith: withWhat[obj.id] as ObjId } : {}),
     };
   };
 
