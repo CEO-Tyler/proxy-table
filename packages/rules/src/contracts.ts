@@ -326,6 +326,12 @@ export interface PlayerView {
   commanderTax?: Record<CardKey, number>;
   mulligans: number;
   kept: boolean;
+  /** This player is the monarch (CR 726.1). Public. Absent when not. */
+  monarch?: true;
+  /** This player has the city's blessing (CR 702.131c). Public. Absent when not. */
+  blessing?: true;
+  /** The emblems this player has (CR 114), oldest first, each with the words of its abilities. Public. Absent when none. */
+  emblems?: { id: ObjId; text: string[] }[];
   /** The viewer's own stops; null for other seats. */
   stops: StopPrefs | null;
 }

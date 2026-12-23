@@ -13,6 +13,10 @@
 // that leave the battlefield with the same batch number on their zone events (one
 // zones.moveObjects call) left at the same time and see each other leave.
 import { extraTriggers } from './replace.js';
+import { hasBlessing } from './blessing.js';
+import { emblemCandidates } from './emblems.js';
+import { eventPlayerIs } from './enchantPlayer.js';
+import { monarchOf, monarchTriggers } from './monarch.js';
 import { ask, makePrompt, pushTask, takeAnswer, takeAnswers } from './agenda.js';
 import type { FilterEnv } from './filterMore.js';
 import { countersOf, hasMore, matchesMore } from './filterMore.js';
@@ -270,6 +274,8 @@ export function condition(state: GameState, lib: CardLibrary, c: ConditionIR, ct
     case 'kicked': return ctx.source === null ? null : wasKicked(findObject(state, ctx.source));
     // CR 702.138c: the permanent was cast for its escape cost (stack.ts marks it as it enters).
     case 'escaped': return ctx.source === null ? null : (findObject(state, ctx.source)?.designations ?? []).includes('escaped');
+    // CR 726.1, 702.131c: designations of the controller.
+    case 'designated': return c.as === 'monarch' ? monarchOf(state) === ctx.controller : hasBlessing(state, ctx.controller);
     case 'manual': return null;
   }
 }
@@ -558,6 +564,9 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null, around: Arou
       return b.delta > 0 && b.cause !== 'fix'
         ? [{ ...base, ev: 'gainsLife', subject: null, player: b.seat, bindings: { player: { player: b.seat }, amount: { n: b.delta } } }]
         : [];
+    case 'designation':
+      // CR 726.3: a player became the monarch.
+      return b.as === 'monarch' && b.seat !== null ? [{ ...base, ev: 'becomesMonarch', subject: null, player: b.seat, bindings: { player: { player: b.seat } } }] : [];
     case 'step':
       return [{ ...base, ev: 'step', subject: null, player: b.active, step: b.step, bindings: { player: { player: b.active } } }];
     default:
@@ -618,6 +627,8 @@ export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ct
     if (!fact.subject || !to || !('obj' in to) || to.obj !== fact.subject.id) return false;
   }
   if (when.ev === 'step' && when.step !== undefined && when.step !== fact.step) return false;
+  // "enchanted player", "the monarch" (CR 303.4m, 726.1): the player the event is about must be that one.
+  if (when.player && !eventPlayerIs(state, when.player, fact.player, ctx.source, ctx.lki)) return false;
   if (when.whose !== undefined) {
     if (fact.player === null || !whoseOk(when.whose, fact.player, ctx)) return false;
   }
@@ -706,6 +717,8 @@ function candidates(state: GameState, lib: CardLibrary, events: readonly GameEve
     const d = characteristics.chars(state, lib, e.e.obj);
     if (d.abilities.some((a) => a.ir.kind === 'triggered' && ownCasting(a.ir.when))) out.push({ d, entered: -1, left: null, zone: 'stack' });
   }
+  // Emblems: their abilities work from the command zone (CR 114.4).
+  out.push(...emblemCandidates(state, lib, events));
   // The same for exiled cards: the abilities of a suspended card (CR 702.62a; suspend.ts).
   if (state.zones.exile.length > 0) {
     const exiled = new Map<ObjId, number>();
@@ -874,6 +887,8 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
           }
         });
       }
+      // The monarch's own two abilities (CR 726.2).
+      for (const t of monarchTriggers(state, e, find)) add(t);
       // Delayed triggered abilities (CR 603.7); one without a duration triggers once (603.7b).
       for (const dt of [...state.delayed]) {
         const ctx: Ctx = { controller: dt.controller, source: dt.source, lib };

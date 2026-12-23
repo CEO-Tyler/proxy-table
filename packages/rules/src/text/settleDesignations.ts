@@ -1,0 +1,68 @@
+// The last word on designations of players, Auras on players and state triggers
+// (grammar/designations.ts): what the grammar read is kept only where the engine carries it out
+// as written. Anything else makes the ability unread, never half right.
+import type { AbilityIR, Ref, StepIR } from '../ir.js';
+import type { AbilityBody } from './templates/table.js';
+
+/** "enchanted player" or "the monarch" as the player of an instruction, an amount or a rule. */
+const NAMED = /"(?:who|of|lifeOf|under)":"(?:enchantedPlayer|monarch)"/;
+const ENCHANTED = /"(?:who|of|lifeOf|under)":"enchantedPlayer"/;
+
+/** Instructions that take the source off the battlefield. */
+const LEAVES: readonly string[] = ['sacrifice', 'destroy', 'exile', 'returnToHand'];
+
+/** Abilities handed to something else (a token's, a granted one): their words are their own. */
+function withoutNested(steps: readonly StepIR[]): string {
+  return JSON.stringify(steps, (key, value: unknown) => (key === 'abilities' ? [] : value));
+}
+
+/**
+ * - "Enchanted player" and "the monarch" are somebody only while an effect resolves (effects/
+ *   context.ts players): in a static ability, a replacement effect, a condition or a cost the
+ *   engine would not know whom the words mean. An instant or sorcery is attached to nobody.
+ * - A state trigger (CR 603.8) triggers again as soon as it has left the stack while its state is
+ *   still true. It is read only when its effect first takes its own source off the battlefield
+ *   ("sacrifice ~", "sacrifice it"): then it cannot trigger twice, whatever the state. Any other
+ *   is left to the players, who know when to stop.
+ */
+export function settleDesignations(body: AbilityBody | null): AbilityBody | null {
+  if (body === null) return null;
+  const all = JSON.stringify(body);
+  if (body.kind === 'static' || body.kind === 'replacement' || body.kind === 'keyword') return NAMED.test(all) ? null : body;
+  if (body.kind !== 'spell' && body.kind !== 'activated' && body.kind !== 'triggered') return body;
+  if (body.kind === 'spell' && ENCHANTED.test(all)) return null;
+  if (body.kind === 'activated' && (NAMED.test(JSON.stringify(body.cost)) || (body.cond !== undefined && NAMED.test(JSON.stringify(body.cond))))) return null;
+  if (body.kind !== 'triggered') return body;
+  if (body.ifCond !== undefined && NAMED.test(JSON.stringify(body.ifCond))) return null;
+  // A trigger about "enchanted player" or "the monarch" is one event of one player.
+  if (body.when.player !== undefined && NAMED.test(JSON.stringify(body.when))) return null;
+  if (body.when.ev !== 'state') return /"ev":"state"/.test(withoutNested(body.effect.steps)) ? null : body;
+  if (body.optional || body.limit !== undefined || body.when.cond === undefined) return null;
+  const [first, ...rest] = body.effect.steps;
+  if (!first || !LEAVES.includes(first.op) || !('what' in first)) return null;
+  const what = (first as { what: Ref }).what;
+  if (what.t !== 'self' && what.t !== 'it') return null;
+  // "it" in a state trigger is its source: no event named anything else.
+  const leave = { ...first, what: { t: 'self' } } as StepIR;
+  // "Sacrifice it. When you do, ..." (CR 603.12): with nothing to target, the rest is done at once
+  // if the sacrifice happened (the condition couldNot looks at the instruction before).
+  const [link, ...after] = rest;
+  if (link && link.op === 'manual' && /^when you do$/i.test(link.text.trim()) && after.length > 0 && !/"t":"target"|"op":"manual"|"c":"manual"/.test(JSON.stringify(after))) {
+    return { ...body, effect: { steps: [leave, { op: 'if', cond: { c: 'couldNot' }, then: { steps: [] }, otherwise: { steps: after } }] } };
+  }
+  return { ...body, effect: { steps: [leave, ...rest] } };
+}
+
+/** Words that speak of the enchanted "player" as of a creature: a card of a sport, not CR 702.5d. */
+const PLAYER_AS_CREATURE = /\benchanted (?:player|opponent)(?:'s)? (?:gets? [+-]|power\b|toughness\b|attacks?\b|blocks?\b|can['\u{2019}]t block\b|can['\u{2019}]t be blocked\b)/iu;
+
+/**
+ * The abilities of one face together. "Enchant player" is read as the enchant ability of CR 702.5d
+ * only when nothing else on the card speaks of that "player" as of a creature ("enchanted player
+ * gets +2/+2"): there the word means something of the card's own, and the players attach it.
+ */
+export function settleEnchantPlayer(abilities: AbilityIR[]): AbilityIR[] {
+  if (!abilities.some((a) => a.kind !== 'keyword' && PLAYER_AS_CREATURE.test(a.span.text))) return abilities;
+  return abilities.map((a): AbilityIR => (a.kind === 'keyword' && a.kw === 'enchant' && a.filter === undefined && /player|opponent/.test(a.arg ?? '')
+    ? { kind: 'unread', text: a.span.text, conf: 'none', span: a.span, why: 'the card speaks of the enchanted player as of a creature' } : a));
+}

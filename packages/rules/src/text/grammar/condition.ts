@@ -13,6 +13,7 @@ import { spentCondition } from './spent.js';
 import { kickedCondition } from './keywordsMore.js';
 import { escapedCondition } from './casts.js';
 import { turnFactCondition } from './turnFacts.js';
+import { designationCondition } from './designations.js';
 
 const atLeast: P<[Comparison, number]> = alt(
   map(seq(number, lit('or more')), ([n]) => ['>=', n] as [Comparison, number]),
@@ -242,6 +243,8 @@ export const condition: P<ConditionIR> = alt<P<ConditionIR>[]>(
   thisTurn,
   kickedCondition,
   lazy(() => escapedCondition),
+  // "you're the monarch", "you have the city's blessing" (designations.ts).
+  lazy(() => designationCondition),
 );
 
 /** A condition inside an effect, which may also speak of "it" (CR 608.2c). */

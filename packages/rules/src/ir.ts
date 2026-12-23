@@ -55,6 +55,8 @@ export const MORE_KEYWORDS = ['riot', 'melee', 'rampage', 'renown', 'vanishing',
   'spectacle', 'escape',
   // A cast trigger that copies the spell (copyKeywords.ts, CR 702.40); cascade (CR 702.85) is carried out the same way.
   'storm',
+  // The city's blessing (blessing.ts, CR 702.131).
+  'ascend',
   // Suspend N—cost (suspend.ts): n and a cost; neither on a card that was given suspend in exile (CR 702.62).
   'suspend'] as const;
 export const KEYWORD_IDS: readonly KeywordId[] = [...STAGE1_KEYWORDS, ...STAGE4_KEYWORDS, ...MORE_KEYWORDS];
@@ -272,6 +274,14 @@ export type StepIR =
       | 'cantActivate'; dur: Duration | 'nextUntap' }
   /** The permanent gets a designation that stays until it leaves the battlefield: "it becomes renowned" (CR 702.112b). */
   | { op: 'designate'; what: Ref; as: Designation }
+  /** "You become the monarch", "target player becomes the monarch" (CR 726.1, 726.3): the one player of who; the monarch before stops being it. */
+  | { op: 'becomeMonarch'; who: PlayerRef; whoRef?: Ref }
+  /**
+   * "You get an emblem with "..."" (CR 114.1, 114.2): an object with these abilities and nothing
+   * else is put into the command zone, owned and controlled by the controller of the effect. Its
+   * static and triggered abilities work from there (CR 114.4); nothing removes it.
+   */
+  | { op: 'emblem'; abilities: AbilityIR[] }
   /** CR 701.27. */
   | { op: 'transform'; what: Ref }
   /**
@@ -555,6 +565,10 @@ export type PlayerRef = 'you' | 'eachOpponent' | 'eachPlayer' | 'targetPlayer' |
   | 'targetOpponent'
   /** "the chosen player": the player chosen for the source as it entered (CR 614.12, 607.2d); nobody when none was. */
   | 'chosenPlayer'
+  /** "enchanted player": the player the source, an Aura, is attached to (CR 303.4b, 303.4m); nobody when it is attached to none. */
+  | 'enchantedPlayer'
+  /** "the monarch" (CR 726.1); nobody while there is none. */
+  | 'monarch'
   /** "each other opponent": every opponent but the player the event was about ('thatPlayer'). */
   | 'eachOtherOpponent'
   /** "~'s controller": who controls the source as the instruction runs; not "you" in an ability another player may activate (CR 602.2). */
@@ -749,6 +763,8 @@ export type ConditionIR =
    * known as it is cast, so only the part that applies is there to choose targets for (CR 702.33g).
    */
   | { c: 'kicked' }
+  /** "If you're the monarch" (CR 726.1), "if you have the city's blessing" (CR 702.131c): said of the controller. */
+  | { c: 'designated'; as: 'monarch' | 'cityBlessing' }
   | { c: 'manual'; text: string };
 
 /**
@@ -774,7 +790,20 @@ export interface TriggerIR {
      */
     | 'sacrificed' | 'discards' | 'countersPut' | 'counterRemoved' | 'exiled' | 'leavesGraveyard' | 'putIntoGraveyard' | 'losesLife' | 'activates' | 'playsLand'
     /** A prevention shield prevented damage (CR 615.13); only in the delayed trigger an effect makes for its own shield (objs holds the shield's id). */
-    | 'prevented';
+    | 'prevented'
+    /**
+     * state: a state trigger (CR 603.8), "When you control no Islands, ...": it triggers when cond
+     * holds, and not again while it is waiting or on the stack (stateTriggers.ts).
+     * becomesMonarch: a player became the monarch (CR 726.3); whose narrows who.
+     */
+    | 'state' | 'becomesMonarch';
+  /** For a state trigger: the state it watches for (CR 603.8). */
+  cond?: ConditionIR;
+  /**
+   * The player the event is about is the player the source is attached to ("whenever enchanted
+   * player casts a spell", CR 303.4m) or the monarch ("whenever the monarch draws a card", CR 726.1).
+   */
+  player?: 'enchanted' | 'monarch';
   filter?: ObjectFilter;
   step?: Step;
   whose?: 'your' | 'each' | 'opponent';
@@ -906,7 +935,9 @@ export type RuleModIR =
    * owned: for gainControl, only of permanents the source's controller owns.
    */
   | { k: 'playerCant'; who: PlayerRef;
-      what: 'gainLife' | 'drawCards' | 'search' | 'getCounters' | 'cast' | 'activate' | 'playLand' | 'loseGame' | 'winGame' | 'beTargeted' | 'gainControl';
+      what: 'gainLife' | 'drawCards' | 'search' | 'getCounters' | 'cast' | 'activate' | 'playLand' | 'loseGame' | 'winGame' | 'beTargeted' | 'gainControl'
+        /** "You can't become the monarch" (CR 726.1, 101.2). */
+        | 'becomeMonarch';
       filter?: ObjectFilter; counterKind?: string; limitPerTurn?: number; from?: ZoneName[]; by?: 'opponents' | 'anyone'; owned?: true }
   /**
    * Something that can't happen to objects (CR 101.2, 614.17): they can't be sacrificed, can't get

@@ -6,6 +6,8 @@ import { effectSteps, isLegalTarget, sourceDerivedOf, targetSlots } from '../cas
 import { allChars, chars, controllerOf } from '../characteristics.js';
 import { chosenFor } from '../chosen.js';
 import { emit } from '../events.js';
+import { enchantedPlayer } from '../enchantPlayer.js';
+import { monarchOf } from '../monarch.js';
 import type { Duration, EffectIR, ObjectFilter, PlayerRef, Quantity, Ref, StepIR } from '../ir.js';
 import { isLaterWords, laterDuration } from '../later.js';
 import { matchesObjectFilter } from '../layers.js';
@@ -226,6 +228,9 @@ export function players(run: Run, who: PlayerRef, whoRef?: Ref): Seat[] {
       if (!run.st.targets.some((ts) => ts.some((t) => 'player' in t))) run.blind = 'which player "that player" is';
       return [];
     }
+    // CR 303.4m: the player the source is attached to; CR 726.1: the monarch. Nobody when there is none.
+    case 'enchantedPlayer': { const seat = enchantedPlayer(state, run.self ?? run.st.source, run.st.sourceLki); return seat === null ? [] : [seat]; }
+    case 'monarch': { const seat = monarchOf(state); return seat === null ? [] : [seat]; }
     case 'controllerOfIt': case 'ownerOfIt': {
       const id = run.memo.them.find((x) => findObject(state, x) !== undefined);
       if (id !== undefined) {

@@ -10,6 +10,7 @@ import { COLOR_WORDS, PLAIN_KEYWORDS, keywordName } from './vocab.js';
 import { moreGrantable, moreKeywordReads } from './keywordsMore.js';
 import { castKeywordReads } from './casts.js';
 import { copyKeywordReads } from './copyKeywords.js';
+import { designationKeywords } from './designations.js';
 import { suspendKeywordReads } from './suspend.js';
 
 /** A keyword with its parameter, as the fields of a keyword AbilityIR. */
@@ -46,6 +47,8 @@ export const keywordRead: P<KeywordRead> = alt<P<KeywordRead>[]>(
   map(seq(word('cycling'), dash, cost), ([, , c]) => ({ kw: 'cycling' as const, cost: c })),
   map(seq(word('flashback'), dash, cost), ([, , c]) => ({ kw: 'flashback' as const, cost: c })),
   map(seq(lit('protection from'), protectionQuality), ([, f]) => ({ kw: 'protection' as const, filter: f })),
+  // "Enchant player", "Ascend" (designations.ts).
+  ...designationKeywords,
   map(seq(word('enchant'), filterPhrase), ([, f]) => ({ kw: 'enchant' as const, filter: f.f })),
   map(seq(lit('partner with'), restOfLine), ([, name]) => ({ kw: 'partnerWith' as const, arg: name })),
   ...moreKeywordReads,

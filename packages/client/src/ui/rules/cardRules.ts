@@ -268,6 +268,14 @@ export function playerMenu(ui: Ui, seat: number): MenuEntry[] {
     { label: 'Give them priority', action: () => void fix({ op: 'setPriority', seat }) },
     { label: 'Make it their turn…', action: () => void openFixPanel(rules, { kind: 'setStep', values: { active: seat, step: 'main1' } }) },
   );
+  // The monarch, the city's blessing and emblems (CR 726, 702.131, 114): given and taken by hand.
+  entries.push(
+    { separator: true },
+    p.monarch ? { label: 'No longer the monarch', action: () => void fix({ op: 'monarch', seat: null }) } : { label: 'Make them the monarch', action: () => void fix({ op: 'monarch', seat }) },
+    { label: p.blessing ? "Take the city's blessing away" : "Give the city's blessing", action: () => void fix({ op: 'blessing', seat, has: !p.blessing }) },
+    { label: 'Give an emblem…', action: () => void openFixPanel(rules, { kind: 'emblem', values: { seat } }) },
+    ...(p.emblems ?? []).map((e) => ({ label: 'Remove emblem: ' + e.text.join(' ').slice(0, 60), action: () => void fix({ op: 'removeEmblem', obj: e.id }) })),
+  );
   const away = ui.view.players.find((x) => x.seat === seat)?.connected === false;
   if (away && view.waiting.some((w) => w.seat === seat)) entries.push({ label: 'Answer for them (they are away)', action: () => void rules.actFor(seat) });
   entries.push({ separator: true }, { label: 'More fixes…', action: () => void openFixPanel(rules, { kind: 'life', values: { seat, set: p.life } }) });

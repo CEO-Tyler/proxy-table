@@ -473,6 +473,8 @@ export interface PlayerState {
   stops: StopPrefs;
   /** "Always yield to this ability": keys from yieldKey(). */
   yields: string[];
+  /** Designations a player keeps for the rest of the game: 'cityBlessing' (CR 702.131c). Absent when there is none. */
+  designations?: string[];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1090,6 +1092,8 @@ export interface GameState {
   playerRules?: PlayerRuleEffect[];
   /** The last "wins the game" or "loses the game" effect the table was asked about, kept so that a fix can take it back; absent when none. */
   verdict?: GameVerdict;
+  /** The monarch (CR 726.1): at most one player; absent while there is none (monarch.ts). */
+  monarch?: Seat;
   /** Combat rules from resolved effects (CR 611.2): blocking restrictions and requirements, attack and block costs; absent until one is made. */
   combatRules?: CombatRuleEffect[];
   /**

@@ -13,6 +13,7 @@ import type { CardLibrary } from './library.js';
 import type { CombatRuleEffect, Derived, GameState, ObjId, RuleEffect, Seat, Target } from './state.js';
 import { hasType } from './state.js';
 import { condition } from './triggers.js';
+import { emblemChars } from './emblems.js';
 
 type ObjectRule = RuleEffect['rule'];
 type AffectingRule = Extract<RuleModIR, { affected: unknown }>;
@@ -27,7 +28,8 @@ export interface RuleBoard {
 
 export function ruleBoard(state: GameState, lib: CardLibrary, all: Derived[] = allChars(state, lib, 'battlefield')): RuleBoard {
   const mods: RuleBoard['mods'] = [];
-  for (const src of all) {
+  // (Emblems too: their abilities work from the command zone, CR 114.4.)
+  for (const src of [...all, ...emblemChars(state, lib)]) {
     for (const entry of src.abilities) {
       const ir = entry.ir;
       if (ir.kind !== 'static' || (ir.zone !== undefined && ir.zone !== 'battlefield')) continue;

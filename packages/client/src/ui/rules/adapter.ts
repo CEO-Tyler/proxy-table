@@ -230,7 +230,8 @@ export function adaptView(room: PlayerView, view: SeatView, opts: AdaptOptions =
         battlefield: withAttachmentsAfterHosts(view.battlefield.filter((o) => o.controller === p.seat)).map(card),
         graveyard: (view.graveyards[p.seat] ?? []).map(card),
         exile: view.exile.filter((o) => o.owner === p.seat).map(card),
-        command: view.command.filter((o) => o.owner === p.seat).map(card),
+        // An emblem is no card (CR 114.5): the seat plate names it (words.ts designationTags).
+        command: view.command.filter((o) => o.owner === p.seat && o.kind !== 'emblem').map(card),
       },
       mulligans: rp.mulligans,
       owedBottom: 0,

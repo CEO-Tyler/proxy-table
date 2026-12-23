@@ -63,6 +63,15 @@ export type { WayOption } from './castWays.js';
  */
 export { copyProblem, copySpellOnStack } from './copies.js';
 
+/**
+ * Designations of players and emblems, all public: monarchOf(state) is the monarch's seat or null (CR 726),
+ * hasBlessing(state, seat) the city's blessing (CR 702.131c), emblemsOf(state, seat) a player's emblems
+ * (CR 114). monarch.ts, blessing.ts, emblems.ts.
+ */
+export { monarchOf } from './monarch.js';
+export { hasBlessing } from './blessing.js';
+export { emblemsOf, emblemText } from './emblems.js';
+
 /** checkDeck(lib, deck): the deck-building warnings of a Commander deck (CR 903.5, 702.124). commander.ts. */
 export { checkDeck } from './commander.js';
 

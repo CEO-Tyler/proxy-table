@@ -63,6 +63,8 @@ export const KEYWORDS: KeywordsModule['KEYWORDS'] = {
   escape: info('escape', 'Escape', '702.138', 4, 'cost'),
   // A cast trigger that copies the spell (copyKeywords.ts, effects/copies.ts).
   storm: info('storm', 'Storm', '702.40', 4),
+  // The city's blessing (blessing.ts).
+  ascend: info('ascend', 'Ascend', '702.131', 4),
   // A special action from the hand and two abilities that work in exile (suspend.ts).
   suspend: info('suspend', 'Suspend', '702.62', 4, 'cost'),
 };

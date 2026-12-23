@@ -6,13 +6,14 @@
 // describes public events (events.visibleTo(event, null)); an event only some seats may know
 // about has no line at all.
 import { chosenWords, hasChoice, readChosen } from './chosen.js';
+import { emblemText } from './emblems.js';
 import type { FixOp } from './actions.js';
 import type { LogModule } from './contracts.js';
 import type { EventOf, GameEvent } from './events.js';
 import { visibleTo } from './events.js';
 import type { CardLibrary } from './library.js';
 import { findDef, printedName } from './library.js';
-import type { GameState, LossReason, ObjId, Seat, Step, Target, ZoneName } from './state.js';
+import type { GameObject, GameState, LossReason, ObjId, Seat, Step, Target, ZoneName } from './state.js';
 import { findObject } from './state.js';
 import { canSee, knownSource } from './view.js';
 
@@ -155,6 +156,9 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
     case 'transform': return capital(obj(e.obj)) + ' transforms.';
     case 'loop': return 'The engine stopped a loop: fix the board by hand, or end the game.';
     // A note written by the engine knows a player only as "Seat 2": the table reads the name.
+    case 'designation':
+      if (e.as === 'monarch') return e.seat === null ? 'There is no monarch any more.' : who(e.seat) + ' becomes the monarch.';
+      return e.seat === null ? (e.from === undefined ? null : who(e.from) + " no longer has the city's blessing.") : who(e.seat) + " gets the city's blessing for the rest of the game.";
     case 'note': return e.text.replace(/\bSeat (\d+)\b/g, (seat: string, n: string) => names[Number(n) - 1] ?? seat);
     case 'noEffect': return capital(obj(e.obj)) + ' changes nothing as it resolves. If it should have, use a fix.';
     case 'requirement': return capital(obj(e.obj)) + (e.what === 'attack' ? ' had to attack' : ' had to block') + ' if able and was left out. The game did not check whether it could have: use a fix if it should be in combat.';
@@ -197,6 +201,10 @@ function fixText(state: GameState, lib: CardLibrary, op: FixOp, who: (s: Seat) =
     case 'look': return 'looks at the top ' + count(op.n, 'card') + ' of ' + who(op.seat) + "'s library";
     case 'setStep': return 'moves the game to the ' + STEP_NAMES[op.step] + (op.active === null ? '' : ' of ' + who(op.active) + "'s turn");
     case 'setPriority': return op.seat === null ? 'takes priority from everyone' : 'gives ' + who(op.seat) + ' priority';
+    case 'monarch': return op.seat === null ? 'says nobody is the monarch' : 'makes ' + who(op.seat) + ' the monarch';
+    case 'blessing': return (op.has ? 'gives ' + who(op.seat) : 'takes from ' + who(op.seat)) + " the city's blessing";
+    case 'emblem': return 'gives ' + who(op.seat) + ' an emblem: ' + op.text;
+    case 'removeEmblem': return 'removes an emblem' + (state.objects[op.obj] ? ' of ' + who((state.objects[op.obj] as GameObject).owner) + ': ' + emblemText(state.objects[op.obj] as GameObject).join(' ') : '');
     case 'reaskPrompt': return 'asks the waiting question again';
     case 'undoVerdict': return 'takes back the win or loss an effect gave: the question is open again';
     case 'endGame': return op.winners.length === 0 ? 'ends the game in a draw' : 'ends the game: ' + op.winners.map(who).join(' and ') + (op.winners.length === 1 ? ' wins' : ' win');

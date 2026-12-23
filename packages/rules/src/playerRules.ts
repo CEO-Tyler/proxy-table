@@ -215,6 +215,12 @@ export function drawCards(state: GameState, lib: CardLibrary, seat: Seat, n: num
   return zones.draw(state, lib, seat, allowed);
 }
 
+/** Why the seat can't become the monarch now (CR 726.1, 101.2), or null. */
+export function cantBecomeMonarch(state: GameState, lib: CardLibrary, seat: Seat): string | null {
+  const f = cants(state, lib, seat, 'becomeMonarch')[0]?.f;
+  return f ? says(f) + ' says so.' : null;
+}
+
 /** Whether a rule stops the seat from searching libraries (CR 701.23, 101.2). */
 export function searchForbidden(state: GameState, lib: CardLibrary, seat: Seat): boolean {
   return cants(state, lib, seat, 'search').length > 0;

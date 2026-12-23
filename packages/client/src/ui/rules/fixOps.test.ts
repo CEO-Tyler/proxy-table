@@ -35,7 +35,7 @@ describe('the fix forms', () => {
     const all: FixKind[] = [
       'move', 'tap', 'counters', 'damage', 'choice', 'pt', 'keyword', 'control', 'attach', 'transform', 'removeFromCombat', 'addAttacker', 'addBlocker',
       'removeStackItem', 'addStackItem', 'token', 'life', 'commanderDamage', 'commanderCasts', 'addMana', 'draw', 'mill', 'shuffle', 'reveal', 'look',
-      'setStep', 'setPriority', 'reaskPrompt', 'undoVerdict', 'endGame',
+      'setStep', 'setPriority', 'reaskPrompt', 'undoVerdict', 'endGame', 'monarch', 'blessing', 'emblem', 'removeEmblem',
     ];
     expect([...FIX_KINDS].sort()).toEqual([...all].sort());
     for (const kind of FIX_KINDS) expect(FIX_FORMS[kind]!.label).not.toBe('');
@@ -150,6 +150,10 @@ describe('the fix forms', () => {
       look: { seat: a, n: 2 },
       setStep: { step: 'main2', active: null },
       setPriority: { seat: a },
+      monarch: { seat: 1 - a },
+      blessing: { seat: a, has: true },
+      emblem: { seat: a, text: 'Creatures you control get +1/+1.' },
+      removeEmblem: { obj: 'nothing' },
       reaskPrompt: {},
       undoVerdict: {},
       endGame: { winners: [a] },
@@ -175,5 +179,12 @@ describe('the fix forms', () => {
     expect(outcome.reveal).toBe('done');
     expect(outcome.tap).toBe('done');
     expect(outcome.draw).toBe('done');
+    // The monarch, the city's blessing and an emblem, given by the forms: on the players for everyone.
+    expect([outcome.monarch, outcome.blessing, outcome.emblem]).toStrictEqual(['done', 'done', 'done']);
+    expect(outcome.removeEmblem).toBe('refused: That is not an emblem.');
+    const seen = w.view(1 - a).players;
+    expect(seen[1 - a]?.monarch).toBe(true);
+    expect(seen[a]?.blessing).toBe(true);
+    expect(seen[a]?.emblems?.map((e) => e.text)).toStrictEqual([['Creatures you control get +1/+1.']]);
   });
 });

@@ -197,7 +197,7 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'other-cr-keywords',
-    what: 'CR keyword abilities not in KeywordId: multikicker, ascend and others (CR 702). (Carried out: storm and cascade (copyKeywords.ts), crew and suspend (keywordCrewSuspend.ts), escape and spectacle (castWays.ts), riot, melee, rampage, renown, vanishing and kicker with one or several costs, and the keyword actions connive and detain: keywordAbilities.ts, keywordEnters.ts, kicker.ts, grammar/keywordsMore.ts. Not read: "Kicker A and/or B", "target creature connives" for a creature that may be another player\'s, "it was kicked".)',
+    what: 'CR keyword abilities not in KeywordId: multikicker and others (CR 702). (Carried out: ascend (blessing.ts), storm and cascade (copyKeywords.ts), crew and suspend (keywordCrewSuspend.ts), escape and spectacle (castWays.ts), riot, melee, rampage, renown, vanishing and kicker with one or several costs, and the keyword actions connive and detain: keywordAbilities.ts, keywordEnters.ts, kicker.ts, grammar/keywordsMore.ts. Not read: "Kicker A and/or B", "target creature connives" for a creature that may be another player\'s, "it was kicked".)',
     example: 'Convoke',
     survey: 27,
     compiledAs: 'unread, with why naming the keyword',
@@ -248,8 +248,8 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'enchant-player',
-    what: '"Enchant player" and "hexproof from"/"protection from everything": the keyword filter is an ObjectFilter and cannot name players or all things.',
-    example: 'Enchant player',
+    what: '"Hexproof from"/"protection from everything": the keyword filter is an ObjectFilter and cannot name all things. ("Enchant player" and "enchant opponent" are read: grammar/designations.ts. "Enchanted player" in a static ability is not: settleDesignations.ts.)',
+    example: "Enchant player\nEnchanted player can't gain life.",
     survey: 7,
     compiledAs: 'unread',
   },
@@ -301,8 +301,8 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'designations',
-    what: 'The monarch, the city\'s blessing and other designations a player has (CR 724, 702.131).',
-    example: 'When ~ enters, you become the monarch.',
+    what: 'Designations a player has other than the monarch and the city\'s blessing, which are read (grammar/designations.ts; CR 726, 702.131): the initiative (CR 725), day and night (CR 730).',
+    example: 'When ~ enters, you take the initiative.',
     survey: 11,
     compiledAs: 'partial: manual step',
   },
