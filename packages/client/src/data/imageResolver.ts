@@ -13,6 +13,7 @@ import {
 import type { CardIndex, IndexCard } from './cardIndex.js';
 import { normalizeCollectorNumber } from './collectorNumber.js';
 import type { RemoteImageCache } from './scryfallCache.js';
+import { createShrink, type Shrink } from './shrinkImage.js';
 
 /** Where an index finds card art. Created by `loadIndex`; one per index. */
 export interface ImageStore {
@@ -36,6 +37,8 @@ export interface ImageStoreOptions {
   root: DirHandleLike | null;
   /** Default: none (Scryfall URLs are returned as they are). */
   remote?: RemoteImageCache | null;
+  /** Gives the picture to show for a file: a screen-size copy of a large one. Default: the browser's own, where it has one. Null: files are shown as they are. */
+  shrink?: Shrink | null;
   createObjectUrl?: (blob: Blob) => string;
   revokeObjectUrl?: (url: string) => void;
 }
@@ -46,12 +49,13 @@ export function createImageStore(options: ImageStoreOptions): ImageStore {
   const createUrl = options.createObjectUrl ?? ((blob: Blob) => URL.createObjectURL(blob));
   const revokeUrl = options.revokeObjectUrl ?? ((url: string) => URL.revokeObjectURL(url));
   const remote = options.remote ?? null;
+  const shrink = options.shrink === undefined ? createShrink() : options.shrink;
 
   let customRoot: Promise<DirHandleLike | null> | undefined;
   let listings = new Map<string, Promise<DirListing>>();
   let lookups = new Map<string, Promise<string | null>>();
   /** Object URLs by file identity: path, modified time and size, so an edited file gets a new one. */
-  const urls = new Map<string, string>();
+  const urls = new Map<string, string | Promise<string>>();
 
   const reset = (): void => {
     customRoot = undefined;
@@ -128,8 +132,10 @@ export function createImageStore(options: ImageStoreOptions): ImageStore {
     const identity = `${hit.path}|${file.lastModified}|${file.size}`;
     let url = urls.get(identity);
     if (url === undefined) {
-      url = createUrl(file);
+      // Remembered while it is being made, so two askers of one picture share the work.
+      url = shrink ? shrink(file).then((shown) => createUrl(shown)) : createUrl(file);
       urls.set(identity, url);
+      if (typeof url !== 'string') void url.then((made) => urls.get(identity) === url && urls.set(identity, made));
     }
     return url;
   }
@@ -182,7 +188,10 @@ export function createImageStore(options: ImageStoreOptions): ImageStore {
     },
     refresh: reset,
     dispose() {
-      for (const url of urls.values()) revokeUrl(url);
+      for (const url of urls.values()) {
+        if (typeof url === 'string') revokeUrl(url);
+        else void url.then(revokeUrl, () => undefined);
+      }
       urls.clear();
       reset();
       remote?.dispose();
