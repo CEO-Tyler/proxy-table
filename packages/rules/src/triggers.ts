@@ -12,6 +12,7 @@
 // later in the batch is read from the last known information its zone event carries. Objects
 // that leave the battlefield with the same batch number on their zone events (one
 // zones.moveObjects call) left at the same time and see each other leave.
+import { extraTriggers } from './replace.js';
 import { ask, makePrompt, pushTask, takeAnswer, takeAnswers } from './agenda.js';
 import type { FilterEnv } from './filterMore.js';
 import { countersOf, hasMore, matchesMore } from './filterMore.js';
@@ -265,6 +266,8 @@ export function condition(state: GameState, lib: CardLibrary, c: ConditionIR, ct
     case 'result': case 'dealtThisWay': case 'spentFrom': return null;
     // CR 702.33d-e: the spell itself, or the permanent it became; of anything else it is not said.
     case 'kicked': return ctx.source === null ? null : wasKicked(findObject(state, ctx.source));
+    // CR 702.138c: the permanent was cast for its escape cost (stack.ts marks it as it enters).
+    case 'escaped': return ctx.source === null ? null : (findObject(state, ctx.source)?.designations ?? []).includes('escaped');
     case 'manual': return null;
   }
 }
@@ -315,6 +318,8 @@ interface Fact {
   from?: ZoneName;
   /** With from: whose zone that was (the owner of the card). */
   zoneOwner?: Seat;
+  /** For a cast: the object whose ability or effect let the card be cast (StackData.way.via). */
+  via?: ObjId;
   /** For counters put or removed: their kind. */
   counter?: string;
   /** For counters removed: how many of that kind the object had left afterwards. */
@@ -500,8 +505,11 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null, around: Arou
     case 'cast': {
       const subject = find(b.obj);
       // Where it was cast from (CR 601.2a), for "cast a spell from exile".
-      const from = findObject(around.state, b.obj)?.stack?.castFrom ?? undefined;
-      return [{ ...base, ev: 'cast', subject, player: b.controller, bindings: { it: { obj: b.obj }, player: { player: b.controller } }, ...(from === undefined ? {} : { from, zoneOwner: subject?.owner ?? b.controller }) }];
+      const cast = findObject(around.state, b.obj)?.stack;
+      const from = cast?.castFrom ?? undefined;
+      // Who let it be cast from there, for "a spell cast this way" (castWays.ts).
+      const via = cast?.way?.via;
+      return [{ ...base, ev: 'cast', subject, player: b.controller, bindings: { it: { obj: b.obj }, player: { player: b.controller } }, ...(from === undefined ? {} : { from, zoneOwner: subject?.owner ?? b.controller }), ...(via === undefined ? {} : { via }) }];
     }
     case 'activate': {
       // CR 602.2b: the ability is activated; the event is about its source, as it is or last was.
@@ -639,6 +647,8 @@ export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ct
   }
   if (when.from && (fact.from === undefined || !when.from.includes(fact.from))) return false;
   if (when.fromWhose === 'your' && fact.zoneOwner !== ctx.controller) return false;
+  // "Whenever you cast a spell this way": only by a permission this ability's source gave.
+  if (when.thisWay && (ctx.source === null || fact.via !== ctx.source)) return false;
   if (when.noncombat && fact.combat) return false;
   if (when.counter !== undefined && fact.counter !== when.counter) return false;
   if (when.last && fact.left !== 0) return false;
@@ -742,9 +752,14 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
   const once = new Set<string>();
   // For an ability with several events: which of them an event fitted first (CR 603.2c: one event, one trigger).
   const fitted = new Map<string, number>();
+  const board = [...live.values()];
   const add = (t: Omit<PendingTrigger, 'id'>): void => {
-    state.pendingTriggers.push({ id: newTriggerId(state), ...t });
-    added += 1;
+    // "If a triggered ability of a creature you control triggers, that ability triggers an
+    // additional time" (CR 603.2d): once more for each such effect, for an ability of a permanent.
+    const src = t.delayed === null && t.source !== null ? t.sourceLki ?? find(t.source) : null;
+    const times = 1 + (src && src.zone === 'battlefield' ? extraTriggers(state, lib, src, board) : 0);
+    for (let k = 0; k < times; k++) state.pendingTriggers.push({ id: newTriggerId(state), ...(k === 0 ? t : clone(t)) });
+    added += times;
   };
 
   for (const e of events) {

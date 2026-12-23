@@ -4,6 +4,7 @@
 // tapped", "~ enters with two +1/+1 counters on it", CR 614.1c-d).
 import type { AbilityIR, ConditionIR, ObjectFilter, Quantity, ReplacementIR, RuleModIR, StaticIR } from '../../ir.js';
 import type { P } from './kit.js';
+import { castSpellRules, castStatics } from './casts.js';
 import { alt, lazy, lit, longest, map, number, opt, punct, seq, tok, word } from './kit.js';
 import { costChangeStatic, playerRuleStatic } from './playerRules.js';
 import { COLOR_WORDS, subtypeWord } from './vocab.js';
@@ -17,6 +18,7 @@ import { count } from './quantity.js';
 import { xPump } from './staticMore.js';
 import { castOnly } from './activateOnly.js';
 import { combatChange, combatStatic, otherThan } from './combatRules.js';
+import { generalReplacement } from './replacement.js';
 
 type Affected = { filter: ObjectFilter } | { t: 'self' } | { t: 'enchanted' } | { t: 'equipped' };
 
@@ -146,6 +148,7 @@ const ruleChange: P<StaticRead> = alt<P<StaticRead>[]>(
   map(seq(lit('you may play'), number, lit('additional lands on each of your turns')), ([, n]) => ({ mods: [rule({ k: 'extraLandDrops', who: 'you', n })] })),
   map(lit('you have no maximum hand size'), () => ({ mods: [rule({ k: 'maxHandSize', who: 'you', n: null })] })),
   map(seq(lit('your maximum hand size is'), number), ([, n]) => ({ mods: [rule({ k: 'maxHandSize', who: 'you', n })] })),
+  ...castStatics,   // "as though they had flash", "look at the top card of your library any time" (grammar/casts.ts)
 );
 
 export const staticAbility: P<StaticRead> = longest(alt(affectedChanges, ruleChange, combatStatic(affected), xPump), lazy(() => playerRuleStatic as P<StaticRead>), lazy(() => costChangeStatic as P<StaticRead>));
@@ -161,6 +164,7 @@ export const spellRule: P<StaticRead> = alt<P<StaticRead>[]>(
   map(lazy(() => costChangeStatic as P<StaticRead>), (r) => (r.mods.every((m) => 'rule' in m && m.rule.k === 'costChange' && m.rule.self) ? r : null)),
   map(lazy(() => playerRuleStatic as P<StaticRead>), (r) => (r.zone === 'stack' ? r : null)),
   lazy(() => castOnly as P<StaticRead>),
+  ...castSpellRules.map((p) => lazy(() => p)),   // an optional additional cost, another cost on a condition (grammar/casts.ts)
 );
 
 const counterKind: P<string> = tok((tk) => (tk.k === 'pt' ? tk.p + '/' + tk.t : tk.k === 'word' && !['counter', 'counters'].includes(tk.w) && tk.n === undefined ? tk.w : null));
@@ -184,6 +188,8 @@ export const entersReplacement: P<ReplacementIR[]> = alt<P<ReplacementIR[]>[]>(
   map(seq(filterPhrase, lit('enter tapped')), ([f]) => (f.plural ? [{ event: 'enter' as const, match: { what: f.f }, apply: { k: 'entersTapped' as const } }] : null)),
   map(seq(lit('~ enters with'), count, opt(word('additional')), counterKind, word('counter', 'counters'), lit('on it')), ([, n, , kind]) =>
     [{ event: 'enter', match: { what: 'self' }, apply: { k: 'entersWithCounters', kind, n } }]),
+  // "Instead" in general: zone changes, tokens, counters, damage, life, cards (grammar/replacement.ts).
+  lazy(() => generalReplacement),
 );
 
 /** "~ enters tapped unless ...": the condition has no place in ReplacementIR (see gaps.ts). */

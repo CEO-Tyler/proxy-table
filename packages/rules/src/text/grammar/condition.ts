@@ -11,6 +11,7 @@ import { chanceCondition } from './chanceWords.js';
 import { conditionThisWay } from './thisWay.js';
 import { spentCondition } from './spent.js';
 import { kickedCondition } from './keywordsMore.js';
+import { escapedCondition } from './casts.js';
 import { turnFactCondition } from './turnFacts.js';
 
 const atLeast: P<[Comparison, number]> = alt(
@@ -240,6 +241,7 @@ export const condition: P<ConditionIR> = alt<P<ConditionIR>[]>(
   aboutSelf,
   thisTurn,
   kickedCondition,
+  lazy(() => escapedCondition),
 );
 
 /** A condition inside an effect, which may also speak of "it" (CR 608.2c). */

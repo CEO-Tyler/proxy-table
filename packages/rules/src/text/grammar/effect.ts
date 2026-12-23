@@ -25,6 +25,7 @@ import { poolToken, tokenPhrase } from './token.js';
 import { ifYouDid, joinTokenFollowers } from './namedTokens.js';
 import { zoneMoves } from './zoneMove.js';
 import { moreClauses } from './others.js';
+import { castClauses, castPermission, castsAcross } from './casts.js';
 import { subjectClauses } from './subjects.js';
 import { eachPlayerClauses, toldBefore } from './eachPlayer.js';
 import { preventNext, shieldTrigger, whenPrevented } from './shields.js';
@@ -39,6 +40,7 @@ import { chanceClauses, chanceSentences, rollTable } from './chance.js';
 import { keywordActions } from './keywordsMore.js';
 import { alsoDeals, spellDeals } from './alsoDeals.js';
 import { endsInWideSearch, libraryAcross, libraryClauses, orHalves, shuffleIfSearched } from './library.js';
+import { replacementClauses } from './replacement.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -347,7 +349,7 @@ function cardFilter(f: NonNullable<Extract<StepIR, { op: 'dig' }>['filter']>): N
 }
 
 /** Instructions that run over a full stop; effectBody tries them at the start of each sentence. */
-const acrossSentences: P<Steps> = alt(impulse, dig, combatSentences, chanceSentences, libraryAcross);
+const acrossSentences: P<Steps> = alt(castsAcross, impulse, dig, combatSentences, chanceSentences, libraryAcross);
 
 /** An invented keyword action the cards explain in reminder text: "loot", "recruit twice". */
 const actionWord: P<Steps> = (toks, i, c) => {
@@ -385,6 +387,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   map(seq(objectRef, lit('becomes tapped')), ([what]) => one({ op: 'tap', what })),
   zoneMoves, sacrifice, fight, control, search, shuffle, attach, goad, playerSacrifices, oneShotRule, transform, choices,
   ...moreClauses,
+  ...castClauses,
   ...laterClauses,
   // "~ also gains ...", "They gain ..." (subjects.ts).
   lazy(() => longest(...subjectClauses)),
@@ -397,6 +400,8 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   ...libraryClauses,
   lazy(() => playerSteps),
   combatClause,
+  // "If that creature would die this turn, exile it instead" (replacement.ts).
+  ...replacementClauses,
 );
 
 /** Words between clauses: ", then", "and", ",". Filler words cost nothing (docs section 3.1). */
@@ -479,7 +484,7 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
     // "you may ...": the rest of the sentence is what may be done (CR 603.5 for triggers).
     // "you may have target creature fight ...": you decide, the other does it.
     // "You may play an additional land this turn": a permission for the turn, not an optional instruction (CR 305.2).
-    const land = landPermission(t, i, c);
+    const land = landPermission(t, i, c) ?? castPermission(t, i, c);   // and "you may cast that card this turn" (grammar/casts.ts)
     if (land && (land.i === to || at(t, land.i, joiner, c) !== null || at(t, land.i, end, c) !== null)) { steps.push(...land.v); i = land.i; continue; }
     const may = at(t, i, alt(lit('you may have'), lit('you may'), word('may')), c);
     if (may !== null) {

@@ -75,13 +75,24 @@ export const TEMPLATES: readonly Template[] = [
   },
   {
     id: 'play-from-top',
-    pattern: 'you may (play|cast) {f:filter} from the top of your library',
+    pattern: 'you may cast {f:filter} from the top of your library',
     build: (s) => {
       const cards = { ...f(s, 'f') };
       if (cards.zone === 'stack') delete cards.zone;
       return { kind: 'static', mods: [{ rule: { k: 'castFrom', zone: 'library', cards, who: 'you' } }] };
     },
     examples: [['You may cast creature spells from the top of your library.', { kind: 'static', mods: [{ rule: { k: 'castFrom', zone: 'library', cards: { types: ['creature'] }, who: 'you' } }] }]],
+  },
+  {
+    // "Play" is lands too (CR 305.1); "cast" is spells only (CR 601.2a).
+    id: 'play-cards-from-top',
+    pattern: 'you may play {f:filter} from the top of your library',
+    build: (s) => {
+      const cards = { ...f(s, 'f') };
+      if (cards.zone === 'stack') delete cards.zone;
+      return { kind: 'static', mods: [{ rule: { k: 'castFrom', zone: 'library', cards, who: 'you', play: true } }] };
+    },
+    examples: [['You may play cards from the top of your library.', { kind: 'static', mods: [{ rule: { k: 'castFrom', zone: 'library', cards: {}, who: 'you', play: true } }] }]],
   },
 ];
 

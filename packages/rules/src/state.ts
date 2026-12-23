@@ -335,6 +335,29 @@ export interface StackData {
    * there is one or more. Absent before the caster has said, and for a spell without kicker.
    */
   kicked?: number[];
+  /**
+   * How the spell is cast when it is not simply for its mana cost from where a card is normally
+   * cast (CR 601.2b, 118.9; castWays.ts): another cost, no cost, or by a permission. Absent otherwise.
+   */
+  way?: CastWay;
+  /** The optional additional costs its caster chose to pay, by their order on the card (CR 118.8, 601.2b). Absent before the caster has said. */
+  extras?: number[];
+}
+
+/** How a spell is being cast (StackData.way, castWays.ts). */
+export interface CastWay {
+  /** What is paid: the mana cost, nothing in its place ("without paying its mana cost"), or another cost a rule gives (CR 118.9). */
+  cost: 'normal' | 'free' | 'alt';
+  /** With 'alt': that cost. */
+  alt?: CostIR;
+  /** Which alternative cost: 'flashback' (CR 702.34), 'escape' (CR 702.138), 'spectacle' (CR 702.137), or 'alternative' for one the card words itself. */
+  tag?: string;
+  /** "Spells you cast this way cost {2} less to cast" (CR 601.2f). */
+  less?: CostSymbol[];
+  /** The object whose ability or effect lets the card be cast from where it was ("a spell cast this way"). */
+  via?: ObjId;
+  /** A few words for the question that asks which way, the pay prompt and the log; '' when there is nothing to say. */
+  label: string;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -682,6 +705,12 @@ export interface ReplacementEffect {
   repeatable: boolean;
   duration: EffectDuration;
   createdTurn: number;
+  /** The objects the event must be about, fixed when the effect began (CR 611.2c); absent: match alone says. */
+  objs?: ObjId[];
+  /** For damage: the sources it speaks of, fixed the same way. */
+  sources?: ObjId[];
+  /** What made it, by name, for the question about the order (CR 616.1). */
+  sourceName?: string;
 }
 
 /**
@@ -701,6 +730,12 @@ export interface RuleEffect {
    */
   duration: EffectDuration | 'nextUntap' | 'untilEndOfYourNextTurn';
   createdTurn: number;
+  /**
+   * For 'mayPlay', what the permission says beyond "you may play them" (castWays.ts): free, "without
+   * paying its mana cost" (CR 118.9); less, a cost reduction for spells cast by it; source, the
+   * object whose ability gave it; spellsOnly, "you may cast" (a land is not cast, CR 305.1).
+   */
+  cast?: { free?: true; less?: CostSymbol[]; source?: ObjId; spellsOnly?: true };
 }
 
 /**
@@ -843,6 +878,8 @@ export interface MoveRequest {
   attachTo: Target | null;
   /** The commander zone-change choice was already made (CR 903.9b): do not ask again. */
   commanderChoiceMade: boolean;
+  /** What the controller of the object answered so far about the order of the replacement effects on this move (CR 616.1; replace.ts). */
+  replPicks?: number[];
 }
 export type MoveCause =
   | 'draw' | 'play' | 'cast' | 'resolve' | 'countered' | 'destroy' | 'sacrifice' | 'discard' | 'mill'
@@ -954,6 +991,8 @@ export interface CastInProgress {
   seat: Seat;
   /** The whole state as it was before casting began; its own casting field is always null. */
   checkpoint: GameState;
+  /** Cast while a spell or ability resolves (CR 608.2g): nobody receives priority when it has been cast; the effect goes on. */
+  nested?: true;
 }
 
 export interface GameResult { winners: Seat[]; draw: boolean }
@@ -976,6 +1015,8 @@ export interface GameState {
   /** From resolved spells and abilities and from fixes; effects of static abilities are derived. */
   effects: ContinuousEffect[];
   replacements: ReplacementEffect[];
+  /** The "once each turn" replacement effects that applied in that turn (replace.ts), by source and ability; absent until one did. */
+  usedReplacements?: { turn: number; keys: string[] };
   /** Rule changes from resolved effects; those of static abilities are derived (rules.ts). */
   ruleEffects: RuleEffect[];
   /** "Prevent all damage that would be dealt this turn ..." from resolved effects (CR 615.1); absent until one is made. */
