@@ -20,6 +20,7 @@ import type { CardLibrary } from './library.js';
 import { faceOf, findDef, manaValueOf, printedValues } from './library.js';
 import { chosenOf, wordHolds } from './chosen.js';
 import { countersOf } from './filterMore.js';
+import { linkedCount } from './linked.js';
 import type { ContinuousEffect, CopiableValues, GameObject, GameState, ObjId, Seat } from './state.js';
 import { LAYERS, apnapOrder, happened, isPlaying, objectsIn, readTurnLog } from './state.js';
 import { turnFact } from './turnFacts.js';
@@ -88,6 +89,8 @@ function matchesPrinted(f: ObjectFilter, p: Printed, you: Seat, source: ObjId | 
 /** A number for a static ability; null when it cannot be worked out here. */
 function quantityPrinted(state: GameState, q: Quantity, all: readonly Printed[], you: Seat, source: ObjId, that?: Seat, lib?: CardLibrary): number | null {
   if (typeof q === 'number') return q;
+  // "for each creature card exiled with ~" (CR 607.2a): the cards the source's linked ability exiled (linked.ts).
+  if ('count' in q && q.count.linkedTo !== undefined) return linkedCount(state, lib, source, q.count);
   if ('count' in q) return all.filter((p) => matchesPrinted(q.count, p, you, source, that, all)).length;
   if ('minus' in q) {
     const a = quantityPrinted(state, q.minus[0], all, you, source, that, lib);

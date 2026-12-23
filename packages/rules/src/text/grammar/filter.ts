@@ -12,6 +12,7 @@ import type { P } from './kit.js';
 import { alt, lit, many, map, not, number, opt, punct, seq, tok, word } from './kit.js';
 import { CARD_TYPES, COLOR_WORDS, SUPERTYPES, keywordName, singular, subtypeWord } from './vocab.js';
 import { namedSuffix } from './named.js';
+import { linkedSuffix } from './linked.js';
 import { moreAdjective, moreSuffix, thatIsMore } from './filterMore.js';
 
 type Adj =
@@ -193,6 +194,8 @@ const suffix: P<Suffix> = alt<P<Suffix>[]>(
   moreSuffix,
   // "named Brass Warden": a card of the same pool, by its name (named.ts).
   namedSuffix,
+  // "exiled with ~" (linked.ts, CR 607.2a).
+  linkedSuffix,
 );
 
 function addNot(f: ObjectFilter, part: ObjectFilter): ObjectFilter | null {
@@ -268,7 +271,7 @@ export const filterPhrase: P<{ f: ObjectFilter; plural: boolean }> = (t, i, c) =
 export function sortFilter(f: ObjectFilter): ObjectFilter {
   const order: (keyof ObjectFilter)[] = ['types', 'subtypes', 'allTypes', 'allSubtypes', 'supertypes', 'colors', 'colorless', 'not', 'controller', 'tapped',
     'other', 'token', 'attacking', 'blocking', 'commander', 'keyword', 'power', 'toughness', 'manaValue', 'zone', 'nameIsSelf', 'name',
-    'attached', 'counters', 'damaged', 'colorCount', 'inCombatWith', 'powerVs', 'notRef', 'anyOf', 'chosenType', 'chosenColor', 'chosenName'];
+    'attached', 'counters', 'damaged', 'colorCount', 'inCombatWith', 'powerVs', 'notRef', 'anyOf', 'chosenType', 'chosenColor', 'chosenName', 'linkedTo'];
   const out: Record<string, unknown> = {};
   for (const key of order) if (f[key] !== undefined) out[key] = key === 'not' ? sortFilter(f.not as ObjectFilter) : f[key];
   return out as ObjectFilter;

@@ -1,0 +1,86 @@
+// Linked abilities in words (CR 607, 610.3): an exile "until ~ leaves the battlefield" or "for as
+// long as ~ remains on the battlefield", cards "exiled with ~", "the exiled card", "the chosen
+// creature", and an exile "face down" (CR 406.3). What these link to is settled for the whole card
+// in text/links.ts: the words are only read here.
+//
+// The words (the suffix, the references, the subject) depend on the kit alone, so filter.ts,
+// target.ts and trigger.ts can hook them in; the clauses are built from those files by linkClauses,
+// which effect.ts calls.
+import type { Comparison, ObjectFilter, Ref, StepIR } from '../../ir.js';
+import type { P } from './kit.js';
+import { alt, lit, map, opt, seq, word } from './kit.js';
+
+type Steps = StepIR[];
+type Move = Extract<StepIR, { op: 'move' }>;
+
+const withIt = alt(lit('exiled with ~'), lit('exiled with it'), lit('exiled by ~'));
+
+/** A suffix of a description: "creature card exiled with ~" (filter.ts). */
+export const linkedSuffix: P<Partial<ObjectFilter>> = map(withIt, (): Partial<ObjectFilter> => ({ zone: 'exile', linkedTo: 'exiled' }));
+
+/** "the exiled card", "the exiled creatures", "the chosen creature": what a linked ability of the same card exiled or chose (target.ts objectRef). */
+export const linkedRef: P<Ref> = alt<P<Ref>[]>(
+  map(seq(word('the'), word('exiled'), word('card', 'cards', 'creature', 'creatures', 'permanent', 'permanents')), (): Ref => ({ t: 'linked', key: 'exiled' })),
+  map(seq(word('the'), word('chosen'), word('creature', 'permanent')), (): Ref => ({ t: 'linked', key: 'chosen' })),
+);
+
+/** "When the chosen creature dies": the subject of a trigger (trigger.ts). */
+export const linkedSubject: P<ObjectFilter> = map(seq(word('the'), word('chosen'), word('creature', 'permanent')), (): ObjectFilter => ({ linkedTo: 'chosen' }));
+
+/** "until ~ leaves the battlefield", "for as long as ~ remains on the battlefield" (CR 610.3). */
+const untilLeaves = alt(lit('until ~ leaves the battlefield'), lit('for as long as ~ remains on the battlefield'), lit('for as long as ~ is on the battlefield'));
+const faceDown = lit('face down');
+
+const mvX: P<Comparison> = alt<P<Comparison>[]>(
+  map(lit('with mana value x or less'), (): Comparison => '<='),
+  map(lit('with mana value x or greater'), (): Comparison => '>='),
+  map(lit('with mana value x'), (): Comparison => '='),
+);
+
+/** A mass exile that could take the source with it ("exile all creatures until ~ leaves") is not read: the author's meaning is the group's to say. */
+const mayTakeSource = (r: Ref): boolean => r.t === 'each' && !(r.filter.other || r.filter.controller === 'opponent' || (r.filter.zone !== undefined && r.filter.zone !== 'battlefield'));
+
+/** What linkClauses needs from the grammar files that this one must not import (they import it). */
+export interface LinkTools {
+  objectRef: P<Ref>;
+  filterPhrase: P<{ f: ObjectFilter; plural: boolean }>;
+  how: P<Pick<Move, 'tapped' | 'transformed' | 'attacking' | 'under' | 'counters'>>;
+  /** grammar/library.ts: "a creature an opponent controls" as a choice made on resolution, and how many. */
+  howMany: P<{ n: import('../../ir.js').Quantity; upTo?: true }>;
+  chosen: (f: ObjectFilter, n: { n: import('../../ir.js').Quantity; upTo?: true }, zones: readonly string[]) => Extract<StepIR, { op: 'chooses' }> | null;
+}
+
+export function linkClauses(t: LinkTools): P<Steps>[] {
+  const exileMore = (until: unknown, down: unknown): { until?: 'sourceLeaves'; faceDown?: true } =>
+    ({ ...(until !== undefined ? { until: 'sourceLeaves' as const } : {}), ...(down !== undefined ? { faceDown: true as const } : {}) });
+  return [
+    // "exile target creature an opponent controls until ~ leaves the battlefield", "exile it face down".
+    map(seq(word('exile'), t.objectRef, opt(faceDown), opt(untilLeaves)), ([, what, down, until]): Steps | null => {
+      if (down === undefined && until === undefined) return null;
+      if (until !== undefined && mayTakeSource(what)) return null;
+      return [{ op: 'exile', what, ...exileMore(until, down) }];
+    }),
+    // "exile a card from your hand face down": chosen as the effect resolves (CR 608.2d).
+    map(seq(word('exile'), t.howMany, t.filterPhrase, faceDown, opt(untilLeaves)), ([, n, f, , until]): Steps | null => {
+      const c = t.chosen(f.f, n, ['battlefield', 'graveyard', 'hand']);
+      return c === null ? null : [c, { op: 'exile', what: { t: 'it' }, ...exileMore(until, true) }];
+    }),
+    // "choose a creature an opponent controls", on a card that speaks of "the chosen creature" (CR 607.2d).
+    map(seq(opt(word('you')), word('choose'), t.howMany, t.filterPhrase), ([, , n, f], c): Steps | null => {
+      if (!c.links?.chosen || n.n !== 1 || n.upTo || (f.f.zone !== undefined && f.f.zone !== 'battlefield')) return null;
+      const made = t.chosen(f.f, n, ['battlefield']);
+      return made === null ? null : [made, { op: 'link', what: { t: 'it' }, as: 'chosen' }];
+    }),
+    // "put a creature card with mana value X or less exiled with ~ onto the battlefield": one of them,
+    // chosen as the effect resolves (CR 608.2d), under your control unless it says otherwise (CR 110.2a).
+    map(seq(word('put', 'return'), word('a', 'an'), t.filterPhrase, opt(mvX), opt(withIt), alt(lit('onto the battlefield'), lit('to the battlefield')), t.how), ([, , f, mv, w, , h]): Steps | null => {
+      if (f.plural || (f.f.linkedTo !== 'exiled' && w === undefined)) return null;
+      const { zone: _z, linkedTo: _l, ...only } = f.f;
+      const what: Ref = { t: 'linked', key: 'exiled', ...(Object.keys(only).length > 0 ? { only } : {}), ...(mv !== undefined ? { mvX: mv } : {}) };
+      return [{
+        op: 'move', what, to: 'battlefield', ...(h.tapped ? { tapped: true as const } : {}), ...(h.transformed ? { transformed: true as const } : {}),
+        under: h.under ?? 'you', ...(h.counters ? { counters: h.counters } : {}), ...(h.attacking ? { attacking: true as const } : {}), pick: { n: 1 },
+      }];
+    }),
+  ];
+}

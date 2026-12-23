@@ -44,6 +44,9 @@ import { endsInWideSearch, libraryAcross, libraryClauses, orHalves, shuffleIfSea
 import { becomeAcross, becomeClauses, underLeadingDuration } from './become.js';
 import { turnClauses, turnSentences } from './turns.js';
 import { replacementClauses } from './replacement.js';
+import { chosenAmong, chosenHowMany } from './library.js';
+import { how } from './zoneMove.js';
+import { linkClauses } from './linked.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -409,6 +412,8 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   combatClause,
   // "If that creature would die this turn, exile it instead" (replacement.ts).
   ...replacementClauses,
+  // "exile target creature until ~ leaves the battlefield", "put a card exiled with ~ onto the battlefield" (linked.ts).
+  ...linkClauses({ objectRef, filterPhrase, how, howMany: chosenHowMany, chosen: chosenAmong }),
 );
 
 /** Words between clauses: ", then", "and", ",". Filler words cost nothing (docs section 3.1). */

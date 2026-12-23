@@ -14,6 +14,7 @@ import type { Out, Run, StepOf } from './context.js';
 import { MANUAL, askFor, chosenOf, filterEnv, moveAll, objectsOf, players, quantity, whole } from './context.js';
 import { moveNoted } from './results.js';
 import { turnOver } from './permanents.js';
+import { exileLinked } from './linked.js';
 
 export function destroy(run: Run, step: StepOf<'destroy'>): Out {
   const { state, lib, memo } = run;
@@ -32,6 +33,8 @@ export function destroy(run: Run, step: StepOf<'destroy'>): Out {
 
 export function exile(run: Run, step: StepOf<'exile'>): Out {
   const { memo } = run;
+  // "until ~ leaves the battlefield", "exiled with ~", "face down" (effects/linked.ts).
+  if (step.until || step.linked || step.faceDown) return exileLinked(run, step);
   memo.them = moveNoted(run, 'exiled', objectsOf(run, step.what), 'exile', 'effect');
   return 'next';
 }

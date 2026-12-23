@@ -285,6 +285,20 @@ export interface GameObject {
    * 702.33d-e). Absent when it has none.
    */
   designations?: string[];
+  /** What this permanent's linked abilities exiled or chose (CR 607.2; linked.ts). A new object has none (CR 400.7). Absent when it has none. */
+  linked?: LinkedObjects;
+}
+
+/**
+ * The objects a permanent's linked abilities speak of (CR 607.2a, 607.2d), by the ids they had
+ * when they were exiled or chosen: one that changed zones since is a new object and no longer
+ * meant (CR 400.7). held: the exiled cards that come back when the permanent leaves the
+ * battlefield, and the zone each returns to (CR 610.3).
+ */
+export interface LinkedObjects {
+  exiled?: ObjId[];
+  chosen?: ObjId[];
+  held?: { id: ObjId; to: ZoneName }[];
 }
 
 /** What kind of thing a stack object is. */
@@ -924,6 +938,8 @@ export interface MoveRequest {
   commanderChoiceMade: boolean;
   /** What the controller of the object answered so far about the order of the replacement effects on this move (CR 616.1; replace.ts). */
   replPicks?: number[];
+  /** A replacement effect of this permanent is why the object goes to exile, and its card speaks of what it exiled (CR 607.2a; linked.ts). */
+  linkTo?: ObjId;
 }
 export type MoveCause =
   | 'draw' | 'play' | 'cast' | 'resolve' | 'countered' | 'destroy' | 'sacrifice' | 'discard' | 'mill'
@@ -1071,6 +1087,12 @@ export interface GameState {
   verdict?: GameVerdict;
   /** Combat rules from resolved effects (CR 611.2): blocking restrictions and requirements, attack and block costs; absent until one is made. */
   combatRules?: CombatRuleEffect[];
+  /**
+   * What permanents that have left the battlefield had exiled or chosen, by the id each had there,
+   * for their abilities that still trigger or resolve ("When ~ leaves the battlefield, return the
+   * exiled card", CR 603.10a, 607.2a; linked.ts). Absent until one left.
+   */
+  leftLinks?: Record<ObjId, LinkedObjects>;
   delayed: DelayedTrigger[];
   /** Triggered, not yet on the stack (CR 603.3). */
   pendingTriggers: PendingTrigger[];

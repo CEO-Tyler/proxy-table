@@ -53,6 +53,7 @@ import { endLooks, look, revealUntil } from './effects/looks.js';
 import { endTurn, extraPhase, extraTurn, removeFromCombat, skip } from './effects/turns.js';
 import { castNow, mayCast } from './effects/casts.js';
 import { replace } from './effects/replace.js';
+import { link } from './effects/linked.js';
 
 // ---------------------------------------------------------------------------------------------
 // The driver
@@ -173,6 +174,7 @@ export function fingerprint(state: GameState, self: ObjId): number {
 const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   manual: byHand,
   designate,
+  link,
   draw,
   discard,
   mill,

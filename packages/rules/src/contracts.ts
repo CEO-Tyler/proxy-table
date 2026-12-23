@@ -353,6 +353,13 @@ export interface ObjectView {
   chosen?: Chosen;
   /** The engine's reading of the object (CardView.rules in docs section 5.2); null when def is null. */
   rules: ObjectRulesView | null;
+  /**
+   * For a card in exile: the permanent on the battlefield whose ability exiled it and still speaks
+   * of it ("until ~ leaves the battlefield", "exiled with ~", CR 607.2a, 610.3). Public also for a
+   * card exiled face down: which card it is stays hidden (def null), that it lies under that
+   * permanent does not (CR 406.3). Absent for every other object.
+   */
+  exiledWith?: ObjId;
 }
 
 /** A token as it was made (CR 111.4): its own characteristics, as card data writes them. */

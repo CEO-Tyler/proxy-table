@@ -28,6 +28,7 @@ import {
 import type { CardLibrary } from './library.js';
 import { printedValues } from './library.js';
 import { canSee } from './view.js';
+import { afterMove } from './linked.js';
 
 // ---------------------------------------------------------------------------------------------
 // Ids
@@ -283,6 +284,8 @@ function moveOne(
   }
   const spell = obj.zone === 'stack' ? obj.stack : null;
   const result = carryOut(state, req, lki ?? lastKnown(state, lib, obj.id), batch, batchNo);
+  // What the object had exiled comes back when it leaves the battlefield, and its links are remembered (CR 610.3, 607.2; linked.ts).
+  if (obj.linked !== undefined || req.linkTo !== undefined) afterMove(state, lib, obj, req, result, moveObjects);
   // "The amount of mana spent to cast it": the permanent remembers what its spell was paid with (spent.ts).
   if (spell && result.k === 'moved' && result.to === 'battlefield') rememberCastMana(state, lib, spell, result.obj);
   if (loyalty === 'ask' && result.k === 'moved' && result.obj !== null && result.to === 'battlefield') askLoyalty(state, result.obj, 1);

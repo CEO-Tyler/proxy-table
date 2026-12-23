@@ -158,7 +158,17 @@ export type StepIR =
       divide?: true }
   | { op: 'destroy' | 'exile' | 'tap' | 'untap' | 'sacrifice' | 'returnToHand'; what: Ref;
       /** On tap only, "tap or untap target permanent": the controller chooses which as the effect resolves (CR 608.2d, 701.26). */
-      orUntap?: true }   // CR 701
+      orUntap?: true;
+      /**
+       * On exile only (linked.ts, effects/linked.ts). until: "until ~ leaves the battlefield", "for as
+       * long as ~ remains on the battlefield" (CR 610.3): the cards come back at once when the source
+       * leaves, and nothing is exiled when it has already left. linked: another ability of the same
+       * card speaks of what this one exiled ("the exiled card", "exiled with ~", CR 607.2a), so the
+       * source remembers it. faceDown: "exile ... face down" (CR 406.3).
+       */
+      until?: 'sourceLeaves'; linked?: true; faceDown?: true }   // CR 701
+  /** The source remembers what what names as "the chosen creature" for its other abilities (CR 607.2d); nothing else happens. */
+  | { op: 'link'; what: Ref; as: 'chosen' }
   /** CR 701.6. unless: "unless its controller pays ..." (CR 118.12): that player may pay to stop it. */
   | { op: 'counter'; what: Ref; unless?: CostIR }
   /**
@@ -474,7 +484,14 @@ export type Ref =
   | { t: 'oneOf'; of: Ref }
   | { t: 'player'; p: PlayerRef }
   /** What an earlier instruction of this effect did something to, where it is now: "the creatures sacrificed this way" (CR 608.2c). yours: only cards you own. */
-  | { t: 'result'; of: ResultOf; only?: ObjectFilter; yours?: true };
+  | { t: 'result'; of: ResultOf; only?: ObjectFilter; yours?: true }
+  /**
+   * What a linked ability of the same object exiled or chose (CR 607.2a, 607.2d): "the exiled card",
+   * "a creature card exiled with ~" (only), "the chosen creature". Cards still in exile, or permanents
+   * still on the battlefield, as the objects they were then (CR 400.7). mvX: with mana value compared
+   * with the announced X ("with mana value X or less").
+   */
+  | { t: 'linked'; key: 'exiled' | 'chosen'; only?: ObjectFilter; mvX?: Comparison };
 
 /**
  * What an instruction of the resolving effect really did to objects, for "this way" (CR 608.2c,
@@ -564,6 +581,8 @@ export interface ObjectFilter {
   designation?: Designation;
   /** "that entered this turn": a permanent that came onto the battlefield this turn (CR 400.7: as the object it is now), from the turn's log. */
   enteredThisTurn?: true;
+  /** "exiled with ~", "the chosen creature": only what a linked ability of the source exiled or chose (CR 607.2a, 607.2d; linked.ts). */
+  linkedTo?: 'exiled' | 'chosen';
   /**
    * "of the chosen type", "of the chosen color", "with the chosen name": what was chosen for the
    * source as it entered (CR 614.12, 607.2d; chosen.ts). With no such choice nothing fits.
@@ -950,7 +969,9 @@ export interface EventFilter {
 export type ReplacementOutcome =
   | { k: 'entersTapped' }
   | { k: 'entersWithCounters'; kind: string; n: Quantity }
-  | { k: 'moveInstead'; to: ZoneName }                 // "exile it instead", commander to the command zone
+  | { k: 'moveInstead'; to: ZoneName;                  // "exile it instead", commander to the command zone
+      /** Another ability of the same card speaks of the cards "exiled with ~" (CR 607.2a): the source remembers what this effect exiled. */
+      linked?: true }
   | { k: 'prevent'; n: Quantity | 'all' }              // CR 615
   | { k: 'change'; by: Quantity; times?: number }      // "that much plus 1", "twice that many"
   | { k: 'skip' }                                      // CR 614.10

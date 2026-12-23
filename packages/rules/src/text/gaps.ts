@@ -218,7 +218,7 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'chosen-object-ref',
-    what: 'An object chosen without targeting that a later ability speaks of ("when the chosen creature dies"): nothing remembers the choice once the ability has resolved, so a choice an ability ends on is not read. Read: sacrifices chosen by a player (playerSacrifices), a player choosing among their own permanents, "choose an opponent" / "choose a player" (choosePlayer), a card of a kind you put from your own hand onto the battlefield, and an object of any player chosen as the effect resolves and used at once ("choose a creature an opponent controls. Destroy it.", "tap up to two creatures", "exile up to two cards from a graveyard": chooses with any / upTo).',
+    what: 'An object chosen without targeting that a later ability speaks of ("when the chosen creature dies"): a choice an ability ends on is read only when another ability of the same card speaks of "the chosen creature" or "the chosen permanent" (it is then kept on the permanent, linked.ts, CR 607.2d); otherwise nothing would use it. Read: sacrifices chosen by a player (playerSacrifices), a player choosing among their own permanents, "choose an opponent" / "choose a player" (choosePlayer), a card of a kind you put from your own hand onto the battlefield, and an object of any player chosen as the effect resolves and used at once ("choose a creature an opponent controls. Destroy it.", "tap up to two creatures", "exile up to two cards from a graveyard": chooses with any / upTo).',
     example: 'When ~ enters, choose a creature an opponent controls.',
     survey: 6,
     compiledAs: 'partial: manual step',
@@ -308,8 +308,8 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'exile-until-leaves',
-    what: 'Exile "until ~ leaves the battlefield" and what is "exiled with" a permanent (CR 610.3, 607.2a): the engine does not remember which cards a permanent exiled.',
-    example: 'When ~ enters, exile target creature an opponent controls until ~ leaves the battlefield.',
+    what: 'What is left of exile "until ~ leaves the battlefield" and of what is "exiled with" a permanent (CR 610.3, 607.2a). Read (linked.ts): the exile with that duration, "the exiled card" and "cards exiled with ~" in another ability of the same permanent, a count of them in a static ability, a card put back from among them. Not read: a mass exile that would take the source itself, the duration on an instant or sorcery, a count of linked cards inside an effect, casting or playing the exiled cards, and "exiled with" on a card none of whose read abilities exiles.',
+    example: 'When ~ enters, exile all creatures until ~ leaves the battlefield.',
     survey: 9,
     compiledAs: 'partial: manual step',
   },

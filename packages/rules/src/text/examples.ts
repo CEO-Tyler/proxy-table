@@ -97,6 +97,8 @@ export const EXAMPLES: readonly Example[] = [
   { text: 'Whenever ~ attacks, draw a card and wibble a widget.', read: one('triggered', 'partial') },
   { text: 'When ~ enters, each opponent sacrifices a creature.', read: one('triggered') },
   { text: 'When ~ enters, glorp target creature.', read: one('triggered', 'none') },
-  { text: 'When ~ enters, exile target creature an opponent controls until ~ leaves the battlefield.', read: one('triggered', 'none') },
+  // CR 610.3: an exile with a duration tied to its source (linked.ts)
+  { text: 'When ~ enters, exile target creature an opponent controls until ~ leaves the battlefield.', read: one('triggered') },
+  { text: 'When ~ enters, exile all creatures until ~ leaves the battlefield.', read: one('triggered', 'partial') },
   { text: 'The lanterns hum softly.', read: one('unread', 'none') },
 ];
