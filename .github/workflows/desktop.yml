@@ -1,8 +1,8 @@
 # The desktop app (packages/desktop): a Windows build to try on every change, and a release when a
 # tag is pushed.
 #
-# To release: set the same version in packages/desktop/src-tauri/tauri.conf.json and Cargo.toml,
-# merge, then push a tag "desktop-v<that version>" (git tag desktop-v0.1.0 && git push origin desktop-v0.1.0).
+# To release (ask first, see docs/DESKTOP.md): set the version in the top package.json
+# (npm version <v> --no-git-tag-version), push, then push a tag "desktop-v<that version>" (git tag desktop-v0.1.0 && git push origin desktop-v0.1.0).
 # Installed apps find the new version through the "latest" release's latest.json.
 #
 # The release job needs two repository secrets (Settings > Secrets and variables > Actions):
@@ -15,7 +15,7 @@ on:
   push:
     tags: ['desktop-v*']
     branches: [main, feature/desktop-app]
-    paths: ['packages/desktop/**', 'packages/client/**', 'packages/server/**', 'packages/shared/**', 'packages/rules/**', 'scripts/build-server.mjs', '.github/workflows/desktop.yml', 'package-lock.json']
+    paths: ['packages/desktop/**', 'packages/client/**', 'packages/server/**', 'packages/shared/**', 'packages/rules/**', 'scripts/build-server.mjs', '.github/workflows/desktop.yml', 'package.json', 'package-lock.json']
 
 jobs:
   # Compiles the app and keeps the bare exe for a week, so a change can be tried before it is released.

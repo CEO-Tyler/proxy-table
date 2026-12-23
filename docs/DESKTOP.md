@@ -80,11 +80,11 @@ in the built app. Keep those permissions narrow.
 copy, which offers it to the player on the next start. Make one after a batch of changes that have
 been tried from a workflow build, not for each change.
 
-1. Set the same new version in `packages/shared/src/version.ts` (`APP_VERSION`: what clients and
-   servers tell each other; a server turns away older clients, and a test fails if the numbers
-   differ), `packages/desktop/src-tauri/tauri.conf.json`,
-   `packages/desktop/src-tauri/Cargo.toml` (and the `proxy-table` entry of `Cargo.lock`) and
-   `packages/desktop/package.json`; run `npm install --package-lock-only`; commit and push.
+1. Set the new version in the one place it is written, the `version` of the top `package.json`:
+   `npm version 0.2.0 --no-git-tag-version` does it and updates the lockfile. The desktop app
+   (`tauri.conf.json` points at that file) and `APP_VERSION` in `packages/shared/src/version.ts`
+   (what clients and servers tell each other; a server turns away older clients) both read it.
+   Commit and push.
 2. Tag that commit `desktop-v<version>` and push the tag:
    `git tag desktop-v0.2.0 && git push origin desktop-v0.2.0`.
 3. The workflow's `release` job builds the installer, signs the update and publishes a GitHub

@@ -3,8 +3,13 @@
 // than itself: the two would not agree on the messages. A newer client is let in, so a game under
 // way is not cut off when a player updates before the host does.
 
-/** Bump this with the desktop app's version (docs/DESKTOP.md, "Releases"); a test keeps them equal. */
-export const APP_VERSION = '0.1.2';
+import project from '../../../package.json' with { type: 'json' };
+
+/**
+ * The one place the version is written is the "version" of the package.json at the top of the repo;
+ * the desktop app takes it from there too (tauri.conf.json points at that file).
+ */
+export const APP_VERSION: string = project.version;
 
 const PREFIX = 'proxytable.v';
 

@@ -1,6 +1,6 @@
 {
   "name": "@proxytable/desktop",
-  "version": "0.1.2",
+  "version": "0.0.0",
   "private": true,
   "type": "module",
   "description": "The desktop app: the web client in a Tauri window, with updates from GitHub Releases.",

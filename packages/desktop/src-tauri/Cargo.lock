@@ -2741,7 +2741,7 @@ dependencies = [
 
 [[package]]
 name = "proxy-table"
-version = "0.1.2"
+version = "0.0.0"
 dependencies = [
  "log",
  "serde",
