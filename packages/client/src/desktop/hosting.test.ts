@@ -105,6 +105,21 @@ describe('hosting a game', () => {
   });
 });
 
+describe('hosting on an old version', () => {
+  it('is refused before anything starts, and allowed when the check itself cannot be made', async () => {
+    const shell: HostShell = { tailscaleStatus: async () => STATUS, startServer: async () => ({ kill: async () => {} }), startFunnel: async () => ({ kill: async () => {} }) };
+    const started: string[] = [];
+    const watched: HostShell = { ...shell, startServer: async (...a) => (started.push('server'), shell.startServer(...a)) };
+    const old = createHosting({ shell: watched, probe: async () => true, hosts: () => [], sleep: async () => {}, newerVersion: async () => '9.9.9' });
+    await old.start();
+    expect(old.state).toMatchObject({ step: 'failed', why: expect.stringContaining('9.9.9') });
+    expect(started).toEqual([]);
+    const offline = createHosting({ shell: watched, probe: async () => true, hosts: () => [], sleep: async () => {}, newerVersion: async () => Promise.reject(new Error('offline')) });
+    await offline.start();
+    expect(offline.state.step).toBe('on');
+  });
+});
+
 describe('readTailscaleStatus', () => {
   it('reads the name without its final dot, and takes anything else as not running', () => {
     expect(readTailscaleStatus(STATUS)).toEqual({ running: true, name: 'den.fox-hare.ts.net' });

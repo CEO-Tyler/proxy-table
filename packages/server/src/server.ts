@@ -4,6 +4,7 @@
 import http from 'node:http';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { LIMITS, PLAYMAT_LIMITS, ROOM_GONE, type AnyClientMsg, type AnyServerMsg, type RoomMode, type ServerMsg } from '@proxytable/shared';
+import { compareVersions, outdatedText, versionFromProtocols } from '@proxytable/shared';
 import { realTimers, type TimerId, type Timers } from './clock.js';
 import { Game } from './game.js';
 import { RulesRoom } from './game/rules/host.js';
@@ -22,6 +23,8 @@ export interface ServerOptions {
   staticAssets?: ReadonlyMap<string, Uint8Array>;
   /** Interface to bind; default: all of them. */
   host?: string;
+  /** Turn away clients older than this version, and clients that name none. Default: every client is let in. */
+  minClientVersion?: string;
   /** How long a started game with every seat disconnected survives. Default 30 minutes. */
   roomTtlMs?: number;
   /** How long a lobby that never started survives once empty (capped at roomTtlMs). Default 2 minutes. */
@@ -91,6 +94,8 @@ export interface RunningServer {
 /** Close code sent to a socket whose seat was taken over; a client must not auto-reconnect on it. */
 export const CLOSE_TAKEN_OVER = 4001;
 const CLOSE_ABUSE = 1008;
+/** Close code for a client older than the server. */
+const CLOSE_OUTDATED = 4010;
 /** Close code for a socket that did not join a room in time. */
 export const CLOSE_JOIN_TIMEOUT = 4000;
 /** ws drops a socket that sends a frame beyond this many times maxMessageBytes (close code 1009). */
@@ -475,6 +480,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const address = remoteAddress(req);
     const open = socketsByAddress.get(address) ?? 0;
     ws.on('error', () => {}); // always followed by 'close'
+    if (opts.minClientVersion !== undefined) {
+      // Only at the door: a connection already let in is never looked at again, so a game under way goes on.
+      const version = versionFromProtocols(req.headers['sec-websocket-protocol']);
+      if (version === null || compareVersions(version, opts.minClientVersion) < 0) {
+        ws.send(JSON.stringify({ t: 'error', text: outdatedText(opts.minClientVersion), code: 'outdated' } satisfies ServerMsg));
+        closeSocket(ws, CLOSE_OUTDATED, 'Client out of date');
+        return;
+      }
+    }
     if (open >= maxSocketsPerAddress) {
       // Told and dropped; never counted, so a flood of refused sockets cannot lock out the address.
       ws.send(JSON.stringify({ t: 'error', text: 'Too many connections from your address.' } satisfies ServerMsg));

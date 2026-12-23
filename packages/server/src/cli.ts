@@ -1,6 +1,7 @@
 // What both command line entries do (main.ts for `npm run server`, seaMain.ts for ProxyTable.exe):
 // read the settings, start the server, and say where to find it or why it could not start.
 import { existsSync } from 'node:fs';
+import { APP_VERSION } from '@proxytable/shared';
 import path from 'node:path';
 import { readConfig } from './config.js';
 import { lanAddresses } from './lan.js';
@@ -39,7 +40,8 @@ export async function startFromEnv(options: CliOptions): Promise<RunningServer |
 
   let server: RunningServer;
   try {
-    server = await (options.start ?? startServer)({ port, ...limits, ...client, ...(host ? { host } : {}) });
+    // A real server turns away clients older than itself; the page it serves is always its own version.
+    server = await (options.start ?? startServer)({ port, ...limits, ...client, ...(host ? { host } : {}), minClientVersion: APP_VERSION });
   } catch (error) {
     err(
       (error as NodeJS.ErrnoException).code === 'EADDRINUSE'

@@ -7,7 +7,12 @@ let hosting: Hosting | null = null;
 
 /** The one hosting of this run of the app. */
 export function theHosting(hosts: () => readonly string[]): Hosting {
-  hosting ??= createHosting({ shell: appHostShell(), probe: (url) => probeServer(url), hosts });
+  hosting ??= createHosting({
+    shell: appHostShell(),
+    probe: (url) => probeServer(url),
+    hosts,
+    newerVersion: async () => (await (await import('@tauri-apps/plugin-updater')).check())?.version ?? null,
+  });
   return hosting;
 }
 

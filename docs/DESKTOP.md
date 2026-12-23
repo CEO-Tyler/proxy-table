@@ -80,7 +80,9 @@ in the built app. Keep those permissions narrow.
 copy, which offers it to the player on the next start. Make one after a batch of changes that have
 been tried from a workflow build, not for each change.
 
-1. Set the same new version in `packages/desktop/src-tauri/tauri.conf.json`,
+1. Set the same new version in `packages/shared/src/version.ts` (`APP_VERSION`: what clients and
+   servers tell each other; a server turns away older clients, and a test fails if the numbers
+   differ), `packages/desktop/src-tauri/tauri.conf.json`,
    `packages/desktop/src-tauri/Cargo.toml` (and the `proxy-table` entry of `Cargo.lock`) and
    `packages/desktop/package.json`; run `npm install --package-lock-only`; commit and push.
 2. Tag that commit `desktop-v<version>` and push the tag:

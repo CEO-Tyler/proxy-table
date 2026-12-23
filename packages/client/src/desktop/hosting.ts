@@ -36,6 +36,8 @@ export interface HostingDeps {
   probe: (url: string) => Promise<boolean>;
   /** The group's hosts, as listed. */
   hosts: () => readonly string[];
+  /** The version of a newer release, when there is one; null when this is the newest or it cannot be told. */
+  newerVersion?: () => Promise<string | null>;
   sleep?: (ms: number) => Promise<void>;
   port?: number;
 }
@@ -96,6 +98,11 @@ export function createHosting(deps: HostingDeps): Hosting {
       set({ step: 'failed', why });
     };
     await killAll();
+    set({ step: 'starting', note: 'Checking for an update…' });
+    // A host on an old version would turn away nobody and confuse everybody: update first.
+    const newer = await (deps.newerVersion?.() ?? Promise.resolve(null)).catch(() => null);
+    if (mine !== run) return;
+    if (newer !== null) return fail(`Proxy Table ${newer} is out. Close the app and open it again to update, then host: everyone should be on the same version.`);
     set({ step: 'starting', note: 'Checking Tailscale…' });
     let status: { running: boolean; name: string };
     try {

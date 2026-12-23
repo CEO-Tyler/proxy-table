@@ -241,7 +241,7 @@ export interface PlayerView {
 export type ServerMsg =
   | { t: 'state'; view: PlayerView }
   | { t: 'log'; text: string }
-  | { t: 'error'; text: string }
+  | { t: 'error'; text: string; /** 'outdated': the client is older than the server and must update. */ code?: 'outdated' }
   /** room: the id of the room you are now seated in (absent from servers older than the room list). */
   | { t: 'seat'; seatKey: string; seat: number; room?: string }
   /**
