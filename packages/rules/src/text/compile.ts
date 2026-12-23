@@ -26,6 +26,7 @@ import { cost as wholeCost, costPart, buildCost } from './grammar/cost.js';
 import { CAST_NTH, THAT_TARGET, condition, ifAttached, ifCond, unless } from './grammar/condition.js';
 import { effectBody } from './grammar/effect.js';
 import { mendOffer, momentFirst } from './grammar/payments.js';
+import { settleBecome } from './grammar/become.js';
 import { settleSpent } from './grammar/spent.js';
 import { settleThisWay } from './grammar/thisWay.js';
 import { inferZone } from './grammar/laterTimes.js';
@@ -342,7 +343,7 @@ function numberEffect(effect: EffectIR): EffectIR {
       case 'damage': return s.from ? { ...s, from: ref(s.from), to: ref(s.to) } : { ...s, to: ref(s.to) };
       case 'destroy': case 'exile': case 'tap': case 'untap': case 'sacrifice': case 'returnToHand': case 'counter': case 'goad': case 'control':
         return { ...s, what: ref(s.what) };
-      case 'pump': case 'grant': case 'move': return { ...s, what: ref(s.what) };
+      case 'pump': case 'grant': case 'move': case 'become': return { ...s, what: ref(s.what) };
       case 'counters': return { ...s, on: ref(s.on) };
       case 'fight': { const a = ref(s.a); return { ...s, a, b: ref(s.b) }; }
       case 'attach': { const what = ref(s.what); return { ...s, what, to: ref(s.to) }; }
@@ -508,7 +509,8 @@ function finish(unsettled: AbilityBody, span: Span, extraWhy?: string): AbilityI
   // Dice, random picks, chosen values and divided amounts, checked as a whole (settleChance.ts).
   const chance = more === null ? null : settleChance(more);
   // "Spent to cast it" only where "it" is surely the ability's own source (grammar/spent.ts).
-  const body = chance === null ? null : settleSpent(chance);
+  // And "it becomes" right after the ability spoke of its own source is that source (grammar/become.ts).
+  const body = chance === null ? null : settleBecome(settleSpent(chance));
   if (body === null) return unread(span.text, span, 'a description the engine cannot judge here');
   const numbered = inferZone(settleThisWay(settleResults(settleInsteadOf(numberTargets(body))), { conditionText, effectText }));
   const draft = { ...numbered, conf: 'understood', span } as AbilityIR;
@@ -596,6 +598,8 @@ function readActivated(text: string, toks: readonly Token[], colon: number, c: P
   let loyaltyX: '+' | '-' | undefined;
   const second = before[1];
   if (before.length === 1 && first && first.k === 'num') {
+    // "0070:" is no loyalty cost (a mana cost that lost its symbols, most likely): not guessed.
+    if (first.to - first.from > String(first.n).length + first.sign.length) return null;
     loyalty = first.sign === '-' ? -first.n : first.n;
   } else if (before.length === 2 && first && first.k === 'punct' && first.p === '-' && second?.k === 'num') {
     loyalty = -second.n;

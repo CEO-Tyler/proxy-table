@@ -256,6 +256,13 @@ export type StepIR =
       /** "gains your choice of flying, vigilance, or lifelink": one of abilities, chosen by the controller as the instruction runs (CR 608.2d). */
       oneOf?: true }
   | { op: 'control'; what: Ref; dur: Duration }
+  /**
+   * What permanents are is changed for a while (CR 611.2, 613.1d-f, 613.4): "becomes a 3/3 Golem
+   * artifact creature until end of turn", "loses all abilities", "has base power and toughness
+   * 1/1", "switch its power and toughness". Each part is one Modification in its layer; all of
+   * them last for dur and are about the same objects, fixed as the instruction runs (CR 611.2c).
+   */
+  | { op: 'become'; what: Ref; mods: BecomeMod[]; dur: Duration }
   | { op: 'fight'; a: Ref; b: Ref }                                                       // CR 701.14
   /**
    * A replacement effect a resolving spell or ability makes for a while (CR 614.1, 611.2): "If that
@@ -407,6 +414,9 @@ export type StepIR =
   /** One step the compiler could not read inside an otherwise read ability: makes it 'partial'. */
   | { op: 'manual'; text: string };
 export type StepOp = StepIR['op'];
+
+/** One part of a 'become' instruction: a characteristic change and the layer it belongs to (CR 613.1). */
+export interface BecomeMod { layer: Layer; modify: Modification }
 
 /** Which object or player an instruction acts on. */
 export type Ref =
@@ -976,3 +986,16 @@ export function tapForMana(...choices: string[]): AbilityOf<'activated'> {
 export const BASIC_LAND_MANA: Readonly<Record<string, Color>> = {
   Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G',
 };
+
+/**
+ * The subtypes that are not creature types (CR 205.3g-k: artifact, enchantment, land and battle
+ * types), lower case: what stays when only the creature types are replaced. A subtype a homemade
+ * set invents for an artifact or a land is taken for a creature type.
+ */
+export const OTHER_SUBTYPES: ReadonlySet<string> = new Set([
+  'attraction', 'blood', 'bobblehead', 'clue', 'contraption', 'equipment', 'food', 'fortification', 'gold', 'incubator', 'junk', 'map',
+  'powerstone', 'treasure', 'vehicle',
+  'aura', 'background', 'cartouche', 'case', 'class', 'curse', 'role', 'room', 'rune', 'saga', 'shard', 'shrine',
+  'cave', 'desert', 'forest', 'gate', 'island', 'lair', 'locus', 'mine', 'mountain', 'plains', 'power-plant', 'sphere', 'swamp', 'tower', 'town', "urza's",
+  'siege',
+]);

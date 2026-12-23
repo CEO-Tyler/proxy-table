@@ -40,6 +40,7 @@ import { chanceClauses, chanceSentences, rollTable } from './chance.js';
 import { keywordActions } from './keywordsMore.js';
 import { alsoDeals, spellDeals } from './alsoDeals.js';
 import { endsInWideSearch, libraryAcross, libraryClauses, orHalves, shuffleIfSearched } from './library.js';
+import { becomeAcross, becomeClauses, underLeadingDuration } from './become.js';
 import { replacementClauses } from './replacement.js';
 
 type Steps = StepIR[];
@@ -349,7 +350,7 @@ function cardFilter(f: NonNullable<Extract<StepIR, { op: 'dig' }>['filter']>): N
 }
 
 /** Instructions that run over a full stop; effectBody tries them at the start of each sentence. */
-const acrossSentences: P<Steps> = alt(castsAcross, impulse, dig, combatSentences, chanceSentences, libraryAcross);
+const acrossSentences: P<Steps> = alt(castsAcross, impulse, dig, combatSentences, chanceSentences, libraryAcross, becomeAcross);
 
 /** An invented keyword action the cards explain in reminder text: "loot", "recruit twice". */
 const actionWord: P<Steps> = (toks, i, c) => {
@@ -398,6 +399,8 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   ...chanceClauses,
   ...keywordActions, alsoDeals,
   ...libraryClauses,
+  // "becomes a 3/3 Elk creature", "loses all abilities", "switch its power and toughness" (become.ts).
+  ...becomeClauses,
   lazy(() => playerSteps),
   combatClause,
   // "If that creature would die this turn, exile it instead" (replacement.ts).
@@ -522,8 +525,9 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
       const it: Token = { k: 'word', w: 'it', raw: 'it', from: verb.from, to: verb.from };
       const t2 = [...t.slice(0, i), it, ...t.slice(i)];
       const r2 = clause(t2, i, c);
-      if (r2 && (r2.i === to + 1 || at(t2, r2.i, joiner, c) !== null || at(t2, r2.i, end, c) !== null)) {
-        steps.push(...r2.v);
+      const said = r2 && at(t, from, seq(duration, punct(',')), c) !== null ? underLeadingDuration(r2.v, before) : r2?.v;
+      if (r2 && said && (r2.i === to + 1 || at(t2, r2.i, joiner, c) !== null || at(t2, r2.i, end, c) !== null)) {
+        steps.push(...said);
         i = r2.i - 1;
         continue;
       }

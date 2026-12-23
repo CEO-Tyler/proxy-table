@@ -56,7 +56,7 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `typeLine.ts` | Parses `typeLine`/`mainType`/`pt`/`loyalty` into supertypes, types and subtypes ("Legendary Creature — Bird Witch", "Basic Land — Mountain") | 205, 208, 209 |
 | `zones.ts` | `moveObject()`: new object on every zone change, LKI capture, hidden-zone id refresh, library top/bottom, tokens ceasing to exist | 400-408, 400.7, 111.8 |
 | `characteristics.ts` | `chars(state, lib, id)`: copiable values, intrinsic basic-land mana abilities, then layers. `controllerOf` and `controlledBy` are how every module asks who controls a permanent now (`GameObject.controller` is only the base, before layer 2). Any cache must be unobservable: the draft changes many times within one action while `state.v` stays the same, so `v` alone is not a cache key | 109.3, 613, 305.6 |
-| `layers.ts` | Layers 1-7d pipeline, timestamps, CDAs first in each layer (`ContinuousEffect.cda`), dependency hook (613.8 is flagged, not solved). Effects come from `state.effects` and, each time, from the static abilities of permanents (`statics.ts`) | 613.1-613.8 |
+| `layers.ts` | Layers 1-7d pipeline, timestamps, CDAs first in each layer (`ContinuousEffect.cda`), dependency (613.8: within a layer an effect waits for the effects that change whether it exists or what it applies to; a loop is applied in timestamp order and flagged `partial`). Effects come from `state.effects` and, each time, from the static abilities of permanents (`statics.ts`); a static ability a permanent was given is applied after layer 6 when it only changes power and toughness, and flagged otherwise. When effects can depend on each other, `applyLayersAmong` works out the whole battlefield together | 613.1-613.8 |
 | `statics.ts` | The continuous effects of static abilities, derived from the permanents on the battlefield every time characteristics are asked for (nothing is stored): anthems, keyword grants, "equipped/enchanted creature", control, colour; conditions and counts are read from copiable values. Durations of one-shot effects end in `turn.ts` `expire` | 604, 611.3, 613 |
 | `rules.ts` | What rule-changing effects allow (613.11): can't attack/block/be blocked, must attack, doesn't untap, extra land drops, hand size, "may play it this turn", hexproof/shroud/protection (`untargetable`, `protectedFrom`), who may block whom (`mayBlock`), and the combat rules `combat.ts` asks about: must block, lure, how many it may block, costs to attack and block, combat damage by toughness | 613.11, 702.11, 702.16, 702.18, 508.1c-g, 509.1a-d, 510.1a |
 | `playerRules.ts` | Rules about players and the "can't" rules about objects that go with them, from static abilities (also a spell's "as long as ~ is on the stack") and from resolved effects (`GameState.playerRules`): can't gain life, draw, search, get counters, cast, activate, play lands, lose or win; can't be sacrificed, countered or targeted; life totals that can't change; cost changes that count (`spellCostChanges`). Each action asks here where it happens (`casting.ts`, `mana.ts`, `costs.ts`, `damage.ts`, `sba.ts`, the executors); a fix asks nothing, so no rule stops a correction | 101.2, 104.3, 119.7, 119.8, 121.3, 601.2f, 601.3, 602.5, 614.17 |
@@ -108,6 +108,7 @@ an entry. The executors live in `effects/`, one file per group of ops:
 | `cards.ts` | draw, discard, mill, scry, surveil, search, shuffle, dig, impulse |
 | `zones.ts` | destroy, exile, sacrifice, playerSacrifices, returnToHand, move |
 | `permanents.ts` | tap, untap, pump, grant, control, goad, rule, transform, attach |
+| `become.ts` | become: "becomes a 3/3 Elk creature", "loses all abilities", base power and toughness, switching them: one continuous effect per layer it changes (CR 613.1d-f, 613.4b, 613.4d) |
 | `counters.ts` | counters, proliferate |
 | `tokens.ts` | token |
 | `mana.ts` | addMana |
@@ -1024,9 +1025,16 @@ engine and applied with fix, as before.
 
 **Simplified on purpose** (correct the table with fix when it matters):
 
-- 613.8 dependency is not solved: effects in one layer apply in timestamp order. A static
-  ability's condition and "for each" count are read from copiable values and counters, not from
-  other continuous effects; a static ability granted by another effect is not seen as a source.
+- 613.8 dependency is worked out for two things only: whether an effect still exists (its source
+  lost the ability in layer 6) and which objects it applies to (another effect of the layer
+  changes what its filter reads). What an effect does to the objects it applies to (613.8a's
+  third case) is not compared, and a loop is applied in timestamp order with the "check this"
+  mark. A static ability's condition and "for each" count are read from copiable values and
+  counters, not from other continuous effects. A static ability granted by another effect is
+  applied only when all it changes is power and toughness (layer 7); one that would change
+  types, colours or abilities is not applied, and the permanents it would touch say "check this".
+  A keyword counter on a permanent that loses all abilities is taken with them and flagged: the
+  engine does not keep when a counter was put on (613.7).
 - 616.1: the affected player is asked the order of replacement effects on a zone change, tokens,
   counters, damage, life gained, cards drawn. Simplifications: "enters tapped" and "enters
   with counters" are applied together without a question (they do not change one another); a

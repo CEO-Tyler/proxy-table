@@ -21,6 +21,9 @@ export function fullyAutomatic(steps: readonly StepIR[]): boolean {
   });
 }
 
+/** The layers of power and toughness (CR 613.4): where a static ability a permanent is given is applied. */
+const PT_LAYERS: readonly string[] = ['7a', '7b', '7c', '7d'];
+
 /**
  * Whether the engine applies a replacement effect itself (replace.ts): the event and what happens
  * instead must be a pair it carries out, with numbers it can work out. "You may ... instead" is
@@ -57,10 +60,10 @@ export function isAutomatic(a: import('../ir.js').AbilityIR): boolean {
   if (a.conf !== 'understood') return false;
   const costOk = (c: CostIR | undefined): boolean => c === undefined || c.parts.every((p) => p.k !== 'unread');
   const nested = (abs: readonly AbilityIR[]): boolean => abs.every(isAutomatic);
-  // A static ability a permanent is given, when it changes characteristics (CR 613.1), is not
-  // applied: the layers read such abilities from copiable values only (statics.ts), and say
-  // "check this" on the permanent that has one (layers.ts). Rule changes are read as given.
-  const given = (abs: readonly AbilityIR[]): boolean => nested(abs) && abs.every((x) => x.kind !== 'static' || x.mods.every((m) => 'rule' in m));
+  // A static ability a permanent is given, when it changes characteristics (CR 613.1), is applied
+  // only if all of it works in layer 7 (layers.ts applyGranted); given one that changes types,
+  // colours or abilities, the permanent says "check this". Rule changes are read as given.
+  const given = (abs: readonly AbilityIR[]): boolean => nested(abs) && abs.every((x) => x.kind !== 'static' || x.mods.every((m) => 'rule' in m || PT_LAYERS.includes(m.layer)));
   const stepsOk = (steps: readonly StepIR[]): boolean => fullyAutomatic(steps) && steps.every((s) => {
     if (s.op === 'grant') return given(s.abilities);
     if (s.op === 'token') return nested(s.spec.abilities);
@@ -78,7 +81,8 @@ export function isAutomatic(a: import('../ir.js').AbilityIR): boolean {
     case 'keyword': return !KEYWORDS_BY_HAND.includes(a.kw) && costOk(a.cost);
     case 'spell': return stepsOk(a.effect.steps);
     case 'activated': return costOk(a.cost) && a.cond?.c !== 'manual' && stepsOk(a.effect.steps);
-    case 'triggered': return a.ifCond?.c !== 'manual' && stepsOk(a.effect.steps);
+    // "Whenever you cast a creature spell, it becomes ...": the spell and the permanent it becomes; the engine changes permanents only (effects/become.ts).
+    case 'triggered': return a.ifCond?.c !== 'manual' && stepsOk(a.effect.steps) && !(a.when.ev === 'cast' && a.effect.steps[0]?.op === 'become' && a.effect.steps[0].what.t === 'it');
     case 'static':
       return a.cond?.c !== 'manual' && a.mods.every((m) => ('rule' in m
         ? m.rule.k !== 'manual' && !((m.rule.k === 'attackCost' || m.rule.k === 'blockCost') && !payableByEngine(m.rule.cost))
