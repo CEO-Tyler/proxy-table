@@ -526,3 +526,7 @@ main.table.watching ~ aside.side .chat-form,
 main.table.watching ~ aside.side .turn-actions,
 main.table.watching ~ aside.side .tools { display: none; }
 main.table.watching ~ aside.side .phases { pointer-events: none; }
+
+/* The desktop app's "where is the game server" card on the home screen. */
+.ptl .ptl-server-card { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 10px 12px; margin-bottom: 16px; }
+.ptl .ptl-server-card .ptl-head-note { grid-column: 1 / -1; margin: 0; }

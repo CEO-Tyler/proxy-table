@@ -2,6 +2,7 @@
 import './ui/styles.css';
 import type { CardIndex } from './data/cardIndex.js';
 import { defaultStore } from './data/kvStore.js';
+import { isDesktopApp } from './net/serverAddress.js';
 import { createSeatStore } from './net/seatStore.js';
 import { openDeckEditor } from './ui/deckEditor/index.js';
 import { loadFromFolder } from './ui/folderScreen.js';
@@ -32,6 +33,8 @@ function deckEditorOpener(index: CardIndex): () => void {
 }
 
 export async function startApp(root: HTMLElement): Promise<void> {
+  // The desktop app looks for a newer version while the cards load; a browser gets the server's copy anyway.
+  if (isDesktopApp()) void import('./desktop/update.js').then(async (m) => m.offerUpdate(await m.shellUpdateDeps(), m.updateBar(document.body))).catch(() => {});
   const params = new URLSearchParams(location.search);
   // Demo and fixtures exist only on the dev server; production builds leave them out.
   if (import.meta.env.DEV && params.has('demo')) {

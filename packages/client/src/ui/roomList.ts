@@ -43,6 +43,8 @@ export interface RoomListOptions {
   onDeckEditor?: (() => void) | undefined;
   /** Why the player is back here, such as the server's refusal. */
   error?: string | undefined;
+  /** The desktop app's "where is the game server" card, shown above the rooms. */
+  server?: HTMLElement | undefined;
 }
 
 export interface RoomListScreen {
@@ -234,6 +236,7 @@ export function createRoomList(options: RoomListOptions): RoomListScreen {
         nameHint,
       ),
       error,
+      ...(options.server ? [options.server] : []),
       h(
         'section.ptl-card.ptl-rooms-card',
         null,

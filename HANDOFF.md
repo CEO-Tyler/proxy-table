@@ -159,6 +159,25 @@ docs/RULES-ENGINE.md; what card text still cannot say is listed in
 - `design.md`: the approved design. `docs/DECISIONS.md`: judgment calls made while building.
   `docs/superpowers/plans/`: the original plan. `START-HERE.html`: the illustrated player guide.
 
+## Desktop app (started 23 December 2026, branch `feature/desktop-app`)
+
+The plan is one Windows app the group downloads, in place of cloning the repo: the same client in a
+Tauri window (`packages/desktop`), updating itself from GitHub Releases.
+
+- `packages/desktop/src-tauri`: the shell. `tauri.conf.json` holds the updater's public key and the
+  release address; the private key is not in the repo (whoever releases keeps it and gives it to the
+  workflow as a secret). Losing it means installed copies can never update again.
+- `.github/workflows/desktop.yml`: a Windows build of every change, and a release on a
+  `desktop-v<version>` tag.
+- In the client: `net/serverAddress.ts` (the app is served by nobody, so the home screen asks for
+  the game server's address) and `desktop/update.ts` (the update prompt).
+- `tools/drive-manifest/Code.gs`: a Google Apps Script for the owner of the group's card folder; it
+  lists every picture and set file with its checksum, for the card sync that is not built yet.
+- Not built yet: card sync from the shared folder, stock cards from MTGJSON and Scryfall, a list of
+  hosts read from the shared folder, the game server bundled into the app, "migrate from a Cockatrice
+  folder". The shell has only been compiled by the workflow, never on a developer's machine: building
+  it on Linux needs the system packages Tauri lists, and for Windows the Microsoft build tools.
+
 ## Working notes
 
 - Commands and the rules that must not be broken are in [CLAUDE.md](CLAUDE.md).
@@ -167,5 +186,4 @@ docs/RULES-ENGINE.md; what card text still cannot say is listed in
 - `game/golden.test.ts` compares a scripted game against a saved snapshot. If a rule change is meant
   to alter it, update the snapshot on purpose and say so in the commit.
 - Listening on the network can raise a Windows Firewall prompt; use `HOST=127.0.0.1` for checks.
-- The main line of work is `main` on GitHub. `fix/todo-round-1` holds the December 2026 fix round
-  and is waiting to be merged.
+- The main line of work is `main` on GitHub.

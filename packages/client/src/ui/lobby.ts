@@ -2,7 +2,8 @@
 // state comes from the server; this only decides which screen shows the latest view.
 import { ROOM_GONE, type RoomSummary } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
-import { connect, serverUrl } from '../net/connection.js';
+import { connect } from '../net/connection.js';
+import { isDesktopApp, serverChoice } from '../net/serverAddress.js';
 import { createRoomClient, type RoomClient } from '../net/roomClient.js';
 import { openRoomFeed, type RoomFeed } from '../net/roomFeed.js';
 import type { OverrideFile } from '@proxytable/rules';
@@ -34,6 +35,8 @@ export interface LobbyServices {
    * Whoever opens something over the home screen calls `showHome()` of the returned Lobby to come back.
    */
   onDeckEditor?: () => void;
+  /** Whether this is the desktop app, which must ask where the game server is. Default: found out from the page. */
+  desktop?: boolean;
 }
 
 export interface Lobby {
@@ -44,7 +47,7 @@ export interface Lobby {
 /** How a room is entered. */
 type Entry = { how: 'create'; mode: RoomSummary['mode']; roomName: string } | { how: 'join'; room: string; roomName: string } | { how: 'watch'; room: string; roomName: string };
 
-export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServices): Lobby {
+export function enterLobby({ root, index, overrides, onDeckEditor, desktop = isDesktopApp() }: LobbyServices): Lobby {
   const seats = createSeatStore();
   const preferences = browserStrings('localStorage');
   const prefer = (key: string, value: string): void => {
@@ -54,6 +57,9 @@ export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServic
       // Only a convenience.
     }
   };
+
+  /** Where the game server is: whoever served the page, or in the desktop app the address the player gave. */
+  const server = serverChoice(location, preferences, desktop);
 
   let client: RoomClient | null = null;
   let waiting: WaitingRoom | null = null;
@@ -108,16 +114,42 @@ export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServic
       onWatch: (room) => void enter({ how: 'watch', room: room.id, roomName: room.name }, ''),
       onDeckEditor,
       error,
+      ...(server.asks ? { server: serverCard() } : {}),
     });
     home = screen;
     root.replaceChildren(screen.element);
-    const rooms = openRoomFeed(serverUrl(location));
+    // The desktop app before the player has said where the server is: no list yet, only the question.
+    if (server.url === null) return;
+    const rooms = openRoomFeed(server.url);
     feed = rooms;
     rooms.onChange(() => {
       screen.update(rooms);
       if (rooms.rooms !== null) followLink(rooms.rooms, screen);
     });
     screen.update(rooms);
+  }
+
+  /** The desktop app's "where is the game server" card: the address is kept, and the list is asked for again. */
+  function serverCard(): HTMLElement {
+    const input = h('input', { id: 'ptl-server', type: 'text', value: server.typed, placeholder: 'for example  name.example.ts.net  or  192.168.1.20:8787', spellcheck: false, autocomplete: 'off' });
+    const note = h('p.ptl-head-note', null, server.url === null ? 'Ask whoever is hosting tonight for their address. It is remembered for next time.' : 'Rooms on this server are listed below.');
+    const use = (): void => {
+      if (input.value.trim() === server.typed && server.url !== null) return;
+      if (!server.set(input.value)) return void (note.textContent = 'That does not look like an address. Try something like  name.example.ts.net  or  192.168.1.20:8787.');
+      showHome();
+    };
+    return h(
+      'form.ptl-card.ptl-server-card',
+      {
+        onsubmit: (event: Event) => {
+          event.preventDefault();
+          use();
+        },
+      },
+      h('div.ptl-field', null, h('label', { htmlFor: 'ptl-server' }, 'Game server'), input),
+      h('button.ptl-btn', { type: 'submit' }, 'Connect'),
+      note,
+    );
   }
 
   /** A `?room=` link: once the list is in, go straight into that room if a seat can be taken, else point at its row. */
@@ -226,6 +258,8 @@ export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServic
 
   /** Into a room: a new one, a seat in one from the list, or watching one. */
   async function enter(entry: Entry, name: string, selection?: DeckSelection | null): Promise<void> {
+    const url = server.url;
+    if (url === null) return showHome('Say where the game server is first.');
     closeHome();
     drop();
     playerName = name;
@@ -244,7 +278,7 @@ export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServic
     remembered = '';
     const how = entry.how === 'create' ? { create: { mode: entry.mode, ...(entry.roomName ? { roomName: entry.roomName } : {}) } } : entry.how === 'watch' ? { spectate: true } : {};
     client = createRoomClient(
-      connect(serverUrl(location), entry.how === 'create' ? '' : entry.room, name, { seats, ...how }),
+      connect(url, entry.how === 'create' ? '' : entry.room, name, { seats, ...how }),
       deck ? deckChoice(deck.summary, deck.commanders) : null,
       seats,
       { cardData: (d) => deckCardData(d, index).cards },

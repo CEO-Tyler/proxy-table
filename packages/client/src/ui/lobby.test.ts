@@ -102,6 +102,40 @@ async function reconnect(key: string): Promise<void> {
   socket().receive({ t: 'state', view: lobbyView() });
 }
 
+describe('the desktop app, which nobody serves', () => {
+  const desktopLobby = (saved?: string) => {
+    FakeWebSocket.all = [];
+    const kept = new Map<string, string>(saved ? [['proxytable:server', saved]] : []);
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
+    vi.stubGlobal('location', { protocol: 'http:', host: 'tauri.localhost', origin: 'http://tauri.localhost', hostname: 'tauri.localhost', search: '' });
+    root = new FakeElement('div');
+    lobby = enterLobby({ root: asElement(root), index, overrides: new Overrides(null), desktop: true });
+    return kept;
+  };
+  const serverBox = () => root.find('server box', (el) => el.id === 'ptl-server');
+  const submit = () => root.find('server form', (el) => el.className.includes('ptl-server-card')).dispatch('submit', { preventDefault: () => {} });
+
+  it('asks where the game server is before opening any connection, and remembers the answer', () => {
+    const kept = desktopLobby();
+    expect(text()).toContain('Game server');
+    expect(FakeWebSocket.all).toHaveLength(0);
+    serverBox().value = 'not an address';
+    submit();
+    expect(text()).toContain('That does not look like an address');
+    expect(FakeWebSocket.all).toHaveLength(0);
+    serverBox().value = 'host.example.ts.net';
+    submit();
+    expect(socket().url).toBe('wss://host.example.ts.net/ws');
+    expect(kept.get('proxytable:server')).toBe('host.example.ts.net');
+  });
+
+  it('goes straight to the remembered server next time, and a browser is never asked', () => {
+    desktopLobby('192.168.1.20:8787');
+    expect(socket().url).toBe('ws://192.168.1.20:8787/ws');
+    expect(serverBox().value).toBe('192.168.1.20:8787');
+  });
+});
+
 describe('the home screen', () => {
   it('starts on the room list, asking the server for the rooms; there is no room code anywhere', () => {
     expect(text()).toContain('Your name');
