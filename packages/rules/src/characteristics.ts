@@ -9,6 +9,7 @@
 // compute many objects with one pass.
 import type { CharacteristicsModule } from './contracts.js';
 import { expandKeywords } from './builtin.js';
+import { applyChosen } from './chosen.js';
 import { applyLayers, applyLayersAmong, setCopiable } from './layers.js';
 import type { CardLibrary } from './library.js';
 import { printedValues } from './library.js';
@@ -56,6 +57,8 @@ function baseDerived(state: GameState, lib: CardLibrary, obj: GameObject): Deriv
     partial: false,
   };
   setCopiable(d, printedValues(state, lib, obj) ?? NO_VALUES);
+  // What was chosen for it as it entered: an anchor word's abilities, and the choice for last known information (chosen.ts).
+  applyChosen(d, obj);
   // An ability on the stack is named after its source as it was (CR 113.7a).
   if (obj.kind === 'ability' && obj.stack?.sourceLki) d.name = obj.stack.sourceLki.name;
   return d;

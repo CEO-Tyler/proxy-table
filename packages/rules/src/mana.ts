@@ -9,6 +9,7 @@
 // life and removing counters from the source; the effect is "add mana" steps with a fixed
 // number. Anything else (a mana cost, "deals damage to you", "for each ...") is reported as
 // unsupported and never offered or planned: the players use a fix for it.
+import { manaOfChosen } from './chosen.js';
 import type { Color } from '@proxytable/shared';
 import { countersOf } from './filterMore.js';
 import { allChars, chars, controllerOf } from './characteristics.js';
@@ -116,7 +117,7 @@ export function readManaAbility(state: GameState, lib: CardLibrary, d: Derived, 
     if (step.combination && n > MAX_COMBINATION) { bad('it adds ' + n + ' mana in any combination'); continue; }
     if (step.restriction) info.restriction = step.restriction;
     if (step.keep) info.keep = true;
-    const here = stepOptions(state, lib, d.controller, step.choices, n, step.combination === true);
+    const here = stepOptions(state, lib, d.controller, step.choices === 'chosenColor' ? manaOfChosen(d) : step.choices, n, step.combination === true);
     const next = new Map<string, ManaType[]>();
     for (const a of options) for (const b of here) next.set([...a, ...b].join(','), [...a, ...b]);
     options = [...next.values()];

@@ -1,0 +1,246 @@
+// Choices made as a permanent enters (CR 614.12), read from card text:
+//
+//   "As ~ enters, choose a color."            a colour, a creature type ("two creature types"),
+//   "As ~ enters, choose a card name."        a card name, a player, an opponent,
+//   "As ~ enters, choose Dawn or Dusk."       or one of the anchor words the card offers,
+//
+// and what the rest of the card says about the choice: "of the chosen type", "of the chosen
+// color", "with the chosen name" (grammar/filterMore.ts), "the chosen player" (grammar/player.ts),
+// "one mana of the chosen color" (grammar/mana.ts), "spells you cast that target the chosen player"
+// (grammar/playerRules.ts), and the lines under an anchor word ("Dawn — ...", "• Dawn — ..."),
+// which are abilities the permanent has only while that word was chosen (CR 614.12b; AbilityIR
+// onlyIfWord). The engine side is chosen.ts and enterChoice.ts.
+//
+// "When ~ enters, choose Dawn or Dusk." is what some cards write for the same thing. The words make
+// it a triggered ability (CR 603.1), so it is read as one: the word is chosen as it resolves, and
+// the lines under the words wait for it.
+//
+// Nothing is guessed: a line that speaks of a choice the card is not seen to make, or speaks of it
+// where the engine could not look it up, is left for its controller to confirm (partial).
+import type { AbilityIR, ReplacementOutcome, Span } from '../ir.js';
+import { anchored } from './anchors.js';
+import type { Piece } from './split.js';
+
+type Choice = Extract<ReplacementOutcome, { k: 'chooseAsEnters' }>;
+
+const HEAD = /^(as|when) ~ enters(?: the battlefield)?,? choose\s+(.*?)\s*[.:—–-]*\s*$/i;
+// (The last "choose" of the line: a card's own name may hold the word.)
+const RAW_OPTIONS = /^.*\bchoose\s+(.*?)\s*[.:—–-]*\s*$/i;
+const WORD = /^[A-Z][\w'’-]*(?: (?:[A-Z][\w'’-]*|and|of|the|&))*$/;
+const LABELLED = /^(.+?)\s*(?:—|–|:|\s-(?=\s))\s*(\S.*)$/;
+const NUMBER: Readonly<Record<string, number>> = { a: 1, one: 1, two: 2, three: 3 };
+
+/** A choice that is not between words: "a color", "two creature types", "a card name", "a player", "an opponent". */
+function plainChoice(body: string): Choice | null {
+  const b = body.toLowerCase().replace(/\s+/g, ' ').trim();
+  if (/^(?:a|one) colou?r$/.test(b)) return { k: 'chooseAsEnters', of: 'color' };
+  // ("creatures types" is a slip for "creature types".)
+  const types = /^(a|one|two|three) creatures? types?$/.exec(b);
+  if (types) {
+    const n = NUMBER[types[1] as string] ?? 1;
+    return n === 1 ? { k: 'chooseAsEnters', of: 'creatureType' } : { k: 'chooseAsEnters', of: 'creatureType', n };
+  }
+  if (b === 'a card name') return { k: 'chooseAsEnters', of: 'cardName' };
+  if (b === 'a player') return { k: 'chooseAsEnters', of: 'player' };
+  if (b === 'an opponent') return { k: 'chooseAsEnters', of: 'opponent' };
+  return null;
+}
+
+/** "Dawn or Dusk", "Dawn, Dusk, or Night": the words, as written; null for anything else. */
+function wordOptions(written: string): string[] | null {
+  const items = written.split(/\s*,\s*(?:or\s+)?|\s+or\s+/).map((x) => x.trim());
+  if (items.length < 2 || items.length > 4 || !items.every((x) => WORD.test(x))) return null;
+  return new Set(items.map((x) => x.toLowerCase())).size === items.length ? items : null;
+}
+
+interface Head { how: 'as' | 'when'; choice: Choice }
+
+/** The line that asks for the choice, read from the piece's first line (the words as the card writes them: its own name may be among them). */
+function headOf(p: Piece): Head | null {
+  const m = HEAD.exec(p.text);
+  if (!m) return null;
+  const how = (m[1] as string).toLowerCase() as 'as' | 'when';
+  const plain = how === 'as' ? plainChoice(m[2] as string) : null;
+  if (plain) return { how, choice: plain };
+  const raw = RAW_OPTIONS.exec((p.raw.split('\n')[0] ?? '').trim());
+  const options = raw ? wordOptions(raw[1] as string) : null;
+  return options ? { how, choice: { k: 'chooseAsEnters', of: 'word', options } } : null;
+}
+
+const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * The pieces of a face with anchor words laid out: a header whose words are bullets under it
+ * ("• Dawn — ...") becomes the header and one labelled piece for each bullet, as when the card
+ * writes them on lines of their own. offered: the words of the headers that can be followed, that
+ * is, whose every word labels a line of the card and whose bullets all carry one of the words.
+ */
+export function expandAnchors(pieces: readonly Piece[]): { pieces: Piece[]; offered: string[] } {
+  const out: Piece[] = [];
+  const offered: string[] = [];
+  const headers: { options: string[]; from: number }[] = [];
+  for (const p of pieces) {
+    const head = headOf(p);
+    const options = head && head.choice.of === 'word' ? head.choice.options ?? [] : null;
+    if (!options) { out.push(p); continue; }
+    if (p.modes.length === 0) { headers.push({ options, from: out.length }); out.push(p); continue; }
+    // Bullets: each must be "Word — text" with one of the words, and every word must have one.
+    const rawLines = p.raw.split('\n');
+    const made: Piece[] = [];
+    for (let k = 0; k < p.modes.length; k++) {
+      const rawLine = (rawLines.length === p.modes.length + 1 ? rawLines[k + 1] as string : p.modes[k] as string).replace(/^\s*(?:•|\*|-(?=\s))\s*/, '');
+      const label = LABELLED.exec(rawLine)?.[1];
+      const rest = LABELLED.exec(p.modes[k] as string)?.[2];
+      const word = label === undefined ? undefined : options.find((o) => same(o, label));
+      if (word === undefined || rest === undefined) break;
+      made.push({ line: p.line, raw: rawLines.length === p.modes.length + 1 ? rawLines[k + 1] as string : '• ' + p.modes[k], text: cap(rest), reminders: [], label: word, modes: [], notes: [] });
+    }
+    if (made.length !== p.modes.length || p.rider !== undefined || !options.every((o) => made.some((q) => q.label === o))) { out.push(p); continue; }
+    const { rider: _rider, plainModes: _plain, ...rest } = p;
+    out.push({ ...rest, raw: rawLines[0] ?? p.raw, modes: [] }, ...made);
+    offered.push(...options);
+  }
+  for (const h of headers) {
+    if (h.options.every((o) => out.some((q, i) => i !== h.from && q.label !== undefined && same(q.label, o)))) offered.push(...h.options);
+  }
+  return { pieces: out, offered };
+}
+
+/**
+ * The ability of a line that asks for a choice as the permanent enters, or null when the line is
+ * not one this file reads. offered: the anchor words that can be followed (expandAnchors).
+ */
+export function enterChoiceLine(p: Piece, span: Span, offered: readonly string[]): AbilityIR[] | null {
+  if (p.modes.length > 0) return null;
+  const head = headOf(p);
+  if (!head) return null;
+  const c = head.choice;
+  if (c.of === 'word' && !(c.options ?? []).every((o) => offered.some((x) => same(x, o)))) return null;
+  // CR 614.12: a replacement effect of the permanent's own entering.
+  if (head.how === 'as') return [{ kind: 'replacement', rep: { event: 'enter', match: { what: 'self' }, apply: c }, conf: 'understood', span }];
+  // "When ~ enters, choose Dawn or Dusk.": a triggered ability (CR 603.1); the source remembers the word (chance.ts).
+  return [{
+    kind: 'triggered', when: { ev: 'enters', filter: { nameIsSelf: true } }, optional: false,
+    effect: { steps: [{ op: 'chooseValue', of: 'word', options: [...(c.options ?? [])], remember: true }] }, conf: 'understood', span,
+  }];
+}
+
+/**
+ * The abilities read from a line under an anchor word: each exists only while its word was chosen
+ * (CR 614.12b). A word the card offers in a way this file could not follow keeps the line partial
+ * (anchors.ts), as does an ability that would have to work before the choice is made.
+ */
+export function anchoredTo(made: AbilityIR[], label: string | undefined, offered: readonly string[], cardText: string): AbilityIR[] {
+  const word = label === undefined ? undefined : offered.find((o) => same(o, label));
+  if (word === undefined) return anchored(made, label, cardText);
+  return made.map((a): AbilityIR => {
+    if (a.kind === 'unread') return a;
+    // How the permanent itself enters is settled before any word is chosen; a deck rule is not about a permanent at all.
+    const early = (a.kind === 'replacement' && a.rep.event === 'enter' && (a.rep.match.what === undefined || a.rep.match.what === 'self')) || a.kind === 'deckRule'
+      || ((a.kind === 'static' || a.kind === 'activated' || a.kind === 'triggered') && a.zone !== undefined && a.zone !== 'battlefield');
+    if (early && a.conf === 'understood') return { ...a, conf: 'partial', why: 'this ability is under the anchor word "' + word + '", which is chosen only once the permanent has entered' };
+    return { ...a, onlyIfWord: word };
+  });
+}
+
+/**
+ * What a line reads as; when it reads as nothing, speaks of a choice and is two or more sentences
+ * ("Creatures you control of the chosen type get +1/+1. Creatures your opponents control of the
+ * chosen type get -1/-1."), each sentence on its own, kept only if every one is a static ability
+ * read whole: two static abilities written on one line are two abilities all the same (CR 113.3d).
+ */
+export function chosenSentences(p: Piece, read: (q: Piece) => AbilityIR[]): AbilityIR[] {
+  const whole = read(p);
+  if (whole.length !== 1 || whole[0]?.kind !== 'unread' || p.modes.length > 0 || !/\bthe chosen\b/i.test(p.text)) return whole;
+  const sentences = p.text.split(/(?<=\.)\s+(?=[A-Z~])/).map((s) => s.trim()).filter((s) => s !== '');
+  if (sentences.length < 2 || sentences.some((s) => /^(?:it|they|that|those|then|otherwise)\b/i.test(s))) return whole;
+  const each = sentences.map((s) => read({ ...p, text: s, reminders: [], notes: [] }));
+  return each.every((abs) => abs.length > 0 && abs.every((a) => a.kind === 'static' && a.conf === 'understood')) ? each.flat() : whole;
+}
+
+type Kind = Choice['of'];
+type Rec = Record<string, unknown>;
+const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Whether anything under v speaks of a choice of these kinds. */
+function speaksOf(v: unknown, into: Set<Kind>): Set<Kind> {
+  if (Array.isArray(v)) { for (const x of v) speaksOf(x, into); return into; }
+  if (!isRec(v)) { if (v === 'chosenPlayer') into.add('player'); return into; }
+  if (v.chosenType === true) into.add('creatureType');
+  if (v.chosenColor === true || v.choices === 'chosenColor') into.add('color');
+  if (v.chosenName === true) into.add('cardName');
+  if (v.targetsChosenPlayer === true) into.add('player');
+  for (const [k, x] of Object.entries(v)) if (k !== 'span') speaksOf(x, into);
+  return into;
+}
+const speaks = (v: unknown): boolean => speaksOf(v, new Set()).size > 0;
+
+/**
+ * Whether every mention of the choice in a stands where the engine looks it up from the source:
+ * who a continuous effect of a static ability affects (layers.ts), the spells of a cost change or
+ * of a "can't cast" (playerRules.ts), the event and the "if" of a triggered ability (triggers.ts)
+ * and the instructions of an effect (effects/context.ts). Not the condition of a static ability,
+ * a rule about attacking or blocking, a cost, or a replacement effect.
+ */
+function placed(a: AbilityIR): boolean {
+  switch (a.kind) {
+    case 'static':
+      if (speaks(a.cond)) return false;
+      return a.mods.every((m) => {
+        if (!('rule' in m)) return !speaks(m.modify) && !('filter' in m.affected && speaksOf(m.affected, new Set()).has('player'));
+        if (m.rule.k === 'costChange') return !speaks(m.rule.per) && !speaksOf(m.rule.spells, new Set()).has('player') && m.rule.who !== 'chosenPlayer';
+        if (m.rule.k === 'playerCant') return m.rule.what === 'cast' && m.rule.who !== 'chosenPlayer';
+        return !speaks(m.rule);
+      });
+    case 'triggered': {
+      const { effect: _effect, ...event } = a;
+      return !speaksOf(event, new Set()).has('player');
+    }
+    case 'activated': return !speaks(a.cost) && !speaks(a.cond);
+    case 'spell': return true;
+    default: return !speaks(a);
+  }
+}
+
+/** The kinds of choice the abilities of a face make as its permanent enters. */
+function made(abilities: readonly AbilityIR[]): Set<Kind> {
+  const out = new Set<Kind>();
+  for (const a of abilities) {
+    if (a.kind === 'replacement' && a.conf === 'understood' && a.rep.apply.k === 'chooseAsEnters' && a.onlyIfWord === undefined) {
+      out.add(a.rep.apply.of);
+      // "The chosen player" is also a chosen opponent.
+      if (a.rep.apply.of === 'opponent') out.add('player');
+    }
+  }
+  return out;
+}
+
+/**
+ * The last word on a face's abilities that speak of a choice: kept as read only when the face is
+ * seen to make that choice as it enters and the mention stands where the engine can look it up;
+ * otherwise partial, for its controller to confirm or carry out by hand.
+ */
+export function settleChoices(abilities: readonly AbilityIR[]): AbilityIR[] {
+  if (!abilities.some((a) => a.kind !== 'unread' && speaks(a))) return [...abilities];
+  const have = made(abilities);
+  return abilities.map((a): AbilityIR => {
+    if (a.kind === 'unread' || a.conf !== 'understood') return a;
+    const needs = [...speaksOf(a, new Set())];
+    if (needs.length === 0) return a;
+    if (!needs.every((k) => have.has(k))) return { ...a, conf: 'partial', why: 'this speaks of a choice the engine does not see the card make as it enters' };
+    if (!placed(a)) return { ...a, conf: 'partial', why: 'this speaks of the choice made as the card entered in a place where the engine does not follow it yet' };
+    return a;
+  });
+}
+
+const NUMBER_WORDS = ['zero', 'a', 'two', 'three', 'four', 'five'];
+
+/** "As ~ enters, choose a color.", in the words this file reads back. */
+export function enterChoiceText(c: Choice): string {
+  const what = c.of === 'color' ? 'a color'
+    : c.of === 'creatureType' ? ((c.n ?? 1) === 1 ? 'a creature type' : (NUMBER_WORDS[c.n ?? 1] ?? String(c.n)) + ' creature types')
+    : c.of === 'cardName' ? 'a card name' : c.of === 'player' ? 'a player' : c.of === 'opponent' ? 'an opponent'
+    : (c.options ?? []).length > 2 ? (c.options ?? []).slice(0, -1).join(', ') + ', or ' + (c.options ?? [])[(c.options ?? []).length - 1] : (c.options ?? []).join(' or ');
+  return 'As ~ enters, choose ' + what;
+}

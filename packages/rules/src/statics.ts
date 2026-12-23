@@ -18,6 +18,7 @@
 import type { AbilityIR, Comparison, ConditionIR, ObjectFilter, Quantity, StaticIR } from './ir.js';
 import type { CardLibrary } from './library.js';
 import { faceOf, findDef, manaValueOf, printedValues } from './library.js';
+import { chosenOf, wordHolds } from './chosen.js';
 import { countersOf } from './filterMore.js';
 import type { ContinuousEffect, CopiableValues, GameObject, GameState, ObjId, Seat } from './state.js';
 import { LAYERS, apnapOrder, happened, isPlaying, objectsIn, readTurnLog } from './state.js';
@@ -283,7 +284,8 @@ export function staticEffects(state: GameState, lib: CardLibrary): ContinuousEff
     if (!values) continue;
     for (let i = 0; i < values.abilities.length; i++) {
       const a = values.abilities[i];
-      if (!a) continue;
+      // (An anchor word's ability only while that word was chosen for the permanent, CR 614.12b.)
+      if (!a || !wordHolds(a, chosenOf(obj))) continue;
       if (a.kind === 'keyword') {
         // CR 702.114a: devoid is a characteristic-defining ability, "this object is colorless".
         if (a.kw === 'devoid') out.push(effect(obj, 'k' + i, '5', { locked: [obj.id] }, { k: 'setColors', colors: [] }, obj.controller, true));

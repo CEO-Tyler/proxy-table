@@ -2,12 +2,25 @@
 import type { Card } from '@proxytable/shared';
 import { describe, expect, it } from 'vitest';
 import { fakeRulesLink, obj, objRules, seatView } from '../../testing/rulesKit.js';
-import { keywordWords, ptShown } from './cardRules.js';
+import { chosenLabel, keywordWords, ptShown } from './cardRules.js';
 import { RulesController } from './controller.js';
 
 describe('a card\'s tooltip', () => {
   it('names keywords in words', () => {
     expect(['firstStrike', 'doubleStrike', 'flying'].map(keywordWords)).toEqual(['first strike', 'double strike', 'flying']);
+  });
+});
+
+describe('the choice made as a permanent entered', () => {
+  it('is said on the card in words, a chosen player by name; nothing for a permanent with no choice', () => {
+    const who = (seat: number): string => ['Ann', 'Bo'][seat] ?? '?';
+    expect(chosenLabel({ chosen: { color: 'R' } }, who)).toBe('chose red');
+    expect(chosenLabel({ chosen: { types: ['Elf', 'Goblin'] } }, who)).toBe('chose Elf and Goblin');
+    expect(chosenLabel({ chosen: { player: 1 } }, who)).toBe('chose Bo');
+    expect(chosenLabel({ chosen: { word: 'Dawn' } }, who)).toBe('chose Dawn');
+    expect(chosenLabel({ chosen: { name: 'Amber Idol' } }, who)).toBe('chose "Amber Idol"');
+    expect(chosenLabel({}, who)).toBeNull();
+    expect(chosenLabel({ chosen: {} }, who)).toBeNull();
   });
 });
 

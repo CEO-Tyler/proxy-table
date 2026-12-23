@@ -5,6 +5,7 @@
 // can see it, "a face-down card" when it is face down, and "a card" otherwise. It only ever
 // describes public events (events.visibleTo(event, null)); an event only some seats may know
 // about has no line at all.
+import { chosenWords, hasChoice, readChosen } from './chosen.js';
 import type { FixOp } from './actions.js';
 import type { LogModule } from './contracts.js';
 import type { EventOf, GameEvent } from './events.js';
@@ -172,6 +173,7 @@ function fixText(state: GameState, lib: CardLibrary, op: FixOp, who: (s: Seat) =
     case 'tap': return (op.tapped ? 'taps ' : 'untaps ') + obj(op.obj);
     case 'counters': return (op.delta >= 0 ? 'puts ' : 'removes ') + count(Math.abs(op.delta), op.kind + ' counter') + (op.delta >= 0 ? ' on ' : ' from ') + target(op.on);
     case 'damage': return 'sets the damage on ' + obj(op.obj) + ' to ' + op.set;
+    case 'choice': return hasChoice(readChosen(op.chosen)) ? 'sets what was chosen for ' + obj(op.obj) + ' to ' + chosenWords(readChosen(op.chosen), who) : 'clears what was chosen for ' + obj(op.obj);
     case 'pt': return (op.mode === 'add' ? 'gives ' + obj(op.obj) + ' ' + signed(op.power) + '/' + signed(op.toughness) : 'makes ' + obj(op.obj) + ' ' + op.power + '/' + op.toughness) + until(op.until);
     case 'keyword': return (op.grant ? 'gives ' + obj(op.obj) + ' ' : 'takes ' + op.kw + ' from ' + obj(op.obj)) + (op.grant ? op.kw : '') + until(op.until);
     case 'control': return 'gives ' + who(op.to) + ' control of ' + obj(op.obj) + until(op.until);

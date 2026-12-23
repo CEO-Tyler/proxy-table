@@ -66,7 +66,12 @@ export type KeywordId = Stage1Keyword | Stage4Keyword | (typeof MORE_KEYWORDS)[n
  * One ability of a card face (CR 113.3). conf is the confidence of the whole ability; why says,
  * for a person, what was not understood.
  */
-export type AbilityIR = { conf: Confidence; span: Span; why?: string } & (
+export type AbilityIR = { conf: Confidence; span: Span; why?: string;
+  /**
+   * An anchor word's ability ("• Dawn — ..." under "As ~ enters, choose Dawn or Dusk."): the
+   * permanent has it only while this is the word that was chosen for it (CR 614.12b, 607.2d; chosen.ts).
+   */
+  onlyIfWord?: string } & (
   /** A keyword ability (CR 702): "Flying", "Ward {2}" (cost), "Equip {3}" (cost), "Crew 2" (n), "Protection from red" (filter), "Partner with X" (arg). */
   | { kind: 'keyword'; kw: KeywordId; n?: number; cost?: CostIR; filter?: ObjectFilter; arg?: string }
   /** The body of an instant or sorcery (CR 113.3a). */
@@ -301,7 +306,9 @@ export type StepIR =
    * binding is its place in the list from 0; what the card does with the word is read as "if"
    * instructions about it that follow.
    */
-  | { op: 'chooseValue'; of: 'number' | 'word'; min?: number; max?: number; values?: number[]; options?: string[] }
+  | { op: 'chooseValue'; of: 'number' | 'word'; min?: number; max?: number; values?: number[]; options?: string[];
+      /** "When ~ enters, choose Dawn or Dusk.": the word is remembered on the source while it is still the permanent that entered (CR 607.2d, 400.7; chosen.ts). */
+      remember?: true }
   /** Any number of permanents and players with counters get one more of each kind they have. */
   | { op: 'proliferate' }                                                                 // CR 701.34
   | { op: 'goad'; what: Ref }                                                             // CR 701.15
@@ -326,7 +333,9 @@ export type StepIR =
       attacking?: true;
       /** Of what the reference names, only n the controller chooses as the effect resolves ("a creature card discarded this way", "up to three ...": upTo), CR 608.2d. */
       pick?: { n: Quantity; upTo?: true } }   // any other zone change
-  | { op: 'addMana'; choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; restriction?: SpendRestrictionIR;
+  | { op: 'addMana';
+      /** chosenColor: "one mana of the chosen color", the colour chosen for the source as it entered (CR 614.12); no mana while none was (CR 106.5). */
+      choices: ManaChoice[] | 'anyColor' | 'commanderIdentity' | 'chosenColor'; n: Quantity; restriction?: SpendRestrictionIR;
       /** "n mana in any combination of colors": each of the n is chosen on its own among the choices (CR 106.1). */
       combination?: true;
       /** "You don't lose this mana as steps and phases end" for the rest of the turn (CR 500.5). */
@@ -476,6 +485,8 @@ export type PlayerRef = 'you' | 'eachOpponent' | 'eachPlayer' | 'targetPlayer' |
   | 'thatPlayer'
   /** A player target restricted to opponents; the step's whoRef carries the requirement. */
   | 'targetOpponent'
+  /** "the chosen player": the player chosen for the source as it entered (CR 614.12, 607.2d); nobody when none was. */
+  | 'chosenPlayer'
   /** "each other opponent": every opponent but the player the event was about ('thatPlayer'). */
   | 'eachOtherOpponent'
   /** "~'s controller": who controls the source as the instruction runs; not "you" in an ability another player may activate (CR 602.2). */
@@ -546,6 +557,13 @@ export interface ObjectFilter {
   designation?: Designation;
   /** "that entered this turn": a permanent that came onto the battlefield this turn (CR 400.7: as the object it is now), from the turn's log. */
   enteredThisTurn?: true;
+  /**
+   * "of the chosen type", "of the chosen color", "with the chosen name": what was chosen for the
+   * source as it entered (CR 614.12, 607.2d; chosen.ts). With no such choice nothing fits.
+   */
+  chosenType?: true;
+  chosenColor?: true;
+  chosenName?: true;
   /** "creatures that attacked this turn": a permanent that was declared as an attacker this turn (CR 508.1), from the turn's log. */
   attackedThisTurn?: true;
 }
@@ -806,7 +824,9 @@ export type RuleModIR =
       /** Only that player's nth spell of the turn ("the first spell you cast each turn"). */
       nth?: number;
       /** On the spell itself: it changes only what that spell costs, from the stack (CR 113.6d). */
-      self?: true }
+      self?: true;
+      /** "Spells you cast that target the chosen player": only spells with the player chosen for the source among their targets (CR 601.2c, 614.12). */
+      targetsChosenPlayer?: true }
   /**
    * Something a player can't do (CR 101.2: "can't" beats "can"). filter: for cast, the spells; for
    * activate, the sources of the abilities. limitPerTurn: "can't cast more than one spell each
@@ -927,6 +947,13 @@ export type ReplacementOutcome =
   | { k: 'prevent'; n: Quantity | 'all' }              // CR 615
   | { k: 'change'; by: Quantity; times?: number }      // "that much plus 1", "twice that many"
   | { k: 'skip' }                                      // CR 614.10
+  /**
+   * "As ~ enters, choose a color" (a creature type, a card name, a player, an opponent, one of the
+   * anchor words in options), CR 614.12: its controller chooses as it enters and the choice stays
+   * with the permanent (GameObject.chosen, chosen.ts) for its other abilities (CR 607.2d). n: how
+   * many creature types ("choose two creature types"), one when absent.
+   */
+  | { k: 'chooseAsEnters'; of: 'color' | 'creatureType' | 'cardName' | 'player' | 'opponent' | 'word'; n?: number; options?: string[] }
   /** "If it would die, instead return it to the battlefield tapped": it comes back as a new object and never was in a graveyard (CR 614.6, 400.7). */
   | { k: 'returnInstead'; tapped?: true; counters?: { kind: string; n: number } }
   /** Tokens: "those tokens plus an additional 1/1 Soldier token" (CR 111.1, 614.1a). */

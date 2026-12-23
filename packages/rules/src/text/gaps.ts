@@ -317,8 +317,8 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'as-enters-choices',
-    what: 'A choice made as a permanent enters and remembered on it: a creature type, a colour, a named side ("choose Sun or Moon"), CR 614.12, 607.2d.',
-    example: 'As ~ enters, choose a creature type.',
+    what: 'Choices made as a permanent enters other than those text/enterChoice.ts reads (a colour, one or more creature types, a card name, a player, an opponent, anchor words whose every word labels a line): a number, a basic land type, a card type, a nonland card name, a choice that also says how it enters ("choose an opponent; it enters under their control"), and a mention of the choice in a condition, a cost or a replacement effect (CR 614.12, 607.2d).',
+    example: 'As ~ enters, choose a basic land type.',
     survey: 7,
     compiledAs: 'unread',
   },

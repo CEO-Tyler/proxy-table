@@ -1,6 +1,7 @@
 // Adding mana (CR 106).
 import type { Color } from '@proxytable/shared';
 import { makePrompt } from '../agenda.js';
+import { chosenFor } from '../chosen.js';
 import { clone } from '../clone.js';
 import { emit } from '../events.js';
 import type { StepIR } from '../ir.js';
@@ -20,6 +21,11 @@ export function mana(run: Run, step: Extract<StepIR, { op: 'addMana' }>, answers
   if (n === null) return MANUAL('Add the mana (the engine could not work out how much).');
   let options: ManaType[][];
   if (step.choices === 'anyColor') options = COLORS.map((c) => [c]);
+  else if (step.choices === 'chosenColor') {
+    // The colour chosen for the source as it entered (chosen.ts); with none chosen there is no mana to add (CR 106.5).
+    const color = chosenFor(state, run.self, run.st.sourceLki).color;
+    options = color === undefined ? [] : [[color]];
+  }
   else if (step.choices === 'commanderIdentity') {
     const colors = new Set<Color>();
     for (const card of Object.values(state.cards)) if (card.commander && card.owner === run.you) for (const c of findDef(run.lib, card.def)?.colorIdentity ?? []) colors.add(c);

@@ -1,0 +1,138 @@
+// What was chosen for a permanent as it entered the battlefield: "As ~ enters, choose a color" (a
+// creature type, a card name, a player, an opponent, one of two anchor words), CR 614.12.
+//
+// The choice is kept on the object itself (GameObject.chosen), under the keys of Chosen. It is
+// linked to that object alone (CR 607.2d): a new object has none (any zone change, CR 400.7), and
+// a copy does not copy it (CR 707.2: a choice is not a copiable value), it makes its own as it
+// enters. It is public. The other abilities of the card read it from here: "the chosen color",
+// "creatures of the chosen type", "the chosen player", and an anchor word's ability, which the
+// permanent has only while that word is the one chosen (CR 614.12b).
+//
+// This file is data only (no engine module is imported at run time but state.ts): the question
+// itself is enterChoice.ts.
+import type { Color } from '@proxytable/shared';
+import type { AbilityIR, ObjectFilter } from './ir.js';
+import type { Derived, GameObject, GameState, Json, ObjId, Seat } from './state.js';
+import { hasSubtype } from './state.js';
+
+/** The choices a permanent remembers. types: one or more creature types ("choose two creature types"). player: also a chosen opponent. */
+export interface Chosen { color?: Color; types?: string[]; player?: Seat; word?: string; name?: string }
+
+const COLORS5: readonly string[] = ['W', 'U', 'B', 'R', 'G'];
+const COLOR_WORDS: Readonly<Record<string, string>> = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green' };
+/** Bounds on what a choice may hold, so a fix or a typed answer cannot make the state absurd. */
+export const MAX_CHOSEN_TEXT = 100;
+export const MAX_CHOSEN_TYPES = 5;
+
+const text = (v: unknown): string | undefined => {
+  if (typeof v !== 'string') return undefined;
+  const t = v.replace(/\s+/g, ' ').trim();
+  return t !== '' && t.length <= MAX_CHOSEN_TEXT ? t : undefined;
+};
+
+/** A creature type as it is written: each word with a capital ("elf" is Elf, CR 205.3m). */
+export const typeWord = (v: string): string => v.replace(/\s+/g, ' ').trim().split(' ').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+
+/** A choice read from stored or sent data: only what is well formed is kept. */
+export function readChosen(raw: unknown): Chosen {
+  const out: Chosen = {};
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.color === 'string' && COLORS5.includes(r.color)) out.color = r.color as Color;
+  if (Array.isArray(r.types)) {
+    const types: string[] = [];
+    for (const x of r.types) {
+      const t = text(x);
+      if (t !== undefined && types.length < MAX_CHOSEN_TYPES && !types.some((y) => y.toLowerCase() === t.toLowerCase())) types.push(typeWord(t));
+    }
+    if (types.length > 0) out.types = types;
+  }
+  if (typeof r.player === 'number' && Number.isInteger(r.player) && r.player >= 0) out.player = r.player;
+  const word = text(r.word);
+  if (word !== undefined) out.word = word;
+  const name = text(r.name);
+  if (name !== undefined) out.name = name;
+  return out;
+}
+
+/** What was chosen for an object; nothing for an object that is gone. */
+export function chosenOf(obj: Pick<GameObject, 'chosen'> | Pick<Derived, 'chosen'> | null | undefined): Chosen {
+  return obj && obj.chosen ? readChosen(obj.chosen) : {};
+}
+
+export const hasChoice = (c: Chosen): boolean => Object.keys(c).length > 0;
+
+/** Stores a choice on a permanent, in place of what was there. */
+export function writeChosen(obj: GameObject, c: Chosen): void {
+  obj.chosen = { ...readChosen(c) } as Record<string, Json>;
+}
+
+/** Whether an ability exists for a permanent with this choice: every ability but an anchor word's whose word was not chosen (CR 614.12b). */
+export function wordHolds(a: AbilityIR, c: Chosen): boolean {
+  return a.onlyIfWord === undefined || (c.word !== undefined && c.word.toLowerCase() === a.onlyIfWord.toLowerCase());
+}
+
+/**
+ * The object's computed values with its choice: the abilities of an anchor word that was not
+ * chosen are left out (CR 614.12b), and the choice is noted so that last known information keeps
+ * it (CR 608.2h). characteristics.ts calls this on the copiable values, before the layers.
+ */
+export function applyChosen(d: Derived, obj: GameObject): void {
+  const anchored = d.abilities.some((a) => a.ir.onlyIfWord !== undefined);
+  if (!anchored && Object.keys(obj.chosen).length === 0) return;
+  const c = chosenOf(obj);
+  if (anchored) d.abilities = d.abilities.filter((a) => wordHolds(a.ir, c));
+  if (hasChoice(c)) d.chosen = { ...c } as Record<string, Json>;
+}
+
+/** True when a filter asks about a choice ("of the chosen type"). */
+export function asksChosen(f: ObjectFilter): boolean {
+  return f.chosenType !== undefined || f.chosenColor !== undefined || f.chosenName !== undefined;
+}
+
+/**
+ * The choice a filter said from source speaks of: the source's own while it is there, or the one it
+ * last had (lki, CR 608.2h). Nothing when neither is known: such a filter then fits nothing.
+ */
+export function chosenFor(state: GameState, source: ObjId | null, lki?: Pick<Derived, 'chosen'> | null): Chosen {
+  const now = source !== null ? state.objects[source] : undefined;
+  return now ? chosenOf(now) : chosenOf(lki ?? null);
+}
+
+/** Whether d passes the parts of f that ask about a choice. Nothing chosen: nothing fits, nothing is guessed. */
+export function chosenFits(f: ObjectFilter, d: Pick<Derived, 'subtypes' | 'colors' | 'name'>, c: Chosen): boolean {
+  if (f.chosenType && !(c.types ?? []).some((t) => hasSubtype(d, t))) return false;
+  if (f.chosenColor && !(c.color !== undefined && d.colors.includes(c.color))) return false;
+  if (f.chosenName && !(c.name !== undefined && d.name.toLowerCase() === c.name.toLowerCase())) return false;
+  return true;
+}
+
+/** What "one mana of the chosen color" can make for a permanent: its chosen colour, or nothing while none was chosen (CR 106.5). */
+export function manaOfChosen(d: Pick<Derived, 'chosen'>): string[][] {
+  const color = chosenOf(d).color;
+  return color === undefined ? [] : [[color]];
+}
+
+/** A choice in words, for the log and the card: "red", "Elf and Goblin", "Dawn", a player by who(). */
+export function chosenWords(c: Chosen, who: (seat: Seat) => string = (s) => 'player ' + (s + 1)): string {
+  const parts: string[] = [];
+  if (c.word !== undefined) parts.push(c.word);
+  if (c.color !== undefined) parts.push(COLOR_WORDS[c.color] ?? c.color);
+  if (c.types !== undefined) parts.push(c.types.join(' and '));
+  if (c.name !== undefined) parts.push('"' + c.name + '"');
+  if (c.player !== undefined) parts.push(who(c.player));
+  return parts.join(', ');
+}
+
+/** What is wrong with a choice a player sent (a fix): null when it is well formed. An empty choice clears. */
+export function chosenProblem(raw: unknown, seats: number): string | null {
+  const bad = 'That is not a choice a permanent can remember.';
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return bad;
+  const allowed = ['color', 'types', 'player', 'word', 'name'];
+  if (Object.keys(raw).some((k) => !allowed.includes(k))) return bad;
+  const c = readChosen(raw);
+  if (Object.keys(c).length !== Object.keys(raw).length) return bad;
+  if (Array.isArray((raw as { types?: unknown[] }).types) && (c.types ?? []).length !== (raw as { types: unknown[] }).types.length) return bad;
+  if (c.player !== undefined && c.player >= seats) return 'There is no such player.';
+  return null;
+}

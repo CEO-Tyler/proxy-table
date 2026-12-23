@@ -4,6 +4,7 @@
 // priority (CR 117.1); manaAbility needs priority or an open pay prompt (CR 605.3a); cancel is
 // for the player who is casting (CR 734.1); answer is for the seat a waiting prompt names; fix,
 // concede and setStops are for anyone at any time.
+import type { Chosen } from './chosen.js';
 import type { KeywordId } from './ir.js';
 import type { Answer } from './prompts.js';
 import type { CardKey, ManaType, ObjId, Seat, Step, StopPrefs, Target, TokenDef, ZoneName } from './state.js';
@@ -52,6 +53,8 @@ export type FixOp =
   | { op: 'tap'; obj: ObjId; tapped: boolean }
   /** Add (or with a negative delta remove) counters on a permanent or a player; poison is a player counter. */
   | { op: 'counters'; on: Target; kind: string; delta: number }
+  /** Set, change or (with nothing in it) clear what was chosen for a permanent as it entered ("choose a color", CR 614.12; chosen.ts). */
+  | { op: 'choice'; obj: ObjId; chosen: Chosen }
   /** Set the damage marked on a permanent. */
   | { op: 'damage'; obj: ObjId; set: number }
   /** Change power and toughness: add to them (layer 7c) or set them (layer 7b). */
