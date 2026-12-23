@@ -251,6 +251,8 @@ function abilityEffects(
       affected = { locked: [obj.attachedTo.obj] };
     } else continue;
     let modify = mod.modify;
+    // "You control enchanted creature" (CR 613.1b): the controller of the ability's source, whoever that is now.
+    if (modify.k === 'control') modify = { k: 'control', to: you };
     if (modify.k === 'addPT' || modify.k === 'setPT') {
       // CR 613.4: a number that depends on the game is worked out each time.
       const p = modify.power === null ? null : quantityPrinted(state, modify.power, everyone(), you, obj.id, undefined, lib);

@@ -11,6 +11,7 @@ import { ask, isWaiting, makePrompt, pushTask, takeAnswer } from './agenda.js';
 import * as casting from './casting.js';
 import { hashState, LOOP_HASH_OMIT } from './clone.js';
 import * as combat from './combat.js';
+import { settleControl } from './control.js';
 import type { ModuleName, PriorityModule } from './contracts.js';
 import { TASK_OWNER } from './contracts.js';
 import * as costs from './costs.js';
@@ -76,6 +77,8 @@ export const advance: PriorityModule['advance'] = (state, lib) => {
       seen.clear();
     }
 
+    // A permanent whose controller changed leaves combat and is summoning sick (control.ts).
+    settleControl(state, lib);
     const next = state.agenda.pop();
     if (next !== undefined) {
       dispatch(state, lib, next);

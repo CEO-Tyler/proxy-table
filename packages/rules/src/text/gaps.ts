@@ -100,6 +100,12 @@
 // you", a pool's token card made by its name alone, a token "attached to target creature", "tapped
 // and attacking defending player", a token of no colour ("a 5/5 Dragon token"), "If you do" after
 // an exile, "the mana value of the exiled creature", "~ also gains" and "They gain".
+// Also closed, with control (control.ts, grammar/control.ts): "gain control of ... until ~ leaves
+// the battlefield", "for as long as you control ~" ending when the source changes hands too,
+// "exchange control of A and B" and "of two target creatures" (all or nothing, CR 701.12),
+// "target opponent gains control of ...", the Aura's "You control enchanted creature", "return it
+// to the battlefield under their control" after "choose an opponent", and "As ~ enters, choose an
+// opponent, ~ enters under their control".
 // Also closed, with layers 4 to 7 (grammar/become.ts): "becomes a 2/2 red and white Clown creature
 // until end of turn. It's still a land.", "loses all abilities and becomes a green Elk creature
 // with base power and toughness 3/3", "becomes a black Zombie in addition to its other colors and
@@ -309,10 +315,10 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'control-changes',
-    what: 'Gaining control for a duration tied to something, exchanging control, and giving control away (CR 701.12, 720).',
-    example: 'Exchange control of two target creatures.',
-    survey: 8,
-    compiledAs: 'unread',
+    what: 'Gaining control of one permanent of each opponent at once, with a target for each player (CR 115.1, 613.1b). Closed: control until the source leaves, exchanges, giving control away, an Aura that gives control, entering under a chosen opponent.',
+    example: 'For each opponent, gain control of up to one target creature that player controls.',
+    survey: 1,
+    compiledAs: 'partial: manual step',
     spell: true,
   },
   {

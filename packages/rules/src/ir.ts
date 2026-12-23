@@ -260,7 +260,14 @@ export type StepIR =
   | { op: 'grant'; what: Ref; abilities: AbilityIR[]; dur: Duration;
       /** "gains your choice of flying, vigilance, or lifelink": one of abilities, chosen by the controller as the instruction runs (CR 608.2d). */
       oneOf?: true }
-  | { op: 'control'; what: Ref; dur: Duration }
+  | { op: 'control'; what: Ref; dur: Duration;
+      /** "Target opponent gains control of ...", "that player gains control of it": who gains control; you, when absent. whoRef as for draw. */
+      who?: PlayerRef; whoRef?: Ref }
+  /**
+   * "Exchange control of A and B" (CR 701.12): both change controller or neither does. Without b,
+   * a names exactly two permanents ("two target creatures").
+   */
+  | { op: 'exchangeControl'; a: Ref; b?: Ref }
   /**
    * What permanents are is changed for a while (CR 611.2, 613.1d-f, 613.4): "becomes a 3/3 Golem
    * artifact creature until end of turn", "loses all abilities", "has base power and toughness
@@ -960,6 +967,8 @@ export type ReplacementOutcome =
   | { k: 'also'; token: TokenSpec; n: Quantity }
   /** "would scry, that player instead loses 2 life": these instructions take the event's place; "that player" is the player of the event. */
   | { k: 'instead'; effect: EffectIR }
+  /** "As ~ enters, choose an opponent. ~ enters under their control" (CR 110.2, 614.12): its controller chooses as it enters (control.ts). */
+  | { k: 'entersUnder'; who: 'chosenOpponent' }
   | { k: 'manual'; text: string };
 
 /** unless: the replacement does not apply while this holds ("enters tapped unless you control ...", CR 614.1c). */
@@ -1012,7 +1021,12 @@ export type Duration = 'untilEOT' | 'untilYourNextTurn' | 'whileSource' | 'perma
    * ends with that turn's "until end of turn" effects, CR 514.2), or until their next end step or
    * upkeep begins (this turn's when it is still to come).
    */
-  | 'untilEndOfYourNextTurn' | 'untilYourNextEndStep' | 'untilYourNextUpkeep';
+  | 'untilEndOfYourNextTurn' | 'untilYourNextEndStep' | 'untilYourNextUpkeep'
+  /**
+   * "For as long as you control ~" (CR 611.2b): as whileSource ("until ~ leaves the battlefield"),
+   * and it also ends when another player gains control of the source (ContinuousEffect.youControl).
+   */
+  | 'whileYouControlSource';
 
 // ---------------------------------------------------------------------------------------------
 // Small builders for IR supplied as data (Stage 1 cards, intrinsic abilities, tests)

@@ -13,6 +13,7 @@ import { chars, controllerOf } from './characteristics.js';
 import { chosenProblem, writeChosen } from './chosen.js';
 import { clone, findNonJson } from './clone.js';
 import { defenderFor, removeFromCombat } from './combat.js';
+import { noteController } from './control.js';
 import { dropExtraPhases, dropExtraTurns, phaseWords, seatWord } from './turnOrder.js';
 import type { FixModule, Outcome, Refusal } from './contracts.js';
 import { emit } from './events.js';
@@ -468,6 +469,7 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
         removeFromCombat(state, obj.id);
       }
       if (from !== op.to) emit(state, 'public', { k: 'control', obj: obj.id, from, to: op.to });
+      noteController(state, lib, obj);   // said and done here: control.settleControl has nothing to add
       return;
     }
     case 'attach': {

@@ -25,6 +25,7 @@ import { poolToken, tokenPhrase } from './token.js';
 import { ifYouDid, joinTokenFollowers } from './namedTokens.js';
 import { zoneMoves } from './zoneMove.js';
 import { moreClauses } from './others.js';
+import { controlClauses } from './control.js';
 import { castClauses, castPermission, castsAcross } from './casts.js';
 import { subjectClauses } from './subjects.js';
 import { eachPlayerClauses, toldBefore } from './eachPlayer.js';
@@ -389,6 +390,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   map(seq(objectRef, lit('becomes tapped')), ([what]) => one({ op: 'tap', what })),
   zoneMoves, sacrifice, fight, control, search, shuffle, attach, goad, playerSacrifices, oneShotRule, transform, choices,
   ...moreClauses,
+  ...controlClauses,
   ...castClauses,
   ...laterClauses,
   // "~ also gains ...", "They gain ..." (subjects.ts).

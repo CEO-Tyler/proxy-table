@@ -16,6 +16,7 @@ import { granted } from './effect.js';
 import { filterPhrase, sortFilter } from './filter.js';
 import { count } from './quantity.js';
 import { xPump } from './staticMore.js';
+import { controlStatic, entersUnder } from './control.js';
 import { castOnly } from './activateOnly.js';
 import { combatChange, combatStatic, otherThan } from './combatRules.js';
 import { becomeChange } from './become.js';
@@ -155,7 +156,7 @@ const ruleChange: P<StaticRead> = alt<P<StaticRead>[]>(
   ...castStatics,   // "as though they had flash", "look at the top card of your library any time" (grammar/casts.ts)
 );
 
-export const staticAbility: P<StaticRead> = longest(alt(affectedChanges, ruleChange, combatStatic(affected), xPump), lazy(() => playerRuleStatic as P<StaticRead>), lazy(() => costChangeStatic as P<StaticRead>), lazy(() => skipStatic as P<StaticRead>));
+export const staticAbility: P<StaticRead> = longest(alt(affectedChanges, ruleChange, combatStatic(affected), xPump, controlStatic), lazy(() => playerRuleStatic as P<StaticRead>), lazy(() => costChangeStatic as P<StaticRead>), lazy(() => skipStatic as P<StaticRead>));
 
 /**
  * Rules about casting the card itself, which an instant or sorcery can have too: "~ can't be
@@ -194,6 +195,7 @@ export const entersReplacement: P<ReplacementIR[]> = alt<P<ReplacementIR[]>[]>(
     [{ event: 'enter', match: { what: 'self' }, apply: { k: 'entersWithCounters', kind, n } }]),
   // "Instead" in general: zone changes, tokens, counters, damage, life, cards (grammar/replacement.ts).
   lazy(() => generalReplacement),
+  lazy(() => entersUnder),   // "As ~ enters, choose an opponent, ~ enters under their control" (grammar/control.ts)
 );
 
 /** "~ enters tapped unless ...": the condition has no place in ReplacementIR (see gaps.ts). */

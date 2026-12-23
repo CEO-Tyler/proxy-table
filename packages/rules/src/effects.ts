@@ -34,7 +34,8 @@ import { describe } from './effects/context.js';
 import { byHand } from './effects/byHand.js';
 import { draw, mill, shuffle, impulse, discard, scry, search, dig } from './effects/cards.js';
 import { destroy, exile, sacrifice, playerSacrifices, returnToHand, move } from './effects/zones.js';
-import { tapOrUntap, pump, grant, control, goad, rule, transform, attachStep } from './effects/permanents.js';
+import { tapOrUntap, pump, grant, goad, rule, transform, attachStep } from './effects/permanents.js';
+import { control, exchangeControl } from './effects/control.js';
 import { become } from './effects/become.js';
 import { counters, proliferate } from './effects/counters.js';
 import { makeTokens } from './effects/tokens.js';
@@ -198,6 +199,7 @@ const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   pump,
   grant,
   control,
+  exchangeControl,
   become,
   fight,
   goad,
