@@ -58,6 +58,9 @@ export const KEYWORDS: KeywordsModule['KEYWORDS'] = {
   renown: info('renown', 'Renown', '702.112', 4, 'number'),
   vanishing: info('vanishing', 'Vanishing', '702.63', 4, 'number'),
   kicker: info('kicker', 'Kicker', '702.33', 4, 'cost'),
+  // Alternative costs with a condition (castWays.ts).
+  spectacle: info('spectacle', 'Spectacle', '702.137', 4, 'cost'),
+  escape: info('escape', 'Escape', '702.138', 4, 'cost'),
 };
 
 const squash = (text: string): string => text.toLowerCase().replace(/[^a-z]/g, '');

@@ -574,7 +574,10 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       const rest = s.rest === 'bottom' ? 'the rest on the bottom of your library' + (s.random ? ' in a random order' : '') : s.rest === 'graveyard' ? 'the rest into your graveyard' : 'the rest on top of your library';
       return one(top + ', ' + pick + ' and ' + rest);
     }
-    case 'impulse': return one('exile the top ' + (s.n === 1 ? 'card' : cardsText(s.n)) + ' of your library, you may play ' + (s.n === 1 ? 'it' : 'them') + (s.dur === 'untilEOT' ? ' this turn' : s.dur === 'untilYourNextTurn' ? ' until your next turn' : ' until the end of your next turn'));
+    case 'impulse': return one('exile the top ' + (s.n === 1 ? 'card' : cardsText(s.n)) + ' of your library, you may play ' + (s.n === 1 ? 'it' : 'them') + (s.dur === 'untilEOT' ? ' this turn' : s.dur === 'untilYourNextTurn' ? ' until your next turn' : ' until the end of your next turn')
+      + (s.free ? ' without paying ' + (s.n === 1 ? 'its mana cost' : 'their mana costs') : '') + (s.less ? ', and spells you cast this way cost ' + s.less.map(symbolText).join('') + ' less to cast' : ''));
+    case 'mayCast': return one('you may ' + (s.play ? 'play ' : 'cast ') + refText(s.what) + (s.dur === 'untilEOT' ? ' this turn' : s.dur === 'untilYourNextTurn' ? ' until your next turn' : s.dur === 'untilEndOfYourNextTurn' ? ' until the end of your next turn' : ' for as long as it remains exiled') + (s.free ? ' without paying its mana cost' : ''));
+    case 'castNow': return one((s.optional ? 'you may cast ' : 'cast ') + refText(s.what) + (s.free ? ' without paying its mana cost' : ''));
     case 'rule': {
       const words = { cantBlock: "can't block", cantAttack: "can't attack", cantBeBlocked: "can't be blocked", mustAttack: 'attacks if able', doesntUntap: "doesn't untap", cantActivate: "can't have its activated abilities activated" }[s.rule];
       return one(refText(s.what) + ' ' + words + (s.dur === 'nextUntap' ? " during its controller's next untap step" : s.dur === 'untilEOT' ? ' this turn' : durText(s.dur)));
@@ -758,6 +761,7 @@ export function conditionText(c: ConditionIR): string {
     case 'dealtThisWay': return (c.who === 'you' ? 'you were' : c.who === 'anOpponent' ? 'an opponent was' : 'a player was') + ' dealt ' + c.n[1] + ' or more damage this way';
     case 'spentFrom': return 'you spent mana from ' + aFilter(c.filter) + (c.of === 'this' ? ' to activate this ability' : ' to cast it');
     case 'kicked': return '~ was kicked';
+    case 'escaped': return '~ escaped';
     case 'couldNot': return "you can't";
     case 'unpaid': return "they don't";
     case 'forPlayer': {
@@ -977,11 +981,14 @@ function ruleText(r: Extract<StaticIR, { rule: unknown }>['rule']): string {
       return r.exceptCombatDamage ? "Your life total can't be reduced by sources other than combat damage" : "Your life total can't change";
     case 'castFrom':
       if (r.cards.nameIsSelf) return 'You may cast ~ from your ' + r.zone;
-      if (r.zone === 'library') return 'You may cast ' + filterText({ ...r.cards, zone: 'stack' }, true) + ' from the top of your library';
+      if (r.zone === 'library') return 'You may ' + (r.play ? 'play ' + filterText(r.cards, true) : 'cast ' + filterText({ ...r.cards, zone: 'stack' }, true)) + ' from the top of your library';
       return 'You may play ' + filterText(r.cards, true) + ' from your ' + r.zone;
     case 'manual': return r.text;
     case 'cantBeCountered': return "~ can't be countered";
-    case 'additionalCost': return 'As an additional cost to cast ~, ' + costText(r.cost).replace(/^[A-Z]/, (ch) => ch.toLowerCase());
+    case 'additionalCost': return 'As an additional cost to cast ~, ' + (r.optional ? 'you may ' : '') + costText(r.cost).replace(/^[A-Z]/, (ch) => ch.toLowerCase());
+    case 'flashFor': return 'You may cast ' + filterText({ ...r.spells, zone: 'stack' }, true) + ' as though they had flash';
+    case 'lookAtTop': return 'You may look at the top card of your library any time';
+    case 'altCost': return 'You may cast ~ ' + (r.from ? 'from your ' + r.from + ' ' : '') + 'for ' + costText(r.cost) + (r.cond ? ' if ' + conditionText(r.cond) : '');
     case 'castOnlyIf': return 'Cast ~ only ' + [...(r.during ? ['during ' + duringText(r.during)] : []), ...(r.cond ? [onlyIfText(r.cond)] : [])].join(' and only ');
     default: return r.k;
   }

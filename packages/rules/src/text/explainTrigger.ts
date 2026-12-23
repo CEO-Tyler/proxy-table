@@ -13,10 +13,11 @@ export interface Words {
 const ZONE: Record<string, string> = { exile: 'exile', hand: 'hand', graveyard: 'graveyard', library: 'library', battlefield: 'the battlefield', stack: 'the stack', command: 'the command zone' };
 
 function fromText(w: TriggerIR): string {
-  if (!w.from || w.from.length === 0) return '';
+  const way = w.thisWay ? ' this way' : '';
+  if (!w.from || w.from.length === 0) return way;
   const z = w.from[0] as string;
-  if (z === 'exile' || z === 'battlefield') return ' from ' + (ZONE[z] ?? z);
-  return ' from ' + (w.fromWhose === 'your' ? 'your ' : 'a ') + (ZONE[z] ?? z);
+  if (z === 'exile' || z === 'battlefield') return ' from ' + (ZONE[z] ?? z) + way;
+  return ' from ' + (w.fromWhose === 'your' ? 'your ' : 'a ') + (ZONE[z] ?? z) + way;
 }
 
 const count = (n: [string, number]): string => n[1] + (n[0] === '<=' ? ' or fewer' : ' or more');

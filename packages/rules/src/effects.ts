@@ -49,6 +49,7 @@ import { combatRule, becomeBlocked } from './effects/combat.js';
 import { designate } from './effects/designations.js';
 import { endLooks, look, revealUntil } from './effects/looks.js';
 import { endTurn, extraPhase, extraTurn, removeFromCombat, skip } from './effects/turns.js';
+import { castNow, mayCast } from './effects/casts.js';
 import { replace } from './effects/replace.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -225,6 +226,8 @@ const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   look,
   revealUntil,
   extraTurn, extraPhase, endTurn, endCombat: endTurn, _endTurn: endTurn, skip, removeFromCombat,
+  mayCast,
+  castNow,
   replace,
 };
 
