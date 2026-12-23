@@ -11,6 +11,7 @@ import { downloadUrl, parseManifest, planSummary, planSync, type Manifest } from
 import { MANIFEST_URL } from './config.js';
 import { appDisk, dirHandle, type Disk } from './disk.js';
 import { parseHosts } from './hosts.js';
+import { chooseLibrary, chosenLibrary, libraryLocation, rememberLibrary } from './library.js';
 import { migrateFrom } from './migrate.js';
 import { applyPlan, readState, type SyncState } from './syncRun.js';
 
@@ -54,10 +55,18 @@ export function prepareLibrary(root: HTMLElement, options: { rejoining?: string 
     const skip = h('button.ptl-btn', { type: 'button', hidden: true }, 'Not now');
     const retry = h('button.ptl-btn.primary', { type: 'button', hidden: true }, 'Try again');
     const other = h('button.ptl-btn', { type: 'button', hidden: true }, 'Use a Cockatrice folder instead');
+    const where = h('span');
+    const move = h('button.ptl-btn', { type: 'button' }, 'Change folder…');
+    const home = h('button.ptl-btn', { type: 'button', hidden: true }, "Use the app's own folder");
+    const place = h('p.ptl-hint', { hidden: true }, 'Cards are kept in ', where, ' ', move, ' ', home);
     const input = h('input', { type: 'file', hidden: true, multiple: true });
     input.setAttribute('webkitdirectory', '');
     const buttons = [download, migrate, skip, retry, other];
-    const show = (...shown: HTMLButtonElement[]): void => buttons.forEach((b) => (b.hidden = !shown.includes(b)));
+    // The folder can be changed while the screen is waiting for the player, never in the middle of a download.
+    const show = (...shown: HTMLButtonElement[]): void => {
+      buttons.forEach((b) => (b.hidden = !shown.includes(b)));
+      place.hidden = shown.length === 0;
+    };
     const say = (text: string, more = ''): void => {
       setText(line, text);
       setText(detail, more);
@@ -81,6 +90,7 @@ export function prepareLibrary(root: HTMLElement, options: { rejoining?: string 
           barBox,
           detail,
           h('div.ptl-actions.stack', null, download, migrate, skip, retry, other),
+          place,
           status,
           input,
         ),
@@ -125,6 +135,11 @@ export function prepareLibrary(root: HTMLElement, options: { rejoining?: string 
     const check = async (): Promise<void> => {
       show();
       say("Checking the group's card folder…");
+      home.hidden = chosenLibrary() === null;
+      void libraryLocation().then(
+        (path) => setText(where, path),
+        () => setText(where, 'a folder that could not be named'),
+      );
       try {
         disk = await appDisk();
         state = await readState(disk);
@@ -153,6 +168,16 @@ export function prepareLibrary(root: HTMLElement, options: { rejoining?: string 
       show(...(hasCards ? [download, skip] : [download, migrate, other]));
     };
 
+    move.addEventListener('click', () => {
+      chooseLibrary().then(
+        (picked) => (picked === null ? undefined : void check()),
+        (error: unknown) => say('That folder could not be chosen.', describe(error)),
+      );
+    });
+    home.addEventListener('click', () => {
+      rememberLibrary(null);
+      void check();
+    });
     download.addEventListener('click', () => void run());
     skip.addEventListener('click', () => void load());
     retry.addEventListener('click', () => void (manifest && retry.textContent !== 'Try again' ? run() : check()));
@@ -186,4 +211,21 @@ export function prepareLibrary(root: HTMLElement, options: { rejoining?: string 
 
     void check();
   });
+}
+
+/** For the home screen: where the cards are kept, and a button to keep them somewhere else (the app then starts over from that folder). */
+export function libraryRow(): HTMLElement {
+  const where = h('span');
+  const change = h('button.ptl-btn', { type: 'button' }, 'Change folder…');
+  void libraryLocation().then(
+    (path) => setText(where, path),
+    () => setText(where, 'a folder that could not be named'),
+  );
+  change.addEventListener('click', () => {
+    chooseLibrary().then(
+      (picked) => (picked === null ? undefined : location.reload()),
+      () => undefined,
+    );
+  });
+  return h('p.ptl-head-note', null, 'Cards are kept in ', where, ' ', change);
 }

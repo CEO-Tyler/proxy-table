@@ -37,6 +37,8 @@ export interface LobbyServices {
   onDeckEditor?: () => void;
   /** Whether this is the desktop app, which must ask where the game server is. Default: found out from the page. */
   desktop?: boolean;
+  /** More of the desktop app's own settings for the home screen (where its cards are kept); a new one is asked for each time the screen is drawn. */
+  homeExtra?: () => HTMLElement;
 }
 
 export interface Lobby {
@@ -47,7 +49,7 @@ export interface Lobby {
 /** How a room is entered. */
 type Entry = { how: 'create'; mode: RoomSummary['mode']; roomName: string } | { how: 'join'; room: string; roomName: string } | { how: 'watch'; room: string; roomName: string };
 
-export function enterLobby({ root, index, overrides, onDeckEditor, desktop = isDesktopApp() }: LobbyServices): Lobby {
+export function enterLobby({ root, index, overrides, onDeckEditor, desktop = isDesktopApp(), homeExtra }: LobbyServices): Lobby {
   const seats = createSeatStore();
   const preferences = browserStrings('localStorage');
   const prefer = (key: string, value: string): void => {
@@ -149,6 +151,7 @@ export function enterLobby({ root, index, overrides, onDeckEditor, desktop = isD
       h('div.ptl-field', null, h('label', { htmlFor: 'ptl-server' }, 'Game server'), input),
       h('button.ptl-btn', { type: 'submit' }, 'Connect'),
       note,
+      homeExtra?.() ?? null,
     );
   }
 

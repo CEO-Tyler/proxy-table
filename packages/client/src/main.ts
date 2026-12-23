@@ -52,7 +52,13 @@ export async function startApp(root: HTMLElement): Promise<void> {
   const overrides = await Overrides.load(defaultStore());
   const rejoining = createSeatStore().session()?.room;
   // The desktop app keeps its own card folder, kept up to date from the group's shared one; a browser reads the player's Cockatrice folder.
-  const index = isDesktopApp() ? await (await import('./desktop/startScreen.js')).prepareLibrary(root, { rejoining }) : await loadFromFolder(root, { rejoining });
+  if (isDesktopApp()) {
+    const desktop = await import('./desktop/startScreen.js');
+    const index = await desktop.prepareLibrary(root, { rejoining });
+    enterLobby({ root, index, overrides, onDeckEditor: deckEditorOpener(index), homeExtra: desktop.libraryRow });
+    return;
+  }
+  const index = await loadFromFolder(root, { rejoining });
   enterLobby({ root, index, overrides, onDeckEditor: deckEditorOpener(index) });
 }
 

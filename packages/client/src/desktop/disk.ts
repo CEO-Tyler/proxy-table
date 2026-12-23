@@ -2,6 +2,7 @@
 // folder (customsets/, pics/CUSTOM/<set>/, decks/, cards.xml, tokens.xml), so the same loader reads
 // it and Cockatrice itself could be pointed at it. Paths here use "/" and are inside that folder.
 import type { DirHandleLike, FileHandleLike } from '../fs/cockatriceFolder.js';
+import { chosenLibrary, pathIn } from './library.js';
 
 export interface Disk {
   /** The entries of a folder ('' is the card folder itself); none when it does not exist. */
@@ -68,11 +69,15 @@ export function memoryDisk(files: Record<string, Uint8Array> = {}): Disk & { fil
   };
 }
 
-/** The real folder: "library" under the app's local data folder (on Windows, in %LOCALAPPDATA%). */
+/**
+ * The real folder: the one the player chose (library.ts), or "library" under the app's local data
+ * folder (on Windows, in %LOCALAPPDATA%).
+ */
 export async function appDisk(): Promise<Disk> {
   const fs = await import('@tauri-apps/plugin-fs');
-  const base = { baseDir: fs.BaseDirectory.AppLocalData };
-  const at = (path: string): string => join('library', path);
+  const chosen = chosenLibrary();
+  const base = chosen === null ? { baseDir: fs.BaseDirectory.AppLocalData } : {};
+  const at = (path: string): string => (chosen === null ? join('library', path) : pathIn(chosen, path));
   return {
     async list(dir) {
       try {
@@ -86,7 +91,7 @@ export async function appDisk(): Promise<Disk> {
       return { bytes, modified: info.mtime?.getTime() ?? 0 };
     },
     async write(path, bytes) {
-      const parent = at(path).split('/').slice(0, -1).join('/');
+      const parent = at(path).replace(/[\\/][^\\/]*$/, '');
       await fs.mkdir(parent, { ...base, recursive: true });
       await fs.writeFile(at(path), bytes, base);
     },
