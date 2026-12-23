@@ -411,6 +411,34 @@ export type StepIR =
    * this turn". The players are those who names as the effect resolves; the rule's own who is the same word.
    */
   | { op: 'playerRule'; who: PlayerRef; whoRef?: Ref; rule: PlayerRuleIR; dur: Duration }
+  /**
+   * "Take an extra turn after this one" (CR 500.7): each player of who gets n (1 when absent) extra
+   * turns directly after the turn being played; the most recently made is taken first. atEndStep:
+   * "At the beginning of that turn's end step, ...", a delayed trigger for that turn only (CR 603.7);
+   * it is gone with the turn when the turn is skipped or has no end step.
+   */
+  | { op: 'extraTurn'; who: PlayerRef; whoRef?: Ref; n?: number; atEndStep?: EffectIR }
+  /**
+   * "After this phase, there is an additional combat phase [followed by an additional main phase]"
+   * (CR 500.8): the phases come directly after the phase being played, in this order. An additional
+   * main phase is a postcombat one (CR 505.1a). untap: "untap it after this phase and there is an
+   * additional combat phase", what untaps as the first of them begins.
+   */
+  | { op: 'extraPhase'; phases: ('combat' | 'main')[]; untap?: Ref }
+  /**
+   * "End the turn" and "end the combat phase" (CR 725.1, 725.2): the stack is exiled, combat is left
+   * and the game goes straight to the cleanup step, or to the phase after combat. What the same
+   * effect says after it is carried out first; ending is the last thing the effect does.
+   */
+  | { op: 'endTurn' | 'endCombat' }
+  /**
+   * "Target player skips their next turn", "skip your next draw step" (CR 500.11, 614.10): the next
+   * n (1 when absent) such turns, steps or phases of each player of who do not happen. thisTurn:
+   * "skips their next combat phase this turn", gone when this turn is over.
+   */
+  | { op: 'skip'; who: PlayerRef; whoRef?: Ref; unit: SkipWhat; n?: number; thisTurn?: true }
+  /** "Remove target creature from combat" (CR 506.4): it stops attacking, blocking, being blocked. */
+  | { op: 'removeFromCombat'; what: Ref }
   /** One step the compiler could not read inside an otherwise read ability: makes it 'partial'. */
   | { op: 'manual'; text: string };
 export type StepOp = StepIR['op'];
@@ -518,6 +546,8 @@ export interface ObjectFilter {
   designation?: Designation;
   /** "that entered this turn": a permanent that came onto the battlefield this turn (CR 400.7: as the object it is now), from the turn's log. */
   enteredThisTurn?: true;
+  /** "creatures that attacked this turn": a permanent that was declared as an attacker this turn (CR 508.1), from the turn's log. */
+  attackedThisTurn?: true;
 }
 
 /** A number an instruction uses, fixed when the instruction runs (CR 608.2h) unless it sits in a static ability. */
@@ -801,6 +831,8 @@ export type RuleModIR =
    */
   | { k: 'lifeCantChange'; who: PlayerRef; only?: 'gain' | 'lose'; exceptCombatDamage?: true }
   | { k: 'maxHandSize'; who: PlayerRef; n: number | null }                              // CR 402.2; null is no maximum
+  /** "Skip your draw step", "players skip their untap steps" (CR 500.11, 614.10): each such step or phase of those players does not happen. */
+  | { k: 'skip'; who: PlayerRef; what: Exclude<SkipWhat, 'turn'> }
   /**
    * "You may cast creature spells from the top of your library", "you may play lands from your
    * graveyard" (CR 601.2a, 601.3, 305.1): zone 'library' is its top card only. play: "play", so a
@@ -826,6 +858,9 @@ export type RuleModIR =
    */
   | { k: 'castOnlyIf'; cond?: ConditionIR; during?: Step[] }
   | { k: 'manual'; text: string };
+
+/** What a player can be made to skip (CR 500.11): a turn, a step of the beginning phase, or the combat phase. */
+export type SkipWhat = 'turn' | 'untap' | 'upkeep' | 'draw' | 'combat';
 
 /** The rule changes that are about players; a resolving effect can make one for a while (StepIR playerRule). */
 export type PlayerRuleIR = Extract<RuleModIR, { k: 'playerCant' | 'lifeCantChange' | 'extraLandDrops' | 'costChange' }>;

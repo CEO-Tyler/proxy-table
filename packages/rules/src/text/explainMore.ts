@@ -38,6 +38,7 @@ export function moreSuffixes(f: ObjectFilter, many: boolean, refText: (r: Ref) =
   }
   if (f.notRef) out.push('other than ' + refText(f.notRef));
   if (f.enteredThisTurn) out.push('that entered this turn');
+  if (f.attackedThisTurn) out.push('that attacked this turn');
   // "a token that's a Food or an artifact" (grammar/eachPlayer.ts).
   const nounOf = (g: ObjectFilter): string => (Object.keys(g).every((k) => k === 'subtypes' || k === 'types') ? [...(g.subtypes ?? []), ...(g.types ?? [])].join(' ') : '');
   if (f.anyOf && f.anyOf.every((g) => nounOf(g) !== '')) {

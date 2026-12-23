@@ -20,6 +20,8 @@ const eager = (p: Prompt): Answer | undefined => {
 const ELSEWHERE: Record<string, string> = {
   Denial: 'counters a spell: needs one on the stack (stack tests)',
   Hold: 'prevents combat damage to and by a creature: a shield with nothing to stop is still an effect, but it needs combat to be seen',
+  Dusk: 'ends the turn: the spell is exiled with the stack (CR 725.1b), so the log has no "resolves" line for it (turnsPlay.test.ts)',
+  Recall: 'ends the combat phase: outside a combat phase it does nothing (CR 725.2g; turnsPlay.test.ts)',
 };
 
 const cards = textCards(0);

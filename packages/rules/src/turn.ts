@@ -17,7 +17,11 @@ import { drawCards } from './playerRules.js';
 import { givePriority } from './priority.js';
 import { performSBAs } from './sba.js';
 import type { EffectDuration, GameState, Seat, Step, TaskOf } from './state.js';
-import { findObject, isPlaying, makeCombat, makeMoveRequest, nextSeat, objectsIn, playerOf, STEPS, task, untapOrUnstun, zoneList } from './state.js';
+import { findObject, isPlaying, makeCombat, makeMoveRequest, nextSeat, objectsIn, phaseOf, playerOf, STEPS, task, untapOrUnstun, zoneList } from './state.js';
+import type { ExtraTurnRider } from './state.js';
+import type { SkipWhat } from './ir.js';
+import { newId } from './rng.js';
+import { dropExtraPhases, phaseWords, seatWord, SKIP_WORDS, takeExtraTurn, takeSkip } from './turnOrder.js';
 import { laterEnds } from './later.js';
 import { hasRule, maxHandSize, ruleBoard } from './rules.js';
 import { collect } from './triggers.js';
@@ -140,7 +144,7 @@ export const nextStep: TurnModule['nextStep'] = (state, lib) => {
         t.extraCleanup = false;
         enterStep(state, 'cleanup');
       } else {
-        beginNextTurn(state);
+        beginNextTurn(state, lib);
       }
       return;
     case 'declareAttackers':
@@ -159,15 +163,86 @@ export const nextStep: TurnModule['nextStep'] = (state, lib) => {
       t.combat = null;
       // "this combat" rules of resolved effects end with it (CR 611.2a).
       keepCombatRules(state, (e) => !e.combat);
-      enterStep(state, 'main2');
+      leavePhase(state, lib, 'main2');
       return;
     default: {
       const next = STEPS[STEPS.indexOf(ending) + 1];
       if (next === undefined) throw new Error('no step follows ' + ending);
-      enterStep(state, next);
+      if (phaseOf(next) !== phaseOf(ending)) leavePhase(state, lib, next);
+      else goTo(state, lib, next);
     }
   }
 };
+
+/**
+ * The phase being played is over (CR 500.8): the extra phase made most recently comes next; with
+ * none waiting the turn goes on where it would have, which after an extra phase is the step kept
+ * when the first of them began. An extra main phase is a postcombat one (CR 505.1a).
+ */
+function leavePhase(state: GameState, lib: CardLibrary, normalNext: Step): void {
+  const t = state.turn;
+  const resume = t.extraPhase ? t.extraPhase.resume : normalNext;
+  const extra = t.extraPhases?.shift();
+  if (t.extraPhases && t.extraPhases.length === 0) delete t.extraPhases;
+  if (extra === undefined) {
+    delete t.extraPhase;
+    goTo(state, lib, resume);
+    return;
+  }
+  t.extraPhase = { resume };
+  emit(state, 'public', { k: 'note', text: capital(phaseWords([extra])) + ' begins.' });
+  for (const id of extra.untap ?? []) {
+    const obj = findObject(state, id);
+    if (!obj || obj.zone !== 'battlefield' || !obj.status.tapped) continue;
+    obj.status.tapped = false;
+    emit(state, 'public', { k: 'untap', obj: id });
+  }
+  goTo(state, lib, extra.phase === 'combat' ? 'beginCombat' : 'main2');
+}
+
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** What skipping is asked about as a step would begin; the combat phase only as it begins (CR 614.10: once begun it is not skipped). */
+const SKIPPED_AT: Partial<Record<Step, Exclude<SkipWhat, 'turn'>>> = { untap: 'untap', upkeep: 'upkeep', draw: 'draw', beginCombat: 'combat' };
+
+/**
+ * What makes seat skip this now: a skip waiting for them, which is used up (CR 614.10a), or else a
+ * static ability ("skip your draw step"). The name of what says so, or null.
+ */
+function skipping(state: GameState, lib: CardLibrary, seat: Seat, what: SkipWhat): string | null {
+  const used = takeSkip(state, seat, what);
+  if (used !== null) return used === '' ? 'an effect' : used;
+  if (what === 'turn') return null;
+  for (const m of ruleBoard(state, lib).mods) {
+    if (m.rule.k !== 'skip' || m.rule.what !== what) continue;
+    const who = m.rule.who;
+    if (who === 'eachPlayer' || (who === 'you' && m.src.controller === seat) || (who === 'eachOpponent' && m.src.controller !== seat)) return m.src.name;
+  }
+  return null;
+}
+
+/**
+ * Begins a step, or passes it by when the active player skips it (CR 500.11, 614.10): a skipped
+ * step or phase has no turn-based actions, nothing triggers "at the beginning of" it and nobody
+ * gets priority in it; the game goes on with what would follow.
+ */
+function goTo(state: GameState, lib: CardLibrary, step: Step): void {
+  const t = state.turn;
+  const what = SKIPPED_AT[step];
+  const by = what !== undefined && isPlaying(state, t.active) ? skipping(state, lib, t.active, what) : null;
+  if (what === undefined || by === null) {
+    enterStep(state, step);
+    return;
+  }
+  emit(state, 'public', { k: 'note', text: seatWord(t.active) + ' skips their ' + (t.extraPhase && what === 'combat' ? 'extra ' : '') + SKIP_WORDS[what] + ' (' + by + ').' });
+  if (what === 'combat') {
+    leavePhase(state, lib, 'main2');
+    return;
+  }
+  const next = STEPS[STEPS.indexOf(step) + 1] as Step;
+  if (phaseOf(next) !== phaseOf(step)) leavePhase(state, lib, next);
+  else goTo(state, lib, next);
+}
 
 /** Begins a step: nobody has priority until its turn-based actions are done (CR 117.3a). */
 function enterStep(state: GameState, step: Step): void {
@@ -183,36 +258,58 @@ function enterStep(state: GameState, step: Step): void {
 
 /**
  * The next turn (CR 500.7, 101.4): the first waiting extra turn, else the next player in turn
- * order; a player who left takes no turn (CR 800.4k).
+ * order; a player who left takes no turn (CR 800.4k). An extra turn does not move the turn order:
+ * after it the order goes on from the player whose turn it followed (CR 500.7). A turn a player
+ * skips is passed by as though it did not exist (CR 500.11); what waits for that player's "next
+ * turn" goes on waiting (CR 614.10a).
  */
-function beginNextTurn(state: GameState): void {
+function beginNextTurn(state: GameState, lib: CardLibrary): void {
   const t = state.turn;
-  const before = t.active;
-  let next: Seat | null = null;
-  while (next === null && t.extraTurns.length > 0) {
-    const seat = t.extraTurns.shift() as Seat;
-    if (isPlaying(state, seat)) next = seat;
-    else endNextTurnEffects(state, seat);
-  }
-  if (next === null) {
-    next = nextSeat(state, before);
-    // CR 800.4m: "until your next turn" of a player who left ends when that turn would have begun.
-    for (let i = 1; i < state.seats; i++) {
-      const skipped = (before + i) % state.seats;
-      if (skipped === next) break;
-      endNextTurnEffects(state, skipped);
+  // The seat the normal order goes on from.
+  let from = t.extra ? t.extra.after : t.active;
+  for (;;) {
+    let next: Seat | null = null;
+    let rider: ExtraTurnRider | null = null;
+    while (next === null && t.extraTurns.length > 0) {
+      const taken = takeExtraTurn(state);
+      if (taken === null) break;
+      if (isPlaying(state, taken.seat)) { next = taken.seat; rider = taken.rider; }
+      else endNextTurnEffects(state, taken.seat);
     }
+    const extra = next !== null;
+    if (next === null) {
+      next = nextSeat(state, from);
+      // CR 800.4m: "until your next turn" of a player who left ends when that turn would have begun.
+      for (let i = 1; i < state.seats; i++) {
+        const skipped = (from + i) % state.seats;
+        if (skipped === next) break;
+        endNextTurnEffects(state, skipped);
+      }
+    }
+    const by = isPlaying(state, next) ? skipping(state, lib, next, 'turn') : null;
+    if (by === null) {
+      startTurn(state, lib, next, t.number + 1, extra ? { after: from } : null, rider);
+      return;
+    }
+    emit(state, 'public', { k: 'note', text: seatWord(next) + ' skips their ' + (extra ? 'extra ' : '') + 'turn (' + by + ').' });
+    if (!extra) from = next;
   }
-  startTurn(state, next, t.number + 1);
 }
 
-/** Sets up turn number n for seat and enters its untap step (CR 500.1, 502). */
-function startTurn(state: GameState, seat: Seat, n: number): void {
+/** Sets up turn number n for seat and enters its untap step (CR 500.1, 502). extra: it is an extra turn, and whom the order goes on from. */
+function startTurn(state: GameState, lib: CardLibrary, seat: Seat, n: number, extra: { after: Seat } | null = null, rider: ExtraTurnRider | null = null): void {
   const t = state.turn;
   t.number = n;
   t.active = seat;
   t.combat = null;
   t.extraCleanup = false;
+  if (extra) t.extra = extra; else delete t.extra;
+  // Extra phases belong to the turn they were made in, and so does a skip said for "this turn".
+  dropExtraPhases(state);
+  if (t.skips) {
+    const left = t.skips.filter((s) => s.turn === undefined);
+    if (left.length > 0) t.skips = left; else delete t.skips;
+  }
   // lastTurn is what summoning sickness compares against (CR 302.6, state.isSummoningSick): a
   // permanent that came under control on an earlier turn stops being sick from here on.
   playerOf(state, seat).lastTurn = n;
@@ -222,7 +319,62 @@ function startTurn(state: GameState, seat: Seat, n: number): void {
     if (obj.usedAbilities.length > 0) obj.usedAbilities = [];
   }
   endNextTurnEffects(state, seat);
-  enterStep(state, 'untap');
+  if (extra) emit(state, 'public', { k: 'note', text: seatWord(seat) + ' takes an extra turn.' });
+  if (rider) {
+    // "At the beginning of that turn's end step" (CR 603.7): it waits for this turn's end step
+    // only, and is gone with the turn when the end step never comes (CR 725.1e).
+    state.delayed.push({
+      id: newId(state, 'd', (id) => state.delayed.some((d) => d.id === id)), created: state.eventSeq,
+      ...rider, when: { ev: 'step', step: 'end', whose: 'each' }, once: true, duration: 'untilEOT',
+    });
+  }
+  goTo(state, lib, 'untap');
+}
+
+/** The tasks that are the work of one step: gone when the step is cut short. */
+const STEP_WORK: readonly string[] = ['turnBasedAction', 'declareAttackers', 'declareBlockers', 'combatDamage', 'cleanup', 'endStep'];
+
+/** CR 725.1b-c, 725.2b-c: every object on the stack is exiled, then state-based actions are checked; nobody gets priority. */
+function exileStack(state: GameState, lib: CardLibrary): void {
+  const ids = [...zoneList(state, 'stack')];
+  if (ids.length > 0) zones.moveObjects(state, lib, ids.map((id) => makeMoveRequest(id, 'exile', 'effect')));
+  for (let i = 0; i < 40 && performSBAs(state, lib); i++);
+  state.agenda = state.agenda.filter((x) => !STEP_WORK.includes(x.k));
+}
+
+/**
+ * Ends the turn (CR 725.1b-d): the stack is exiled, everything leaves combat, and the game goes
+ * straight to the cleanup step, where what triggered on the way is put on the stack (CR 725.1f,
+ * 514.3a). The end step is not played, so nothing triggers at its beginning (CR 725.1e). Extra
+ * phases still waiting in this turn are gone with the rest of it. The caller has already dropped
+ * the triggers that waited before (CR 725.1a).
+ */
+export function endTheTurn(state: GameState, lib: CardLibrary): void {
+  const t = state.turn;
+  exileStack(state, lib);
+  expire(state, (d) => typeof d === 'object' && 'untilStep' in d && d.turn <= t.number);
+  emptyPools(state, false);
+  t.combat = null;
+  keepCombatRules(state, (e) => !e.combat);
+  dropExtraPhases(state);
+  t.extraCleanup = false;
+  enterStep(state, 'cleanup');
+}
+
+/**
+ * Ends the combat phase (CR 725.2b-d): the stack is exiled, everything leaves combat, effects
+ * that last until end of combat end, and the game goes to the next phase; the end of combat step
+ * is not played (CR 725.2e). Outside a combat phase nothing happens (CR 725.2g).
+ */
+export function endTheCombat(state: GameState, lib: CardLibrary): void {
+  const t = state.turn;
+  if (phaseOf(t.step) !== 'combat') return;
+  exileStack(state, lib);
+  expire(state, (d) => typeof d === 'object' && 'untilStep' in d && phaseOf(d.untilStep) === 'combat' && d.turn <= t.number);
+  emptyPools(state, false);
+  t.combat = null;
+  keepCombatRules(state, (e) => !e.combat);
+  leavePhase(state, lib, 'main2');
 }
 
 /** "Until your next turn" ends as that turn begins, or would have begun (CR 611.2, 800.4m). */
@@ -269,7 +421,7 @@ export function expire(state: GameState, ends: (duration: EffectDuration) => boo
 
 export const runTask: TurnModule['runTask'] = (state, lib, t) => {
   switch (t.k) {
-    case 'beginGame': return beginGame(state);
+    case 'beginGame': return beginGame(state, lib);
     case 'turnBasedAction': return performTurnBasedActions(state, lib, t.step);
     case 'cleanup': return cleanup(state, lib, t);
     case 'endStep': return nextStep(state, lib);
@@ -277,10 +429,10 @@ export const runTask: TurnModule['runTask'] = (state, lib, t) => {
 };
 
 /** CR 103.8: mulligans are over; the starting player takes the first turn. */
-function beginGame(state: GameState): void {
+function beginGame(state: GameState, lib: CardLibrary): void {
   state.stage = 'playing';
   const first = state.turn.startingPlayer;
-  startTurn(state, isPlaying(state, first) ? first : nextSeat(state, first), 1);
+  startTurn(state, lib, isPlaying(state, first) ? first : nextSeat(state, first), 1);
 }
 
 /** The cleanup step (CR 514). */

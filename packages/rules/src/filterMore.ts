@@ -29,7 +29,7 @@ const compare = (a: number, cmp: Comparison, b: number): boolean =>
 /** True when a filter has any of the fields matchesMore judges. */
 export function hasMore(f: ObjectFilter): boolean {
   return f.attached !== undefined || f.counters !== undefined || f.damaged !== undefined || f.colorCount !== undefined
-    || f.inCombatWith !== undefined || f.powerVs !== undefined || f.notRef !== undefined || f.anyOf !== undefined || f.enteredThisTurn !== undefined
+    || f.inCombatWith !== undefined || f.powerVs !== undefined || f.notRef !== undefined || f.anyOf !== undefined || f.enteredThisTurn !== undefined || f.attackedThisTurn !== undefined
     || f.designation !== undefined;
 }
 
@@ -79,6 +79,8 @@ export function matchesMore(state: GameState, f: ObjectFilter, d: Derived, sourc
   if (f.designation && !(state.objects[d.id]?.designations ?? []).includes(f.designation)) return false;
   // "that entered this turn": the turn's log has the ids of what came onto the battlefield (turnFacts.ts).
   if (f.enteredThisTurn && !(d.zone === 'battlefield' && (readTurnLog(state)?.entered?.includes(d.id) ?? false))) return false;
+  // "that attacked this turn": the log has the ids of the creatures declared as attackers (CR 508.1).
+  if (f.attackedThisTurn && !(d.zone === 'battlefield' && (readTurnLog(state)?.attacked.includes(d.id) ?? false))) return false;
   if (f.colorCount && !compare(d.colors.length, f.colorCount[0], f.colorCount[1])) return false;
   if (f.attached && !hasAttached(state, d.id, f.attached, env)) return false;
   const look = (ref: Ref): Derived | null | undefined => (env?.look ? env.look(ref) : undefined);
