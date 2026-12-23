@@ -84,24 +84,6 @@ export function grant(run: Run, step: StepOf<'grant'>, answers: Answer[] | null)
   return 'next';
 }
 
-export function control(run: Run, step: StepOf<'control'>): Out {
-  const { state, lib, memo } = run;
-  const ids = objectsOf(run, step.what).filter((id) => getObject(state, id).zone === 'battlefield');
-  for (const id of ids) {
-    const o = getObject(state, id);
-    const from = controllerOf(state, lib, o);
-    if (from === run.you) continue;
-    if (controlForbidden(state, lib, o, run.you)) continue;   // CR 101.2: "opponents can't gain control of permanents you own"
-    addEffect(run, '2', [id], { k: 'control', to: run.you }, step.dur);
-    // CR 302.6, 506.4: under new control it is summoning sick and leaves combat.
-    o.controlSinceTurn = state.turn.number;
-    removeFromCombat(state, id);
-    emit(state, 'public', { k: 'control', obj: id, from, to: run.you });
-  }
-  memo.them = ids;
-  return 'next';
-}
-
 export function goad(run: Run, step: StepOf<'goad'>): Out {
   const { state, memo } = run;
   // CR 701.15: goaded creatures attack each combat if able. That they attack a player other

@@ -58,6 +58,7 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `characteristics.ts` | `chars(state, lib, id)`: copiable values, intrinsic basic-land mana abilities, then layers. `controllerOf` and `controlledBy` are how every module asks who controls a permanent now (`GameObject.controller` is only the base, before layer 2). Any cache must be unobservable: the draft changes many times within one action while `state.v` stays the same, so `v` alone is not a cache key | 109.3, 613, 305.6 |
 | `layers.ts` | Layers 1-7d pipeline, timestamps, CDAs first in each layer (`ContinuousEffect.cda`), dependency hook (613.8 is flagged, not solved). Effects come from `state.effects` and, each time, from the static abilities of permanents (`statics.ts`) | 613.1-613.8 |
 | `statics.ts` | The continuous effects of static abilities, derived from the permanents on the battlefield every time characteristics are asked for (nothing is stored): anthems, keyword grants, "equipped/enchanted creature", control, colour; conditions and counts are read from copiable values. Durations of one-shot effects end in `turn.ts` `expire` | 604, 611.3, 613 |
+| `control.ts` | What follows from a change of controller, whatever made it (a resolved effect, an exchange, an Aura's "you control enchanted creature", an effect ending, a player leaving): `settleControl`, run in every round of `priority.advance`, removes the permanent from combat, makes it summoning sick for its new controller and emits the `control` event; it compares with `GameObject.heldBy`, the controller last seen when that is not the base controller. Ends "for as long as you control ~" effects (`ContinuousEffect.youControl`). `giveControl` makes the layer 2 effects of an executor (`effects/control.ts`); `entersUnderAfterEntering` asks which opponent a permanent enters under ("As ~ enters, choose an opponent"), from `zones.ts` like riot | 108.4, 110.2, 302.6, 506.4, 611.2b, 613.1b, 701.12 |
 | `rules.ts` | What rule-changing effects allow (613.11): can't attack/block/be blocked, must attack, doesn't untap, extra land drops, hand size, "may play it this turn", hexproof/shroud/protection (`untargetable`, `protectedFrom`), who may block whom (`mayBlock`), and the combat rules `combat.ts` asks about: must block, lure, how many it may block, costs to attack and block, combat damage by toughness | 613.11, 702.11, 702.16, 702.18, 508.1c-g, 509.1a-d, 510.1a |
 | `playerRules.ts` | Rules about players and the "can't" rules about objects that go with them, from static abilities (also a spell's "as long as ~ is on the stack") and from resolved effects (`GameState.playerRules`): can't gain life, draw, search, get counters, cast, activate, play lands, lose or win; can't be sacrificed, countered or targeted; life totals that can't change; cost changes that count (`spellCostChanges`). Each action asks here where it happens (`casting.ts`, `mana.ts`, `costs.ts`, `damage.ts`, `sba.ts`, the executors); a fix asks nothing, so no rule stops a correction | 101.2, 104.3, 119.7, 119.8, 121.3, 601.2f, 601.3, 602.5, 614.17 |
 | `later.ts` | Durations that end in a later turn of one player (`EffectDuration.untilTurnOf`): until the end of your next turn, until your next end step or upkeep. Asked by `layers.ts` and ended in `turn.ts` | 500.5, 611.2 |
@@ -107,7 +108,8 @@ an entry. The executors live in `effects/`, one file per group of ops:
 |---|---|
 | `cards.ts` | draw, discard, mill, scry, surveil, search, shuffle, dig, impulse |
 | `zones.ts` | destroy, exile, sacrifice, playerSacrifices, returnToHand, move |
-| `permanents.ts` | tap, untap, pump, grant, control, goad, rule, transform, attach |
+| `permanents.ts` | tap, untap, pump, grant, goad, rule, transform, attach |
+| `control.ts` | control, exchangeControl |
 | `counters.ts` | counters, proliferate |
 | `tokens.ts` | token |
 | `mana.ts` | addMana |
@@ -465,7 +467,7 @@ type StepIR =
   | { op: 'gainLife' | 'loseLife'; who: PlayerRef; n: Quantity } | { op: 'counters'; kind: string; n: Quantity; on: Ref; remove?: true }
   | { op: 'token'; spec: TokenSpec; n: Quantity; under?: PlayerRef; tapped?: true; attacking?: true }
   | { op: 'pump'; what: Ref; p: Quantity; t: Quantity; dur: Duration } | { op: 'grant'; what: Ref; abilities: AbilityIR[]; dur: Duration }
-  | { op: 'control'; what: Ref; dur: Duration } | { op: 'fight'; a: Ref; b: Ref } | { op: 'goad'; what: Ref }
+  | { op: 'control'; what: Ref; dur: Duration; who?: PlayerRef } | { op: 'exchangeControl'; a: Ref; b?: Ref } | { op: 'fight'; a: Ref; b: Ref } | { op: 'goad'; what: Ref }
   | { op: 'search'; who: PlayerRef; filter: ObjectFilter; to: ZoneName; n: Quantity; reveal?: true; tapped?: true }
   | { op: 'addMana'; choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; restriction?: SpendRestrictionIR }
   | { op: 'modal'; min: number; max: number; modes: EffectIR[] } | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR }

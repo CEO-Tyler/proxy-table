@@ -227,6 +227,13 @@ export interface GameObject {
   owner: Seat;
   /** Meaningful on the battlefield and the stack (CR 108.4); elsewhere it equals owner. */
   controller: Seat;
+  /**
+   * On the battlefield, while a control-changing effect gives the permanent to another player
+   * than controller: that player, as control.settleControl last saw it (CR 613.1b). Who controls
+   * it NOW is still characteristics.controllerOf; this is the memory a change is told by, and
+   * what summoning sickness compares with. Absent: controller.
+   */
+  heldBy?: Seat;
   /** The zone the object is in; always consistent with GameState.zones (checked by invariants). */
   zone: ZoneName;
   /** Which face is up (CR 712). */
@@ -687,6 +694,11 @@ export interface ContinuousEffect {
   createdTurn: number;
   /** static: derived from a static ability of a permanent (never stored in GameState.effects). */
   origin: 'resolved' | 'fix' | 'static';
+  /**
+   * "For as long as you control ~" (CR 611.2b): with duration 'whileSource', it also ends when
+   * controller no longer controls source. control.settleControl ends it.
+   */
+  youControl?: true;
 }
 
 /** A replacement or prevention effect that is not derived from a static ability (CR 614, 615). */
@@ -1313,7 +1325,8 @@ export function apnapOrder(state: GameState, from: Seat = state.turn.active): Se
  */
 export function isSummoningSick(state: GameState, obj: GameObject): boolean {
   if (obj.controlSinceTurn < 0) return false;
-  return obj.controlSinceTurn >= playerOf(state, obj.controller).lastTurn;
+  // The player who controls it now, also by a control-changing effect (heldBy, CR 613.1b).
+  return obj.controlSinceTurn >= playerOf(state, obj.heldBy ?? obj.controller).lastTurn;
 }
 
 export function hasKeyword(d: Derived, kw: KeywordId): boolean {
