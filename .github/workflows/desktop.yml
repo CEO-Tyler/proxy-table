@@ -39,7 +39,11 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ProxyTable-windows-exe
-          path: packages/desktop/src-tauri/target/release/proxy-table.exe
+          # The app and, for "Host a game", the server it starts: keep the two in one folder.
+          path: |
+            packages/desktop/src-tauri/target/release/proxy-table.exe
+            packages/desktop/src-tauri/target/release/proxy-table-server.exe
+          if-no-files-found: error
           retention-days: 7
 
   # Builds the installer, signs the update and publishes both as a GitHub release.

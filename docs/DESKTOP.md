@@ -60,8 +60,9 @@ Most of the app is the client, and most client work needs no desktop build:
 To try the app itself there are two ways:
 
 - **Let GitHub build it.** Every push to `main` or `feature/desktop-app` that touches the app runs
-  the `desktop` workflow, which keeps a bare `proxy-table.exe` for a week under the run's
-  "Artifacts". It needs no install and uses the same card folder and settings as an installed copy.
+  the `desktop` workflow, which keeps a bare `proxy-table.exe` (and `proxy-table-server.exe`, which
+  must stay in the same folder for "Host a game") for a week under the run's "Artifacts". It needs
+  no install and uses the same card folder and settings as an installed copy.
   This is how the app has been tested so far.
 - **Build it on Windows**, with Rust and Microsoft's C++ build tools installed:
   `npm run dev -w @proxytable/desktop` (a window on the Vite dev server) or
