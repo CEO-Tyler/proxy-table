@@ -197,7 +197,7 @@ export const IR_GAPS: readonly IrGap[] = [
   },
   {
     id: 'other-cr-keywords',
-    what: 'CR keyword abilities not in KeywordId (crew is read as a keyword but is not automatic: 3 abilities): multikicker, suspend, ascend, crew and others (CR 702). (Carried out: storm and cascade (copyKeywords.ts), escape and spectacle (castWays.ts), riot, melee, rampage, renown, vanishing and kicker with one or several costs, and the keyword actions connive and detain: keywordAbilities.ts, keywordEnters.ts, kicker.ts, grammar/keywordsMore.ts. Not read: "Kicker A and/or B", "target creature connives" for a creature that may be another player\'s, "it was kicked".)',
+    what: 'CR keyword abilities not in KeywordId: multikicker, ascend and others (CR 702). (Carried out: storm and cascade (copyKeywords.ts), crew and suspend (keywordCrewSuspend.ts), escape and spectacle (castWays.ts), riot, melee, rampage, renown, vanishing and kicker with one or several costs, and the keyword actions connive and detain: keywordAbilities.ts, keywordEnters.ts, kicker.ts, grammar/keywordsMore.ts. Not read: "Kicker A and/or B", "target creature connives" for a creature that may be another player\'s, "it was kicked".)',
     example: 'Convoke',
     survey: 27,
     compiledAs: 'unread, with why naming the keyword',

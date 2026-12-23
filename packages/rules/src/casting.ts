@@ -39,6 +39,7 @@ import { chosenModes, noModeLeft, noteModes } from './turnFacts.js';
 import * as zones from './zones.js';
 import { isKickerTask, kickerTask, runKicker, settleKicked, withKicker } from './kicker.js';
 import type { WayOption } from './castWays.js';
+import { finishSpecial, suspendProblem } from './suspend.js';
 import { castWays, castableElsewhere, extraTask, flashPermitted, isWayTask, mayPlayLandFrom, runExtra, runWay, wayCost, wayTask, zonePermits } from './castWays.js';
 
 const no = (reason: string): Refusal => ({ ok: false, reason, fix: null });
@@ -221,6 +222,8 @@ export function activateProblem(state: GameState, lib: CardLibrary, seat: Seat, 
   // Or whoever the ability says may activate it ("any player may activate this ability").
   const who = mayActivate(ability, seat, obj.zone === 'battlefield' ? controllerOf(state, lib, obj) : obj.owner);
   if (who !== null) return who;
+  // CR 116.2f, 702.62a: a special action written as an ability (suspend) has its own timing, that of casting the card.
+  if (ability.special) return suspendProblem(state, lib, seat, obj, d);
   if (ability.cond && condition(state, lib, ability.cond, { controller: seat, source: id }) === false) return 'That ability cannot be activated now: its condition does not hold.';
   // CR 602.5, 101.2: a rule in force that says this player can't activate it.
   const banned = activateForbidden(state, lib, seat, d);
@@ -532,6 +535,8 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
       // The payment itself is the 'pay' task queued by totalCost.
       return next('finish');
     case 'finish': {
+      // CR 116.2f: a special action (suspend) happens now, and nothing was cast or activated (suspend.ts).
+      if (finishSpecial(state, lib, obj)) return;
       // CR 601.2i: the spell becomes cast, the ability activated.
       st.complete = true;
       announceTargets(state, obj);

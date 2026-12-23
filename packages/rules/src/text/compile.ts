@@ -44,6 +44,7 @@ import { namesPlayer, trigger } from './grammar/triggerEvents.js';
 import { thisWayTrigger } from './grammar/casts.js';
 import { spellsHaveCascade } from './grammar/copies.js';
 import { ifOtherwise, takeTriggerLimit, unchosenModes } from './grammar/triggerLimits.js';
+import { readSuspend } from './grammar/suspend.js';
 import { KEYWORD_IDS } from '../ir.js';
 import { KEYWORDS } from '../keywords.js';
 import type { AbilityBody } from './templates/table.js';
@@ -200,7 +201,8 @@ export function otherKeyword(text: string): string | null {
 export function inventedKeywordName(text: string): { name: string; param?: string } | null {
   const m = KEYWORD_SHAPE.exec(strip(text));
   if (!m || NOT_A_KEYWORD.test(m[1] as string)) return null;
-  const name = (m[1] as string).toLowerCase();
+  // "Suspend- {2}": a hyphen typed after the name is no part of it.
+  const name = (m[1] as string).toLowerCase().replace(/-+$/, '');
   if (KEYWORD_NAMES.includes(name)) return null;
   return m[2] !== undefined ? { name, param: m[2] } : { name };
 }
@@ -366,7 +368,7 @@ function numberEffect(effect: EffectIR): EffectIR {
       case 'chooses': case 'loseGame': case 'winGame': case 'playerRule': case 'look': case 'revealUntil': case 'skip': return who(s);
       case 'extraTurn': return drop({ ...who(s), atEndStep: later(s.atEndStep) });
       case 'extraPhase': return s.untap ? { ...s, untap: ref(s.untap) } : s;
-      case 'removeFromCombat': return { ...s, what: ref(s.what) };
+      case 'removeFromCombat': case 'suspend': return { ...s, what: ref(s.what) };
       case 'flip': return drop({ ...s, win: opt(s.win), lose: opt(s.lose) });
       case 'modal': return { ...s, modes: s.modes.map(steps) };
       case 'delayed': return { ...s, body: later(s.body) as EffectIR };
@@ -820,6 +822,9 @@ function compilePiece(p: Piece, f: FaceCtx, override?: LineOverride): AbilityIR[
   // One keyword with its parameter, read whole first: "Partner with Name, Title" has a comma.
   const single = readKnownKeyword(piece.text, c);
   if (single) return [{ kind: 'keyword', ...single, conf: 'understood', span }];
+  // Suspend written without its number, and one ability about time counters read whole (grammar/suspend.ts).
+  const suspend = readSuspend(piece.text, piece.reminders, c);
+  if (suspend) return ['keyword' in suspend ? { kind: 'keyword', ...suspend.keyword, conf: 'understood', span } : finish(suspend.triggered, span)];
   // A keyword line, or a list of them (CR 702.1).
   const inBook = (item: string): boolean => { const k = inventedKeywordName(item); return k !== null && Object.hasOwn(f.book, k.name); };
   const listed = piece.reminders.length === 0 || splitKeywordList(piece.text, (item) => readKnownKeyword(item, c) !== null) !== null;

@@ -323,7 +323,8 @@ export function stripLabel(s: string): { text: string; label?: string } {
     return { text: s };
   }
   const label = (m[1] as string).trim();
-  if (label === '' || KEYWORD_WITH_DASH.test(label) || label.split(/\s+/).length > 8) return { text: s };
+  // (Of a keyword list, the keyword that has the dash is the last one: "Flash, ward—Pay 2 life".)
+  if (label === '' || KEYWORD_WITH_DASH.test(label) || KEYWORD_WITH_DASH.test(label.split(/,\s*/).pop() ?? '') || label.split(/\s+/).length > 8) return { text: s };
   // Words before a dash that the rules give a meaning (unlike an ability word, CR 207.2c): a Case
   // that is solved (CR 719.3), max speed (CR 702.179), boast (CR 702.142), exhaust (CR 702.177),
   // forecast (CR 702.57). Kept, so the line is not read as though it always applied.

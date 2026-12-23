@@ -1,0 +1,48 @@
+// Paying crew's cost (CR 702.122a): "tap any number of untapped creatures you control with total
+// power N or more". costs.ts asks here what the creatures chosen add up to, which ones to suggest,
+// and whether an answer to the question is enough; keywordCrewSuspend.ts builds the ability.
+import { chars } from './characteristics.js';
+import type { CardLibrary } from './library.js';
+import type { Answer, Prompt } from './prompts.js';
+import type { GameState, ObjId } from './state.js';
+import { findObject } from './state.js';
+
+/** The power one permanent adds (CR 208.3: a permanent that is no creature has none). */
+function powerOf(state: GameState, lib: CardLibrary, id: ObjId): number {
+  return findObject(state, id) ? chars(state, lib, id).power ?? 0 : 0;
+}
+
+/** The total power of these permanents, as they are now (CR 702.122a). */
+export function totalPower(state: GameState, lib: CardLibrary, ids: readonly ObjId[]): number {
+  return ids.reduce((n, id) => n + powerOf(state, lib, id), 0);
+}
+
+/**
+ * The creatures to suggest for a total of need or more: the strongest first, as few as it takes.
+ * null when all of them together do not reach it, so the cost cannot be paid.
+ */
+export function suggestCrew(state: GameState, lib: CardLibrary, from: readonly ObjId[], need: number): ObjId[] | null {
+  const ranked = from.map((id, at) => ({ id, at, p: powerOf(state, lib, id) })).sort((a, b) => b.p - a.p || a.at - b.at);
+  const picked: ObjId[] = [];
+  let sum = 0;
+  for (const c of ranked) {
+    if (sum >= need) break;
+    if (c.p <= 0) break;
+    picked.push(c.id);
+    sum += c.p;
+  }
+  return sum >= need ? picked : null;
+}
+
+/** What the question says. */
+export const crewText = (need: number): string => 'Choose untapped creatures to tap, with total power ' + need + ' or more';
+
+/**
+ * Why an answer to the crew question does not pay (CR 702.122a), or null: the creatures chosen
+ * must add up to the total asked for. Any other question is none of this file's business.
+ */
+export function crewAnswerProblem(state: GameState, lib: CardLibrary, prompt: Prompt, answer: Answer): string | null {
+  if (prompt.body.k !== 'chooseObjects' || answer.k !== 'chooseObjects' || prompt.body.totalPower === undefined) return null;
+  const have = totalPower(state, lib, answer.objs);
+  return have >= prompt.body.totalPower ? null : 'Those creatures have total power ' + have + ': tap creatures with total power ' + prompt.body.totalPower + ' or more.';
+}

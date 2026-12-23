@@ -19,6 +19,7 @@ import { findObject, getObject, makeMoveRequest, stackTop } from './state.js';
 import * as zones from './zones.js';
 import { markKicked, wasKicked } from './kicker.js';
 import { copyBecomesToken } from './copies.js';
+import { SUSPEND_TAG, hasteFromSuspend } from './suspend.js';
 
 export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
   // CR 608.2c-m: the instructions are carried out by effects.ts, which keeps its own place.
@@ -136,6 +137,7 @@ function leaveStackResolved(state: GameState, lib: CardLibrary, obj: GameObject)
     const face = obj.face;
     const kicked = wasKicked(obj);
     const escaped = obj.stack?.way?.tag === 'escape';
+    const suspended = obj.stack?.way?.tag === SUSPEND_TAG && d.types.includes('creature');
     const moved = zones.moveObject(state, lib, makeMoveRequest(id, 'battlefield', 'resolve', { controller: obj.controller, attachTo: target }));
     const now = moved.k === 'moved' && moved.obj !== null ? findObject(state, moved.obj) : undefined;
     // CR 712.10: it enters with the face up that was up on the stack.
@@ -144,6 +146,8 @@ function leaveStackResolved(state: GameState, lib: CardLibrary, obj: GameObject)
     if (now && kicked) markKicked(now);
     // CR 702.138c: a permanent "escaped" if the spell it was had been cast for its escape cost.
     if (now && escaped && !(now.designations ?? []).includes('escaped')) now.designations = [...(now.designations ?? []), 'escaped'];
+    // CR 702.62a: a creature cast by suspend's last ability has haste (suspend.ts).
+    if (now && suspended) hasteFromSuspend(state, now);
     if (now && now.attachedTo) emit(state, 'public', { k: 'attach', obj: now.id, to: { ...now.attachedTo } });
   } else {
     // CR 608.2n: an instant or sorcery is put into its owner's graveyard; CR 702.34a: one cast

@@ -10,6 +10,7 @@ import { COLOR_WORDS, PLAIN_KEYWORDS, keywordName } from './vocab.js';
 import { moreGrantable, moreKeywordReads } from './keywordsMore.js';
 import { castKeywordReads } from './casts.js';
 import { copyKeywordReads } from './copyKeywords.js';
+import { suspendKeywordReads } from './suspend.js';
 
 /** A keyword with its parameter, as the fields of a keyword AbilityIR. */
 export interface KeywordRead { kw: KeywordId; n?: number; cost?: CostIR; filter?: ObjectFilter; arg?: string }
@@ -50,6 +51,7 @@ export const keywordRead: P<KeywordRead> = alt<P<KeywordRead>[]>(
   ...moreKeywordReads,
   ...castKeywordReads,
   ...copyKeywordReads,
+  ...suspendKeywordReads,
   map(keywordName, (kw) => (PLAIN_KEYWORDS.has(kw) || kw === 'partner' ? { kw } : null)),
 );
 

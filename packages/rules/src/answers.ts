@@ -9,6 +9,7 @@ import * as combat from './combat.js';
 import type { AnswerChecker, AnswersModule, ModuleName } from './contracts.js';
 import { PROMPT_OWNER } from './contracts.js';
 import * as costs from './costs.js';
+import { crewAnswerProblem } from './crew.js';
 import * as mulligan from './mulligan.js';
 import type { CardLibrary } from './library.js';
 import type { Answer, AnswerOf, Prompt } from './prompts.js';
@@ -144,6 +145,9 @@ export const validateAnswer: AnswersModule['validateAnswer'] = (state: GameState
   if (!isAnswerShape(prompt.body, answer)) return NOT_AN_ANSWER;
   const generic = checkBody(prompt, answer);
   if (generic !== null) return generic;
+  // Crew's "total power N or more" (CR 702.122a) needs the game to add up (crew.ts).
+  const crew = crewAnswerProblem(state, lib, prompt, answer);
+  if (crew !== null) return crew;
   const owner = PROMPT_OWNER[prompt.body.k];
   if (owner === undefined) return null;
   const check = ownerCheckers()[owner];

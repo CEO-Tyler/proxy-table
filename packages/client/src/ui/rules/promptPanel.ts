@@ -332,6 +332,17 @@ function body(c: Ctx): (HTMLElement | null)[] {
     case 'chooseObjects':
       // Nothing to choose: cards the player is shown (a look, a reveal), named here, and one button to go on.
       if (b.max === 0) return [h('p', null, b.text), h('div.r-chips', null, ...b.from.map((id) => h('span.r-chip', null, objName(names, id)))), foot(c)];
+      // A cost paid with creatures' total power (crew): each name with its power, and the total so far.
+      if (b.totalPower !== undefined && draft.power) {
+        const power = draft.power;
+        return [
+          h('p', null, b.text),
+          h('p.muted', null, 'Click the glowing cards, or the names here.'),
+          h('div.r-chips', null, ...b.from.map((id) => numbered(c, chip(objName(names, id) + ' (power ' + power(id) + ')', draft.objs.includes(id), () => (draft.toggleObj(id, b.max), c.redraw()))))),
+          h('p.r-left', null, 'Total power ' + (draft.totalPower() ?? 0) + ' of ' + b.totalPower),
+          foot(c),
+        ];
+      }
       return [
         h('p', null, b.text + ' (' + rangeText(b.min, b.max) + ')'),
         h('p.muted', null, 'Click the glowing cards, or the names here.'),
