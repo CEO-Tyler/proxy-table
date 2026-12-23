@@ -47,6 +47,8 @@ export interface LobbyServices {
 export interface Lobby {
   /** Draws the home screen (the room list) again, for example after the deck editor closes. Does nothing while in a room. */
   showHome(): void;
+  /** The desktop app: the servers to choose from have changed (this computer started or stopped hosting), so choose again. */
+  findServer(): void;
 }
 
 /** How a room is entered. */
@@ -383,6 +385,13 @@ export function enterLobby({ root, index, overrides, onDeckEditor, desktop = isD
   return {
     showHome() {
       if (!client) showHome();
+    },
+    findServer() {
+      if (!server.asks) return;
+      // In a room the choice waits for the next time the home screen is drawn.
+      if (!home) return void (search = 'not yet');
+      lookForHost();
+      showHome(homeError);
     },
   };
 }

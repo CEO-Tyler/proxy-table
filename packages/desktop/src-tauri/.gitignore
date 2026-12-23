@@ -2,3 +2,5 @@
 # will have compiled files and executables
 /target/
 /gen/schemas
+# The game server packed for the app (scripts/build-server.mjs --sidecar); built, never committed.
+/binaries/

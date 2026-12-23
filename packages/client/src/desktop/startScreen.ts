@@ -10,6 +10,7 @@ import { brand } from '../ui/lobbyKit.js';
 import { downloadUrl, parseManifest, planSummary, planSync, type Manifest } from './cardSync.js';
 import { MANIFEST_URL } from './config.js';
 import { appDisk, dirHandle, type Disk } from './disk.js';
+import { hostCard } from './hostCard.js';
 import { parseHosts } from './hosts.js';
 import { chooseLibrary, chosenLibrary, libraryLocation, rememberLibrary } from './library.js';
 import { migrateFrom } from './migrate.js';
@@ -241,5 +242,5 @@ export function libraryRow(): HTMLElement {
       () => undefined,
     );
   });
-  return h('p.ptl-head-note', null, version, 'Cards are kept in ', where, ' ', change);
+  return h('div.ptl-server-more', null, hostCard(savedHosts), h('p.ptl-head-note', null, version, 'Cards are kept in ', where, ' ', change));
 }

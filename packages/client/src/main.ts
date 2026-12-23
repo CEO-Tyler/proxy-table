@@ -55,7 +55,16 @@ export async function startApp(root: HTMLElement): Promise<void> {
   if (isDesktopApp()) {
     const desktop = await import('./desktop/startScreen.js');
     const index = await desktop.prepareLibrary(root, { rejoining });
-    enterLobby({ root, index, overrides, onDeckEditor: deckEditorOpener(index), hosts: desktop.savedHosts, homeExtra: desktop.libraryRow });
+    const hosting = await import('./desktop/hostCard.js');
+    // While this computer hosts, its own server comes first; otherwise the group's hosts in their order.
+    const lobby = enterLobby({ root, index, overrides, onDeckEditor: deckEditorOpener(index), hosts: () => [...hosting.ownServer(), ...desktop.savedHosts()], homeExtra: desktop.libraryRow });
+    let hostingNow = false;
+    const host = hosting.theHosting(desktop.savedHosts);
+    host.onChange(() => {
+      const on = host.state.step === 'on';
+      if (on !== hostingNow) lobby.findServer();
+      hostingNow = on;
+    });
     return;
   }
   const index = await loadFromFolder(root, { rejoining });

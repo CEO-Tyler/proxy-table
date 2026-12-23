@@ -20,6 +20,14 @@ from the browser, all under `packages/client/src/desktop/` and switched on by `i
   in list order that answers (`net/findHost.ts`, the server card in `ui/lobby.ts`). A player can
   type an address of their own, which is tried first.
 - **Updates.** On start it looks at the latest GitHub release and offers it (`update.ts`).
+- **Hosting.** "Host a game" on the home screen (`hosting.ts`, `hostCard.ts`) starts the game
+  server that ships inside the app, on this computer only (127.0.0.1:8787), and runs
+  `tailscale funnel 8787` so Tailscale gives it a public address. Each host uses their own free
+  Tailscale account; players need none. Both programs are children of the app and end with it.
+  The address goes into `hosts.txt` once, by whoever keeps the shared folder. The server is
+  `release/ProxyTable.exe` (Node's single-executable build, `scripts/build-server.mjs`), which the
+  workflow builds with `npm run package -- --sidecar` and Tauri bundles from
+  `packages/desktop/src-tauri/binaries/` (not committed).
 
 ## The shared card folder
 
@@ -57,7 +65,8 @@ To try the app itself there are two ways:
   This is how the app has been tested so far.
 - **Build it on Windows**, with Rust and Microsoft's C++ build tools installed:
   `npm run dev -w @proxytable/desktop` (a window on the Vite dev server) or
-  `npm run build -w @proxytable/desktop`. It has not been built on Linux or WSL: that needs the
+  `npm run build -w @proxytable/desktop`. Run `npm run package -- --sidecar` first (Node 25.5 or
+  newer): the shell will not build without the packed server. It has not been built on Linux or WSL: that needs the
   system packages Tauri lists, and cross-compiling to Windows from there does not work.
 
 A change that adds something the window asks the shell for (a file, an address, a plugin) needs
@@ -89,6 +98,5 @@ The installer is not code-signed, so Windows warns when it is run; the group acc
 
 ## Not built yet
 
-- The game server inside the app ("Host a game"), with Tailscale Funnel started for the host.
 - Stock card pictures still come from Scryfall as they are first seen.
 - "My decks" from the deck editor live in the app's own storage, not in the card folder.
