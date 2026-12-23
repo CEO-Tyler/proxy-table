@@ -20,6 +20,13 @@ npm run server
 
 and everyone opens the address the server window prints, in Chrome or Edge.
 
+## The desktop app
+
+For players the simplest way in is the Windows app: download the setup exe from this repo's
+[Releases](https://github.com/CEO-Tyler/proxy-table/releases) page and run it (Windows warns that
+it is unsigned: "More info", then "Run anyway"). It downloads the group's cards, finds whoever is
+hosting, includes the deck editor, and updates itself. For working on it, see `docs/DESKTOP.md`.
+
 ## Layout
 
 npm workspaces monorepo (Node 22 or newer):

@@ -159,24 +159,24 @@ docs/RULES-ENGINE.md; what card text still cannot say is listed in
 - `design.md`: the approved design. `docs/DECISIONS.md`: judgment calls made while building.
   `docs/superpowers/plans/`: the original plan. `START-HERE.html`: the illustrated player guide.
 
-## Desktop app (started 23 December 2026, branch `feature/desktop-app`)
+## Desktop app (branch `feature/desktop-app`, first released 23 December 2026)
 
-The plan is one Windows app the group downloads, in place of cloning the repo: the same client in a
-Tauri window (`packages/desktop`), updating itself from GitHub Releases.
+One Windows app the group downloads, in place of cloning the repo: the same client in a Tauri
+window, with its own card folder kept up to date from the group's shared Google Drive folder, the
+game server found from a list in that folder, and updates from GitHub Releases. How it works, how
+to try a change and how to release are in `docs/DESKTOP.md`; read it first.
 
-- `packages/desktop/src-tauri`: the shell. `tauri.conf.json` holds the updater's public key and the
-  release address; the private key is not in the repo (whoever releases keeps it and gives it to the
-  workflow as a secret). Losing it means installed copies can never update again.
-- `.github/workflows/desktop.yml`: a Windows build of every change, and a release on a
-  `desktop-v<version>` tag.
-- In the client: `net/serverAddress.ts` (the app is served by nobody, so the home screen asks for
-  the game server's address) and `desktop/update.ts` (the update prompt).
-- `tools/drive-manifest/Code.gs`: a Google Apps Script for the owner of the group's card folder; it
-  lists every picture and set file with its checksum, for the card sync that is not built yet.
-- Not built yet: card sync from the shared folder, stock cards from MTGJSON and Scryfall, a list of
-  hosts read from the shared folder, the game server bundled into the app, "migrate from a Cockatrice
-  folder". The shell has only been compiled by the workflow, never on a developer's machine: building
-  it on Linux needs the system packages Tauri lists, and for Windows the Microsoft build tools.
+- `packages/desktop/src-tauri`: the shell (plugins, permissions, the updater's public key).
+- `packages/client/src/desktop`: card sync, migration from a Cockatrice folder, the choice of card
+  folder, the hosts list, the update prompt, the start screen.
+- `packages/client/src/net/findHost.ts` and the server card in `ui/lobby.ts`: which host is used.
+- `packages/client/src/data/shrinkImage.ts`: large card pictures are shown as screen-size copies
+  (in the browser version too).
+- `.github/workflows/desktop.yml`: a Windows build of every change; a release on a
+  `desktop-v<version>` tag. Ask before releasing.
+- `tools/drive-manifest/Code.gs`: the script the card folder's owner deploys so the app can list it.
+- Tried by hand on Windows: install, update from 0.1.0 to 0.1.1, card sync, migration, choosing a
+  folder. Not built yet: hosting a game from the app.
 
 ## Working notes
 

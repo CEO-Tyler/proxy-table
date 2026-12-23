@@ -1,0 +1,94 @@
+# The desktop app
+
+For people (and assistants) working on the code. Players need none of this: they run the installer
+from the repo's Releases page once, and the app updates itself after that.
+
+## What it is
+
+The same client as the browser version, in a Tauri window (`packages/desktop`, a small Rust shell;
+the client stays TypeScript in `packages/client`). Nobody serves the app, so three things differ
+from the browser, all under `packages/client/src/desktop/` and switched on by `isDesktopApp()`:
+
+- **Cards.** The app keeps its own card folder, laid out as Cockatrice lays out its data folder
+  (`customsets/`, `pics/CUSTOM/<set>/`, `decks/`, `cards.xml`, `tokens.xml`), so the ordinary card
+  loader reads it. On start it compares the folder with the group's shared Google Drive folder and
+  fetches only what is new or changed (`cardSync.ts` plans, `syncRun.ts` carries out,
+  `startScreen.ts` is the screen). A first run can take the files from a Cockatrice folder already
+  on the computer, matched by content (`migrate.ts`). The player may keep the folder anywhere
+  (`library.ts`); the default is `library` in the app's local data folder.
+- **Game server.** The app asks every address in the shared folder's `hosts.txt` and uses the first
+  in list order that answers (`net/findHost.ts`, the server card in `ui/lobby.ts`). A player can
+  type an address of their own, which is tried first.
+- **Updates.** On start it looks at the latest GitHub release and offers it (`update.ts`).
+
+## The shared card folder
+
+A Google Drive folder, shared as "anyone with the link", owned by whoever makes the group's cards:
+
+    Cards/<set>/<picture files>
+    XML's/<set>.xml          one per set, named as the set's folder
+    XML's/cards.xml          the stock card list, as Cockatrice's Oracle downloads it
+    XML's/tokens.xml         the stock token list
+    hosts.txt                one game-server address a line; lines starting with # are notes
+
+The app cannot list a Drive folder by itself, so the folder's owner deploys
+`tools/drive-manifest/Code.gs` as a Google Apps Script web app (steps in that file). It answers
+with every file's name, id, checksum and size. Its address is `MANIFEST_URL` in
+`packages/client/src/desktop/config.ts`; change it there if the script is deployed again.
+
+Files are downloaded by the shell, not the window: Google refuses a download asked for by a page
+of another site. `capabilities/default.json` allows the shell that one Google address only. A
+file whose checksum does not match the list is not kept.
+
+## Trying a change
+
+Most of the app is the client, and most client work needs no desktop build:
+
+- `npm test` and `npm run typecheck` from the root, as for everything else. The desktop logic
+  (sync planning, the downloader, migration, host finding, checksums) is unit-tested with fakes.
+- `npm run server` and `npm run client`, then the Vite address in a browser. The browser version
+  never runs the code under `desktop/`.
+
+To try the app itself there are two ways:
+
+- **Let GitHub build it.** Every push to `main` or `feature/desktop-app` that touches the app runs
+  the `desktop` workflow, which keeps a bare `proxy-table.exe` for a week under the run's
+  "Artifacts". It needs no install and uses the same card folder and settings as an installed copy.
+  This is how the app has been tested so far.
+- **Build it on Windows**, with Rust and Microsoft's C++ build tools installed:
+  `npm run dev -w @proxytable/desktop` (a window on the Vite dev server) or
+  `npm run build -w @proxytable/desktop`. It has not been built on Linux or WSL: that needs the
+  system packages Tauri lists, and cross-compiling to Windows from there does not work.
+
+A change that adds something the window asks the shell for (a file, an address, a plugin) needs
+the matching permission in `packages/desktop/src-tauri/capabilities/default.json`, or it fails only
+in the built app. Keep those permissions narrow.
+
+## Releases
+
+**Ask the repo's owners before making a release, every time.** A release reaches every installed
+copy, which offers it to the player on the next start. Make one after a batch of changes that have
+been tried from a workflow build, not for each change.
+
+1. Set the same new version in `packages/desktop/src-tauri/tauri.conf.json`,
+   `packages/desktop/src-tauri/Cargo.toml` (and the `proxy-table` entry of `Cargo.lock`) and
+   `packages/desktop/package.json`; run `npm install --package-lock-only`; commit and push.
+2. Tag that commit `desktop-v<version>` and push the tag:
+   `git tag desktop-v0.2.0 && git push origin desktop-v0.2.0`.
+3. The workflow's `release` job builds the installer, signs the update and publishes a GitHub
+   release with the setup exe and `latest.json`. Installed copies read
+   `releases/latest/download/latest.json`, so the release must not be a draft or a pre-release.
+4. Check it: an installed older copy shows "Proxy Table <version> is out" on its next start.
+
+The update is signed with a private key that is not in the repo. It is the repository secret
+`TAURI_SIGNING_PRIVATE_KEY` (no password), and whoever made it keeps a backup. Installed copies
+trust only updates signed with it: if the key is lost, nobody's copy can update again and everyone
+must install afresh from a build with a new key in `tauri.conf.json`. Never commit it or print it.
+
+The installer is not code-signed, so Windows warns when it is run; the group accepts that.
+
+## Not built yet
+
+- The game server inside the app ("Host a game"), with Tailscale Funnel started for the host.
+- Stock card pictures still come from Scryfall as they are first seen.
+- "My decks" from the deck editor live in the app's own storage, not in the card folder.

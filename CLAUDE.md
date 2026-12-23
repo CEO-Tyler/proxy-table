@@ -1,8 +1,9 @@
 # Proxy Table
 
-An online browser tabletop for a group's homemade Magic cards. It reads each player's Cockatrice
-folder and does the bookkeeping. Read `HANDOFF.md` for setup, state and the code map; open work is
-in `TODO.md`.
+An online tabletop for a group's homemade Magic cards, as a browser page and as a Windows desktop
+app. It reads a Cockatrice-style card folder and does the bookkeeping. Read `HANDOFF.md` for setup,
+state and the code map; open work is in `TODO.md`; the desktop app, its card sync and its releases
+are in `docs/DESKTOP.md`.
 
 ## Commands
 
@@ -12,6 +13,9 @@ in `TODO.md`.
 - `COCKATRICE_DIR=<folder> npm test` also runs the tests that read a real Cockatrice folder.
 - `npm run server` and `npm run client`; open the Vite address with `?fixtures` or `?demo`.
   For automated checks start the server with `HOST=127.0.0.1`.
+- The desktop app is compiled by the `desktop` GitHub workflow on every push that touches it; the
+  bare exe is under the run's "Artifacts". See `docs/DESKTOP.md` before changing anything under
+  `packages/desktop` or `packages/client/src/desktop`.
 
 ## Rules
 
@@ -30,6 +34,12 @@ in `TODO.md`.
   over hardened.
 - The client must work over plain `http://`: no secure-context-only browser APIs.
 - Treat any Cockatrice folder as read-only.
+- Never make a desktop release (a `desktop-v*` tag) without asking first: it goes to every installed
+  copy. Releases follow a batch of tried changes, not each change. Never push to `main` directly;
+  changes reach it through a pull request.
+- The updater's private signing key is never committed, printed or logged.
+- What the desktop window may ask its shell for is listed in
+  `packages/desktop/src-tauri/capabilities/default.json`: add the narrowest permission that works.
 - Tests never name the group's own sets, decks, cards or counts; use the invented files in
   `packages/shared/fixtures/`. Server timing tests use the manual clock, never real waits.
 - Docs for players (`docs/PLAYING.md`, `START-HERE.html`) are written for non-programmers.
