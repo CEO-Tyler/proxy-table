@@ -68,6 +68,36 @@ export const FIX_FORMS: { [K in FixKind]?: FixForm } = {
       { key: 'delta', label: 'How many (negative removes)', kind: 'int', initial: 1 },
     ],
   },
+  choice: {
+    label: 'Set what was chosen as it entered',
+    group: 'Cards',
+    fields: [
+      { key: 'obj', label: 'Permanent', kind: 'obj' },
+      { key: 'color', label: 'Color (one letter of W U B R G; blank: none)', kind: 'text', initial: '' },
+      { key: 'types', label: 'Creature types (commas between; blank: none)', kind: 'text', initial: '' },
+      { key: 'player', label: 'Player (none: no player)', kind: 'seatOrNone', initial: null },
+      { key: 'word', label: 'Word the card offers (blank: none)', kind: 'text', initial: '' },
+      { key: 'name', label: 'Card name (blank: none)', kind: 'text', initial: '' },
+    ],
+    // Only what was filled in is sent; a form left empty clears the choice.
+    build: (v) => {
+      const color = String(v.color ?? '').trim().toUpperCase();
+      const types = String(v.types ?? '').split(',').map((t) => t.trim()).filter((t) => t !== '');
+      const word = String(v.word ?? '').trim();
+      const name = String(v.name ?? '').trim();
+      return {
+        op: 'choice',
+        obj: String(v.obj ?? ''),
+        chosen: {
+          ...(color !== '' ? { color: color as 'W' } : {}),
+          ...(types.length > 0 ? { types } : {}),
+          ...(typeof v.player === 'number' ? { player: v.player } : {}),
+          ...(word !== '' ? { word } : {}),
+          ...(name !== '' ? { name } : {}),
+        },
+      };
+    },
+  },
   damage: { label: 'Set marked damage', group: 'Cards', fields: [{ key: 'obj', label: 'Permanent', kind: 'obj' }, { key: 'set', label: 'Damage', kind: 'int', initial: 0 }] },
   pt: {
     label: 'Change power and toughness',
@@ -108,6 +138,7 @@ export const FIX_FORMS: { [K in FixKind]?: FixForm } = {
       { key: 'name', label: 'Token name', kind: 'text', initial: 'Soldier' },
       { key: 'typeLine', label: 'Type line', kind: 'text', initial: 'Token Creature — Soldier' },
       { key: 'ptText', label: 'Power/toughness (blank: none)', kind: 'text', initial: '1/1' },
+      { key: 'text', label: 'Rules text (optional; a Treasure, Food or Clue needs none)', kind: 'text', initial: '' },
       { key: 'controller', label: 'Under whose control', kind: 'seat' },
       { key: 'n', label: 'How many', kind: 'int', initial: 1 },
       { key: 'tapped', label: 'Tapped', kind: 'bool', initial: false },
@@ -122,7 +153,7 @@ export const FIX_FORMS: { [K in FixKind]?: FixForm } = {
         mainType: '',
         manaCost: '',
         cmc: 0,
-        text: '',
+        text: String(v.text ?? ''),
         colors: [],
         colorIdentity: [],
         layout: 'normal',
@@ -177,7 +208,12 @@ export const FIX_FORMS: { [K in FixKind]?: FixForm } = {
   look: { label: 'Look at the top of a library', group: 'Players', fields: [{ key: 'seat', label: 'Whose library', kind: 'seat' }, { key: 'n', label: 'How many cards', kind: 'int', initial: 1 }] },
   setStep: { label: 'Go to a step', group: 'The game', fields: [{ key: 'step', label: 'Step', kind: 'step', initial: 'main1' }, { key: 'active', label: "Whose turn (none: as it is)", kind: 'seatOrNone', initial: null }] },
   setPriority: { label: 'Give priority to a player', group: 'The game', fields: [{ key: 'seat', label: 'Player (none: nobody)', kind: 'seatOrNone' }] },
+  monarch: { label: 'Say who the monarch is', group: 'Players', fields: [{ key: 'seat', label: 'Player (none: nobody)', kind: 'seatOrNone' }] },
+  blessing: { label: "Give or take the city's blessing", group: 'Players', fields: [{ key: 'seat', label: 'Player', kind: 'seat' }, { key: 'has', label: 'Has it', kind: 'bool', initial: true }] },
+  emblem: { label: 'Give an emblem', group: 'Players', fields: [{ key: 'seat', label: 'Player', kind: 'seat' }, { key: 'text', label: 'What the emblem says', kind: 'text', initial: '' }] },
+  removeEmblem: { label: 'Remove an emblem', group: 'Players', fields: [{ key: 'obj', label: 'Emblem', kind: 'obj' }] },
   reaskPrompt: { label: 'Ask the waiting question again', group: 'The game', fields: [] },
+  undoVerdict: { label: 'Take back a win or loss', group: 'The game', fields: [] },
   endGame: { label: 'End the game', group: 'The game', fields: [{ key: 'winners', label: 'Winners (none: a draw)', kind: 'seats', initial: [] }] },
 };
 

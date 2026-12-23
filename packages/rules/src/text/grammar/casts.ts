@@ -1,0 +1,150 @@
+// Permissions to cast and what a spell may cost instead (castWays.ts), as cards write them:
+//  - keyword lines: "Spectacle {B}" (CR 702.137), "Escape—{2}{G}, Exile three other cards from
+//    your graveyard" (CR 702.138);
+//  - static abilities: "You may cast creature spells as though they had flash" (CR 601.3b), "You
+//    may look at the top card of your library any time" (CR 401.5), "You may play lands and cast
+//    spells from the top of your library";
+//  - rules of the card about its own casting: "As an additional cost to cast this spell, you may
+//    sacrifice a creature" (CR 118.8), "You may cast ~ from your hand for {W}{U} if ..." (CR 118.9);
+//  - in effects: "you may cast that card this turn", "you may cast it without paying its mana
+//    cost" (CR 608.2g), exiling from the top of the library to play "without paying its mana
+//    cost" or with "spells you cast this way cost {2} less to cast", "choose target artifact card
+//    in your graveyard. You may cast that card this turn", "sacrifice it unless it escaped";
+//  - "Whenever you cast a spell from exile this way": the trigger of the permission before it.
+// keyword.ts, static.ts, effect.ts, condition.ts and compile.ts each list theirs with one line.
+import type { CostSymbol } from '@proxytable/shared';
+import type { ConditionIR, ObjectFilter, Quantity, Ref, RuleModIR, StaticIR, StepIR, TriggerIR } from '../../ir.js';
+import type { P } from './kit.js';
+import { alt, lazy, lit, map, opt, punct, seq, word } from './kit.js';
+import { condition } from './condition.js';
+import { cost, manaRun } from './cost.js';
+import { filterPhrase, sortFilter } from './filter.js';
+import type { KeywordRead } from './keyword.js';
+import { amount } from './quantity.js';
+import { target } from './target.js';
+
+type Steps = StepIR[];
+type Dur = 'untilEOT' | 'untilYourNextTurn' | 'untilEndOfYourNextTurn';
+interface StaticRead { mods: StaticIR[]; cond?: ConditionIR; zone?: 'stack' }
+const rule = (r: RuleModIR): StaticIR => ({ rule: r });
+const dash = opt(alt(punct('—'), punct('-'), punct(':')));
+
+/** "Spectacle {B}", "Escape—{G}{G}{U}{U}, Exile five other cards from your graveyard": the cost read whole or the line is not read. */
+export const castKeywordReads: P<KeywordRead>[] = [
+  map(seq(word('spectacle'), dash, cost), ([, , c]) => ({ kw: 'spectacle' as const, cost: c })),
+  map(seq(word('escape'), dash, cost), ([, , c]) => ({ kw: 'escape' as const, cost: c })),
+];
+
+/** "creature and enchantment spells", "spells": what a permission is about, with no zone said. */
+const spells: P<ObjectFilter> = map(filterPhrase, (f) => {
+  if (f.f.zone !== 'stack' || !f.plural) return null;
+  const out = { ...f.f };
+  delete out.zone;
+  return sortFilter(out);
+});
+
+/** Static abilities about what their controller may cast and see. */
+export const castStatics: P<StaticRead>[] = [
+  // CR 601.3b. ("as though it had flash" of several spells is a slip the group makes.)
+  map(seq(lit('you may cast'), spells, lit('as though'), word('it', 'they'), lit('had flash')), ([, f]) => ({ mods: [rule({ k: 'flashFor', spells: f, who: 'you' })] })),
+  // CR 401.5.
+  map(seq(lit('you may look at the top card of your library'), opt(alt(lit('any time'), lit('at any time')))), () => ({ mods: [rule({ k: 'lookAtTop', who: 'you' })] })),
+  // CR 305.1, 601.2a.
+  map(lit('you may play lands and cast spells from the top of your library'), () =>
+    ({ mods: [rule({ k: 'castFrom', zone: 'library', cards: {}, who: 'you', play: true })] })),
+];
+
+/** "an opponent controls more creatures than you or has more cards in hand than you": either, of one opponent. */
+const altCondition: P<ConditionIR> = alt<P<ConditionIR>[]>(
+  map(seq(lazy(() => condition), word('or'), lit('has more cards in hand than you')), ([first]): ConditionIR | null => {
+    if (first.c !== 'forPlayer' || first.who !== 'anOpponent') return null;
+    const more: ConditionIR = { c: 'compare', a: { cards: 'hand', of: 'you' }, cmp: '<', b: { cards: 'hand', of: 'thatPlayer' } };
+    return { c: 'forPlayer', who: 'anOpponent', cond: { c: 'any', conds: [first.cond, more] } };
+  }),
+  lazy(() => condition),
+);
+
+const thisSpell = alt(lit('~'), lit('this spell'), lit('this card'));
+
+/** What a card says of its own casting (static.ts spellRule lists them). */
+export const castSpellRules: P<StaticRead>[] = [
+  // CR 118.8: an additional cost its caster may leave unpaid. The cost is read whole or not at all.
+  map(seq(lit('as an additional cost to cast'), thisSpell, punct(','), lit('you may'), cost), ([, , , , c]) => ({ mods: [rule({ k: 'additionalCost', cost: c, optional: true })] })),
+  // CR 118.9: another cost of mana for the card, on a condition; the condition is read or the line is not.
+  map(seq(lit('you may cast'), thisSpell, lit('from your hand for'), manaRun, word('if'), altCondition), ([, , , mana, , cond]) =>
+    ({ mods: [rule({ k: 'altCost', cost: { mana, parts: [] }, cond, from: 'hand' })] })),
+  map(seq(lit('you may cast'), thisSpell, word('for'), manaRun, word('if'), altCondition), ([, , , mana, , cond]) =>
+    ({ mods: [rule({ k: 'altCost', cost: { mana, parts: [] }, cond })] })),
+  map(seq(lit('you may pay'), manaRun, lit('rather than pay'), alt(lit("this spell's mana cost"), lit("~'s mana cost")), word('if'), altCondition), ([, mana, , , , cond]) =>
+    ({ mods: [rule({ k: 'altCost', cost: { mana, parts: [] }, cond })] })),
+];
+
+// ---------------------------------------------------------------------------------------------
+// In effects
+// ---------------------------------------------------------------------------------------------
+
+const topCards: P<Quantity> = alt(
+  map(lit('the top card of your library'), () => 1 as Quantity),
+  map(seq(lit('the top'), amount, lit('cards of your library')), ([, n]) => n),
+);
+const breakWord = alt(punct('.'), seq(punct(','), opt(word('then', 'and'))), word('then', 'and'));
+const thoseCards = alt(word('it', 'them'), lit('that card'), lit('those cards'));
+const dur: P<Dur> = alt(
+  map(alt(lit('this turn'), lit('until end of turn')), () => 'untilEOT' as const),
+  // Through that turn's cleanup step (CR 611.2b, 514.2).
+  map(lit('until the end of your next turn'), () => 'untilEndOfYourNextTurn' as const),
+  map(lit('until your next turn'), () => 'untilYourNextTurn' as const),
+);
+const unpaid = alt(lit('without paying its mana cost'), lit('without paying their mana costs'), lit('without paying their mana cost'));
+const IT: Ref = { t: 'it' };
+
+/**
+ * "You may cast that card this turn", "until end of turn, you may play it" (a permission, CR
+ * 611.2), and "you may cast it without paying its mana cost" (cast now, while this resolves, CR
+ * 608.2g). Read before the "you may ..." of an optional instruction: the first is no instruction
+ * at all, and the second asks and casts in one.
+ */
+export const castPermission: P<Steps> = alt<P<Steps>[]>(
+  map(seq(lit('you may'), word('cast', 'play'), thoseCards, dur, opt(unpaid)), ([, verb, , d, free]): Steps =>
+    [{ op: 'mayCast', what: IT, dur: d, ...(verb === 'play' ? { play: true as const } : {}), ...(free ? { free: true as const } : {}) }]),
+  map(seq(dur, opt(punct(',')), lit('you may'), word('cast', 'play'), thoseCards, opt(unpaid)), ([d, , , verb, , free]): Steps =>
+    [{ op: 'mayCast', what: IT, dur: d, ...(verb === 'play' ? { play: true as const } : {}), ...(free ? { free: true as const } : {}) }]),
+  map(seq(lit('you may cast'), thoseCards, unpaid), (): Steps => [{ op: 'castNow', what: IT, free: true, optional: true }]),
+);
+
+/** A card of its controller's own graveyard, as a target. */
+function ownGraveyardCard(r: Ref): boolean {
+  return r.t === 'target' && r.req.what === 'object' && r.req.min === 1 && r.req.max === 1 && r.req.filter?.zone === 'graveyard' && r.req.filter.controller === 'you';
+}
+
+/** Instructions of several sentences (effect.ts acrossSentences tries them before its own). */
+export const castsAcross: P<Steps> = alt<P<Steps>[]>(
+  // "Exile the top three cards of your library. You may play them this turn, and spells you cast this way cost {2} less to cast."
+  map(seq(word('exile'), topCards, breakWord, lit('you may play'), thoseCards, dur, opt(punct(',')), word('and'), lit('spells you cast this way cost'), manaRun, word('less'), opt(lit('to cast'))),
+    ([, n, , , , d, , , , less]): Steps => [{ op: 'impulse', who: 'you', n, dur: d, less: less as CostSymbol[] }]),
+  // "Exile the top card of your library. Until end of turn, you may play that card without paying its mana cost."
+  map(seq(word('exile'), topCards, breakWord, dur, opt(punct(',')), lit('you may play'), thoseCards, unpaid), ([, n, , d]): Steps => [{ op: 'impulse', who: 'you', n, dur: d, free: true }]),
+  map(seq(word('exile'), topCards, breakWord, lit('you may play'), thoseCards, dur, unpaid), ([, n, , , , d]): Steps => [{ op: 'impulse', who: 'you', n, dur: d, free: true }]),
+  map(seq(word('exile'), topCards, breakWord, lit('you may play'), thoseCards, unpaid, dur), ([, n, , , , , d]): Steps => [{ op: 'impulse', who: 'you', n, dur: d, free: true }]),
+  // "Choose target artifact card in your graveyard. You may cast that card this turn." (CR 115.1: the card is the target.)
+  map(seq(word('choose'), target, punct('.'), lit('you may'), word('cast', 'play'), thoseCards, dur), ([, what, , , verb, , d]): Steps | null =>
+    (ownGraveyardCard(what) ? [{ op: 'mayCast', what, dur: d, ...(verb === 'play' ? { play: true as const } : {}) }] : null)),
+);
+
+/** "Sacrifice it unless it escaped" (CR 702.138c): said of the permanent itself as it enters. */
+export const castClauses: P<Steps>[] = [
+  map(seq(word('sacrifice'), alt(word('it'), lit('~')), word('unless'), alt(word('it'), lit('~')), word('escaped')), (): Steps =>
+    [{ op: 'if', cond: { c: 'not', cond: { c: 'escaped' } }, then: { steps: [{ op: 'sacrifice', what: { t: 'self' } }] } }]),
+];
+
+/** "~ escaped", "it escaped" (CR 702.138c), of the permanent itself. */
+export const escapedCondition: P<ConditionIR> = alt<P<ConditionIR>[]>(
+  map(seq(alt(lit('~'), word('it'), lit('this creature'), lit('this permanent')), word('escaped')), () => ({ c: 'escaped' as const })),
+);
+
+/**
+ * "Whenever you cast a spell from exile this way": the event of a cast, by the permission the
+ * instructions before it gave (TriggerIR thisWay). Only of a spell cast; anything else "this way" is not read here.
+ */
+export const thisWayTrigger = (trigger: P<TriggerIR>): P<TriggerIR> =>
+  map(seq(trigger, lit('this way')), ([when]) => (when.ev === 'cast' && !when.or ? { ...when, thisWay: true as const } : null));

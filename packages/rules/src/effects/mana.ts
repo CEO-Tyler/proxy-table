@@ -1,0 +1,82 @@
+// Adding mana (CR 106).
+import type { Color } from '@proxytable/shared';
+import { makePrompt } from '../agenda.js';
+import { chosenFor } from '../chosen.js';
+import { clone } from '../clone.js';
+import { emit } from '../events.js';
+import type { StepIR } from '../ir.js';
+import { findDef } from '../library.js';
+import { addMana } from '../mana.js';
+import type { Answer } from '../prompts.js';
+import type { ManaType } from '../state.js';
+import { COLORS } from '../state.js';
+import type { Out, Run } from './context.js';
+import { MANUAL, askFor, quantity, whole } from './context.js';
+
+// --- mana ------------------------------------------------------------------------------------
+
+export function mana(run: Run, step: Extract<StepIR, { op: 'addMana' }>, answers: Answer[] | null): Out {
+  const { state } = run;
+  const n = whole(quantity(run, step.n));
+  if (n === null) return MANUAL('Add the mana (the engine could not work out how much).');
+  let options: ManaType[][];
+  if (step.choices === 'anyColor') options = COLORS.map((c) => [c]);
+  else if (step.choices === 'chosenColor') {
+    // The colour chosen for the source as it entered (chosen.ts); with none chosen there is no mana to add (CR 106.5).
+    const color = chosenFor(state, run.self, run.st.sourceLki).color;
+    options = color === undefined ? [] : [[color]];
+  }
+  else if (step.choices === 'commanderIdentity') {
+    const colors = new Set<Color>();
+    for (const card of Object.values(state.cards)) if (card.commander && card.owner === run.you) for (const c of findDef(run.lib, card.def)?.colorIdentity ?? []) colors.add(c);
+    options = COLORS.filter((c) => colors.has(c)).map((c) => [c]);
+  } else options = step.choices.map((c) => [...c] as ManaType[]);
+  // No colour to choose from (CR 106.5) or an amount of nothing: no mana, and that is what the text says.
+  if (options.length === 0 || n === 0) return 'next';
+  const add = (made: ManaType[]): Out => {
+    // CR 106.4.
+    addMana(state, run.you, made.map((type) => ({ type, snow: false, source: run.self, restriction: step.restriction ? clone(step.restriction) : null, ...(step.keep ? { keep: true as const } : {}) })));
+    emit(state, 'public', { k: 'mana', seat: run.you, source: run.self, added: made });
+    return 'next';
+  };
+  if (step.combination && options.length > 1) {
+    // "n mana in any combination of colors": asked colour by colour, how many of what is left;
+    // the last colour takes the rest. The default is all of it in the first colour asked.
+    const picked: number[] = Array.isArray(run.memo.scr) ? [...(run.memo.scr as number[])] : [];
+    const left = (): number => n - picked.reduce((a, b) => a + b, 0);
+    if (answers) {
+      const a = answers[0];
+      picked.push(a?.k === 'chooseNumber' ? Math.max(0, Math.min(left(), Math.floor(a.n))) : left());
+    }
+    while (picked.length < options.length - 1 && left() === 0) picked.push(0);
+    if (picked.length < options.length - 1) {
+      const i = picked.length;
+      const sym = (o: ManaType[]): string => o.map((m) => '{' + m + '}').join('');
+      const so = picked.flatMap((k, j) => (k > 0 ? [k + ' ' + sym(options[j] as ManaType[])] : []));
+      run.memo.scr = picked;
+      return askFor(run, makePrompt(state, {
+        seat: run.you, for: run.obj.id, title: 'choosing which mana to add',
+        body: {
+          k: 'chooseNumber', min: 0, max: left(),
+          text: 'Adding ' + n + ' mana in any combination' + (so.length > 0 ? ' (so far ' + so.join(', ') + ')' : '') + ': how many of the ' + left() + ' left are ' + sym(options[i] as ManaType[]) + '? Next: ' + options.slice(i + 1).map(sym).join(', ') + '.',
+        },
+        default: { k: 'chooseNumber', n: left() },
+      }));
+    }
+    picked.push(left());
+    return add(options.flatMap((o, j) => Array.from({ length: picked[j] ?? 0 }, () => o).flat()));
+  }
+  let pick = 0;
+  if (options.length > 1) {
+    if (!answers) {
+      return askFor(run, makePrompt(state, {
+        seat: run.you, for: run.obj.id, title: 'choosing which mana to add',
+        body: { k: 'modes', min: 1, max: 1, texts: options.map((o) => 'Add ' + o.map((m) => '{' + m + '}').join('')) },
+        default: { k: 'modes', modes: [0] },
+      }));
+    }
+    const a = answers[0];
+    pick = a?.k === 'modes' && a.modes[0] !== undefined && a.modes[0] < options.length ? a.modes[0] : 0;
+  }
+  return add(Array.from({ length: n }, () => options[pick] as ManaType[]).flat());
+}

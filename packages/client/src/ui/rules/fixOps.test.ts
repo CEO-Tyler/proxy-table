@@ -1,11 +1,14 @@
 // The fix tool's forms: every kind of fix the engine has, built from a filled-in form and sent to a
 // real game (the server's rules host run in the page). Each one is accepted, or refused for a reason
 // of the game (never as a malformed action).
-import type { FixKind } from '@proxytable/rules';
+import type { FixKind, FixOp } from '@proxytable/rules';
 import { describe, expect, it } from 'vitest';
 import { flush, rulesWorld } from '../../testing/rulesKit.js';
 import { useFakeDom } from '../../testing/tableKit.js';
-import { buildFixOp, FIX_FORMS, FIX_KINDS, parseMana } from './fixOps.js';
+import type { ClientMsg } from '@proxytable/shared';
+import { STEPS } from '@proxytable/rules';
+import { buildFixOp, FIX_FORMS, FIX_KINDS, parseMana, STEP_LIST } from './fixOps.js';
+import { translateManual } from './translate.js';
 
 useFakeDom();
 
@@ -30,9 +33,9 @@ describe('the fix forms', () => {
   it('cover every fix the engine has', () => {
     // FixKind in actions.ts; a kind added there without a form shows up here.
     const all: FixKind[] = [
-      'move', 'tap', 'counters', 'damage', 'pt', 'keyword', 'control', 'attach', 'transform', 'removeFromCombat', 'addAttacker', 'addBlocker',
+      'move', 'tap', 'counters', 'damage', 'choice', 'pt', 'keyword', 'control', 'attach', 'transform', 'removeFromCombat', 'addAttacker', 'addBlocker',
       'removeStackItem', 'addStackItem', 'token', 'life', 'commanderDamage', 'commanderCasts', 'addMana', 'draw', 'mill', 'shuffle', 'reveal', 'look',
-      'setStep', 'setPriority', 'reaskPrompt', 'endGame',
+      'setStep', 'setPriority', 'reaskPrompt', 'undoVerdict', 'endGame', 'monarch', 'blessing', 'emblem', 'removeEmblem',
     ];
     expect([...FIX_KINDS].sort()).toEqual([...all].sort());
     for (const kind of FIX_KINDS) expect(FIX_FORMS[kind]!.label).not.toBe('');
@@ -65,6 +68,52 @@ describe('the fix forms', () => {
     expect(w.view(a).battlefield.length).toBe(before + 1);
   });
 
+  it('goes back to the first main phase from the attack, by the form and by the turn bar', async () => {
+    for (const how of ['form', 'bar'] as const) {
+      const { w, a, me } = await board();
+      await w.playUntil((v) => v.turn.step === 'declareAttackers' && v.turn.active === a);
+      const before = w.view(a);
+      const op = how === 'form'
+        ? buildFixOp('setStep', { step: 'main1', active: null }, a)
+        : (translateManual({ t: 'phase', phase: 'Main1' } as ClientMsg, before) as unknown as { action: { op: FixOp } }).action.op;
+      expect(op).toEqual({ op: 'setStep', step: 'main1', active: null });
+      me.rules.refusal = null;
+      me.rules.fix(op);
+      await flush();
+      expect(me.rules.refusal).toBeNull();
+      const v = w.view(a);
+      expect(v.turn).toMatchObject({ step: 'main1', active: a, priority: a });
+      expect(v.myPrompt).toBeNull();
+      expect(v.combat).toBeNull();
+      expect(v.myActions.some((h) => h.action.t === 'pass')).toBe(true);
+    }
+  });
+
+  it('offers every step of the turn', () => {
+    expect([...STEP_LIST]).toEqual([...STEPS]);
+  });
+
+  it('a Treasure made by the token menu or typed in the form can be sacrificed for mana', async () => {
+    const { w, a, me } = await board();
+    // The token menu: the player's own database entry, which the room was never sent.
+    const entry = { name: 'Treasure Token', typeLine: 'Token Artifact \u{2014} Treasure', mainType: 'Artifact', manaCost: '', cmc: 0, colors: [], colorIdentity: [],
+      text: '{T}, Sacrifice this token: Add one mana of any color.', layout: 'normal', side: 'front', isToken: true, related: [], printings: [] } as const;
+    const menu = translateManual({ t: 'token', ref: { name: entry.name, set: '', num: '' } } as ClientMsg, w.view(a), { card: () => entry as never });
+    expect(menu).toMatchObject({ kind: 'action', action: { t: 'fix', op: { op: 'token', def: { values: { abilities: [{ kind: 'activated', mana: true, conf: 'understood' }] } } } } });
+    const typed = buildFixOp('token', { name: 'Treasure', typeLine: 'Token Artifact \u{2014} Treasure', ptText: '', text: '', controller: a, n: 1 }, a);
+    const withText = buildFixOp('token', { name: 'Test Idol', typeLine: 'Token Artifact', ptText: '', text: '{T}: Add {C}.', controller: a, n: 1 }, a);
+    for (const op of [menu.kind === 'action' && menu.action.t === 'fix' ? menu.action.op : null, typed, withText]) {
+      const before = new Set(w.view(a).battlefield.map((o) => o.id));
+      me.rules.refusal = null;
+      me.rules.fix(op!);
+      await flush();
+      expect(me.rules.refusal).toBeNull();
+      const made = w.view(a).battlefield.find((o) => !before.has(o.id));
+      expect(made?.rules?.abilities.map((x) => x.usable)).toStrictEqual([true]);
+      expect(w.view(a).myActions.some((h) => h.action.t === 'manaAbility' && h.action.obj === made!.id)).toBe(true);
+    }
+  });
+
   it('every kind is accepted by a real game, or refused for a game reason', async () => {
     const { w, a, me } = await board();
     const v = w.view(a);
@@ -78,6 +127,7 @@ describe('the fix forms', () => {
       tap: { obj: land.id, tapped: true },
       counters: { on: { obj: creature.id }, kind: '+1/+1', delta: 1 },
       damage: { obj: creature.id, set: 1 },
+      choice: { obj: creature.id, color: 'r', types: 'Elf, Goblin', player: 1 - a, word: '', name: '' },
       pt: { obj: creature.id, mode: 'add', power: 2, toughness: 2, until: 'endOfTurn' },
       keyword: { obj: creature.id, kw: 'flying', grant: true, until: 'endOfTurn' },
       control: { obj: creature.id, to: 1 - a, until: 'permanent' },
@@ -100,7 +150,12 @@ describe('the fix forms', () => {
       look: { seat: a, n: 2 },
       setStep: { step: 'main2', active: null },
       setPriority: { seat: a },
+      monarch: { seat: 1 - a },
+      blessing: { seat: a, has: true },
+      emblem: { seat: a, text: 'Creatures you control get +1/+1.' },
+      removeEmblem: { obj: 'nothing' },
       reaskPrompt: {},
+      undoVerdict: {},
       endGame: { winners: [a] },
     };
     const outcome: Record<string, string> = {};
@@ -116,10 +171,20 @@ describe('the fix forms', () => {
       expect(what, kind).not.toMatch(/malformed|not a valid|unknown|undefined|NaN/i);
     }
     expect(outcome.life).toBe('done');
+    // The choice made as a permanent entered: set by the form, and on the card for everyone.
+    expect(outcome.choice).toBe('done');
+    expect(w.view(1 - a).battlefield.find((o) => o.id === creature.id)?.chosen).toStrictEqual({ color: 'R', types: ['Elf', 'Goblin'], player: 1 - a });
     expect(outcome.token).toBe('done');
     expect(outcome.move).toBe('done');
     expect(outcome.reveal).toBe('done');
     expect(outcome.tap).toBe('done');
     expect(outcome.draw).toBe('done');
+    // The monarch, the city's blessing and an emblem, given by the forms: on the players for everyone.
+    expect([outcome.monarch, outcome.blessing, outcome.emblem]).toStrictEqual(['done', 'done', 'done']);
+    expect(outcome.removeEmblem).toBe('refused: That is not an emblem.');
+    const seen = w.view(1 - a).players;
+    expect(seen[1 - a]?.monarch).toBe(true);
+    expect(seen[a]?.blessing).toBe(true);
+    expect(seen[a]?.emblems?.map((e) => e.text)).toStrictEqual([['Creatures you control get +1/+1.']]);
   });
 });

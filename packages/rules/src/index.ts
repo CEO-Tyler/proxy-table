@@ -23,6 +23,9 @@ export * from './clone.js';
 export * from './rng.js';
 export * from './typeLine.js';
 export type * from './contracts.js';
+/** What was chosen for a permanent as it entered ("As ~ enters, choose a color", CR 614.12): the stored choice read safely, and in words. chosen.ts. */
+export { chosenWords, readChosen } from './chosen.js';
+export type { Chosen } from './chosen.js';
 
 /**
  * newGame(lib, setup, seed): a new game ready for its first decision (CR 103).
@@ -45,6 +48,30 @@ export { eventsFor } from './view.js';
 /** isAutomatic(ability): whether the engine carries out the whole ability with nothing left to resolve by hand. effects.ts. */
 export { isAutomatic } from './effects.js';
 
+/**
+ * castDuringResolution(state, lib, seat, card, { free, via }, resume, declined): casts a card while a
+ * spell or ability resolves (CR 608.2g), with or without paying its mana cost; castNowProblem says
+ * why it cannot be. castWays lists the ways a card may be cast now (CR 601.2b, 118.9). casting.ts, castWays.ts.
+ */
+export { castDuringResolution, castNowProblem } from './casting.js';
+export { castWays, grantCast, seenTopCards } from './castWays.js';
+export type { WayOption } from './castWays.js';
+
+/**
+ * copySpellOnStack(state, lib, spell, controller): puts a copy of a spell on the stack (CR 707.10), not
+ * cast; copyProblem says why a spell cannot be copied by the game. copies.ts.
+ */
+export { copyProblem, copySpellOnStack } from './copies.js';
+
+/**
+ * Designations of players and emblems, all public: monarchOf(state) is the monarch's seat or null (CR 726),
+ * hasBlessing(state, seat) the city's blessing (CR 702.131c), emblemsOf(state, seat) a player's emblems
+ * (CR 114). monarch.ts, blessing.ts, emblems.ts.
+ */
+export { monarchOf } from './monarch.js';
+export { hasBlessing } from './blessing.js';
+export { emblemsOf, emblemText } from './emblems.js';
+
 /** checkDeck(lib, deck): the deck-building warnings of a Commander deck (CR 903.5, 702.124). commander.ts. */
 export { checkDeck } from './commander.js';
 
@@ -55,7 +82,7 @@ export { describe as describeEvent } from './log.js';
 export { KEYWORDS, keywordByName } from './keywords.js';
 
 /** The card-text compiler (docs section 3): printed text to ability IR, with a confidence per ability. */
-export { COMPILER_VERSION, compileCard, compileCards, compileText, learnKeywords, learnSubtypes } from './text/compile.js';
+export { COMPILER_VERSION, compileCard, compileCards, compileText, learnKeywords, learnNames, learnSubtypes } from './text/compile.js';
 export type { CompileOptions, KeywordBook } from './text/compile.js';
 export { explainAbilities, explainAbility } from './text/explain.js';
 export * from './overrides.js';

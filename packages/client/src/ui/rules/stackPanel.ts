@@ -8,9 +8,7 @@ import { openMenu } from '../menus.js';
 import type { Ui } from '../uiTypes.js';
 import type { RulesController } from './controller.js';
 import { openFixPanel } from './fixPanel.js';
-import { objName, seatName, targetName } from './words.js';
-
-const KIND_WORD: Readonly<Record<string, string>> = { spell: 'Spell', triggered: 'Trigger', activated: 'Ability', manual: 'By hand' };
+import { objName, seatName, stackKindWord, targetName } from './words.js';
 
 export interface StackPanelHooks {
   /** The pointer is over this item (null: over none). */
@@ -76,7 +74,7 @@ export class StackPanel {
         h(
           'div.r-stack-tags',
           null,
-          h('span.r-tag.kind', null, KIND_WORD[item.kind] ?? 'Ability'),
+          h('span.r-tag.kind', null, stackKindWord(item)),
           top ? h('span.r-tag.next', { title: 'This resolves first' }, 'next') : null,
           item.x !== null ? h('span.r-tag', null, 'X=' + item.x) : null,
           item.inProgress ? h('span.r-tag.warn', null, 'being cast') : null,

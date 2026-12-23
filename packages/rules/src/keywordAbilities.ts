@@ -1,0 +1,100 @@
+// The abilities some keywords stand for (CR 702), written as ability IR so that the trigger
+// matcher and the executors that run a card's own text run these too: melee, rampage, renown and
+// vanishing. builtin.ts adds them after the layers (expandKeywords), so a keyword an effect or
+// another permanent grants counts as well ("Creatures you control have melee").
+//
+// Riot's choice and vanishing's counters happen as the permanent enters (keywordEnters.ts);
+// kicker is a cost (kicker.ts). Connive and detain are keyword actions: the reader writes them as
+// instructions (text/grammar/keywordsMore.ts).
+import type { AbilityIR, AbilityOf, KeywordId, ObjectFilter } from './ir.js';
+import { dataSpan } from './ir.js';
+import { CASCADE, STORM } from './copyKeywords.js';
+import { crewAbilities, suspendAbilities } from './keywordCrewSuspend.js';
+
+type Triggered = Omit<AbilityOf<'triggered'>, 'conf' | 'span'>;
+const made = (text: string, body: Triggered): AbilityIR => freeze({ ...body, conf: 'understood' as const, span: dataSpan(text) });
+
+function freeze<T>(value: T): T {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const key of Object.keys(value)) freeze((value as Record<string, unknown>)[key]);
+  }
+  return value;
+}
+
+const SELF: ObjectFilter = { nameIsSelf: true };
+const ME = { t: 'self' as const };
+
+/**
+ * CR 702.121a: +1/+1 for each opponent attacked. Counted as the ability resolves from the players
+ * being attacked then (CR 506.2): an attacker that has left combat by then no longer counts its
+ * player, which is the one case where this is short of "attacked this combat".
+ */
+const MELEE: AbilityIR[] = [made('Melee (when it attacks, +1/+1 until end of turn for each opponent attacked)', {
+  kind: 'triggered', when: { ev: 'attacks', filter: SELF }, optional: false,
+  effect: { steps: [{ op: 'pump', what: ME, p: { players: 'attacked' }, t: { players: 'attacked' }, dur: 'untilEOT' }] },
+})];
+
+/** The creatures blocking the source (CR 509.1g). */
+const BLOCKERS: ObjectFilter = { types: ['creature'], blocking: true, inCombatWith: ME };
+
+/**
+ * CR 702.23a-b: +N/+N for each blocker beyond the first, worked out once as the ability resolves.
+ * With one blocker or none (an effect made it blocked, CR 509.1h) there is nothing to add.
+ */
+function rampage(n: number): AbilityIR[] {
+  const bonus = { times: n, of: { minus: [{ count: BLOCKERS }, 1] as [{ count: ObjectFilter }, number] } };
+  return [made('Rampage ' + n + ' (when it becomes blocked, +' + n + '/+' + n + ' until end of turn for each blocker beyond the first)', {
+    kind: 'triggered', when: { ev: 'becomesBlocked', filter: SELF }, optional: false,
+    effect: { steps: [{ op: 'if', cond: { c: 'compare', a: { count: BLOCKERS }, cmp: '>=', b: 2 }, then: { steps: [{ op: 'pump', what: ME, p: bonus, t: bonus, dur: 'untilEOT' }] } }] },
+  })];
+}
+
+/** CR 702.112a: the intervening "if it isn't renowned" is checked as it triggers and as it resolves (CR 603.4, 702.112c). */
+function renown(n: number): AbilityIR[] {
+  return [made('Renown ' + n + ' (when it deals combat damage to a player, if it is not renowned: ' + n + ' +1/+1 counter' + (n === 1 ? '' : 's') + ', and it becomes renowned)', {
+    kind: 'triggered', when: { ev: 'dealsDamage', filter: SELF, whose: 'each', combat: true }, optional: false,
+    ifCond: { c: 'not', cond: { c: 'is', what: ME, filter: { designation: 'renowned' } } },
+    effect: { steps: [{ op: 'counters', kind: '+1/+1', n, on: ME }, { op: 'designate', what: ME, as: 'renowned' }] },
+  })];
+}
+
+/** CR 702.63a-b: the two triggered abilities; the time counters it enters with are keywordEnters.ts. */
+const VANISHING: AbilityIR[] = [
+  made('Vanishing (at the beginning of your upkeep, remove a time counter from it)', {
+    kind: 'triggered', when: { ev: 'step', step: 'upkeep', whose: 'your' }, optional: false,
+    ifCond: { c: 'compare', a: { countersOn: ME, kind: 'time' }, cmp: '>=', b: 1 },
+    effect: { steps: [{ op: 'counters', kind: 'time', n: 1, on: ME, remove: true }] },
+  }),
+  made('Vanishing (when its last time counter is removed, sacrifice it)', {
+    kind: 'triggered', when: { ev: 'counterRemoved', counter: 'time', filter: SELF, last: true }, optional: false,
+    effect: { steps: [{ op: 'sacrifice', what: ME }] },
+  }),
+];
+
+const BY_N = new Map<string, AbilityIR[]>();
+const NONE: AbilityIR[] = [];
+
+/** Keywords moreKeywordAbilities makes abilities for. */
+export const MORE_ABILITY_KEYWORDS: readonly KeywordId[] = ['melee', 'rampage', 'renown', 'vanishing', 'storm', 'cascade', 'crew', 'suspend'];
+
+/** The abilities one instance of a keyword stands for; none for a keyword that works some other way. */
+export function moreKeywordAbilities(a: AbilityOf<'keyword'>): readonly AbilityIR[] {
+  switch (a.kw) {
+    case 'melee': return MELEE;
+    case 'storm': return STORM;       // copyKeywords.ts
+    case 'cascade': return CASCADE;
+    case 'vanishing': return VANISHING;
+    case 'crew': return crewAbilities(a);
+    case 'suspend': return suspendAbilities(a);
+    case 'rampage': case 'renown': {
+      // A number that was not read (data only: the reader always gives one) makes nothing rather than a guess.
+      if (a.n === undefined || !Number.isInteger(a.n) || a.n < 1) return NONE;
+      const key = a.kw + a.n;
+      let known = BY_N.get(key);
+      if (!known) { known = a.kw === 'rampage' ? rampage(a.n) : renown(a.n); BY_N.set(key, known); }
+      return known;
+    }
+    default: return NONE;
+  }
+}

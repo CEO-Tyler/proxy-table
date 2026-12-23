@@ -7,6 +7,11 @@ import { alt, lit, map, many, number, opt, punct, seq, tok, word } from './kit.j
 import { cost } from './cost.js';
 import { filterPhrase } from './filter.js';
 import { COLOR_WORDS, PLAIN_KEYWORDS, keywordName } from './vocab.js';
+import { moreGrantable, moreKeywordReads } from './keywordsMore.js';
+import { castKeywordReads } from './casts.js';
+import { copyKeywordReads } from './copyKeywords.js';
+import { designationKeywords } from './designations.js';
+import { suspendKeywordReads } from './suspend.js';
 
 /** A keyword with its parameter, as the fields of a keyword AbilityIR. */
 export interface KeywordRead { kw: KeywordId; n?: number; cost?: CostIR; filter?: ObjectFilter; arg?: string }
@@ -16,7 +21,8 @@ const dash = opt(alt(punct('—'), punct('-'), punct(':')));
 /** CR 702.16a: "from <quality>": a colour, or a kind of object. "everything" has no filter. */
 const protectionQuality: P<ObjectFilter> = alt<P<ObjectFilter>[]>(
   tok((tk) => (tk.k === 'word' && COLOR_WORDS[tk.w] ? { colors: [COLOR_WORDS[tk.w]] } as ObjectFilter : null)),
-  map(filterPhrase, (f) => f.f),
+  // rules.ts judges the quality with nothing to compare with and no library: counters, damage and colours only.
+  map(filterPhrase, (f) => (f.f.attached || f.f.inCombatWith || f.f.powerVs || f.f.notRef ? null : f.f)),
 );
 
 /** The rest of the line, verbatim, for "Partner with <name>" (CR 702.124j). */
@@ -41,8 +47,14 @@ export const keywordRead: P<KeywordRead> = alt<P<KeywordRead>[]>(
   map(seq(word('cycling'), dash, cost), ([, , c]) => ({ kw: 'cycling' as const, cost: c })),
   map(seq(word('flashback'), dash, cost), ([, , c]) => ({ kw: 'flashback' as const, cost: c })),
   map(seq(lit('protection from'), protectionQuality), ([, f]) => ({ kw: 'protection' as const, filter: f })),
+  // "Enchant player", "Ascend" (designations.ts).
+  ...designationKeywords,
   map(seq(word('enchant'), filterPhrase), ([, f]) => ({ kw: 'enchant' as const, filter: f.f })),
   map(seq(lit('partner with'), restOfLine), ([, name]) => ({ kw: 'partnerWith' as const, arg: name })),
+  ...moreKeywordReads,
+  ...castKeywordReads,
+  ...copyKeywordReads,
+  ...suspendKeywordReads,
   map(keywordName, (kw) => (PLAIN_KEYWORDS.has(kw) || kw === 'partner' ? { kw } : null)),
 );
 
@@ -50,6 +62,7 @@ export const keywordRead: P<KeywordRead> = alt<P<KeywordRead>[]>(
 const grantable: P<KeywordRead> = alt<P<KeywordRead>[]>(
   map(seq(word('ward'), dash, cost), ([, , c]) => ({ kw: 'ward' as const, cost: c })),
   map(seq(lit('protection from'), protectionQuality), ([, f]) => ({ kw: 'protection' as const, filter: f })),
+  ...moreGrantable,
   map(keywordName, (kw) => (PLAIN_KEYWORDS.has(kw) ? { kw } : null)),
 );
 

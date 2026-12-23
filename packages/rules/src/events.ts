@@ -43,11 +43,17 @@ export type EventBody =
   /** A player drew n cards (CR 121); the cards themselves are zone events visible to the drawer. */
   | { k: 'draw'; seat: Seat; n: number }
   | { k: 'tap' | 'untap'; obj: ObjId }
-  | { k: 'counters'; on: Target; kind: string; delta: number }
-  | { k: 'mana'; seat: Seat; source: ObjId | null; added: string[] }
+  | { k: 'counters'; on: Target; kind: string; delta: number;
+      /** The player who put them on or took them off, when a player did (CR 122.1, 122.6); absent for state-based actions, damage and fixes. */
+      by?: Seat }
+  | { k: 'mana'; seat: Seat; source: ObjId | null; added: string[];
+      /** The mana came from activating a mana ability of source (CR 605.1a, 605.3b), which is an activation though it never uses the stack. */
+      activated?: true }
   | { k: 'attack'; obj: ObjId; target: Target }
   | { k: 'block'; obj: ObjId; attacker: ObjId }
   | { k: 'attach'; obj: ObjId; to: Target | null }
+  /** A shield that is used up prevented n damage to something (CR 615.7, 615.13); shield is PreventionShield.id. */
+  | { k: 'prevented'; shield: string; to: Target; n: number }
   | { k: 'control'; obj: ObjId; from: Seat; to: Seat }
   /** A step or phase began (CR 500.1, 501-514). */
   | { k: 'step'; step: Step; turn: number; active: Seat }
@@ -72,6 +78,18 @@ export type EventBody =
   | { k: 'shuffle'; seat: Seat }
   /** A player flipped a coin for a spell or ability (CR 705); won: they won the flip. */
   | { k: 'coin'; seat: Seat; won: boolean }
+  /** A player rolled a die for a spell or ability (CR 706.1): sides is the kind of die, result the number it showed. */
+  | { k: 'roll'; seat: Seat; sides: number; result: number }
+  /**
+   * The game's generator picked for a spell or ability: its mode ("choose one at random", text is
+   * the mode in the card's words) or which cards a player discards (n of them, CR 701.9b; the
+   * cards themselves are the zone events that follow).
+   */
+  | { k: 'random'; seat: Seat; what: 'mode' | 'discard'; obj: ObjId | null; text?: string; n?: number }
+  /** A player chose a value for a resolving spell or ability ("choose a number", "your choice of ...", CR 608.2d): text is the choice in words. */
+  | { k: 'choice'; seat: Seat; text: string }
+  /** How a spell or ability on the stack divides its amount among its targets (CR 601.2d): amounts[i] goes to among[i]. */
+  | { k: 'divided'; obj: ObjId; controller: Seat; among: Target[]; amounts: number[] }
   /** A player chose a player for a resolving spell or ability ("choose an opponent", CR 608.2d). */
   | { k: 'chosen'; seat: Seat; player: Seat }
   | { k: 'reveal'; to: Seat[] | 'all'; objs: ObjId[] }
@@ -81,6 +99,30 @@ export type EventBody =
   | { k: 'transform'; obj: ObjId }
   /** The loop guard stopped automation (docs/RULES-ENGINE.md section 2.1). */
   | { k: 'loop' }
+  /**
+   * Something the engine did that the table should read in the log and that no other event says:
+   * what a "go to a step" fix did to the combat and to the question that was open. text is a
+   * whole sentence, written by the engine, that names no card and no player.
+   */
+  | { k: 'note'; text: string }
+  /**
+   * A designation of a player changed (CR 726, 702.131c): seat became the monarch (null: there is
+   * no monarch any more), or got the city's blessing (null with from: a fix took it from that seat).
+   */
+  | { k: 'designation'; as: 'monarch' | 'cityBlessing'; seat: Seat | null; from?: Seat }
+  /**
+   * A spell or ability with instructions was carried out and the game is as it was before: no
+   * card moved, no number changed, no effect began. Often that is right (nothing to destroy, X is
+   * 0); when it is not, this line is how the table finds out and fixes it.
+   */
+  | { k: 'noEffect'; obj: ObjId }
+  /**
+   * A creature that had to attack or block if able (CR 508.1d, 509.1c) was left out, and the engine
+   * let the declaration through without working out whether it could have been obeyed.
+   */
+  | { k: 'requirement'; obj: ObjId; what: 'attack' | 'block' }
+  /** An attacking creature became blocked by an effect, with no creature blocking it (CR 509.1h). */
+  | { k: 'becameBlocked'; obj: ObjId }
   /** A manual correction (docs section 5.4); always public. */
   | { k: 'fix'; seat: Seat; op: FixOp };
 

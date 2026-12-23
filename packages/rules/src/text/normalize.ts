@@ -272,6 +272,35 @@ function misspelledName(s: string, names: SelfNames): string {
   return toks.join('');
 }
 
+/** Words that never belong to a label written without a dash: the rules vocabulary, subtypes, and words that open a sentence. */
+const NOT_A_LABEL_WORD = new Set([...RULES_WORDS, ...KNOWN_SUBTYPES.map((x) => x.toLowerCase()),
+  'otherwise', 'instead', 'unless', 'while', 'after', 'before', 'during', 'once', 'only', 'next', 'both', 'every', 'no', 'non', 'pay', 'remove', 'reveal',
+  'activate', 'transform', 'attach', 'goad', 'scry', 'surveil', 'mill', 'search', 'shuffle', 'prevent', 'look', 'cast', 'play', 'copy', 'flip', 'roll',
+  'kicker', 'multikicker', 'suspend', 'escape', 'bestow', 'morph', 'buyback', 'echo', 'evoke', 'dash', 'madness', 'unearth', 'ninjutsu', 'overload', 'entwine', 'level']);
+
+/**
+ * A label the plain pattern refuses, before a dash: numbered ("3. WEAKENED — Creatures get
+ * -4/-4."), or with quotation marks or the full stop of an abbreviation in it ("No. 8 to No. 24 —
+ * {2}: ...", "Sam \"Lefty\" Marsh's Trick — When ..."). The second kind only when what follows the
+ * dash starts as an ability does (a trigger word or a cost), so that neither a sentence ending
+ * before a keyword's dash ("Flying. Ward — Pay 2 life") nor a quotation with its attribution is
+ * taken for one (CR 207.2c: such labels have no rules meaning).
+ */
+function oddLabel(s: string): RegExpExecArray | null {
+  const numbered = /^(\d{1,2}\.\s*[^.:"{}—•]{1,56}?)\s*—\s*(\S.*)$/.exec(s);
+  if (numbered) return numbered;
+  const m = /^([^:{}—•]{1,60}?)\s*—\s*(\S.*)$/.exec(s);
+  if (!m) return null;
+  const label = m[1] as string;
+  if (!/^(?:(?:When|Whenever|At the beginning of)\b|\{[^}]+\})/.test(m[2] as string)) return null;
+  if ((label.match(/"/g) ?? []).length % 2 !== 0) return null;
+  // Every full stop must close an abbreviation or an initial, never a sentence.
+  const stops = label.match(/\S*\./g) ?? [];
+  if (!stops.every((w) => /^"?(?:No|Mr|Mrs|Ms|Dr|St|Jr|Sr|vs|Vs|[A-Z])\.$/.test(w))) return null;
+  return m;
+}
+
+const RULES_LABEL = /^(?:solved|to solve|max speed|boast|exhaust|forecast)$/i;
 const KEYWORD_WITH_DASH = /^(?:ward|equip|choose|suspend|kicker|escape|cycling|flashback|crew|enchant|protection|level|channel|bestow)\b/i;
 
 /**
@@ -279,23 +308,50 @@ const KEYWORD_WITH_DASH = /^(?:ward|equip|choose|suspend|kicker|escape|cycling|f
  * (CR 207.2c). Not "Choose one —" and not a keyword with its cost after a dash ("Ward—Pay 3 life").
  */
 export function stripLabel(s: string): { text: string; label?: string } {
-  const m = /^([^.:"{}—•]{1,60}?)\s*—\s*(\S.*)$/.exec(s) ?? /^([^.:"{}—•]{1,60}?)\s+-\s+(\S.*)$/.exec(s);
+  const m = /^([^.:"{}—•]{1,60}?)\s*—\s*(\S.*)$/.exec(s) ?? /^([^.:"{}—•]{1,60}?)\s+-\s+(\S.*)$/.exec(s) ?? oddLabel(s);
   if (!m) {
     // A label with no dash, before a trigger word: "Big Moment Whenever ~ attacks, ...".
-    const t = /^((?:[A-Z0-9][\w'&-]*\s+){1,6})(?=(?:When|Whenever|At the beginning of)\b)(.*)$/.exec(s);
+    const t = /^((?:[A-Z0-9][\w'&/-]*\s+){1,6})(?=(?:When|Whenever|At the beginning of)\b)(.*)$/.exec(s);
     if (t && !/^(?:When|Whenever|At)\b/.test(s)) return { text: t[2] as string, label: (t[1] as string).trim() };
+    // The same before a cost that ends in a colon ("Second Wind {1}{G}: ..."), and before the
+    // card's own name and its verb ("Cold Snap ~ gets -2/-2 as long as ..."). Never a rules word,
+    // a subtype or a keyword: "Equip {2}" and "Enchanted ~ gets ..." stay as they are.
+    const u = /^((?:[A-Z0-9][\w'&/-]*\s+){1,6})(?=\{[^}]+\}[^.:"—]*:\s*\S|~ (?:gets?|has|have|can't|cannot|is|enters|deals|attacks|blocks|doesn't|must|loses|gains)\b)(.*)$/.exec(s);
+    if (u && (u[1] as string).trim().split(/\s+/).every((w) => !NOT_A_LABEL_WORD.has(w.toLowerCase()) && !KEYWORD_WITH_DASH.test(w))) {
+      return { text: u[2] as string, label: (u[1] as string).trim() };
+    }
     return { text: s };
   }
   const label = (m[1] as string).trim();
-  if (label === '' || KEYWORD_WITH_DASH.test(label) || label.split(/\s+/).length > 8) return { text: s };
+  // (Of a keyword list, the keyword that has the dash is the last one: "Flash, ward—Pay 2 life".)
+  if (label === '' || KEYWORD_WITH_DASH.test(label) || KEYWORD_WITH_DASH.test(label.split(/,\s*/).pop() ?? '') || label.split(/\s+/).length > 8) return { text: s };
+  // Words before a dash that the rules give a meaning (unlike an ability word, CR 207.2c): a Case
+  // that is solved (CR 719.3), max speed (CR 702.179), boast (CR 702.142), exhaust (CR 702.177),
+  // forecast (CR 702.57). Kept, so the line is not read as though it always applied.
+  if (RULES_LABEL.test(label)) return { text: s };
   if (/^(?:[+-]?\d+|~)$/.test(label)) return { text: s };
   return { text: m[2] as string, label };
+}
+
+/**
+ * A loyalty cost at the start of a line, as files write it (CR 606.4): in square brackets
+ * ("[+1]:", "[-3]:", "[0]:"), with a dash standing in for the minus sign (plainCharacters has
+ * made every dash "—"), or with spaces inside. Becomes "+1:", "-3:", "0:", "-X:".
+ */
+export function loyaltyCost(s: string): string {
+  const m = /^\s*(\[)?\s*([+—-]?)\s*(\d{1,3}|X)\s*(\])?\s*:/i.exec(s);
+  if (!m) return s;
+  const sign = m[2] === '—' ? '-' : m[2] ?? '';
+  // Bare "X:" is not a loyalty cost, and neither is a bracket that is not closed.
+  if ((m[1] === undefined) !== (m[4] === undefined) || ((m[3] as string).toUpperCase() === 'X' && sign === '')) return s;
+  if (m[1] === undefined && sign === '' && m[0].trim() === m[3] + ':') return s;
+  return sign + (m[3] as string).toUpperCase() + ':' + s.slice(m[0].length);
 }
 
 /** Normalises one line. */
 export function normalizeLine(raw: string, ctx: NormContext, line = 1): NormLine {
   const rules = [...TYPOS, ...(ctx.typos ?? [])];
-  const plain = plainCharacters(raw);
+  const plain = loyaltyCost(plainCharacters(raw));
   const { text: noReminder, reminders } = takeReminders(plain);
   const names = selfNames(ctx.name, ctx.subtypes ?? []);
   // Word typos first ("this creautre"), then the self-name, then the punctuation patterns that look for "~".

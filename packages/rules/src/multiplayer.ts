@@ -13,7 +13,9 @@ import type { GameObject, GameState, LossReason, ObjId, Seat } from './state.js'
 import {
   findObject, isPlaying, livingSeats, makeMoveRequest, objectsIn, playerOf, ZONE_NAMES,
 } from './state.js';
+import { monarchLeft } from './monarch.js';
 import { moveOn } from './priority.js';
+import { dropExtraTurns, dropSkips } from './turnOrder.js';
 import * as zones from './zones.js';
 
 /** One player leaving, and why. */
@@ -45,6 +47,8 @@ export function eliminatePlayers(state: GameState, lib: CardLibrary, leaving: re
     p.pool = [];
   }
   for (const l of out) emit(state, 'public', { k: statusFor(l.why), seat: l.seat, why: l.why });
+  // CR 726.4: the monarch leaving hands the designation on at that moment.
+  monarchLeft(state, lib, seats);
 
   removeFromGame(state, lib, seats);
   dropTheirWork(state, seats);
@@ -99,7 +103,8 @@ function dropTheirWork(state: GameState, seats: readonly Seat[]): void {
   const theirs = (s: Seat): boolean => seats.includes(s);
   state.pendingTriggers = state.pendingTriggers.filter((t) => !theirs(t.controller));
   state.delayed = state.delayed.filter((d) => !theirs(d.controller));
-  state.turn.extraTurns = state.turn.extraTurns.filter((s) => !theirs(s));
+  dropExtraTurns(state, theirs);
+  dropSkips(state, (s) => theirs(s.seat));
   if (state.casting && theirs(state.casting.seat)) state.casting = null;
 
   // A cast or payment whose spell or ability is gone has nothing left to do: drop it, and the

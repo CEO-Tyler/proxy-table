@@ -6,14 +6,20 @@ import type { P } from './kit.js';
 import { alt, lit, map, number, opt, seq, word } from './kit.js';
 import { filterPhrase, sortFilter } from './filter.js';
 import { RULES_WORDS } from './vocab.js';
+import { linkedRef } from './linked.js';
 
 const req = (what: TargetReq['what'], min: number, max: number, extra: Partial<TargetReq> = {}): TargetReq =>
   ({ what, ...extra, min, max, text: '' });
+
+/** The most targets "any number of" stands for: more than a battlefield holds. */
+export const ANY_NUMBER = 99;
 
 /** "up to two", "two", or nothing (one). */
 const howMany: P<{ min: number; max: number }> = alt(
   map(seq(lit('up to'), number), ([, n]) => ({ min: 0, max: n })),
   map(lit('up to one'), () => ({ min: 0, max: 1 })),
+  // "any number of target creatures" (CR 115.1): none, or as many as there are.
+  map(lit('any number of'), () => ({ min: 0, max: ANY_NUMBER })),
   map(number, (n) => (n >= 1 ? { min: n, max: n } : null)),
   map(lit(''), () => ({ min: 1, max: 1 })),
 );
@@ -44,7 +50,7 @@ export const targetReq: P<TargetReq> = (t, i, c) => {
 };
 
 function phraseText(t: readonly Token[], from: number, to: number): string {
-  return t.slice(from, to).map((tk) => (tk.k === 'word' ? (/[A-Z]/.test(tk.raw.slice(1)) || (/^[A-Z]/.test(tk.raw) && !RULES_WORDS.has(tk.w)) ? tk.raw : tk.w) : tk.k === 'num' ? String(tk.n) : tk.k === 'self' ? '~' : tk.k === 'punct' ? tk.p : '')).join(' ').replace(/ ,/g, ',');
+  return t.slice(from, to).map((tk) => (tk.k === 'word' ? (/[A-Z]/.test(tk.raw.slice(1)) || (/^[A-Z]/.test(tk.raw) && !RULES_WORDS.has(tk.w)) ? tk.raw : tk.w) : tk.k === 'num' ? String(tk.n) : tk.k === 'self' ? '~' : tk.k === 'punct' ? tk.p : tk.k === 'pt' ? tk.p + '/' + tk.t : '')).join(' ').replace(/ ,/g, ',');
 }
 
 export const target: P<Ref> = map(targetReq, (r) => ({ t: 'target' as const, i: 0, req: r }));
@@ -60,6 +66,16 @@ export const eachRef: P<Ref> = map(seq(word('each', 'all'), filterPhrase), ([, f
 
 const bareEach: P<Ref> = map(filterPhrase, (f) => (f.plural ? { t: 'each' as const, filter: f.f } : null));
 
+/**
+ * "creatures other than target creature": every one but the target (ObjectFilter notRef). The
+ * target is one of the ability's targets like any other (CR 115.1); compile.ts numbers it.
+ */
+const othersThanTarget: P<Ref> = map(seq(opt(word('each', 'all')), filterPhrase, lit('other than'), target), ([, f, , not]) =>
+  (f.plural ? { t: 'each' as const, filter: sortFilter({ ...f.f, notRef: not }) } : null));
+
+/** "one of them", "one of those cards": the controller picks which as the instruction runs (CR 608.2d). */
+const oneOfThem: P<Ref> = map(seq(lit('one of'), alt(word('them'), seq(word('those'), word('cards', 'creatures', 'permanents', 'lands')))), () => ({ t: 'oneOf' as const, of: { t: 'it' as const } }));
+
 /** Any reference to objects an instruction can act on. */
 export const objectRef: P<Ref> = alt<P<Ref>[]>(
   map(lit('~'), () => ({ t: 'self' as const })),
@@ -68,8 +84,12 @@ export const objectRef: P<Ref> = alt<P<Ref>[]>(
   target,
   // "each of up to three target creatures": every one of the targets (CR 115.1).
   map(seq(lit('each of'), target), ([, r]) => r),
+  othersThanTarget,
+  oneOfThem,
   eachRef,
   itRef,
+  // "the exiled card", "the chosen creature" (linked.ts, CR 607.2).
+  linkedRef,
   bareEach,
 );
 
@@ -77,6 +97,8 @@ export const objectRef: P<Ref> = alt<P<Ref>[]>(
 export const damageRecipient: P<Ref> = alt<P<Ref>[]>(
   target,
   map(lit('each opponent'), () => ({ t: 'player' as const, p: 'eachOpponent' as const })),
+  // "each other opponent": every opponent but the player the event was about (compile.ts keeps it to events that name one).
+  map(lit('each other opponent'), () => ({ t: 'player' as const, p: 'eachOtherOpponent' as const })),
   map(lit('each player'), () => ({ t: 'player' as const, p: 'eachPlayer' as const })),
   map(lit('defending player'), () => ({ t: 'player' as const, p: 'defendingPlayer' as const })),
   map(lit('its controller'), () => ({ t: 'player' as const, p: 'controllerOfIt' as const })),

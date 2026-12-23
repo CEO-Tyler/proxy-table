@@ -9,7 +9,9 @@
 // life and removing counters from the source; the effect is "add mana" steps with a fixed
 // number. Anything else (a mana cost, "deals damage to you", "for each ...") is reported as
 // unsupported and never offered or planned: the players use a fix for it.
+import { manaOfChosen } from './chosen.js';
 import type { Color } from '@proxytable/shared';
+import { countersOf } from './filterMore.js';
 import { allChars, chars, controllerOf } from './characteristics.js';
 import { clone } from './clone.js';
 import { identity } from './commander.js';
@@ -19,6 +21,9 @@ import type { AbilityOf, ObjectFilter, Quantity, SpendRestrictionIR } from './ir
 import type { CardLibrary, DefKey } from './library.js';
 import type { Derived, GameObject, GameState, ManaType, ManaUnit, ObjId, Seat } from './state.js';
 import { COLORS, findObject, hasKeyword, isSummoningSick, makeMoveRequest, playerOf } from './state.js';
+import { activateForbidden, cantBeSacrificed, lifeLocked } from './playerRules.js';
+import { activationLimitProblem } from './restrictions.js';
+import { condition } from './triggers.js';
 import { moveObject } from './zones.js';
 
 export function refuse(reason: string): Refusal {
@@ -41,10 +46,15 @@ export interface ManaAbilityInfo {
   /** Each entry is one possible result of one activation, in the order a choice indexes. */
   options: ManaType[][];
   restriction: SpendRestrictionIR | null;
+  /** The mana stays in the pool as steps and phases end, until end of turn (CR 500.5). */
+  keep?: true;
   oncePerTurn: boolean;
   /** null when this module can carry the ability out; otherwise why not. */
   unsupported: string | null;
 }
+
+/** The most mana "in any combination" a mana ability's choices are listed for (35 ways of three among five colors). */
+const MAX_COMBINATION = 3;
 
 const num = (q: Quantity): number | null => (typeof q === 'number' && Number.isInteger(q) && q >= 0 ? q : null);
 
@@ -55,7 +65,14 @@ function identityColors(state: GameState, lib: CardLibrary, seat: Seat): Color[]
 }
 
 /** The ways one addMana step can come out. Any color means one color, n times (CR 106.8 aside). */
-function stepOptions(state: GameState, lib: CardLibrary, seat: Seat, choices: readonly (readonly string[])[] | 'anyColor' | 'commanderIdentity', n: number): ManaType[][] {
+function stepOptions(state: GameState, lib: CardLibrary, seat: Seat, choices: readonly (readonly string[])[] | 'anyColor' | 'commanderIdentity', n: number, combination = false): ManaType[][] {
+  if (combination) {
+    // "n mana in any combination": every multiset of n among the choices (CR 106.1).
+    const each: ManaType[][] = choices === 'anyColor' ? COLORS.map((c) => [c]) : choices === 'commanderIdentity' ? identityColors(state, lib, seat).map((c) => [c]) : choices.map((c) => [...c] as ManaType[]);
+    let out: { from: number; made: ManaType[] }[] = [{ from: 0, made: [] }];
+    for (let k = 0; k < n; k++) out = out.flatMap((o) => each.slice(o.from).map((c, j) => ({ from: o.from + j, made: [...o.made, ...c] })));
+    return each.length === 0 ? [[]] : out.map((o) => o.made);
+  }
   const rep = (c: readonly string[]): ManaType[] => Array.from({ length: n }, () => c as readonly string[]).flat() as ManaType[];
   if (choices === 'anyColor') return COLORS.map((c) => rep([c]));
   if (choices === 'commanderIdentity') {
@@ -81,6 +98,7 @@ export function readManaAbility(state: GameState, lib: CardLibrary, d: Derived, 
   const bad = (why: string): void => { info.unsupported ??= why; };
   if (ir.zone !== undefined && ir.zone !== 'battlefield') bad('it works from another zone');
   if ((ir.cost.mana?.length ?? 0) > 0) bad('it costs mana');
+  if (ir.who !== undefined) bad('other players may activate it');
   for (const part of ir.cost.parts) {
     if (part.k === 'sacrifice' && part.what.t === 'self') info.sacrificeSelf = true;
     else if (part.k === 'life' && num(part.n) !== null) info.life += num(part.n) as number;
@@ -91,10 +109,15 @@ export function readManaAbility(state: GameState, lib: CardLibrary, d: Derived, 
   let steps = 0;
   for (const step of ir.effect.steps) {
     if (step.op !== 'addMana') { bad('it does more than add mana'); continue; }
-    const n = num(step.n);
+    // "Add {R} for each charge counter on ~": counted as the ability is activated, before its cost is paid (CR 605.3b, 608.2h).
+    const counted = typeof step.n === 'object' && 'countersOn' in step.n && step.n.countersOn.t === 'self' ? countersOf(d.counters, step.n.kind) : null;
+    const n = num(step.n) ?? counted;
     if (n === null) { bad('the amount of mana depends on the game'); continue; }
+    // More ways than a list of choices can show: the players add it with a fix.
+    if (step.combination && n > MAX_COMBINATION) { bad('it adds ' + n + ' mana in any combination'); continue; }
     if (step.restriction) info.restriction = step.restriction;
-    const here = stepOptions(state, lib, d.controller, step.choices, n);
+    if (step.keep) info.keep = true;
+    const here = stepOptions(state, lib, d.controller, step.choices === 'chosenColor' ? manaOfChosen(d) : step.choices, n, step.combination === true);
     const next = new Map<string, ManaType[]>();
     for (const a of options) for (const b of here) next.set([...a, ...b].join(','), [...a, ...b]);
     options = [...next.values()];
@@ -124,6 +147,11 @@ export function matchesFilter(f: ObjectFilter, d: Derived, ctx: { controller?: S
   if (f.supertypes && !f.supertypes.some((s) => d.supertypes.includes(s))) return false;
   if (f.colors && !f.colors.some((c) => d.colors.includes(c))) return false;
   if (f.colorless && d.colors.length > 0) return false;
+  // "multicolored spells", "spells with three or more colors" (CR 105.2).
+  if (f.colorCount && !({ '<': d.colors.length < f.colorCount[1], '<=': d.colors.length <= f.colorCount[1], '=': d.colors.length === f.colorCount[1], '>=': d.colors.length >= f.colorCount[1], '>': d.colors.length > f.colorCount[1], '!=': d.colors.length !== f.colorCount[1] })[f.colorCount[0]]) return false;
+  // "a creature with a +1/+1 counter on it", "a damaged creature" (CR 122.1, 120.3).
+  if (f.counters && !((n: number) => (f.counters?.n ? ({ '<': n < f.counters.n[1], '<=': n <= f.counters.n[1], '=': n === f.counters.n[1], '>=': n >= f.counters.n[1], '>': n > f.counters.n[1], '!=': n !== f.counters.n[1] })[f.counters.n[0]] : n >= 1))(countersOf(d.counters, f.counters.kind))) return false;
+  if (f.damaged && d.damage <= 0) return false;
   if (f.not && matchesFilter(f.not, d, ctx)) return false;
   if (f.controller && ctx.controller !== undefined && f.controller !== 'any') {
     if ((f.controller === 'you') !== (d.controller === ctx.controller)) return false;
@@ -165,6 +193,8 @@ export function maySpend(unit: ManaUnit, target: PayTarget | null): boolean {
   const fits = (filter: ObjectFilter | undefined): boolean => filter === undefined || (target.d !== null && matchesFilter(filter, target.d));
   if (r.k === 'spells') return target.kind === 'spell' && fits(r.filter);
   if (r.k === 'abilities') return target.kind === 'ability' && fits(r.filter);
+  // "to cast artifact spells or activate abilities": the abilities may be anything's.
+  if (r.anyAbility && target.kind === 'ability') return true;
   return fits(r.filter);
 }
 
@@ -193,7 +223,19 @@ export function checkActivation(state: GameState, lib: CardLibrary, seat: Seat, 
   if (info.untap && !obj.status.tapped) return refuse(d.name + ' is not tapped.');
   if ((info.tap || info.untap) && sickForTap(state, obj, d)) return refuse(d.name + ' came under your control this turn, so it cannot use {T} yet.');
   if (info.oncePerTurn && obj.usedAbilities.includes(index)) return refuse('That ability was already used this turn.');
+  // CR 602.5b: "Activate only during combat", "only twice each turn", "only if ..." hold for mana abilities too (CR 605.1a).
+  const ir = d.abilities[index]?.ir;
+  if (ir && ir.kind === 'activated') {
+    const limit = activationLimitProblem(state, ir, index, obj.usedAbilities);
+    if (limit !== null) return refuse(limit);
+    if (ir.cond && condition(state, lib, ir.cond, { controller: seat, source: id }) === false) return refuse('That ability cannot be activated now: its condition does not hold.');
+  }
   if (info.life > playerOf(state, seat).life) return refuse('You do not have enough life.');
+  // CR 602.5, 605.1a, 101.2: rules in force about activating, paying life (CR 119.8) and sacrificing (CR 614.17b).
+  const banned = activateForbidden(state, lib, seat, d);
+  if (banned !== null) return refuse(banned);
+  if (info.life > 0 && lifeLocked(state, lib, seat, 'lose', 'payment')) return refuse("Your life total can't change, so you can't pay life.");
+  if (info.sacrificeSelf && cantBeSacrificed(state, lib, id)) return refuse(d.name + " can't be sacrificed.");
   for (const c of info.removeCounters) if ((obj.counters[c.kind] ?? 0) < c.n) return refuse(d.name + ' does not have enough ' + c.kind + ' counters.');
   return { ok: true, obj, d, info };
 }
@@ -215,7 +257,7 @@ export function optionFor(info: ManaAbilityInfo, produce: readonly ManaType[]): 
 export function unitsOf(d: Derived, info: ManaAbilityInfo, option: number): ManaUnit[] {
   const snow = d.supertypes.includes('snow');
   return (info.options[option] as ManaType[]).map((type) => ({
-    type, snow, source: d.id, restriction: info.restriction === null ? null : clone(info.restriction),
+    type, snow, source: d.id, restriction: info.restriction === null ? null : clone(info.restriction), ...(info.keep ? { keep: true as const } : {}),
   }));
 }
 
@@ -232,7 +274,9 @@ export function activateNow(state: GameState, lib: CardLibrary, seat: Seat, id: 
   // Costs (CR 602.2b, 118.3), then the mana.
   if (info.tap) { obj.status.tapped = true; emit(state, 'public', { k: 'tap', obj: id }); }
   if (info.untap) { obj.status.tapped = false; emit(state, 'public', { k: 'untap', obj: id }); }
-  if (info.oncePerTurn) obj.usedAbilities.push(index);
+  const ir = d.abilities[index]?.ir;
+  // Once a turn, or so many times a turn (restrictions.ts counts the entries).
+  if (info.oncePerTurn || (ir?.kind === 'activated' && ir.perTurn !== undefined)) obj.usedAbilities.push(index);
   if (info.life > 0) {
     playerOf(state, seat).life -= info.life;
     emit(state, 'public', { k: 'life', seat, delta: -info.life, cause: 'payment' });
@@ -240,12 +284,12 @@ export function activateNow(state: GameState, lib: CardLibrary, seat: Seat, id: 
   for (const c of info.removeCounters) {
     const left = (obj.counters[c.kind] ?? 0) - c.n;
     if (left > 0) obj.counters[c.kind] = left; else delete obj.counters[c.kind];
-    emit(state, 'public', { k: 'counters', on: { obj: id }, kind: c.kind, delta: -c.n });
+    emit(state, 'public', { k: 'counters', on: { obj: id }, kind: c.kind, delta: -c.n, by: seat });
   }
   const units = unitsOf(d, info, option);
   if (info.sacrificeSelf) moveObject(state, lib, makeMoveRequest(id, 'graveyard', 'sacrifice'));
   addMana(state, seat, units);
-  emit(state, 'public', { k: 'mana', seat, source: id, added: units.map((u) => u.type) });
+  emit(state, 'public', { k: 'mana', seat, source: id, added: units.map((u) => u.type), activated: true });
   return { ok: true };
 }
 

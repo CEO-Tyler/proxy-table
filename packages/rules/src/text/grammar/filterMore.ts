@@ -1,0 +1,100 @@
+// Filter words that look past the object's own characteristics (ir.ts ObjectFilter, the fields
+// filterMore.ts of the engine judges): what is attached to it ("that are equipped"), its counters
+// ("with a bounty counter on it"), damage ("damaged"), how many colours it has ("multicolored"),
+// what it is in combat with ("blocking or blocked by ~") and how it compares with another object
+// ("with power greater than ~'s power"), CR 122.1, 120.3, 105.2, 509.1g, 208.
+//
+// filter.ts hooks these in; nothing here reads a noun, so this file depends on the kit alone.
+import type { Comparison, KeywordId, ObjectFilter, Ref } from '../../ir.js';
+import type { Token } from '../lexer.js';
+import type { P } from './kit.js';
+import { alt, lit, map, number, opt, seq, word } from './kit.js';
+import { counterKind } from './counterWords.js';
+import { keywordName } from './vocab.js';
+
+type Part = Partial<ObjectFilter>;
+
+/** An adjective before the noun: "damaged", "multicolored", "monocolored". */
+export function moreAdjective(tk: Token): Part | null {
+  if (tk.k !== 'word') return null;
+  if (tk.w === 'damaged') return { damaged: true };
+  if (tk.w === 'multicolored' || tk.w === 'multicolor') return { colorCount: ['>=', 2] };
+  if (tk.w === 'monocolored') return { colorCount: ['=', 1] };
+  return null;
+}
+
+/** After "that's" / "that are": "equipped", "enchanted" (an Equipment or an Aura is attached, CR 301.5, 303.4). */
+export const thatIsMore: P<Part> = alt<P<Part>[]>(
+  map(word('equipped'), (): Part => ({ attached: 'equipped' })),
+  map(word('enchanted'), (): Part => ({ attached: 'enchanted' })),
+  map(word('damaged'), (): Part => ({ damaged: true })),
+  map(word('multicolored'), (): Part => ({ colorCount: ['>=', 2] })),
+);
+
+const onIt = seq(word('on'), word('it', 'them'));
+type Counters = NonNullable<ObjectFilter['counters']>;
+
+/** What follows "with" about counters: "a bounty counter on it", "three or more +1/+1 counters on it", "a counter on it", "no counters on it". */
+const counterItem: P<Counters> = alt<P<Counters>[]>(
+  map(seq(word('a', 'an'), word('counter'), onIt), (): Counters => ({ kind: '*' })),
+  map(seq(opt(lit('one or more')), word('counters'), onIt), (): Counters => ({ kind: '*' })),
+  map(seq(lit('no counters'), onIt), (): Counters => ({ kind: '*', n: ['=', 0] })),
+  map(seq(word('no'), counterKind, word('counters'), onIt), ([, kind]): Counters => ({ kind, n: ['=', 0] })),
+  map(seq(number, lit('or more'), counterKind, word('counters'), onIt), ([n, , kind]): Counters => ({ kind, n: ['>=', n] })),
+  map(seq(number, lit('or fewer'), counterKind, word('counters'), onIt), ([n, , kind]): Counters => ({ kind, n: ['<=', n] })),
+  map(seq(lit('one or more'), counterKind, word('counters'), onIt), ([, kind]): Counters => ({ kind })),
+  map(seq(word('a', 'an'), counterKind, word('counter'), onIt), ([, kind]): Counters => ({ kind })),
+  map(seq(counterKind, word('counters'), onIt), ([kind]): Counters => ({ kind })),
+);
+
+/** Whose stat a comparison is with. "it" and "its own" are what the sentence is about: the reader settles which (settleMore.ts). */
+const owner: P<Ref> = alt<P<Ref>[]>(
+  map(lit("~ 's"), (): Ref => ({ t: 'self' })),
+  map(alt(lit('its own'), word('its')), (): Ref => ({ t: 'it' })),
+  map(lit("that creature's"), (): Ref => ({ t: 'it' })),
+  map(lit("equipped creature's"), (): Ref => ({ t: 'equipped' })),
+  map(lit("enchanted creature's"), (): Ref => ({ t: 'enchanted' })),
+);
+/** The other object named whole: "than ~", "than it", "by that creature". */
+const other: P<Ref> = alt<P<Ref>[]>(
+  map(lit('~'), (): Ref => ({ t: 'self' })),
+  map(alt(lit('its own'), word('it'), lit('that creature')), (): Ref => ({ t: 'it' })),
+  map(lit('equipped creature'), (): Ref => ({ t: 'equipped' })),
+  map(lit('enchanted creature'), (): Ref => ({ t: 'enchanted' })),
+);
+const stat: P<'power' | 'toughness'> = map(word('power', 'toughness'), (w) => w as 'power' | 'toughness');
+const than: P<Comparison> = alt<P<Comparison>[]>(
+  map(lit('greater than or equal to'), (): Comparison => '>='),
+  map(lit('less than or equal to'), (): Comparison => '<='),
+  map(lit('greater than'), (): Comparison => '>'),
+  map(lit('less than'), (): Comparison => '<'),
+);
+const more: P<Comparison> = alt<P<Comparison>[]>(
+  map(word('greater', 'higher', 'more'), (): Comparison => '>'),
+  map(word('less', 'lesser', 'lower'), (): Comparison => '<'),
+);
+
+type Versus = NonNullable<ObjectFilter['powerVs']>;
+const versus = (s: 'power' | 'toughness', cmp: Comparison, of: Ref, ofStat: 'power' | 'toughness'): Versus =>
+  ({ cmp, of, ...(s === 'power' ? {} : { stat: s }), ...(ofStat === s ? {} : { ofStat }) });
+
+/** A suffix after the noun. */
+export const moreSuffix: P<Part> = alt<P<Part>[]>(
+  // "of the chosen type", "of the chosen color", "with the chosen name": chosen as the source entered (CR 614.12; text/enterChoice.ts).
+  map(seq(lit('of the chosen'), opt(word('creature')), word('type', 'types')), (): Part => ({ chosenType: true })),
+  map(seq(lit('of the chosen'), word('color', 'colour')), (): Part => ({ chosenColor: true })),
+  map(alt(lit('with the chosen name'), lit('with that name')), (): Part => ({ chosenName: true })),
+  // "with a +1/+1 counter on it or haste": either (anyOf).
+  map(seq(word('with'), counterItem, word('or'), keywordName), ([, counters, , kw]): Part => ({ anyOf: [{ counters }, { keyword: kw as KeywordId }] })),
+  map(seq(word('with'), keywordName, word('or'), counterItem), ([, kw, , counters]): Part => ({ anyOf: [{ keyword: kw as KeywordId }, { counters }] })),
+  map(seq(word('with'), counterItem), ([, counters]): Part => ({ counters })),
+  // "with three or more different colors" (CR 105.2).
+  map(seq(word('with'), number, lit('or more'), opt(word('different')), word('colors')), ([, n]): Part => ({ colorCount: ['>=', n] })),
+  map(seq(alt(word("that's"), lit('that is'), lit('that are')), word('exactly'), number, word('colors', 'color')), ([, , n]): Part => ({ colorCount: ['=', n] })),
+  // "blocking or blocked by ~" (CR 509.1g).
+  map(seq(lit('blocking or blocked by'), other), ([, ref]): Part => ({ inCombatWith: ref })),
+  // "with power greater than ~'s power", "with toughness less than its power".
+  map(seq(word('with'), stat, than, owner, stat), ([, s, cmp, of, ofStat]): Part => ({ powerVs: versus(s, cmp, of, ofStat) })),
+  // "with greater power than its own", "with higher toughness than it": the same stat of both.
+  map(seq(word('with'), more, stat, word('than'), other), ([, cmp, s, , of]): Part => ({ powerVs: versus(s, cmp, of, s) })),
+);

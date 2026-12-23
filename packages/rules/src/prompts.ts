@@ -25,9 +25,15 @@ export interface PaymentPlan {
 }
 
 /** One attacker's choices in a declare-attackers prompt: what it may attack (CR 508.1b). */
-export interface AttackOption { id: ObjId; targets: Target[] }
+export interface AttackOption { id: ObjId; targets: Target[];
+  /** What attacking targets[i] costs its controller (CR 508.1g), null where it is free; absent when no target costs anything. */
+  costs?: (CostIR | null)[] }
 /** One potential blocker: which attackers it may block and how many at once (CR 509.1a-b). */
-export interface BlockOption { id: ObjId; canBlock: ObjId[]; maxBlocks: number }
+export interface BlockOption { id: ObjId; canBlock: ObjId[]; maxBlocks: number;
+  /** It blocks if able (CR 509.1c); the declaration is checked as a whole. */
+  must?: true;
+  /** What blocking with it costs its controller (CR 509.1d). */
+  cost?: CostIR }
 /** One waiting trigger in an ordering prompt. */
 export interface TriggerOption { id: string; source: ObjId | null; text: string }
 
@@ -49,7 +55,14 @@ export type PromptBody =
    * CR 601.2g-h: pay a cost. plan is the engine's proposal, null when it found none. While this
    * prompt is up the player may activate mana abilities (CR 605.3a) or cancel (CR 734.1).
    */
-  | { k: 'pay'; cost: CostIR; plan: PaymentPlan | null }
+  | { k: 'pay'; cost: CostIR; plan: PaymentPlan | null;
+      /** What changed the cost of the spell being paid for, each in words ("{1} less (Sky Warden)"), CR 601.2f; absent when nothing did. */
+      changes?: string[];
+      /**
+       * The cost is for a declaration of attackers or blockers (CR 508.1g-j, 509.1d-g), not for
+       * anything on the stack: the answer may then be back, which takes the declaration back.
+       */
+      declaring?: 'attack' | 'block' }
   /** CR 603.3b: order the triggers you control that are going on the stack; the first answered goes on first (resolves last). */
   | { k: 'orderTriggers'; items: TriggerOption[] }
   /** CR 508.1: declare attackers. must lists creatures required to attack if able (508.1d). */
@@ -69,7 +82,9 @@ export type PromptBody =
   /** "You may ...". */
   | { k: 'yesNo'; text: string }
   /** Choose between min and max of these objects: discard, sacrifice, search. */
-  | { k: 'chooseObjects'; from: ObjId[]; min: number; max: number; text: string }
+  | { k: 'chooseObjects'; from: ObjId[]; min: number; max: number; text: string;
+      /** Crew (CR 702.122a): the objects chosen must have this much power between them, or more (crew.ts checks the answer). */
+      totalPower?: number }
   | { k: 'choosePlayer'; options: Seat[]; text: string }
   | { k: 'chooseColor'; options: Color[]; text: string }
   | { k: 'chooseNumber'; min: number; max: number; text: string }
@@ -95,7 +110,9 @@ export type Answer =
   /** amounts[i] goes to among[i]. */
   | { k: 'divide'; amounts: number[] }
   /** A plan to carry out (the proposed one or the player's own); null: pay from the pool as it stands. */
-  | { k: 'pay'; plan: PaymentPlan | null }
+  | { k: 'pay'; plan: PaymentPlan | null;
+      /** Only for a payment that is 'declaring': do not pay, and declare again (CR 508.1, 509.1: an unpaid declaration is not made). */
+      back?: true }
   /** The trigger ids, first on the stack first. */
   | { k: 'orderTriggers'; order: string[] }
   | { k: 'attackers'; attacks: { id: ObjId; target: Target }[] }
@@ -194,7 +211,7 @@ export function isAnswerShape(body: PromptBody, answer: unknown): answer is Answ
     case 'modes': return has('modes') && isArrayOf(a.modes, isCount);
     case 'x': return has('x') && isCount(a.x);
     case 'divide': return has('amounts') && isArrayOf(a.amounts, isCount) && a.amounts.length === body.among.length;
-    case 'pay': return has('plan') && (a.plan === null || isPlan(a.plan));
+    case 'pay': return (has('plan') || (body.declaring !== undefined && has('plan', 'back') && a.back === true)) && (a.plan === null || isPlan(a.plan));
     case 'orderTriggers': return has('order') && isArrayOf(a.order, isString);
     case 'attackers':
       return has('attacks') && isArrayOf(a.attacks, (x): x is { id: ObjId; target: Target } =>

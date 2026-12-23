@@ -112,6 +112,7 @@
 .r-pay-pips { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; font-size: 15px; }
 .r-pay-pips .pip.covered { opacity: 0.4; box-shadow: none; outline: 2px solid var(--pt-ok); outline-offset: 1px; }
 .r-pay-other { font-size: var(--pt-fs-sm); }
+.r-pay-changes-text { font-size: var(--pt-fs-sm); }
 .r-plan { color: var(--pt-ok); font-size: var(--pt-fs-sm); font-weight: 600; }
 .r-plan-text { flex: 1; min-width: 0; }
 .r-plan.none { color: var(--pt-warn); }
@@ -198,6 +199,7 @@
 .badge.r-refund { background: var(--pt-surface-3); color: var(--pt-text); }
 .badge.r-pick { background: var(--pt-gold); color: #2a1f00; }
 .badge.r-sick { color: var(--muted); }
+.badge.r-exiled-with { color: var(--muted); }
 .badge.r-check { color: var(--warn); }
 .badge.r-loyalty { font-weight: 700; }
 /* Opponents' cards are small: smaller labels, so the card still shows. */
@@ -223,6 +225,8 @@
 .r-flash.opp { animation: r-flash 0.8s ease-out 2; }
 .r-pstat { margin-left: 6px; font-size: 11px; color: var(--pt-gold); font-weight: 700; }
 .r-pstat.out { color: var(--bad); }
+/* The monarch, the city's blessing, emblems: their words are in the tooltip. */
+.r-pstat.r-desig { cursor: help; }
 .seat-plate.compact > .r-aim-tag { order: 1; }
 .r-aim-tag { padding: 1px 8px; border: 1px solid var(--pt-danger); border-radius: 10px; color: #ffc9c9; font-size: var(--pt-fs-xs); font-weight: 700; white-space: nowrap; }
 .r-aim-tag.on { background: var(--pt-danger); color: #fff; }

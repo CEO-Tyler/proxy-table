@@ -9,17 +9,23 @@ import type { Color } from '@proxytable/shared';
 import type { Comparison, KeywordId, ObjectFilter } from '../../ir.js';
 import type { CardType, Supertype, ZoneName } from '../../state.js';
 import type { P } from './kit.js';
-import { alt, lit, many, map, number, opt, punct, seq, tok, word } from './kit.js';
+import { alt, lit, many, map, not, number, opt, punct, seq, tok, word } from './kit.js';
 import { CARD_TYPES, COLOR_WORDS, SUPERTYPES, keywordName, singular, subtypeWord } from './vocab.js';
+import { namedSuffix } from './named.js';
+import { linkedSuffix } from './linked.js';
+import { moreAdjective, moreSuffix, thatIsMore } from './filterMore.js';
 
 type Adj =
   | { tapped: boolean } | { attacking: true } | { blocking: true } | { token: boolean } | { supertype: Supertype }
   | { color: Color } | { colorless: true } | { nonType: CardType } | { nonSuper: Supertype } | { nonColor: Color }
-  | { nonSub: string };
+  | { nonSub: string }
+  | { more: Partial<ObjectFilter> };
 
 const adjective: P<Adj> = tok((tk) => {
   if (tk.k !== 'word') return null;
   const w = tk.w;
+  const more = moreAdjective(tk);
+  if (more) return { more };
   if (w === 'tapped') return { tapped: true };
   if (w === 'untapped') return { tapped: false };
   if (w === 'attacking') return { attacking: true };
@@ -91,8 +97,20 @@ const noun: P<Noun> = (t, i, c) => {
 /** "or", commas, and "and" between plurals ("artifacts and enchantments you control" is their union). */
 const orJoin = alt(seq(punct(','), word('or')), seq(punct(','), word('and/or')), seq(punct(','), word('and')), word('or'), word('and/or'), word('and'), punct(','));
 
+/**
+ * "a Wizard, Dragon or a Knight card": an article before the last of a list of three or more adds
+ * nothing. Never after "and" ("a creature and a land" is two things), and not between two ("a
+ * Forest or an Island" is left to whoever reads the two halves).
+ */
+const lastWithArticle: P<unknown> = (t, i, c) => {
+  const before = t[i - 2];
+  if (!before || before.k !== 'punct' || before.p !== ',') return null;
+  return seq(alt(seq(punct(','), word('or')), word('or')), word('a', 'an'))(t, i, c);
+};
+const nounJoin = alt(lastWithArticle, orJoin);
+
 /** Nouns joined by "or" and commas: alternatives within one field only. */
-const nounGroup: P<Noun> = map(many(noun, orJoin, 1), (input) => {
+const nounGroup: P<Noun> = map(many(noun, nounJoin, 1), (input) => {
   let ns = input;
   if (ns.length === 1) return ns[0] as Noun;
   // "instant or sorcery spell", "artifact or creature card": the last noun's kind is everyone's.
@@ -102,6 +120,12 @@ const nounGroup: P<Noun> = map(many(noun, orJoin, 1), (input) => {
   }
   const first = ns[0] as Noun;
   if (ns.some((n) => n.allTypes !== undefined || n.allSubtypes !== undefined)) return null;
+  // "Fungus and Saproling creatures", "Elf, Druid, and Shaman creatures": the card type after the
+  // last subtype is everyone's, and the subtypes are alternatives (CR 205.3).
+  if (lastNoun.types.length === 1 && lastNoun.subtypes.length === 1 && ns.slice(0, -1).every((n) => n.types.length === 0 && n.subtypes.length === 1)) {
+    const last = ns[ns.length - 1] as Noun;
+    return { ...last, subtypes: ns.map((n) => n.subtypes[0] as string), plural: ns.some((n) => n.plural) };
+  }
   const sameShape = ns.every((n) => n.types.length === first.types.length && n.subtypes.length === first.subtypes.length
     && n.zone === first.zone && n.token === first.token);
   if (!sameShape) return null;
@@ -126,7 +150,27 @@ const statSuffix = (name: 'power' | 'toughness' | 'manaValue', words: string): P
     map(seq(lit('with ' + words), number), ([, n]): Suffix => ({ [name]: ['=', n] as [Comparison, number] })),
   );
 
+/** "or" between the alternatives of a "that's a ..." clause; "and" there would mean both at once, which is not read. */
+const eitherJoin = alt(seq(punct(','), word('or')), word('or'), punct(','));
+const colorWord: P<Color> = tok((tk) => (tk.k === 'word' ? COLOR_WORDS[tk.w] ?? null : null));
+
+/**
+ * What follows "that's" / "that is" / "that are": creature types ("a Fungus or Saproling",
+ * "Fungi or Saprolings"), "a token", colours ("black or red"), or a state ("attacking").
+ */
+const thatIs: P<Suffix> = (t, i, c) => alt<P<Suffix>[]>(
+  map(seq(many(map(seq(opt(word('a', 'an')), subtypeWord(c.ownSubtypes)), ([, s]) => s.subtype), eitherJoin, 1), not(word('and'))), ([subs]): Suffix => ({ subtypes: subs })),
+  map(seq(opt(word('a')), word('token', 'tokens')), (): Suffix => ({ token: true })),
+  map(seq(many(colorWord, eitherJoin, 1), not(word('and'))), ([colors]): Suffix => ({ colors })),
+  map(word('attacking'), (): Suffix => ({ attacking: true })),
+  map(word('blocking'), (): Suffix => ({ blocking: true })),
+  map(word('tapped'), (): Suffix => ({ tapped: true })),
+  map(word('untapped'), (): Suffix => ({ tapped: false })),
+  thatIsMore,
+)(t, i, c);
+
 const suffix: P<Suffix> = alt<P<Suffix>[]>(
+  map(seq(alt(word("that's"), lit('that is'), lit('that are')), thatIs), ([, s]) => s),
   map(lit('you control'), () => ({ controller: 'you' as const })),
   map(lit("you don't control"), () => ({ controller: 'opponent' as const })),
   map(lit('you do not control'), () => ({ controller: 'opponent' as const })),
@@ -142,9 +186,16 @@ const suffix: P<Suffix> = alt<P<Suffix>[]>(
   map(seq(word('without'), keywordName), ([, kw]) => ({ not: { keyword: kw as KeywordId } })),
   map(lit('(in|from) your graveyard'), () => ({ zone: 'graveyard' as const, controller: 'you' as const })),
   map(lit('(in|from) a graveyard'), () => ({ zone: 'graveyard' as const })),
+  map(lit("(in|from) an opponent's graveyard"), () => ({ zone: 'graveyard' as const, controller: 'opponent' as const })),
   map(lit('(in|from) your hand'), () => ({ zone: 'hand' as const, controller: 'you' as const })),
   map(lit('on the battlefield'), () => ({ zone: 'battlefield' as const })),
   map(lit('other than ~'), () => ({ other: true as const })),
+  // Counters, colours, combat and comparisons with another object (filterMore.ts).
+  moreSuffix,
+  // "named Brass Warden": a card of the same pool, by its name (named.ts).
+  namedSuffix,
+  // "exiled with ~" (linked.ts, CR 607.2a).
+  linkedSuffix,
 );
 
 function addNot(f: ObjectFilter, part: ObjectFilter): ObjectFilter | null {
@@ -183,6 +234,7 @@ export const filterPhrase: P<{ f: ObjectFilter; plural: boolean }> = (t, i, c) =
     else if ('nonSuper' in a) next = addNot(f, { supertypes: [a.nonSuper] });
     else if ('nonColor' in a) next = addNot(f, { colors: [a.nonColor] });
     else if ('nonSub' in a) next = addNot(f, { subtypes: [a.nonSub] });
+    else if ('more' in a) next = { ...f, ...a.more };
     if (next === null) return null;
     f = next;
   }
@@ -218,7 +270,8 @@ export const filterPhrase: P<{ f: ObjectFilter; plural: boolean }> = (t, i, c) =
 /** Fields in one fixed order, so equal filters are equal JSON. */
 export function sortFilter(f: ObjectFilter): ObjectFilter {
   const order: (keyof ObjectFilter)[] = ['types', 'subtypes', 'allTypes', 'allSubtypes', 'supertypes', 'colors', 'colorless', 'not', 'controller', 'tapped',
-    'other', 'token', 'attacking', 'blocking', 'commander', 'keyword', 'power', 'toughness', 'manaValue', 'zone', 'nameIsSelf', 'name'];
+    'other', 'token', 'attacking', 'blocking', 'commander', 'keyword', 'power', 'toughness', 'manaValue', 'zone', 'nameIsSelf', 'name',
+    'attached', 'counters', 'damaged', 'colorCount', 'inCombatWith', 'powerVs', 'notRef', 'anyOf', 'chosenType', 'chosenColor', 'chosenName', 'linkedTo'];
   const out: Record<string, unknown> = {};
   for (const key of order) if (f[key] !== undefined) out[key] = key === 'not' ? sortFilter(f.not as ObjectFilter) : f[key];
   return out as ObjectFilter;

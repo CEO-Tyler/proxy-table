@@ -2,24 +2,39 @@
 // (CR 102, 115.1, 506.2).
 import type { PlayerRef } from '../../ir.js';
 import type { P } from './kit.js';
-import { alt, lit, map } from './kit.js';
+import { alt, lit, map, self, seq, word } from './kit.js';
 
 /** A player as the subject or object of an instruction. */
 export const player: P<PlayerRef> = alt<P<PlayerRef>[]>(
   map(lit('each opponent'), () => 'eachOpponent' as const),
+  // Every opponent but the player the event was about (text/settleMore.ts keeps it to events that name one).
+  map(lit('each other opponent'), () => 'eachOtherOpponent' as const),
   map(lit('each of your opponents'), () => 'eachOpponent' as const),
+  map(lit('your opponents'), () => 'eachOpponent' as const),
   map(lit('each player'), () => 'eachPlayer' as const),
   map(lit('target player'), () => 'targetPlayer' as const),
   map(lit('target opponent'), () => 'targetOpponent' as const),
   map(lit('that player'), () => 'thatPlayer' as const),
+  // The player chosen as the permanent entered (CR 614.12; text/enterChoice.ts keeps it to cards that make the choice).
+  map(lit('the chosen player'), () => 'chosenPlayer' as const),
+  map(lit('the chosen opponent'), () => 'chosenPlayer' as const),
   map(lit('that opponent'), () => 'thatPlayer' as const),
   map(lit('defending player'), () => 'defendingPlayer' as const),
   map(lit('the defending player'), () => 'defendingPlayer' as const),
   map(lit("its controller"), () => 'controllerOfIt' as const),
+  // The controller of the card itself, who is not "you" in an ability another player may activate (CR 602.2).
+  map(seq(self, word("'s"), word('controller')), () => 'sourceController' as const),
   map(lit("that creature's controller"), () => 'controllerOfIt' as const),
+  // (Without its "'s": a slip the group makes.)
+  map(lit('that creature controller'), () => 'controllerOfIt' as const),
   map(lit("that permanent's controller"), () => 'controllerOfIt' as const),
   map(lit("its owner"), () => 'ownerOfIt' as const),
+  map(lit("that creature's owner"), () => 'ownerOfIt' as const),
+  map(lit("that permanent's owner"), () => 'ownerOfIt' as const),
   map(lit("that card's owner"), () => 'ownerOfIt' as const),
+  // The player an Aura is attached to (CR 303.4m), and the monarch (CR 726.1); text/settleDesignations.ts keeps them to where the engine knows who that is.
+  map(lit('enchanted player'), () => 'enchantedPlayer' as const),
+  map(lit('the monarch'), () => 'monarch' as const),
   map(lit('you'), () => 'you' as const),
 );
 
@@ -28,6 +43,8 @@ export const PLAYER_WORDS: Readonly<Record<PlayerRef, string>> = {
   you: 'you', eachOpponent: 'each opponent', eachPlayer: 'each player', targetPlayer: 'target player',
   defendingPlayer: 'defending player', controllerOfIt: 'its controller', ownerOfIt: 'its owner',
   thatPlayer: 'that player', targetOpponent: 'target opponent',
+  eachOtherOpponent: 'each other opponent', sourceController: "~'s controller", chosenPlayer: 'the chosen player',
+  enchantedPlayer: 'enchanted player', monarch: 'the monarch',
 };
 
 /** True for players named in the third person singular ("each opponent loses", "you lose"). */

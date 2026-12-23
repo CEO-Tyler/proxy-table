@@ -7,10 +7,15 @@
 //  - a spectator (seat null, or a seat number that is not at the table) sees only public things.
 // A hidden object never appears at all, not even by id: counts stand in for it.
 import { openPrompts } from './agenda.js';
+import { hasBlessing } from './blessing.js';
+import { emblemText, emblemsOf } from './emblems.js';
+import { monarchOf } from './monarch.js';
 import { chars, controllerOf } from './characteristics.js';
+import { chosenOf, hasChoice } from './chosen.js';
 import { clone } from './clone.js';
 import { tax } from './commander.js';
-import type { ActionHint, ObjectRulesView, ObjectView, PlayerView, ReadingView, StackItemView, ViewModule } from './contracts.js';
+import type { ActionHint, ObjectRulesView, ObjectView, PlayerView, ReadingView, StackItemView, TokenPrint, ViewModule } from './contracts.js';
+import { seenTopCards } from './castWays.js';
 import { legalActions, waitingOn } from './engine.js';
 import type { GameEvent } from './events.js';
 import { visibleTo } from './events.js';
@@ -20,6 +25,7 @@ import type { CardLibrary, DefKey } from './library.js';
 import { findDef, printedValues } from './library.js';
 import type { CombatState, GameObject, GameState, ObjId, Seat, Target } from './state.js';
 import { HIDDEN_ZONES, findObject, hasKeyword, hasType, isSummoningSick, objectsIn, zoneList } from './state.js';
+import { exiledWith } from './linked.js';
 
 /**
  * Whether a seat (null: a spectator) may know which card an object is, where it is now. The one
@@ -64,10 +70,12 @@ export function knownSource(state: GameState, obj: GameObject, seat: Seat | null
  * ('' in place of an id, null where the field allows it, dropped from a list of ids).
  * state is the state after the action that made the events. Pure; the events are not changed.
  */
-export function eventsFor(state: GameState, _lib: CardLibrary, seat: Seat | null, events: readonly GameEvent[]): GameEvent[] {
+export function eventsFor(state: GameState, lib: CardLibrary, seat: Seat | null, events: readonly GameEvent[]): GameEvent[] {
   const viewer = viewerSeat(state, seat);
   const hidden = new Set<string>();
-  for (const obj of Object.values(state.objects)) if (!canSee(state, obj, viewer)) hidden.add(obj.id);
+  // What the view shows this seat, it may be told of: also the top card it may look at (CR 401.5).
+  const top = seenTopCards(state, lib, viewer);
+  for (const obj of Object.values(state.objects)) if (!canSee(state, obj, viewer) && !top.includes(obj.id)) hidden.add(obj.id);
   const out: GameEvent[] = [];
   for (const ev of events) {
     if (!visibleTo(ev, viewer)) continue;
@@ -112,7 +120,8 @@ function leastOf(list: readonly Confidence[]): Confidence {
 /** The card definition an object shows, as the view names it: its card's, its token's, or none. */
 function defKeyOf(state: GameState, obj: GameObject): DefKey | null {
   if (obj.card !== null) return state.cards[obj.card]?.def ?? null;
-  return obj.tokenDef?.def ?? null;
+  // A copy of a spell shows the card it copies (CR 707.10).
+  return obj.tokenDef?.def ?? obj.stack?.copy?.def ?? null;
 }
 
 function readingOf(lib: CardLibrary, key: DefKey): ReadingView | null {
@@ -129,7 +138,9 @@ function attackerTarget(combat: CombatState | null, id: ObjId): Target | null {
 
 export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
   const viewer = viewerSeat(state, seat);
-  const sees = (obj: GameObject): boolean => canSee(state, obj, viewer);
+  // CR 401.5: "you may look at the top card of your library any time" shows that card to that seat, and to nobody else (castWays.ts).
+  const top = seenTopCards(state, lib, viewer);
+  const sees = (obj: GameObject): boolean => canSee(state, obj, viewer) || top.includes(obj.id);
   const myActions: ActionHint[] = viewer === null ? [] : clone(legalActions(state, lib, viewer));
   const usable = new Set<string>();
   for (const hint of myActions) {
@@ -138,6 +149,8 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
   }
   const readings: Record<DefKey, ReadingView> = {};
   const combat = state.turn.combat;
+  // Which permanent each exiled card was exiled with (linked.ts, CR 607.2a).
+  const withWhat = exiledWith(state);
 
   const rulesOf = (obj: GameObject): ObjectRulesView | null => {
     if (obj.kind === 'ability' || obj.kind === 'emblem') return null;
@@ -180,6 +193,16 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
     const key = known ? defKeyOf(state, obj) : null;
     noteReading(key);
     const card = known && obj.card !== null ? state.cards[obj.card] : undefined;
+    // A token that is still what it was made as (not a copy of something else, CR 707): the
+    // card-database entry it is, and its own values, so a client can find its picture.
+    const token = known && obj.kind === 'token' && obj.tokenDef && !obj.copyOf ? obj.tokenDef : null;
+    const entry = token?.def ? findDef(lib, token.def) : undefined;
+    const stat = (s: { n: number; star: boolean } | null): string => (s === null ? '' : s.star ? '*' : String(s.n));
+    const made: TokenPrint | null = token ? {
+      supertypes: [...token.values.supertypes], types: [...token.values.types], subtypes: [...token.values.subtypes], colors: [...token.values.colors],
+      pt: token.values.power !== null && token.values.toughness !== null ? stat(token.values.power) + '/' + stat(token.values.toughness) : null,
+      text: token.values.abilities.map((a) => a.span.text),
+    } : null;
     return {
       id: obj.id,
       kind: obj.kind,
@@ -187,13 +210,16 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
       owner: obj.owner,
       controller: controllerOf(state, lib, obj),
       // A token without a definition of its own has no key: '' says so.
-      def: values ? { key: key ?? '', name: values.name, face: obj.face } : null,
+      def: values ? { key: key ?? '', name: values.name, face: obj.face, ...(entry && entry.isToken && entry.name !== values.name ? { entry: entry.name } : {}), ...(made ? { made } : {}) } : null,
       // Only commanders: a stable key on any other card would link it across hidden zones (CR 400.7).
       card: card?.commander ? card.key : null,
       tapped: obj.status.tapped,
       faceDown: obj.status.faceDown,
       counters: { ...obj.counters },
+      // CR 614.12: a choice made as it entered is public for a permanent the viewer may know.
+      ...(values && obj.zone === 'battlefield' && hasChoice(chosenOf(obj)) ? { chosen: chosenOf(obj) } : {}),
       rules: values ? rulesOf(obj) : null,
+      ...(obj.zone === 'exile' && withWhat[obj.id] !== undefined ? { exiledWith: withWhat[obj.id] as ObjId } : {}),
     };
   };
 
@@ -228,6 +254,7 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
       modes: [...s.modes],
       confidence: s.confidence,
       inProgress: !s.complete,
+      ...(obj.kind === 'spellCopy' ? { copy: true as const } : {}),
     };
   };
 
@@ -248,6 +275,10 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
     commanderTax: Object.fromEntries(Object.values(state.cards).filter((c) => c.commander && c.owner === p.seat).map((c) => [c.key, tax(state, c.key)])),
     mulligans: p.mulligans,
     kept: p.kept,
+    // Designations and emblems are public (CR 726.1, 702.131c, 114.1).
+    ...(monarchOf(state) === p.seat ? { monarch: true as const } : {}),
+    ...(hasBlessing(state, p.seat) ? { blessing: true as const } : {}),
+    ...(emblemsOf(state, p.seat).length > 0 ? { emblems: emblemsOf(state, p.seat).map((o) => ({ id: o.id, text: emblemText(o) })) } : {}),
     stops: p.seat === viewer ? clone(p.stops) : null,
   }));
 
@@ -266,7 +297,10 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
     viewer,
     stage: state.stage,
     result: state.result ? clone(state.result) : null,
-    turn: { number: state.turn.number, active: state.turn.active, step: state.turn.step, priority: state.turn.priority },
+    turn: {
+      number: state.turn.number, active: state.turn.active, step: state.turn.step, priority: state.turn.priority,
+      ...(state.turn.extra || state.turn.extraPhase ? { extra: { ...(state.turn.extra ? { turn: true as const } : {}), ...(state.turn.extraPhase ? { phase: true as const } : {}) } } : {}),
+    },
     players,
     battlefield: objectsIn(state, 'battlefield').map(objectView),
     exile: objectsIn(state, 'exile').map(objectView),

@@ -12,10 +12,19 @@
 // later in the batch is read from the last known information its zone event carries. Objects
 // that leave the battlefield with the same batch number on their zone events (one
 // zones.moveObjects call) left at the same time and see each other leave.
+import { extraTriggers } from './replace.js';
+import { hasBlessing } from './blessing.js';
+import { emblemCandidates } from './emblems.js';
+import { eventPlayerIs } from './enchantPlayer.js';
+import { monarchOf, monarchTriggers } from './monarch.js';
 import { ask, makePrompt, pushTask, takeAnswer, takeAnswers } from './agenda.js';
-import { announceTargets, effectSteps, modeTexts, suggestedModes, targetCandidates, targetReqs } from './casting.js';
+import type { FilterEnv } from './filterMore.js';
+import { countersOf, hasMore, matchesMore } from './filterMore.js';
+import { announceTargets, effectSteps, modalMax, modeTexts, suggestedModes, targetCandidates, targetReqs } from './casting.js';
 import * as characteristics from './characteristics.js';
 import { clone } from './clone.js';
+import { announcedReqs, applyDivision, divisionPrompt } from './division.js';
+import { randomModes } from './random.js';
 import type { AnswerChecker, TriggersModule } from './contracts.js';
 import type { GameEvent } from './events.js';
 import { emit, eventsSince } from './events.js';
@@ -23,13 +32,15 @@ import type { AbilityOf, Comparison, ConditionIR, Confidence, ObjectFilter, Quan
 import { dataSpan, minConfidence } from './ir.js';
 import type { CardLibrary } from './library.js';
 import type { TriggerOption } from './prompts.js';
-import type { Binding, Derived, GameState, ObjId, PendingTrigger, Seat, Target, TaskOf } from './state.js';
+import type { Binding, Derived, GameState, ObjId, PendingTrigger, Seat, Target, TaskOf, ZoneName } from './state.js';
 import { happened, readTurnLog, turnLog } from './state.js';
 import {
   apnapOrder, countersOn, findObject, hasKeyword, hasSubtype, hasSupertype, hasType, isPlaying, makeMoveRequest, playerOf,
 } from './state.js';
 import { newId } from './rng.js';
 import * as zones from './zones.js';
+import { wasKicked } from './kicker.js';
+import { factPlayers, limitLeft, noteMore, noteTriggered, nthRange, turnFact } from './turnFacts.js';
 
 // ---------------------------------------------------------------------------------------------
 // Matching
@@ -37,7 +48,23 @@ import * as zones from './zones.js';
 
 /** Who and what an ability is evaluated for: its controller and its source (for "you", "another", "~"). */
 /** lki: the source as it last was, for a source that is gone (CR 603.10a, 608.2h). */
-interface Ctx { controller: Seat; source: ObjId | null; lki?: Derived | null }
+interface Ctx {
+  controller: Seat; source: ObjId | null; lki?: Derived | null;
+  /** Lets a filter ask about other objects (filterMore.ts): what is attached, how "~" compares. */
+  lib?: CardLibrary;
+  /** Inside a 'forPlayer' condition: the player looked at, who "that player" is there. */
+  that?: Seat;
+  /** The defending player of the event or of the resolving ability, when the caller knows (CR 506.2). */
+  defender?: Seat;
+  /** What the event was about ("it" in an intervening "if": "if its mana value is ..."), when the caller knows. */
+  it?: Derived | null;
+}
+
+/** What "it" is for an ability on the stack, for its intervening "if" as it resolves (CR 603.4); undefined when nothing is bound or it is gone. */
+export function itOf(state: GameState, lib: CardLibrary, bindings: Readonly<Record<string, Binding>>): Derived | undefined {
+  const it = bindings.it;
+  return it && 'obj' in it && findObject(state, it.obj) ? characteristics.chars(state, lib, it.obj) : undefined;
+}
 
 function compare(a: number, cmp: Comparison, b: number): boolean {
   switch (cmp) {
@@ -51,7 +78,7 @@ function compare(a: number, cmp: Comparison, b: number): boolean {
 }
 
 /** Whether an object, as d describes it, matches a filter (ir.ts ObjectFilter), relative to ctx. */
-export function matchesFilter(state: GameState, f: ObjectFilter, d: Derived, ctx: Ctx): boolean {
+export function matchesFilter(state: GameState, f: ObjectFilter, d: Derived, ctx: Ctx, lib: CardLibrary | undefined = ctx.lib): boolean {
   if (f.zone && d.zone !== f.zone) return false;
   if (f.types && !f.types.some((t) => hasType(d, t))) return false;
   if (f.allTypes && !f.allTypes.every((t) => hasType(d, t))) return false;
@@ -62,8 +89,9 @@ export function matchesFilter(state: GameState, f: ObjectFilter, d: Derived, ctx
   if (f.colorless && d.colors.length > 0) return false;
   if (f.controller === 'you' && d.controller !== ctx.controller) return false;
   if (f.controller === 'opponent' && d.controller === ctx.controller) return false;
-  // Only a spell or ability on the stack knows who "defending player" and "that player" are.
-  if (f.controller === 'defendingPlayer' || f.controller === 'thatPlayer') return false;
+  // Only a spell or ability on the stack knows who "defending player" and "that player" are; a
+  // 'forPlayer' condition says who "that player" is while it looks at each player.
+  if (f.controller === 'defendingPlayer' || (f.controller === 'thatPlayer' && (ctx.that === undefined || d.controller !== ctx.that))) return false;
   if (f.tapped !== undefined && d.tapped !== f.tapped) return false;
   if (f.other && d.id === ctx.source) return false;
   if (f.nameIsSelf && d.id !== ctx.source) return false;
@@ -77,8 +105,40 @@ export function matchesFilter(state: GameState, f: ObjectFilter, d: Derived, ctx
   if (f.power && (d.power === null || !compare(d.power, f.power[0], f.power[1]))) return false;
   if (f.toughness && (d.toughness === null || !compare(d.toughness, f.toughness[0], f.toughness[1]))) return false;
   if (f.manaValue && !compare(d.manaValue, f.manaValue[0], f.manaValue[1])) return false;
-  if (f.not && matchesFilter(state, f.not, d, ctx)) return false;
+  if (f.not && matchesFilter(state, f.not, d, ctx, lib)) return false;
+  // Counters, damage, attachments, combat and comparisons with another object (filterMore.ts).
+  if (hasMore(f) && !matchesMore(state, f, d, ctx.source, moreEnv(state, lib, ctx), (g) => matchesFilter(state, g, d, ctx, lib))) return false;
   return true;
+}
+
+/** What a filter of a trigger or a condition may ask about besides the object: "~" as it is or last was, and what it is attached to. */
+function moreEnv(state: GameState, lib: CardLibrary | undefined, ctx: Ctx): FilterEnv {
+  return {
+    ...(lib ? { lib } : {}),
+    look: (ref) => {
+      if (ctx.source === null) return null;
+      const src = findObject(state, ctx.source);
+      if (ref.t === 'self') return src && lib ? characteristics.chars(state, lib, ctx.source) : ctx.lki ?? null;
+      if ((ref.t === 'enchanted' || ref.t === 'equipped') && lib) {
+        const to = src ? src.attachedTo : ctx.lki?.attachedTo ?? null;
+        return to && 'obj' in to && findObject(state, to.obj) ? characteristics.chars(state, lib, to.obj) : null;
+      }
+      return null;
+    },
+  };
+}
+
+/**
+ * The bindings a trigger takes from its event. An ability that asks which of its caster's spells
+ * this turn the spell was ("if it's the third spell you've cast this turn") gets that number as
+ * 'castNth', fixed as it triggers (CR 603.4 looks at the event, not at what was cast since).
+ */
+function castBindings(fact: { ev: TriggerIR['ev']; nth?: number; before?: number; bindings: Record<string, Binding> }, ir: AbilityOf<'triggered'>): Record<string, Binding> {
+  const out = clone(fact.bindings);
+  // Storm (CR 702.40a): the spells cast before it this turn, fixed as it triggers; copies are not cast and never counted.
+  if (fact.ev === 'cast' && fact.before !== undefined && JSON.stringify(ir.effect).includes('"bound":"castBefore"')) out.castBefore = { n: fact.before };
+  if (fact.ev === 'cast' && fact.nth !== undefined && JSON.stringify(ir.effect).includes('"bound":"castNth"')) out.castNth = { n: fact.nth };
+  return out;
 }
 
 /** "your", "opponent" or "each" (the default), for the player an event concerns. */
@@ -92,19 +152,22 @@ function whoseOk(whose: TriggerIR['whose'], player: Seat, ctx: Ctx): boolean {
 function quantity(state: GameState, lib: CardLibrary, q: Quantity, ctx: Ctx): number | null {
   if (typeof q === 'number') return q;
   if ('count' in q) return battlefieldMatching(state, lib, q.count, ctx);
-  if ('lifeOf' in q) return q.lifeOf === 'you' ? playerOf(state, ctx.controller).life : null;
+  if ('lifeOf' in q) return q.lifeOf === 'you' ? playerOf(state, ctx.controller).life : q.lifeOf === 'thatPlayer' && ctx.that !== undefined ? playerOf(state, ctx.that).life : null;
   if ('times' in q) {
     const n = quantity(state, lib, q.of, ctx);
     return n === null ? null : n * q.times;
   }
-  if ('cards' in q) return q.of === 'you' ? state.zones[q.cards][ctx.controller]?.length ?? 0 : null;
+  if ('cards' in q) return q.of === 'you' ? state.zones[q.cards][ctx.controller]?.length ?? 0 : q.of === 'thatPlayer' && ctx.that !== undefined ? state.zones[q.cards][ctx.that]?.length ?? 0 : null;
   if ('happened' in q) return happened(state, q.happened, q.who, ctx.controller);
   if ('countersOn' in q) {
     if (q.countersOn.t !== 'self' || ctx.source === null) return null;
     const src = findObject(state, ctx.source);
-    return src ? countersOn(src, q.kind) : ctx.lki ? ctx.lki.counters[q.kind] ?? 0 : null;
+    return src ? countersOf(src.counters, q.kind) : ctx.lki ? countersOf(ctx.lki.counters, q.kind) : null;
   }
   if ('stat' in q) {
+    // "its mana value" of what the event was about; "the toughness of equipped creature" (CR 301.5, 303.4).
+    const other = q.of.t === 'it' ? ctx.it ?? null : q.of.t === 'enchanted' || q.of.t === 'equipped' ? attachedChars(state, lib, ctx) : undefined;
+    if (other !== undefined) return other === null ? null : q.stat === 'manaValue' ? other.manaValue : (q.stat === 'power' ? other.power : other.toughness);
     if (q.of.t !== 'self' || ctx.source === null) return null;
     if (!findObject(state, ctx.source) && !ctx.lki) return null;
     const d = findObject(state, ctx.source) ? characteristics.chars(state, lib, ctx.source) : (ctx.lki as Derived);
@@ -114,7 +177,30 @@ function quantity(state: GameState, lib: CardLibrary, q: Quantity, ctx: Ctx): nu
 }
 
 function battlefieldMatching(state: GameState, lib: CardLibrary, f: ObjectFilter, ctx: Ctx): number {
-  return characteristics.allChars(state, lib, 'battlefield').filter((d) => matchesFilter(state, f, d, ctx)).length;
+  return characteristics.allChars(state, lib, 'battlefield').filter((d) => matchesFilter(state, f, d, ctx, lib)).length;
+}
+
+/** What the source is attached to ("equipped creature", "enchanted creature"), if it is on the battlefield; null when nothing. */
+function attachedOf(state: GameState, ctx: Ctx): ObjId | null {
+  if (ctx.source === null) return null;
+  const src = findObject(state, ctx.source);
+  const to = src ? src.attachedTo : ctx.lki?.attachedTo ?? null;
+  return to && 'obj' in to && findObject(state, to.obj)?.zone === 'battlefield' ? to.obj : null;
+}
+
+/** What the source is attached to, with its characteristics; null when nothing, or when there is no library to work them out with. */
+function attachedChars(state: GameState, lib: CardLibrary | undefined, ctx: Ctx): Derived | null {
+  const to = ctx.source === null ? null : attachedOf(state, ctx);
+  return to === null || !lib ? null : characteristics.chars(state, lib, to);
+}
+
+/** What a turn fact needs to know (turnFacts.ts): "~", what it is attached to, and how to ask a filter. */
+function factEnv(state: GameState, lib: CardLibrary, ctx: Ctx): import('./turnFacts.js').FactEnv {
+  return {
+    controller: ctx.controller,
+    idOf: (ref) => (ref.t === 'self' ? ctx.source : (ref.t === 'enchanted' || ref.t === 'equipped') && ctx.source !== null ? attachedOf(state, ctx) : ref.t === 'it' && ctx.it ? ctx.it.id : undefined),
+    fits: (f, id) => matchesFilter(state, f, characteristics.chars(state, lib, id), ctx, lib),
+  };
 }
 
 /** An intervening "if" (CR 603.4): true, false, or null when the engine cannot tell. */
@@ -140,21 +226,56 @@ export function condition(state: GameState, lib: CardLibrary, c: ConditionIR, ct
       return vs.includes(true) ? true : vs.includes(null) ? null : false;
     }
     case 'is': {
+      // "if ~ is equipped to a creature", "as long as enchanted creature is a Warrior": what the source is attached to (CR 301.5, 303.4).
+      if ((c.what.t === 'enchanted' || c.what.t === 'equipped') && ctx.source !== null) {
+        const to = attachedOf(state, ctx);
+        if (to === null) return false;
+        const { zone: _zone, ...rest } = c.filter;
+        return matchesFilter(state, rest, characteristics.chars(state, lib, to), ctx, lib);
+      }
       // Only the source itself can be judged without a resolving spell or ability (effects.ts does the rest).
       if (c.what.t !== 'self' || ctx.source === null) return null;
       const d = findObject(state, ctx.source) ? characteristics.chars(state, lib, ctx.source) : ctx.lki ?? null;
       if (!d) return false;
       const { zone: _z, ...f } = c.filter;
-      return matchesFilter(state, f, d, ctx);
+      return matchesFilter(state, f, d, ctx, lib);
     }
     case 'happened': {
-      const n = happened(state, c.what, c.who, ctx.controller);
+      const n = happened(state, c.what, c.who, ctx.controller, c.of);
       return c.n ? compare(n, c.n[0], c.n[1]) : n >= 1;
     }
+    case 'turnFact': return turnFact(state, c.fact, factEnv(state, lib, ctx));
     case 'attacked': {
+      if ((c.what.t === 'enchanted' || c.what.t === 'equipped') && ctx.source !== null) {
+        const to = attachedOf(state, ctx);
+        return to === null ? false : readTurnLog(state)?.attacked.includes(to) ?? false;
+      }
       if (c.what.t !== 'self' || ctx.source === null) return null;
       return readTurnLog(state)?.attacked.includes(ctx.source) ?? false;
     }
+    case 'forPlayer': {
+      let seats: Seat[];
+      if (c.who === 'defendingPlayer') {
+        // CR 506.2: the player the source attacks, unless the caller knows better (the event, the resolving ability).
+        const seat = ctx.defender ?? state.turn.combat?.attackers.find((a) => a.id === ctx.source)?.defender;
+        if (seat === undefined) return null;
+        seats = [seat];
+      } else {
+        seats = apnapOrder(state).filter((s) => isPlaying(state, s) && (c.who === 'aPlayer' || c.who === 'eachPlayer' || s !== ctx.controller));
+      }
+      const vs = seats.map((seat) => condition(state, lib, c.cond, { ...ctx, that: seat }));
+      if (c.who === 'anOpponent' || c.who === 'aPlayer') return vs.includes(true) ? true : vs.includes(null) ? null : false;
+      return vs.includes(false) ? false : vs.includes(null) ? null : true;
+    }
+    // Only the resolving effect knows what its last instruction did (effects/flow.ts).
+    case 'couldNot': case 'unpaid': return null;
+    case 'result': case 'dealtThisWay': case 'spentFrom': return null;
+    // CR 702.33d-e: the spell itself, or the permanent it became; of anything else it is not said.
+    case 'kicked': return ctx.source === null ? null : wasKicked(findObject(state, ctx.source));
+    // CR 702.138c: the permanent was cast for its escape cost (stack.ts marks it as it enters).
+    case 'escaped': return ctx.source === null ? null : (findObject(state, ctx.source)?.designations ?? []).includes('escaped');
+    // CR 726.1, 702.131c: designations of the controller.
+    case 'designated': return c.as === 'monarch' ? monarchOf(state) === ctx.controller : hasBlessing(state, ctx.controller);
     case 'manual': return null;
   }
 }
@@ -171,6 +292,8 @@ interface Candidate {
   entered: number;
   /** For an object that left: the seq of its zone event and the batch number of the simultaneous move it belongs to. */
   left: { seq: number; run: number } | null;
+  /** A card in a graveyard: only its abilities that trigger from there are looked at (CR 113.6); entered is then when it arrived. */
+  zone?: 'graveyard' | 'stack' | 'exile';
 }
 
 /** What one event is about, for matching. */
@@ -191,10 +314,37 @@ interface Fact {
   victim?: Derived | null;
   /** For a cast: which of that player's spells this turn it is (1 for the first). */
   nth?: number;
+  /** For a cast: how many spells every player together had cast this turn before it (storm, CR 702.40a). */
+  before?: number;
+  /** For a draw and a loss of life: the event took that player's count for the turn from above the first number up to the second (turnFacts.ts). */
+  nthRange?: [number, number];
   /** For a death: the object's id on the battlefield, as the turn's log knows it. */
   was?: ObjId;
   /** For a chapter: the lore counters went from above the first number up to the second (CR 714.2b). */
   lore?: [number, number];
+  /** For a block: the creature on the other side, the attacker for "blocks" and the blocker for "becomes blocked". */
+  opposing?: Derived | null;
+  /** The zone the object came from: for a zone change, a spell cast and a land played. */
+  from?: ZoneName;
+  /** With from: whose zone that was (the owner of the card). */
+  zoneOwner?: Seat;
+  /** For a cast: the object whose ability or effect let the card be cast (StackData.way.via). */
+  via?: ObjId;
+  /** For counters put or removed: their kind. */
+  counter?: string;
+  /** For counters removed: how many of that kind the object had left afterwards. */
+  left?: number;
+  /** For an attack: the player attacked; null when it is a planeswalker or a battle (CR 508.1b). */
+  attacked?: Seat | null;
+}
+
+/** What factsOf needs beyond the event itself. */
+interface Around {
+  state: GameState;
+  /** Where an object that changed zones in this batch came from, by its new id. */
+  cameFrom: Map<ObjId, ZoneName>;
+  /** The counters of a kind put on an object by events of this batch after seq: what it has now less this is what it had then. */
+  laterCounters: (id: ObjId, kind: string, seq: number) => number;
 }
 
 /** Counts an event into the log of the turn (state.ts TurnLog). */
@@ -232,6 +382,11 @@ function noteForTurn(state: GameState, e: GameEvent, find: (id: ObjId) => Derive
       const log = turnLog(state);
       const by = (log.damagedBy[b.to.obj] ??= []);
       if (!by.includes(b.src)) by.push(b.src);
+      if (b.combat) {
+        // Kept apart for "dealt combat damage by ~ this turn" (CR 510.2).
+        const inCombat = ((log.combatDamagedBy ??= {})[b.to.obj] ??= []);
+        if (!inCombat.includes(b.src)) inCombat.push(b.src);
+      }
       return;
     }
     default:
@@ -239,8 +394,25 @@ function noteForTurn(state: GameState, e: GameEvent, find: (id: ObjId) => Derive
 }
 
 
+/**
+ * Brings the turn's log up to date in the middle of a resolving effect, which asks about the turn
+ * before collect has read what the effect itself just did ("draw a card, then ... if you've drawn
+ * three or more cards this turn", CR 608.2h). collect skips what was counted here.
+ */
+export function syncTurnLog(state: GameState, lib: CardLibrary): void {
+  const from = Math.max(state.triggerCursor, readTurnLog(state)?.noted ?? 0);
+  const events = eventsSince(state, from);
+  if (events.length === 0) return;
+  const find = (id: ObjId): Derived | null => (findObject(state, id) ? characteristics.chars(state, lib, id) : null);
+  for (const e of events) {
+    noteForTurn(state, e, find);
+    noteMore(state, e, find);
+  }
+  turnLog(state).noted = state.eventSeq;
+}
+
 /** The facts of one event (one event can be several: a zone change to the graveyard is both "dies" and "leaves"). */
-function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
+function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null, around: Around): Fact[] {
   const base = { player: null, looksBack: false, combat: false, step: null, times: 1 } as const;
   const objFact = (ev: TriggerIR['ev'], id: ObjId): Fact | null => {
     const subject = find(id);
@@ -252,7 +424,8 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
       const out: Fact[] = [];
       if (b.to === 'battlefield' && b.new !== null) {
         const f = objFact('enters', b.new);
-        if (f) out.push(f);
+        if (f) { f.from = b.from; f.zoneOwner = b.seat; out.push(f); }
+        if (f) out.push(...enteredWith(f, e.seq, around));
         // CR 714.3a: a Saga enters with a lore counter, which is its first chapter.
         const lore = f?.subject?.counters.lore ?? 0;
         if (f && lore > 0) out.push({ ...f, ev: 'chapter', lore: [0, lore] });
@@ -260,9 +433,22 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
       if (b.from === 'battlefield' && b.to !== 'battlefield') {
         const it: Record<string, Binding> = { itLki: { lki: clone(b.lki) } };
         if (b.new !== null) it.it = { obj: b.new };
-        const leave = { ...base, subject: b.lki, player: b.lki.controller, looksBack: true, bindings: it };
+        const leave = { ...base, subject: b.lki, player: b.lki.controller, looksBack: true, bindings: it, was: b.old };
         out.push({ ...leave, ev: 'leaves' });
-        if (b.to === 'graveyard') out.push({ ...leave, ev: 'dies', was: b.old });
+        if (b.to === 'graveyard') out.push({ ...leave, ev: 'dies' });
+        // CR 701.21a: a sacrifice; "that player" is who sacrificed it.
+        if (b.cause === 'sacrifice') out.push({ ...leave, ev: 'sacrificed', bindings: { ...it, player: { player: b.lki.controller } } });
+      }
+      // Cards changing zones off the battlefield or leaving it for exile (CR 400.7, 404, 406, 701.9).
+      // An ability that leaves the stack is no card and no token: nothing was put anywhere.
+      if (b.lki.kind !== 'ability') {
+        const moved: Record<string, Binding> = { itLki: { lki: clone(b.lki) }, ...(b.new === null ? {} : { it: { obj: b.new } }) };
+        const whose = b.from === 'battlefield' ? b.lki.controller : b.seat;
+        const zoned = { ...base, subject: b.lki, from: b.from, zoneOwner: b.seat, looksBack: b.from === 'battlefield' };
+        if (b.from === 'hand' && b.cause === 'discard') out.push({ ...zoned, ev: 'discards', player: b.seat, bindings: { ...moved, player: { player: b.seat } } });
+        if (b.to === 'exile' && b.from !== 'exile') out.push({ ...zoned, ev: 'exiled', player: whose, bindings: moved });
+        if (b.from === 'graveyard' && b.to !== 'graveyard') out.push({ ...zoned, ev: 'leavesGraveyard', player: b.seat, bindings: moved });
+        if (b.to === 'graveyard' && b.from !== 'graveyard') out.push({ ...zoned, ev: 'putIntoGraveyard', player: b.seat, bindings: moved });
       }
       if (b.cause === 'mill' && b.from === 'library' && b.to === 'graveyard') {
         out.push({ ...base, ev: 'mills', subject: b.lki, player: b.seat, bindings: { player: { player: b.seat }, ...(b.new === null ? {} : { it: { obj: b.new } }) } });
@@ -272,28 +458,44 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
     case 'created': {
       if (b.zone !== 'battlefield') return [];
       const f = objFact('enters', b.obj);
-      return f ? [f] : [];
+      return f ? [f, ...enteredWith(f, e.seq, around)] : [];
     }
     case 'attack': {
       const f = objFact('attacks', b.obj);
       if (f && 'player' in b.target) f.bindings.defender = { player: b.target.player };
+      if (f) f.attacked = 'player' in b.target ? b.target.player : null;
       return f ? [f] : [];
     }
     case 'block': {
       const out: Fact[] = [];
+      // CR 509.3a: the blocker blocks; collect keeps it to once per blocker, or, for "blocks a
+      // creature", lets it be once per attacker (CR 509.3b).
       const f = objFact('blocks', b.obj);
-      if (f) out.push(f);
-      // CR 509.3c: the attacker becomes blocked; collect keeps it to once per attacker.
+      if (f) out.push({ ...f, opposing: find(b.attacker) });
+      // CR 509.3c: the attacker becomes blocked; collect keeps it to once per attacker, or, for
+      // "becomes blocked by a creature", lets it be once per blocker (CR 509.3d).
       const blocked = objFact('becomesBlocked', b.attacker);
-      if (blocked) out.push(blocked);
+      if (blocked) out.push({ ...blocked, opposing: find(b.obj) });
       return out;
     }
     case 'counters': {
-      if (b.kind !== 'lore' || b.delta <= 0 || !('obj' in b.on)) return [];
+      if (b.delta === 0 || !('obj' in b.on)) return [];
+      const out: Fact[] = [];
+      // CR 122.1: counters put on a permanent or removed from it, once for each counter; the
+      // player is who did it, when a player did.
+      const moved = objFact(b.delta > 0 ? 'countersPut' : 'counterRemoved', b.on.obj);
+      if (moved) {
+        const n = Math.abs(b.delta);
+        // What is left of that kind once this event had happened (CR 702.63a "the last time counter").
+        if (b.delta < 0) moved.left = (moved.subject?.counters[b.kind] ?? 0) - around.laterCounters(b.on.obj, b.kind, e.seq);
+        out.push({ ...moved, player: b.by ?? null, counter: b.kind, times: n, bindings: { ...moved.bindings, amount: { n }, ...(b.by === undefined ? {} : { player: { player: b.by } }) } });
+      }
+      if (b.kind !== 'lore' || b.delta <= 0) return out;
       const f = objFact('chapter', b.on.obj);
-      if (!f || !f.subject) return [];
+      if (!f || !f.subject) return out;
       const now = f.subject.counters.lore ?? 0;
-      return [{ ...f, lore: [now - b.delta, now] }];
+      out.push({ ...f, lore: [now - b.delta, now] });
+      return out;
     }
     case 'tap': case 'untap': case 'transform': {
       const f = objFact(b.k === 'tap' ? 'tapped' : b.k === 'untap' ? 'untapped' : 'transforms', b.obj);
@@ -305,13 +507,40 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
       for (const t of b.targets) {
         if (!('obj' in t)) continue;
         const subject = find(t.obj);
-        if (subject) out.push({ ...base, ev: 'becomesTarget', subject, player: b.controller, bindings: { it: { obj: t.obj }, targeter: { obj: b.obj } } });
+        // "that player" is who controls the spell or ability that targets.
+        if (subject) out.push({ ...base, ev: 'becomesTarget', subject, player: b.controller, bindings: { it: { obj: t.obj }, targeter: { obj: b.obj }, player: { player: b.controller } } });
       }
       return out;
     }
     case 'cast': {
       const subject = find(b.obj);
-      return [{ ...base, ev: 'cast', subject, player: b.controller, bindings: { it: { obj: b.obj }, player: { player: b.controller } } }];
+      // Where it was cast from (CR 601.2a), for "cast a spell from exile".
+      const cast = findObject(around.state, b.obj)?.stack;
+      const from = cast?.castFrom ?? undefined;
+      // Who let it be cast from there, for "a spell cast this way" (castWays.ts).
+      const via = cast?.way?.via;
+      return [{ ...base, ev: 'cast', subject, player: b.controller, bindings: { it: { obj: b.obj }, player: { player: b.controller } }, ...(from === undefined ? {} : { from, zoneOwner: subject?.owner ?? b.controller }), ...(via === undefined ? {} : { via }) }];
+    }
+    case 'activate': {
+      // CR 602.2b: the ability is activated; the event is about its source, as it is or last was.
+      const st = findObject(around.state, b.obj)?.stack;
+      const subject = st ? (st.source !== null ? find(st.source) : null) ?? st.sourceLki : null;
+      return [{ ...base, ev: 'activates', subject, player: b.controller, bindings: { player: { player: b.controller }, ...(subject ? { it: { obj: subject.id } } : {}) } }];
+    }
+    case 'mana': {
+      // CR 605.1a, 605.3b: activating a mana ability is activating an ability, though nothing goes on the stack.
+      if (!b.activated || b.source === null) return [];
+      const subject = find(b.source);
+      return [{ ...base, ev: 'activates', subject, player: b.seat, bindings: { player: { player: b.seat }, ...(subject ? { it: { obj: b.source } } : {}) } }];
+    }
+    case 'prevented':
+      // A shield that is used up prevented damage (CR 615.13): only the delayed trigger made for that shield listens (when.objs).
+      return [{ ...base, ev: 'prevented', subject: null, player: 'player' in b.to ? b.to.player : null, was: b.shield, bindings: {} }];
+    case 'landPlayed': {
+      // CR 305.1.
+      const subject = find(b.obj);
+      const from = around.cameFrom.get(b.obj);
+      return [{ ...base, ev: 'playsLand', subject, player: b.seat, bindings: { it: { obj: b.obj }, player: { player: b.seat } }, ...(from === undefined ? {} : { from, zoneOwner: subject?.owner ?? b.seat }) }];
     }
     case 'damage': {
       const out: Fact[] = [];
@@ -330,9 +559,14 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
     case 'draw':
       return b.n > 0 ? [{ ...base, ev: 'draws', subject: null, player: b.seat, times: b.n, bindings: { player: { player: b.seat } } }] : [];
     case 'life':
+      // CR 119.3: damage and payments are losses of life too.
+      if (b.delta < 0 && b.cause !== 'fix') return [{ ...base, ev: 'losesLife', subject: null, player: b.seat, bindings: { player: { player: b.seat }, amount: { n: -b.delta } } }];
       return b.delta > 0 && b.cause !== 'fix'
         ? [{ ...base, ev: 'gainsLife', subject: null, player: b.seat, bindings: { player: { player: b.seat }, amount: { n: b.delta } } }]
         : [];
+    case 'designation':
+      // CR 726.3: a player became the monarch.
+      return b.as === 'monarch' && b.seat !== null ? [{ ...base, ev: 'becomesMonarch', subject: null, player: b.seat, bindings: { player: { player: b.seat } } }] : [];
     case 'step':
       return [{ ...base, ev: 'step', subject: null, player: b.active, step: b.step, bindings: { player: { player: b.active } } }];
     default:
@@ -340,12 +574,52 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null): Fact[] {
   }
 }
 
-/** Whether a TriggerIR matches a fact, for an ability with this controller and source. */
-export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ctx: Ctx): boolean {
+/**
+ * CR 122.6: a permanent that enters with counters had them put on it, by its controller (122.6a).
+ * One fact for each kind it entered with.
+ */
+function enteredWith(f: Fact, seq: number, around: Around): Fact[] {
+  const d = f.subject;
+  if (!d) return [];
+  const out: Fact[] = [];
+  for (const [kind, now] of Object.entries(d.counters)) {
+    const n = now - around.laterCounters(d.id, kind, seq);
+    if (n > 0) out.push({ ...f, ev: 'countersPut', counter: kind, times: n, bindings: { ...f.bindings, amount: { n }, player: { player: d.controller } } });
+  }
+  return out;
+}
+
+/** The events that trigger an ability: the first and those of its "or" list. */
+function eventsOf(when: TriggerIR): TriggerIR[] {
+  return when.or ? [when, ...when.or] : [when];
+}
+
+/** The creatures a player attacks or blocks with, for "attacks with three or more" (CR 508.1, 509.1). */
+function declaredWith(state: GameState, lib: CardLibrary, when: TriggerIR, fact: Fact, ctx: Ctx): number {
+  const combat = state.turn.combat;
+  const who = fact.subject?.controller;
+  if (!combat || who === undefined) return 0;
+  const fits = (id: ObjId): boolean => {
+    if (!findObject(state, id)) return false;
+    const d = characteristics.chars(state, lib, id);
+    return d.controller === who && (!when.oneOrMore || !when.filter || matchesFilter(state, when.filter, d, ctx));
+  };
+  if (when.ev === 'blocks') return combat.blockers.filter((b) => fits(b.id)).length;
+  // "attacks you with three or more creatures": only those attacking that player count.
+  return combat.attackers.filter((a) => (!when.defender || (a.target !== null && 'player' in a.target && a.target.player === fact.attacked)) && fits(a.id)).length;
+}
+
+/** Whether a TriggerIR matches a fact, for an ability with this controller and source. lib: needed to count attackers. */
+export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ctx: Ctx, lib?: CardLibrary): boolean {
   if (when.ev !== fact.ev) return false;
   if (when.combat && !fact.combat) return false;
-  // "Attacks alone" (CR 506.5): the only creature declared as an attacker.
-  if (when.alone && (state.turn.combat?.attackers.length ?? 0) !== 1) return false;
+  // "Attacks alone", "blocks alone" (CR 506.5): the only creature declared as an attacker, or as a
+  // blocker. collect runs once every defending player has declared (priority.ts), so the count is whole.
+  if (when.alone && (when.ev === 'blocks' ? state.turn.combat?.blockers.length ?? 0 : state.turn.combat?.attackers.length ?? 0) !== 1) return false;
+  // "blocks a creature", "becomes blocked by a creature" (CR 509.3b, 509.3d, 509.3f): the creature on the other side.
+  if (when.opposing) {
+    if (!fact.opposing || !matchesFilter(state, when.opposing, fact.opposing, ctx)) return false;
+  }
   if (when.subject === 'attached') {
     // "Whenever equipped creature / enchanted creature ...": what the source is attached to.
     const src = ctx.source !== null ? findObject(state, ctx.source) : undefined;
@@ -353,6 +627,8 @@ export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ct
     if (!fact.subject || !to || !('obj' in to) || to.obj !== fact.subject.id) return false;
   }
   if (when.ev === 'step' && when.step !== undefined && when.step !== fact.step) return false;
+  // "enchanted player", "the monarch" (CR 303.4m, 726.1): the player the event is about must be that one.
+  if (when.player && !eventPlayerIs(state, when.player, fact.player, ctx.source, ctx.lki)) return false;
   if (when.whose !== undefined) {
     if (fact.player === null || !whoseOk(when.whose, fact.player, ctx)) return false;
   }
@@ -366,7 +642,12 @@ export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ct
     const [from, to] = fact.lore ?? [0, 0];
     if (!fact.subject || fact.subject.id !== ctx.source || !(when.chapters ?? []).some((n) => n > from && n <= to)) return false;
   }
-  if (when.nth !== undefined && fact.nth !== when.nth) return false;
+  // CR 603.2h: the nth spell; the nth card drawn or loss of life, which one event may pass (three cards drawn at once).
+  if (when.nth !== undefined && !(fact.nthRange ? when.nth > fact.nthRange[0] && when.nth <= fact.nthRange[1] : fact.nth === when.nth)) return false;
+  // A delayed trigger about particular permanents ("if that creature dies this way", CR 603.7c).
+  if (when.objs && (fact.was === undefined || !when.objs.includes(fact.was))) return false;
+  // A delayed trigger for one player's step ("at the beginning of its controller's next end step", CR 603.7).
+  if (when.seat !== undefined && fact.player !== when.seat) return false;
   if (when.damagedBy) {
     // "a creature dealt damage by ~ this turn dies": the turn's log knows who damaged what.
     let by: ObjId | null = ctx.source;
@@ -375,7 +656,25 @@ export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ct
       const to = src ? src.attachedTo : ctx.lki?.attachedTo ?? null;
       by = to && 'obj' in to ? to.obj : null;
     }
-    if (by === null || fact.was === undefined || !(readTurnLog(state)?.damagedBy[fact.was] ?? []).includes(by)) return false;
+    const log = readTurnLog(state);
+    const dealt = when.damagedInCombat ? log?.combatDamagedBy : log?.damagedBy;
+    if (by === null || fact.was === undefined || !(dealt?.[fact.was] ?? []).includes(by)) return false;
+  }
+  if (when.from && (fact.from === undefined || !when.from.includes(fact.from))) return false;
+  if (when.fromWhose === 'your' && fact.zoneOwner !== ctx.controller) return false;
+  // "Whenever you cast a spell this way": only by a permission this ability's source gave.
+  if (when.thisWay && (ctx.source === null || fact.via !== ctx.source)) return false;
+  if (when.noncombat && fact.combat) return false;
+  if (when.counter !== undefined && fact.counter !== when.counter) return false;
+  if (when.last && fact.left !== 0) return false;
+  if (when.turn === 'theirs' ? fact.player !== state.turn.active : when.turn && (state.turn.active === ctx.controller) !== (when.turn === 'your')) return false;
+  // CR 506.2: "attacks you", "attacks a player other than you": a player, not a planeswalker.
+  if (when.defender && (fact.attacked === undefined || fact.attacked === null || (fact.attacked === ctx.controller) !== (when.defender === 'you'))) return false;
+  if (when.attackers && (!lib || !compare(declaredWith(state, lib, when, fact, ctx), when.attackers[0], when.attackers[1]))) return false;
+  if (when.alongside) {
+    // "~ and at least two other creatures attack" (CR 508.1): the other creatures declared with it.
+    const others = (state.turn.combat?.attackers ?? []).filter((a) => a.id !== fact.subject?.id).length;
+    if (!compare(others, when.alongside[0], when.alongside[1])) return false;
   }
   return true;
 }
@@ -406,11 +705,39 @@ function candidates(state: GameState, lib: CardLibrary, events: readonly GameEve
   for (const [id, l] of left) {
     out.push({ d: l.lki, entered: entered.get(id) ?? -1, left: { seq: l.seq, run: l.run } });
   }
+  // Cards in graveyards with an ability that triggers from there ("return ~ from your graveyard", CR 113.6).
+  const arrived = new Map<ObjId, number>();
+  for (const e of events) if (e.e.k === 'zone' && e.e.to === 'graveyard' && e.e.new !== null) arrived.set(e.e.new, e.seq);
+  for (const d of characteristics.allChars(state, lib, 'graveyard')) {
+    if (d.abilities.some((a) => a.ir.kind === 'triggered' && a.ir.zone === 'graveyard')) out.push({ d, entered: arrived.get(d.id) ?? -1, left: null, zone: 'graveyard' });
+  }
+  // A spell just cast, for its own "when you cast this spell" (storm, cascade; CR 113.6d, 601.2i): it sees its own casting and nothing else.
+  for (const e of events) {
+    if (e.e.k !== 'cast' || !findObject(state, e.e.obj)) continue;
+    const d = characteristics.chars(state, lib, e.e.obj);
+    if (d.abilities.some((a) => a.ir.kind === 'triggered' && ownCasting(a.ir.when))) out.push({ d, entered: -1, left: null, zone: 'stack' });
+  }
+  // Emblems: their abilities work from the command zone (CR 114.4).
+  out.push(...emblemCandidates(state, lib, events));
+  // The same for exiled cards: the abilities of a suspended card (CR 702.62a; suspend.ts).
+  if (state.zones.exile.length > 0) {
+    const exiled = new Map<ObjId, number>();
+    for (const e of events) if (e.e.k === 'zone' && e.e.to === 'exile' && e.e.new !== null) exiled.set(e.e.new, e.seq);
+    for (const d of characteristics.allChars(state, lib, 'exile')) {
+      if (d.abilities.some((a) => a.ir.kind === 'triggered' && a.ir.zone === 'exile')) out.push({ d, entered: exiled.get(d.id) ?? -1, left: null, zone: 'exile' });
+    }
+  }
   return { pool: out, runs };
 }
 
+/** "When you cast this spell": the one trigger event an ability of a spell on the stack answers to. */
+const ownCasting = (w: TriggerIR): boolean => w.ev === 'cast' && w.filter?.nameIsSelf === true && !w.or;
+
 /** Whether a candidate saw an event: there right after it, or for a look-back event right before it. */
 function saw(c: Candidate, e: GameEvent, fact: Fact, runOf: (seq: number) => number): boolean {
+  // From a graveyard: only what happened after the card got there (it sees no leaving it was part of, CR 603.10a).
+  if (c.zone === 'stack') return e.e.k === 'cast' && e.e.obj === c.d.id;
+  if (c.zone !== undefined) return c.entered < e.seq;
   if (fact.looksBack) {
     if (c.entered >= e.seq) return false;
     return c.left === null || c.left.run >= runOf(e.seq);
@@ -438,56 +765,136 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
   // The batch number of each leave event.
   const runOf = (seq: number): number => runs.get(seq) ?? seq;
 
+  // What factsOf asks about the batch: where things came from, and counters put on later.
+  const cameFrom = new Map<ObjId, ZoneName>();
+  for (const e of events) if (e.e.k === 'zone' && e.e.new !== null) cameFrom.set(e.e.new, e.e.from);
+  const laterCounters = (id: ObjId, kind: string, seq: number): number => {
+    let n = 0;
+    for (const e of events) if (e.seq > seq && e.e.k === 'counters' && 'obj' in e.e.on && e.e.on.obj === id && e.e.kind === kind) n += e.e.delta;
+    return n;
+  };
+  const around: Around = { state, cameFrom, laterCounters };
+  // Counters of several kinds put on one permanent one after the other are one putting of
+  // "one or more counters" (proliferate, CR 701.34); the same kind again is another.
+  const counterRun = new Map<number, number>();
+  events.forEach((e, k) => {
+    const prev = events[k - 1];
+    const same = prev !== undefined && e.e.k === 'counters' && prev.e.k === 'counters' && 'obj' in e.e.on && 'obj' in prev.e.on && e.e.on.obj === prev.e.on.obj
+      && e.e.kind !== prev.e.kind && Math.sign(e.e.delta) === Math.sign(prev.e.delta);
+    counterRun.set(e.seq, same ? counterRun.get(prev.seq) ?? prev.seq : e.seq);
+  });
   let added = 0;
   const once = new Set<string>();
+  // For an ability with several events: which of them an event fitted first (CR 603.2c: one event, one trigger).
+  const fitted = new Map<string, number>();
+  const board = [...live.values()];
   const add = (t: Omit<PendingTrigger, 'id'>): void => {
-    state.pendingTriggers.push({ id: newTriggerId(state), ...t });
-    added += 1;
+    // "If a triggered ability of a creature you control triggers, that ability triggers an
+    // additional time" (CR 603.2d): once more for each such effect, for an ability of a permanent.
+    const src = t.delayed === null && t.source !== null ? t.sourceLki ?? find(t.source) : null;
+    const times = 1 + (src && src.zone === 'battlefield' ? extraTriggers(state, lib, src, board) : 0);
+    for (let k = 0; k < times; k++) state.pendingTriggers.push({ id: newTriggerId(state), ...(k === 0 ? t : clone(t)) });
+    added += times;
   };
 
   for (const e of events) {
-    noteForTurn(state, e, find);
-    for (const fact of factsOf(e, find)) {
+    // (A resolving effect that asked about the turn has counted some of them already: syncTurnLog.)
+    if (e.seq >= (readTurnLog(state)?.noted ?? 0)) {
+      noteForTurn(state, e, find);
+      noteMore(state, e, find);
+    }
+    const range = nthRange(state, e);
+    for (const fact of factsOf(e, find, around)) {
       if (fact.ev === 'cast' && e.e.k === 'cast') fact.nth = readTurnLog(state)?.spells[e.e.controller] ?? 1;
+      if (fact.ev === 'cast' && e.e.k === 'cast') fact.before = Math.max(0, (readTurnLog(state)?.spells ?? []).reduce((a, b) => a + b, 0) - 1);
+      if (range && (fact.ev === 'draws' || fact.ev === 'losesLife')) fact.nthRange = range;
       // Triggered abilities of objects (CR 603.2, 603.6, 603.10).
       for (const c of pool) {
         if (!saw(c, e, fact, runOf)) continue;
         c.d.abilities.forEach((a, index) => {
           if (a.ir.kind !== 'triggered') return;
           const ir = a.ir;
-          const ctx: Ctx = { controller: c.d.controller, source: c.d.id, lki: c.left !== null ? c.d : null };
-          if (!isPlaying(state, ctx.controller) || !triggerMatches(state, ir.when, fact, ctx)) return;
-          // CR 603.2c: "one or more" and "becomes blocked" trigger once for the whole event.
-          if (ir.when.oneOrMore || fact.ev === 'becomesBlocked') {
-            const key = c.d.id + '/' + index + '/' + (fact.ev === 'becomesBlocked' ? fact.subject?.id ?? '' : e.e.k === 'zone' ? 'z' + e.e.batch : e.e.k);
+          // CR 113.6: an ability works from the battlefield unless it says where else.
+          if ((ir.zone === 'graveyard') !== (c.zone === 'graveyard') || (ir.zone === 'exile') !== (c.zone === 'exile')) return;
+          if (c.zone === 'stack' && !ownCasting(ir.when)) return;
+          const ctx: Ctx = { controller: c.d.controller, source: c.d.id, lki: c.left !== null ? c.d : null, lib };
+          if (!isPlaying(state, ctx.controller)) return;
+          const all = eventsOf(ir.when);
+          const which = all.findIndex((w) => triggerMatches(state, w, fact, ctx, lib));
+          const when = all[which];
+          if (!when) return;
+          if (all.length > 1) {
+            const key = c.d.id + '/' + index + '/' + e.seq;
+            const first = fitted.get(key);
+            if (first !== undefined && first !== which) return;
+            fitted.set(key, which);
+          }
+          // CR 603.2c: "one or more", "blocks" and "becomes blocked" trigger once for the whole
+          // event: once for a creature however many it blocks or is blocked by (CR 509.3a, 509.3c),
+          // unless the ability speaks of the creature on the other side (CR 509.3b, 509.3d). One
+          // spell or ability that targets is one event whatever it targets.
+          const blockOnce = (fact.ev === 'becomesBlocked' || fact.ev === 'blocks') && !when.opposing && !when.oneOrMore;
+          if (when.oneOrMore || blockOnce) {
+            // Counters: once for each permanent they are put on. "Attacks a player other than you": once for each such player.
+            const what = e.e.k === 'counters' ? 'c' + (fact.subject?.id ?? '') + '/' + (counterRun.get(e.seq) ?? e.seq) : when.defender === 'notYou' ? 'a' + String(fact.attacked) : e.e.k;
+            const key = c.d.id + '/' + index + '/' + (which > 0 ? 'or' + which + '/' : '') + (blockOnce ? fact.ev + (fact.subject?.id ?? '') : e.e.k === 'zone' ? 'z' + e.e.batch : e.e.k === 'target' ? 't' + e.e.obj : what);
             if (once.has(key)) return;
             once.add(key);
           }
           const limited = ir.limit === 'oncePerTurn' ? findObject(state, c.d.id) : undefined;
           if (limited && limited.usedAbilities.includes(index)) return;
+          // "triggers only twice each turn", "For each opponent, ... only once each turn" (CR 603.2h; turnFacts.ts).
+          const several = typeof ir.limit === 'object' ? ir.limit : null;
+          const left = several ? limitLeft(state, c.d.id, index, several, fact.player) : Infinity;
+          if (left <= 0) return;
           // CR 603.4: an intervening "if" is checked now; one the engine cannot read triggers and is confirmed later.
           let confidence: Confidence = ir.conf;
+          let thatPlayer: Record<string, Binding> = {};
+          // The effect as a whole is left to the players: no target is asked for words the engine cannot place.
+          let wholeByHand = false;
           if (ir.ifCond) {
-            const holds = condition(state, lib, ir.ifCond, ctx);
+            const def = fact.bindings.defender;
+            const seen: Ctx = { ...ctx, it: fact.subject, ...(def && 'player' in def ? { defender: def.player } : {}) };
+            const holds = condition(state, lib, ir.ifCond, seen);
             if (holds === false) return;
             if (holds === null) confidence = minConfidence(confidence, 'partial');
+            // "if a creature you control dealt combat damage to a player this turn, ... that player ...":
+            // the one player it was; with several, or none known, who is meant is the controller's to say.
+            if (ir.ifCond.c === 'turnFact' && ir.ifCond.fact.k === 'dealtDamage' && ir.ifCond.fact.to !== undefined && JSON.stringify(ir.effect).includes('thatPlayer')) {
+              const seats = factPlayers(state, ir.ifCond.fact, factEnv(state, lib, seen));
+              if (seats && seats.length === 1) thatPlayer = { player: { player: seats[0] as Seat } };
+              else wholeByHand = true;
+            }
           }
           // "This ability triggers only once each turn": remembered on the source like a once-a-turn activation.
           if (limited) limited.usedAbilities.push(index);
-          for (let i = 0; i < (limited || ir.when.oneOrMore ? 1 : fact.times); i++) {
+          const times = limited || when.oneOrMore || when.last || when.nth !== undefined ? 1 : Math.min(fact.times, left);
+          if (several) noteTriggered(state, c.d.id, index, several, fact.player, times);
+          for (let i = 0; i < times; i++) {
             add({
-              controller: ctx.controller, source: c.d.id, sourceLki: clone(c.d), ability: clone(ir), abilityIndex: index,
-              delayed: null, builtin: null, event: e.seq, bindings: clone(fact.bindings), confidence, text: ir.span.text,
+              controller: ctx.controller, source: c.d.id, sourceLki: clone(c.d), abilityIndex: index,
+              ability: wholeByHand ? { ...clone(ir), effect: { steps: [{ op: 'manual', text: ir.span.text }] } } : clone(ir),
+              delayed: null, builtin: null, event: e.seq, confidence: wholeByHand ? 'none' : confidence, text: ir.span.text,
+              // "that creature" after "blocks a creature" / "becomes blocked by a creature" is the other one.
+              bindings: {
+                // "Whenever an opponent attacks ..., they ...": that player is the one attacking.
+                ...(when.ev === 'attacks' && when.whose !== undefined && fact.player !== null ? { player: { player: fact.player } } : {}),
+                ...castBindings(when.opposing && fact.opposing ? { ...fact, bindings: { ...fact.bindings, it: { obj: fact.opposing.id } } } : fact, ir),
+                // The player the intervening "if" spoke of, not the one whose step it is.
+                ...thatPlayer,
+              },
             });
           }
         });
       }
+      // The monarch's own two abilities (CR 726.2).
+      for (const t of monarchTriggers(state, e, find)) add(t);
       // Delayed triggered abilities (CR 603.7); one without a duration triggers once (603.7b).
       for (const dt of [...state.delayed]) {
-        const ctx: Ctx = { controller: dt.controller, source: dt.source };
+        const ctx: Ctx = { controller: dt.controller, source: dt.source, lib };
         // CR 603.7a: a delayed trigger does not see what happened before it was created.
         if (e.seq < dt.created) continue;
-        if (!isPlaying(state, ctx.controller) || !triggerMatches(state, dt.when, fact, ctx)) continue;
+        if (!isPlaying(state, ctx.controller) || !eventsOf(dt.when).some((w) => triggerMatches(state, w, fact, ctx, lib))) continue;
         const ability: AbilityOf<'triggered'> = {
           kind: 'triggered', conf: dt.confidence, span: dataSpan(dt.text), when: clone(dt.when), optional: false, effect: clone(dt.effect),
         };
@@ -542,7 +949,7 @@ function putOne(state: GameState, lib: CardLibrary, t: PendingTrigger): void {
 export function chooseTargets(state: GameState, lib: CardLibrary, t: TaskOf<'custom'>): void {
   const id = typeof t.memo.obj === 'string' ? t.memo.obj : null;
   const obj = id === null ? undefined : findObject(state, id);
-  const phase = t.memo.phase === 'modes' || t.memo.phase === 'targets' ? t.memo.phase : null;
+  const phase = t.memo.phase === 'modes' || t.memo.phase === 'targets' || t.memo.phase === 'divide' ? t.memo.phase : null;
   const answers = phase !== null && t.stage > 0 && state.pending ? takeAnswers(state).answers : null;
   const st = obj?.stack;
   if (!obj || !st || obj.zone !== 'stack') return;
@@ -552,24 +959,36 @@ export function chooseTargets(state: GameState, lib: CardLibrary, t: TaskOf<'cus
     return;
   }
   const steps = effectSteps(state, lib, obj);
-  const again = (next: 'modes' | 'targets'): TaskOf<'custom'> => ({ ...t, stage: 1, memo: { obj: obj.id, phase: next } });
+  const again = (next: 'modes' | 'targets' | 'divide'): TaskOf<'custom'> => ({ ...t, stage: 1, memo: { obj: obj.id, phase: next } });
   // Called while triggers are still being put on the stack: a question waits for its own task.
   const later = (): boolean => {
     if (t.memo.inline !== true) return false;
     pushTask(state, { ...t, stage: 0, memo: { obj: obj.id } });
     return true;
   };
+  // CR 601.2d, 603.3d: a divided amount is split right after the targets are chosen (division.ts).
+  const divide = (): void => {
+    const dividing = divisionPrompt(state, lib, obj);
+    if (dividing && !later()) ask(state, dividing, again('divide'));
+  };
+  if (phase === 'divide') {
+    const a = answers?.[0];
+    if (a?.k === 'divide') applyDivision(state, lib, obj, a.amounts);
+    return;
+  }
   if (phase === 'modes' && answers) {
     const a = answers[0];
     if (a?.k === 'modes') st.modes = [...new Set(a.modes)].sort((x, y) => x - y);
   } else if (phase !== 'targets') {
     const modal = steps.find((s) => s.op === 'modal');
-    if (modal && modal.op === 'modal' && st.modes.length === 0 && modal.modes.length > 0) {
+    // "Choose one at random": the game's generator picks as the ability is put on the stack (random.ts).
+    if (modal && modal.op === 'modal' && modal.random && st.modes.length === 0 && modal.modes.length > 0) st.modes = randomModes(state, lib, obj, steps, modal);
+    else if (modal && modal.op === 'modal' && st.modes.length === 0 && modal.modes.length > 0) {
       const min = Math.min(modal.min, modal.modes.length);
       if (later()) return;
       ask(state, makePrompt(state, {
         seat: obj.controller, for: obj.id, title: 'choosing modes',
-        body: { k: 'modes', min, max: Math.min(modal.max, modal.modes.length), texts: modeTexts(state, lib, obj, modal) },
+        body: { k: 'modes', min, max: modalMax(state, lib, obj, modal), texts: modeTexts(state, lib, obj, modal) },
         default: { k: 'modes', modes: suggestedModes(state, lib, obj, steps, modal) },
       }), again('modes'));
       return;
@@ -579,9 +998,10 @@ export function chooseTargets(state: GameState, lib: CardLibrary, t: TaskOf<'cus
     const a = answers[0];
     if (a?.k === 'targets') st.targets = a.chosen;
     announceTargets(state, obj);
+    divide();
     return;
   }
-  const reqs = targetReqs(steps, st.modes);
+  const reqs = announcedReqs(state, lib, obj);
   if (reqs.length === 0) return;
   const legal = reqs.map((req) => targetCandidates(state, lib, obj, req));
   if (reqs.some((req, i) => (legal[i] as Target[]).length < req.min)) {
@@ -592,7 +1012,11 @@ export function chooseTargets(state: GameState, lib: CardLibrary, t: TaskOf<'cus
   if (reqs.every((req, i) => (legal[i] as Target[]).length === req.min)) {
     // No choice to make.
     st.targets = legal.map((l) => l.map((x) => ({ ...x })));
+    const dividing = divisionPrompt(state, lib, obj);
+    // A question that has to wait for its own task starts this over: the targets are said then.
+    if (dividing !== null && later()) return;
     announceTargets(state, obj);
+    if (dividing !== null) ask(state, dividing, again('divide'));
     return;
   }
   if (later()) return;

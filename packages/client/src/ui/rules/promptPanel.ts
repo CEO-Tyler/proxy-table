@@ -147,6 +147,8 @@ function payWindow(c: Ctx, b: Extract<Prompt['body'], { k: 'pay' }>): (HTMLEleme
         h('span.r-pay-pips', null, ...pips.map((p) => pip(p.text, p.c, p.covered ? 'covered' : 'owed')), pips.length === 0 ? h('span.muted', null, 'no mana') : null),
         other && other !== 'nothing' ? h('span.r-pay-other', null, '+ ' + other) : null,
       ),
+      // CR 601.2f: what changed the cost, so that a total that differs from the card is no surprise.
+      b.changes && b.changes.length > 0 ? h('div.r-pay-row.r-pay-changes', null, h('span.r-pay-label', null, 'Changed'), h('span.r-pay-changes-text', null, b.changes.join('; '))) : null,
       h(
         'div.r-pay-row.r-pay-pool',
         null,
@@ -154,7 +156,7 @@ function payWindow(c: Ctx, b: Extract<Prompt['body'], { k: 'pay' }>): (HTMLEleme
         h('span.r-pay-pips', null, ...pool.map((m) => pip(m, /^[WUBRGC]$/.test(m) ? m : 'O')), pool.length === 0 ? h('span.muted', null, 'none') : null),
       ),
       b.plan === null
-        ? h('p.r-plan.none', null, planText(names, null) + ' Tap lands for mana first, or cancel.')
+        ? h('p.r-plan.none', null, planText(names, null) + (b.declaring ? " Tap lands for mana first, or don't pay and choose again." : ' Tap lands for mana first, or cancel.'))
         : h(
             'div.r-pay-row.r-plan',
             { title: 'What Pay does: ' + planText(names, b.plan) + ' Or click lands to tap them yourself; click the one you tapped last to take it back.' },
@@ -162,7 +164,13 @@ function payWindow(c: Ctx, b: Extract<Prompt['body'], { k: 'pay' }>): (HTMLEleme
             h('span.r-plan-text', null, auto > 0 ? 'taps the ' + (auto === 1 ? 'card' : auto + ' cards') + ' marked Auto' : owed === 0 ? 'spends your floating mana' : planText(names, b.plan)),
           ),
     ),
-    h('div.r-prompt-actions', null, btn('Pay from my pool', (el) => c.send({ k: 'pay', plan: null }, el), 'small', 'Pay with the mana floating in your pool as it is')),
+    h(
+      'div.r-prompt-actions',
+      null,
+      btn('Pay from my pool', (el) => c.send({ k: 'pay', plan: null }, el), 'small', 'Pay with the mana floating in your pool as it is'),
+      // A cost to attack or block: not paying takes the declaration back, and the game asks for it again.
+      b.declaring ? btn("Don't pay: choose again", (el) => c.send({ k: 'pay', plan: null, back: true }, el), 'small ghost', b.declaring === 'attack' ? 'Take the attack back and choose attackers again' : 'Take the blocks back and choose blockers again') : null,
+    ),
   ];
 }
 
@@ -265,7 +273,9 @@ function body(c: Ctx): (HTMLElement | null)[] {
           null,
           ...b.options.map((o) => {
             const now = draft.attacks.get(o.id);
-            const label = objName(names, o.id) + (now && aiming ? ' → ' + targetName(names, now) : '') + (b.must.includes(o.id) ? ' (must)' : '');
+            // What attacking costs (the dearest of its targets when they differ): asked for after the attackers are sent.
+            const fee = (o.costs ?? []).filter((x) => x !== null).map((x) => costText(x as NonNullable<typeof x>))[0];
+            const label = objName(names, o.id) + (now && aiming ? ' → ' + targetName(names, now) : '') + (b.must.includes(o.id) ? ' (must)' : '') + (fee ? ' (costs ' + fee + ')' : '');
             return chip(label, now !== undefined, () => (draft.clickObj(o.id), c.redraw()), now ? 'Attacking ' + targetName(names, now) + ': click to take it back' : 'Click to attack');
           }),
           b.options.length === 0 ? h('span.muted', null, 'Nothing can attack.') : null,
@@ -282,7 +292,7 @@ function body(c: Ctx): (HTMLElement | null)[] {
           return h(
             'div.r-field.r-blocker',
             { class: draft.activeBlocker === o.id ? 'active' : '' },
-            h('span.r-amount-name', null, objName(names, o.id)),
+            h('span.r-amount-name', null, objName(names, o.id) + (o.must ? ' (must block)' : '') + (o.cost ? ' (costs ' + costText(o.cost) + ')' : '')),
             h('span.muted', null, 'blocks'),
             ...o.canBlock.map((a) => chip(objName(names, a), now.includes(a), () => (draft.setBlock(o.id, now.includes(a) ? now.filter((x) => x !== a) : [...now, a].slice(-Math.max(1, o.maxBlocks))), c.redraw()))),
           );
@@ -320,6 +330,19 @@ function body(c: Ctx): (HTMLElement | null)[] {
     case 'yesNo':
       return [h('p', null, b.text), h('div.r-prompt-actions', null, option(c, 'Yes', { k: 'yesNo', yes: true }), option(c, 'No', { k: 'yesNo', yes: false }))];
     case 'chooseObjects':
+      // Nothing to choose: cards the player is shown (a look, a reveal), named here, and one button to go on.
+      if (b.max === 0) return [h('p', null, b.text), h('div.r-chips', null, ...b.from.map((id) => h('span.r-chip', null, objName(names, id)))), foot(c)];
+      // A cost paid with creatures' total power (crew): each name with its power, and the total so far.
+      if (b.totalPower !== undefined && draft.power) {
+        const power = draft.power;
+        return [
+          h('p', null, b.text),
+          h('p.muted', null, 'Click the glowing cards, or the names here.'),
+          h('div.r-chips', null, ...b.from.map((id) => numbered(c, chip(objName(names, id) + ' (power ' + power(id) + ')', draft.objs.includes(id), () => (draft.toggleObj(id, b.max), c.redraw()))))),
+          h('p.r-left', null, 'Total power ' + (draft.totalPower() ?? 0) + ' of ' + b.totalPower),
+          foot(c),
+        ];
+      }
       return [
         h('p', null, b.text + ' (' + rangeText(b.min, b.max) + ')'),
         h('p.muted', null, 'Click the glowing cards, or the names here.'),

@@ -10,22 +10,31 @@
 import type { Action, FixOp, FixOf } from './actions.js';
 import { dropPending, pushTask } from './agenda.js';
 import { chars, controllerOf } from './characteristics.js';
+import { setBlessing } from './blessing.js';
+import { chosenProblem, writeChosen } from './chosen.js';
+import { createEmblem, removeEmblem } from './emblems.js';
+import { setMonarchByFix } from './monarch.js';
+import { compileText } from './text/compile.js';
 import { clone, findNonJson } from './clone.js';
 import { defenderFor, removeFromCombat } from './combat.js';
+import { noteController } from './control.js';
+import { dropExtraPhases, dropExtraTurns, phaseWords, seatWord } from './turnOrder.js';
 import type { FixModule, Outcome, Refusal } from './contracts.js';
 import { emit } from './events.js';
 import type { KeywordId } from './ir.js';
 import { KEYWORD_IDS, keywordAbility } from './ir.js';
+import { tapsToAttack } from './keywords.js';
 import type { CardLibrary } from './library.js';
 import { findDef } from './library.js';
 import { newId } from './rng.js';
 import { removeFromStack } from './stack.js';
 import type {
-  ContinuousEffect, EffectDuration, GameObject, GameState, Layer, ManaType, Modification, ObjId, Seat, Target, TokenDef,
+  ContinuousEffect, EffectDuration, GameObject, GameState, Layer, ManaType, Modification, ObjId, Seat, Step, Target, TokenDef,
 } from './state.js';
 import { MANA_TYPES, STEPS, ZONE_NAMES, findObject, isPlaying, makeCombat, makeMoveRequest, phaseOf, stamp, zoneList } from './state.js';
 import { canSee } from './view.js';
-import { createStackAbility, createToken, draw, moveObject, moveObjects, shuffleLibrary } from './zones.js';
+import { completeTokenDef } from './tokenDefs.js';
+import { createStackAbility, createToken, draw, loyaltyAfterTransform, moveObject, moveObjects, shuffleLibrary } from './zones.js';
 
 /** Bounds on numbers a fix may carry, so a hostile message cannot make the state absurd. */
 const MAX_N = 100;
@@ -91,7 +100,9 @@ function tokenProblem(lib: CardLibrary, def: unknown): string | null {
     return typeof ab.kind === 'string' && confs.includes(ab.conf as string) && typeof ab.span === 'object' && ab.span !== null && typeof ab.span.text === 'string';
   };
   if (!v.abilities.every(abilityOk)) return bad;
-  if (d.def !== null && (typeof d.def !== 'string' || !findDef(lib, d.def))) return bad;
+  // A def key the library does not have is not a reason to refuse (the token menu names the
+  // player's own database entry, which the room may never have been sent): completeTokenDef drops it.
+  if (d.def !== null && (typeof d.def !== 'string' || d.def.length > 300)) return bad;
   return null;
 }
 
@@ -107,6 +118,7 @@ function problem(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): str
       if (typeof op.kind !== 'string' || op.kind === '' || op.kind.length > 40 || !inRange(op.delta, -MAX_N, MAX_N)) return 'That is not a number of counters.';
       return c.target(op.on);
     case 'damage': return c.onBattlefield(op.obj) ?? (inRange(op.set, 0, 1000) ? null : 'That is not an amount of damage.');
+    case 'choice': return c.onBattlefield(op.obj) ?? chosenProblem(op.chosen, state.seats);
     case 'pt':
       return c.obj(op.obj) ?? (inRange(op.power, -1000, 1000) && inRange(op.toughness, -1000, 1000) ? null : 'That is not a power and toughness.');
     case 'keyword': return c.obj(op.obj) ?? ((KEYWORD_IDS as readonly string[]).includes(op.kw) ? null : 'There is no such keyword.');
@@ -179,7 +191,12 @@ function problem(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): str
     case 'setPriority':
       if (op.seat === null) return null;
       return c.seat(op.seat) ?? (isPlaying(state, op.seat) ? null : 'That player is out of the game.');
+    case 'monarch': return op.seat === null ? null : c.seat(op.seat);
+    case 'blessing': return c.seat(op.seat) ?? (typeof op.has === 'boolean' ? null : 'Say whether they have it.');
+    case 'emblem': return c.seat(op.seat) ?? (typeof op.text === 'string' && op.text.trim() !== '' && op.text.length <= MAX_TEXT ? null : 'Type what the emblem says.');
+    case 'removeEmblem': return typeof op.obj === 'string' && state.objects[op.obj]?.kind === 'emblem' ? null : 'That is not an emblem.';
     case 'reaskPrompt': return state.pending ? null : 'No question is waiting.';
+    case 'undoVerdict': return state.verdict?.applied && state.verdict.checkpoint ? null : 'There is no win or loss by an effect to take back (it can be taken back only until the game goes on).';
     case 'endGame':
       return Array.isArray(op.winners) && op.winners.every((s) => c.seat(s) === null) && new Set(op.winners).size === op.winners.length
         ? null : 'There is no such player.';
@@ -277,6 +294,135 @@ function addBlocker(state: GameState, op: FixOf<'addBlocker'>): void {
   emit(state, 'public', { k: 'block', obj: op.obj, attacker: op.blocking });
 }
 
+/** The tasks that are the work of one step (turn.ts, combat.ts): they go when a fix leaves the step. */
+const STEP_TASKS: readonly string[] = ['turnBasedAction', 'declareAttackers', 'declareBlockers', 'combatDamage', 'cleanup', 'endStep'];
+
+/** The steps whose beginning does something once a turn: untap (CR 502.3), draw (CR 504.1), a Saga's lore counter (CR 714.3b). */
+const ONCE_A_TURN: readonly Step[] = ['untap', 'draw', 'main1'];
+
+/**
+ * "Go to a step": to any step of the turn, forwards or backwards, from any state, and to
+ * another player's turn when asked. What it does, so that the game really is where the players
+ * put it and not half in the step it left:
+ *
+ *  - The step being left stops. Its unfinished work (declaring attackers or blockers, assigning
+ *    or dealing combat damage, the cleanup) is dropped, and so is a question that work was asking.
+ *    Any other question stays open (a spell being cast or paid for, a resolving ability's choice,
+ *    the order of triggers): it is not the step's.
+ *  - The stack stays as it is. So do "until end of turn" effects, damage, mana pools and
+ *    everything else on the table: only the cleanup step ends those (CR 514.2).
+ *  - Combat (CR 506.4). Going to a step outside the combat phase, or to the beginning of combat
+ *    or the declare attackers step, removes every attacker and blocker from combat; attackers
+ *    are then declared anew. Going BACK there also untaps the attackers that are tapped and have
+ *    no vigilance (they tapped to attack, CR 508.1f), since the attack is being taken back; going
+ *    forward leaves them tapped, as after a combat. Going to the declare blockers step keeps the attackers and removes the
+ *    blockers, who are declared anew. Going to a damage step or the end of combat keeps both.
+ *  - The new step begins: its turn-based actions run and the active player gets priority
+ *    (CR 500.2, 703.4), once whatever was still going on has finished (priority.advance). The
+ *    exception is going back to a step this turn has already been through: the untap, the draw
+ *    and the Sagas' lore counters happen once a turn and are not repeated.
+ *
+ * The log says what was removed, untapped, dropped or not repeated.
+ */
+function setStep(state: GameState, lib: CardLibrary, op: FixOf<'setStep'>): void {
+  const turn = state.turn;
+  const from = turn.step;
+  const sameTurn = op.active === null || op.active === turn.active;
+  const back = sameTurn && STEPS.indexOf(op.step) <= STEPS.indexOf(from);
+  const notes: string[] = [];
+
+  // The step being left: its own work and its own question.
+  const waitingTask = state.pending ? state.agenda[state.agenda.length - 1] : undefined;
+  if (state.pending && waitingTask && STEP_TASKS.includes(waitingTask.k)) {
+    const titles = [...new Set(state.pending.prompts.map((p) => p.title))];
+    dropPending(state);
+    notes.push('The question that was open (' + titles.join(', ') + ') is dropped.');
+  }
+  state.agenda = state.agenda.filter((t) => !STEP_TASKS.includes(t.k));
+
+  // Combat (CR 506.1, 506.4).
+  const combat = turn.combat;
+  const restart = phaseOf(op.step) !== 'combat' || op.step === 'beginCombat' || op.step === 'declareAttackers';
+  if (combat && restart) {
+    const untapped: ObjId[] = [];
+    // CR 508.1f: an attacker that is tapped and has no vigilance tapped to attack (a tapped
+    // creature cannot be declared as an attacker). Nothing in the state says so itself.
+    const tappedToAttack = combat.attackers.map((a) => findObject(state, a.id))
+      .filter((o): o is GameObject => o !== undefined && o.zone === 'battlefield' && o.status.tapped && tapsToAttack(chars(state, lib, o.id).keywords));
+    if (back) {
+      for (const obj of tappedToAttack) {
+        obj.status.tapped = false;
+        untapped.push(obj.id);
+        emit(state, 'public', { k: 'untap', obj: obj.id });
+      }
+    }
+    const n = combat.attackers.length;
+    const m = combat.blockers.length;
+    if (n + m > 0) {
+      const what = [n > 0 ? n + (n === 1 ? ' attacking creature' : ' attacking creatures') : '', m > 0 ? m + (m === 1 ? ' blocking creature' : ' blocking creatures') : ''].filter((s) => s !== '').join(' and ');
+      const tapped = tappedToAttack.length;
+      notes.push(capital(what) + (n + m === 1 ? ' is' : ' are') + ' removed from combat'
+        + (untapped.length > 0 ? ', and what tapped to attack is untapped.' : tapped > 0 ? '; what tapped to attack stays tapped.' : '.'));
+    }
+    turn.combat = null;
+  } else if (combat && op.step === 'declareBlockers') {
+    if (combat.blockers.length > 0) notes.push(combat.blockers.length === 1 ? 'The blocking creature is removed from combat: blockers are declared again.' : 'The ' + combat.blockers.length + ' blocking creatures are removed from combat: blockers are declared again.');
+    combat.blockers = [];
+    for (const a of combat.attackers) { a.blockedBy = []; a.blocked = false; }
+    combat.blockersDeclared = false;
+    combat.firstStrikeStep = false;
+    combat.dealtFirstStrike = [];
+  } else if (combat && op.step === 'firstStrikeDamage') {
+    combat.dealtFirstStrike = [];
+  }
+
+  // Extra phases (CR 500.8) were made "after this phase": once the players move the turn by hand
+  // none of them comes by itself any more, and the turn goes on from the new step as usual.
+  const inExtraPhase = turn.extraPhase !== undefined;
+  const waitingPhases = dropExtraPhases(state);
+  if (waitingPhases.length > 0) notes.push('Dropped: ' + phaseWords(waitingPhases) + ' that had not begun yet.');
+  if (inExtraPhase) notes.push('The game was in an extra phase; from here the turn goes on as a normal one.');
+
+  turn.step = op.step;
+  if (op.active !== null && op.active !== turn.active) {
+    // Extra turns (CR 500.7) were made "after this one", the turn the players are now leaving:
+    // the turn stops being an extra one, the turns still waiting are dropped, and the turn order
+    // goes on from the player the turn is given to.
+    if (turn.extra) {
+      delete turn.extra;
+      notes.push('This was an extra turn of ' + seatWord(turn.active) + '; the turn order now goes on from ' + seatWord(op.active) + '.');
+    }
+    const waitingTurns = dropExtraTurns(state);
+    if (waitingTurns.length > 0) {
+      notes.push('Dropped: the extra ' + (waitingTurns.length === 1 ? 'turn' : 'turns') + ' waiting for ' + waitingTurns.map(seatWord).join(', ')
+        + '. To have one played after all, go to that player\'s turn by hand when it should come.');
+    }
+    turn.active = op.active;
+    // CR 302.6: this is that player's turn now, so what they already control can attack and tap.
+    const p = state.players[op.active];
+    if (p) p.lastTurn = turn.number;
+  }
+  // The step begins again: its turn-based actions run, then priority (CR 500.2, 703.4).
+  turn.tbaDone = false;
+  turn.priority = null;
+  turn.passes = [];
+  turn.extraCleanup = false;
+  if (back && op.step !== from && ONCE_A_TURN.includes(op.step)) {
+    turn.tbaDone = true;
+    const sagas = op.step === 'main1' && zoneList(state, 'battlefield').some((id) => {
+      const d = chars(state, lib, id);
+      return d.controller === turn.active && d.subtypes.includes('Saga');
+    });
+    if (op.step === 'untap') notes.push('Nothing untaps again: this turn has had its untap step.');
+    else if (op.step === 'draw') notes.push('No card is drawn again: this turn has had its draw.');
+    else if (sagas) notes.push('This turn has had its first main phase begin: Sagas get no second lore counter.');
+  }
+  emit(state, 'public', { k: 'step', step: op.step, turn: turn.number, active: turn.active });
+  for (const text of notes) emit(state, 'public', { k: 'note', text });
+}
+
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** Carries out a fix already checked. */
 function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): void {
   switch (op.op) {
@@ -304,6 +450,8 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
     case 'counters': setCounters(state, op.on, op.kind, op.delta); return;
     // Setting marked damage is bookkeeping, not damage being dealt (CR 120.3): no 'damage' event.
     case 'damage': (findObject(state, op.obj) as GameObject).damage = op.set; return;
+    // The choice made as it entered (CR 614.12): what its other abilities read from then on.
+    case 'choice': writeChosen(findObject(state, op.obj) as GameObject, op.chosen); return;
     case 'pt':
       // CR 613.4b (set, layer 7b) and 613.4c (add, layer 7c).
       if (op.mode === 'add') addEffect(state, seat, op.obj, '7c', { k: 'addPT', power: op.power, toughness: op.toughness }, op.until);
@@ -329,6 +477,7 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
         removeFromCombat(state, obj.id);
       }
       if (from !== op.to) emit(state, 'public', { k: 'control', obj: obj.id, from, to: op.to });
+      noteController(state, lib, obj);   // said and done here: control.settleControl has nothing to add
       return;
     }
     case 'attach': {
@@ -341,6 +490,7 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
       // CR 701.27: a permanent that transforms stays the same object; only the face up changes.
       const obj = findObject(state, op.obj) as GameObject;
       obj.face = obj.face === 'front' ? 'back' : 'front';
+      loyaltyAfterTransform(state, lib, obj.id);
       return;
     }
     case 'removeFromCombat': removeFromCombat(state, op.obj); return;
@@ -352,7 +502,7 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
         kind: 'manual', controller: seat, source: op.source, ability: null, abilityIndex: null, text: op.text, confidence: 'none', bindings: {}, sourceLki: null,
       });
       return;
-    case 'token': createToken(state, lib, clone(op.def), op.controller, { n: op.n, tapped: op.tapped, attacking: null }); return;
+    case 'token': createToken(state, lib, completeTokenDef(lib, op.def, op.controller), op.controller, { n: op.n, tapped: op.tapped, attacking: null }); return;
     case 'life': {
       const p = state.players[op.seat];
       if (!p || p.life === op.set) return;
@@ -407,19 +557,7 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
       if (ids.length > 0) emit(state, [seat], { k: 'reveal', to: [seat], objs: ids });
       return;
     }
-    case 'setStep': {
-      const turn = state.turn;
-      turn.step = op.step;
-      if (op.active !== null) turn.active = op.active;
-      // The step begins again: its turn-based actions run, then priority (CR 500.2, 703.4).
-      turn.tbaDone = false;
-      turn.priority = null;
-      turn.passes = [];
-      // CR 506.1: combat exists only during the combat phase.
-      if (phaseOf(op.step) !== 'combat') turn.combat = null;
-      emit(state, 'public', { k: 'step', step: op.step, turn: turn.number, active: turn.active });
-      return;
-    }
+    case 'setStep': setStep(state, lib, op); return;
     case 'setPriority':
       state.turn.priority = op.seat;
       state.turn.passes = [];
@@ -431,6 +569,12 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
       if (waiting) pushTask(state, { ...waiting, stage: Math.max(0, waiting.stage - 1) });
       return;
     }
+    // The designations of players and emblems (CR 726, 702.131, 114): as the table says, no rule asked.
+    case 'monarch': setMonarchByFix(state, op.seat); return;
+    case 'blessing': setBlessing(state, op.seat, op.has); return;
+    case 'emblem': createEmblem(state, op.seat, compileText(op.text, {})); return;
+    case 'removeEmblem': removeEmblem(state, op.obj); return;
+    case 'undoVerdict': undoVerdict(state); return;
     case 'endGame':
       // CR 104.4a: no winner is a draw.
       state.result = { winners: [...op.winners].sort((a, b) => a - b), draw: op.winners.length === 0 };
@@ -438,6 +582,27 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
       emit(state, 'public', { k: 'gameOver', winners: [...state.result.winners], draw: state.result.draw });
       return;
   }
+}
+
+/**
+ * Goes back to the question of the last game-ending effect that was applied (the 'undoVerdict'
+ * fix): everything is as it was when the table was asked, and the question waits again. As with a
+ * cancelled cast (casting.rollbackCast), v and the event history are not put back.
+ */
+function undoVerdict(state: GameState): boolean {
+  const verdict = state.verdict;
+  if (!verdict || !verdict.applied || !verdict.checkpoint) return false;
+  const { v, events, eventSeq } = state;
+  const target = state as unknown as Record<string, unknown>;
+  for (const key of Object.keys(target)) delete target[key];
+  Object.assign(target, clone(verdict.checkpoint));
+  state.v = v;
+  state.events = events;
+  state.eventSeq = eventSeq;
+  state.triggerCursor = state.eventSeq;
+  // The question is open again.
+  state.verdict = { text: verdict.text, applied: false };
+  return true;
 }
 
 export const applyFix: FixModule['applyFix'] = (state, lib, seat, op) => {

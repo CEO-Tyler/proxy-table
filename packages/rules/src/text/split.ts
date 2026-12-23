@@ -5,7 +5,13 @@
 //  - a line wrapped mid-sentence (it starts in lower case and the line above did not end a
 //    sentence) is joined to the line above;
 //  - a second trigger sentence on one line ("... . When ~ dies, ...") starts a new ability;
-//  - a quotation alone on its line, with or without an attribution, is flavour, not rules.
+//  - a quotation alone on its line, with or without an attribution, is flavour, not rules;
+//  - on an instant or sorcery (SplitOptions.spell), whose lines are one effect carried out in
+//    order (CR 608.2c): the lines under a "Choose one —" that has no bullets are its modes, and a
+//    line that begins "Then" or speaks of "that creature" / "that player" without saying which
+//    goes on from the line above;
+//  - "If you control a Plains, you may choose both." under a list of modes belongs to the list
+//    (Piece.rider).
 // Keyword lists ("Flying, haste") are split by splitKeywordList, which the compiler calls once
 // it knows the items are keywords. Quoted granted abilities stay inside their ability: the lexer
 // makes each one a single token, read by a nested parse (grammar/kit.ts compileQuoted).
@@ -22,19 +28,54 @@ export interface Piece {
   /** Bullet lines under it, for "Choose one —". */
   modes: string[];
   notes: string[];
+  /** The modes were written without bullets, one line each (the lines of raw after the first). */
+  plainModes?: true;
+  /** A line after the modes that says how many may be chosen ("If ..., you may choose both."). */
+  rider?: string;
+}
+
+export interface SplitOptions {
+  /** The text is an instant's or sorcery's: its lines are the instructions of one effect (CR 608.2c). */
+  spell?: boolean;
+}
+
+/** A line that ends by asking for a choice of modes: "Choose one —", "When ~ enters, choose two —" (CR 700.2). */
+export const MODE_HEADER = /(?:^|[\s,.:])choose (?:one|two|three|one or both|one or more|any number)\b[^.•]*—\s*$/i;
+/** A line about the number of modes itself: never a mode. */
+const MODE_RIDER = /\byou may choose (?:both|two|three|all three|more|any number|up to \w+)\b/i;
+const BACK_REFERENCE = /\b(?:that|those) (creature|player|permanent)s?\b/i;
+
+/**
+ * True when a line of a spell goes on from the line above: it begins "Then", or it speaks of "that
+ * creature", "that player" or "that permanent" and nothing in the line says which one.
+ */
+export function continues(text: string): boolean {
+  if (/^then\b/i.test(text)) return true;
+  const m = BACK_REFERENCE.exec(text);
+  if (!m) return false;
+  const before = text.slice(0, m.index).toLowerCase();
+  const noun = (m[1] as string).toLowerCase();
+  const said = noun === 'player' ? /\b(?:players?|opponents?|controllers?|owners?)\b/ : noun === 'creature' ? /\bcreatures?\b/ : /\b(?:permanents?|creatures?|artifacts?|enchantments?|lands?)\b/;
+  return !said.test(before);
 }
 
 export interface SplitResult { pieces: Piece[]; flavour: number[] }
 
+/** A line that rolls one die, and a row of the results table under it: "1-13 | ...", "20 | ...", "15+ | ...". */
+const ROLLS = /\broll (?:a|an|one) (?:d\d+|[\w-]+-sided die)\b/i;
+const TABLE_ROW = /^(\d+\s*(?:[-–—]\s*\d+|\+)?)\s*\|\s*(\S.*)$/;
 export const BULLET = /^\s*(?:•|\*|-(?=\s))\s*/;
 const QUOTE_LINE = /^"[^"]*"\s*(?:[—-]?\s*[A-Z~][\w .'~-]*)?$/;
 // A second trigger sentence, or "~ enters tapped ..." written after a mana ability on the same line.
-const NEW_TRIGGER = /(?<=[.!])\s+(?=(?:When(?!\s+you\s+do)|Whenever|At the beginning of)\b|~ enters tapped\b)/;
+// Not "When ... this turn, ...": that sets up a delayed trigger and belongs to the effect before it (CR 603.7b).
+const NEW_TRIGGER = /(?<=[.!])\s+(?=(?:When(?!\s+you\s+do|\s+damage\s+is\s+prevented\s+this\s+way)|Whenever|At the beginning of(?!\s+that\s+turn's\s+end\s+step\b))\b(?![^.,]*\bthis turn,)|~ enters tapped\b)/;
 
 /** Lines into abilities. */
-export function splitAbilities(lines: readonly NormLine[]): SplitResult {
+export function splitAbilities(lines: readonly NormLine[], opts: SplitOptions = {}): SplitResult {
   const pieces: Piece[] = [];
   const flavour: number[] = [];
+  /** The piece whose modes are being gathered from lines without bullets. */
+  let gathering: Piece | null = null;
   for (const l of lines) {
     const text = l.text;
     if (text === '') {
@@ -45,9 +86,53 @@ export function splitAbilities(lines: readonly NormLine[]): SplitResult {
     }
     if (QUOTE_LINE.test(text) && l.reminders.length === 0) { flavour.push(l.line); continue; }
     const last = pieces[pieces.length - 1];
+    // A results table under "roll a d20:" (CR 706.3): each row belongs to the ability that rolls
+    // (CR 706.3b). The row's numbers are kept between bars for the reader (grammar/chance.ts rollTable).
+    const row = last && last.modes.length === 0 && ROLLS.test(last.text) ? TABLE_ROW.exec(text) : null;
+    if (row && last) {
+      last.text = last.text.replace(/\s*$/, '') + ' | ' + (row[1] as string).replace(/\s+/g, '') + ' | ' + (row[2] as string);
+      last.raw += '\n' + l.raw;
+      last.reminders.push(...l.reminders);
+      last.notes.push(...l.notes);
+      gathering = null;
+      continue;
+    }
     if (BULLET.test(text) && last) {
       last.modes.push(text.replace(BULLET, ''));
       last.raw += '\n' + l.raw;
+      gathering = null;
+      continue;
+    }
+    // "If you control a Plains, you may choose both." after the modes: about the list, not a mode or an ability.
+    if (last && last.modes.length > 0 && last.rider === undefined && MODE_RIDER.test(text)) {
+      last.rider = text;
+      last.raw += '\n' + l.raw;
+      gathering = null;
+      continue;
+    }
+    // Modes written without bullets under "Choose one —" (CR 700.2): each line is a mode, not an
+    // instruction of its own; a line wrapped in the middle of a sentence goes on with its mode.
+    if (gathering && gathering === last) {
+      // "Then ..." under modes without bullets: part of the last mode, or done after whichever was
+      // chosen? The words do not say, so it is neither: the players carry it out (Piece.rider).
+      if (last.modes.length > 0 && continues(text)) {
+        last.rider = text;
+        last.raw += '\n' + l.raw;
+        gathering = null;
+        continue;
+      }
+      const open = last.modes.length > 0 && /^[a-z]/.test(text) && !/[.:"!]$/.test(last.modes[last.modes.length - 1] as string);
+      if (open) last.modes[last.modes.length - 1] += ' ' + text;
+      else last.modes.push(text);
+      last.plainModes = true;
+      last.raw += '\n' + l.raw;
+      continue;
+    }
+    if (opts.spell && last && last.modes.length === 0 && !/^as an additional cost\b/i.test(last.text) && continues(text)) {
+      last.text = last.text.replace(/[.;,]?\s*$/, '.') + ' ' + text;
+      last.raw += '\n' + l.raw;
+      last.reminders.push(...l.reminders);
+      last.notes.push(...l.notes);
       continue;
     }
     if (last && /^[a-z]/.test(text) && last.modes.length === 0 && !/[.:"!]$/.test(last.text) && !/^(?:flying|haste|vigilance|trample|reach|menace|lifelink|deathtouch|defender|indestructible|hexproof|shroud|flash|prowess|first strike|double strike|ward|equip|crew)\b/i.test(text)) {
@@ -62,6 +147,8 @@ export function splitAbilities(lines: readonly NormLine[]): SplitResult {
       if (k === 0 && l.label !== undefined) piece.label = l.label;
       pieces.push(piece);
     });
+    const made = pieces[pieces.length - 1];
+    gathering = opts.spell && made && parts.length === 1 && MODE_HEADER.test(text) ? made : null;
   }
   return { pieces, flavour };
 }

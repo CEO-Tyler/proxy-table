@@ -34,11 +34,13 @@ const KNOWN_LOWER = new Set(KNOWN_SUBTYPES.map((s) => s.toLowerCase()));
 
 /** Plurals that do not end in a plain s (CR 205.3 subtypes in the plural). */
 const IRREGULAR_PLURALS: Readonly<Record<string, string>> = {
-  elves: 'elf', dwarves: 'dwarf', wolves: 'wolf', allies: 'ally', fungi: 'fungus', mice: 'mouse', oxen: 'ox',
+  elves: 'elf', dwarves: 'dwarf', wolves: 'wolf', werewolves: 'werewolf', allies: 'ally', fungi: 'fungus', mice: 'mouse', oxen: 'ox',
   sphinxes: 'sphinx', foxes: 'fox', fishes: 'fish', zombies: 'zombie', faeries: 'faerie', djinn: 'djinn',
   merfolk: 'merfolk', pegasi: 'pegasus', thieves: 'thief', leeches: 'leech', witches: 'witch', plains: 'plains',
   treefolk: 'treefolk', octopi: 'octopus', cyclopes: 'cyclops', homunculi: 'homunculus', mercenaries: 'mercenary',
   sorceries: 'sorcery', abilities: 'ability', gates: 'gate',
+  // Singulars that end in s: without these "Cyclops" would lose its s.
+  cyclops: 'cyclops', aurochs: 'aurochs', rhinoceros: 'rhinoceros', thalakos: 'thalakos',
 };
 
 /** The singular of a word, or the word itself; plural is true when it was one. */
@@ -46,6 +48,8 @@ export function singular(w: string): { w: string; plural: boolean } {
   const lower = w.toLowerCase();
   const irr = IRREGULAR_PLURALS[lower];
   if (irr !== undefined) return { w: irr, plural: irr !== lower };
+  // A word in -us is a singular (Fungus, Pegasus, Octopus, Homunculus, Locus), never the plural of one in -u.
+  if (/us$/.test(lower)) return { w: lower, plural: false };
   if (/[^s]s$/.test(lower) && lower.length > 3) return { w: lower.slice(0, -1), plural: true };
   return { w: lower, plural: false };
 }
@@ -74,6 +78,7 @@ export const RULES_WORDS: ReadonlySet<string> = new Set([
   'reach', 'menace', 'deathtouch', 'lifelink', 'indestructible', 'defender', 'hexproof', 'shroud', 'flash', 'prowess',
   'first', 'double', 'strike', 'undying', 'persist', 'cascade', 'there', 'where', 'equal', 'number', 'turn', 'end',
   'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'infect', 'wither', 'devoid', 'exalted', 'toxic', 'cycling', 'flashback',
+  'riot', 'melee', 'rampage', 'renown', 'renowned', 'vanishing', 'kicker', 'kicked', 'connive', 'connives', 'detain',
 ]);
 
 /**
@@ -113,4 +118,5 @@ export const PLAIN_KEYWORDS: ReadonlySet<KeywordId> = new Set<KeywordId>([
   'flying', 'reach', 'haste', 'vigilance', 'firstStrike', 'doubleStrike', 'deathtouch', 'lifelink', 'trample', 'menace',
   'defender', 'indestructible', 'hexproof', 'shroud', 'flash', 'prowess', 'undying', 'persist', 'cascade',
   'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'infect', 'wither', 'devoid', 'exalted',
+  'riot', 'melee', 'storm',
 ]);

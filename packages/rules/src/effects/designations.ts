@@ -1,0 +1,41 @@
+// Designations a resolving effect gives a permanent (CR 702.112b): "it becomes renowned"; the
+// monarch, a designation of a player (CR 726, monarch.ts); and emblems (CR 114, emblems.ts).
+import { emit } from '../events.js';
+import { getObject } from '../state.js';
+import type { Out, Run, StepOf } from './context.js';
+import { MANUAL, objectsOf, players, sourceDerived } from './context.js';
+import { createEmblem } from '../emblems.js';
+import { becomeMonarch } from '../monarch.js';
+
+/**
+ * The permanent has the designation until it leaves the battlefield: it is kept on the object,
+ * which is a new one after any zone change (CR 400.7), and is no part of its copiable values.
+ */
+/** "You become the monarch", "target player becomes the monarch" (CR 726.1, 726.3): one player; more than one named is left to the table. */
+export function becomeMonarchStep(run: Run, step: StepOf<'becomeMonarch'>): Out {
+  const seats = players(run, step.who, step.whoRef);
+  if (seats.length > 1) return MANUAL('Only one player can be the monarch: say who becomes it, with a fix.');
+  const seat = seats[0];
+  if (seat !== undefined) becomeMonarch(run.state, run.lib, seat);
+  return 'next';
+}
+
+/** "You get an emblem with ..." (CR 114.1, 114.2): the controller of the effect gets it. */
+export function emblem(run: Run, step: StepOf<'emblem'>): Out {
+  createEmblem(run.state, run.you, step.abilities);
+  emit(run.state, 'public', { k: 'note', text: 'Seat ' + (run.you + 1) + ' gets an emblem (' + (sourceDerived(run)?.name ?? 'an effect') + '): ' + step.abilities.map((a) => a.span.text).join(' ') });
+  return 'next';
+}
+
+export function designate(run: Run, step: StepOf<'designate'>): Out {
+  const { state, memo } = run;
+  const ids = objectsOf(run, step.what).filter((id) => getObject(state, id).zone === 'battlefield');
+  for (const id of ids) {
+    const o = getObject(state, id);
+    if ((o.designations ?? []).includes(step.as)) continue;
+    o.designations = [...(o.designations ?? []), step.as];
+    emit(state, 'public', { k: 'note', text: (ids.length === 1 && id === run.self ? sourceDerived(run)?.name ?? 'It' : 'A permanent') + ' is now ' + step.as + '.' });
+  }
+  if (ids.length > 0) memo.them = ids;
+  return 'next';
+}

@@ -1,0 +1,177 @@
+// Looking at and revealing cards of a hidden zone without taking any (CR 701.20, 401.2, 402.3):
+// the top cards of a library, a hand, and cards revealed from a library until one of a kind turns
+// up. This is the hidden-information boundary of the executors: a card is shown only to the seats
+// the instruction names (GameObject.revealedTo, which view.ts and the events obey).
+//
+// How long a card stays shown: a card revealed to everyone, and a card of your own library you
+// looked at, stay known for as long as the card stays where it is, as with scry (everyone could
+// remember it, and the log names it); when more of the effect follows a reveal, the game waits
+// for the player who revealed, so that the cards are seen before anything moves them. Somebody else's cards you looked at in private are shown
+// to you until the spell or ability has finished resolving, and the game waits for you to have
+// seen them. Cards revealed on their way elsewhere are shown, the game waits for their
+// controller to go on, and then they move (CR 400.7: as new objects nobody has seen).
+import { makePrompt } from '../agenda.js';
+import { allChars } from '../characteristics.js';
+import { matchBody } from '../layers.js';
+import type { Answer } from '../prompts.js';
+import { shuffle } from '../rng.js';
+import type { GameState, ObjId, Seat } from '../state.js';
+import { findObject, getObject, zoneList } from '../state.js';
+import * as zones from '../zones.js';
+import type { Memo, Out, Run, StepOf } from './context.js';
+import { MANUAL, askFor, chosenOf, moveAll, players, quantity, showTo, topOf, whole } from './context.js';
+
+/**
+ * Shows cards for the time of this resolution only: as showTo, and the memo keeps who could see
+ * each card before, so that endLooks can put that back (CR 701.20a: a revealed card stays revealed
+ * only as long as the effect needs it).
+ */
+export function showForNow(run: Run, ids: readonly ObjId[], to: Seat[] | 'all'): void {
+  const { state, memo } = run;
+  const looked = (memo.looked ??= []);
+  for (const id of ids) {
+    if (!looked.some((l) => l.id === id)) looked.push({ id, prev: getObject(state, id).revealedTo === 'all' ? 'all' : [...(getObject(state, id).revealedTo as Seat[])] });
+  }
+  showTo(state, ids, to);
+}
+
+/**
+ * Ends every look of a resolution: each card still where it was is seen again only by those who
+ * saw it before. A card that moved is a new object (CR 400.7) and is not touched. effects.ts
+ * calls this wherever a resolution ends, also when its spell or ability left the stack early.
+ */
+export function endLooks(state: GameState, memo: Memo): void {
+  for (const l of memo.looked ?? []) {
+    const o = findObject(state, l.id);
+    if (o && (o.zone === 'library' || o.zone === 'hand')) o.revealedTo = l.prev === 'all' ? 'all' : [...l.prev];
+  }
+  delete memo.looked;
+}
+
+/**
+ * Puts the cards just moved to the bottom of a library into a random order there (CR 701.20,
+ * "in a random order"): the places they hold are dealt out again with the game's generator. No
+ * event says which card went where, so nobody can tell, the seats that saw them move included.
+ */
+export function randomizeBottom(state: GameState, seat: Seat, ids: readonly ObjId[]): void {
+  const library = zoneList(state, 'library', seat);
+  const places = ids.map((id) => library.indexOf(id)).filter((i) => i >= 0).sort((a, b) => a - b);
+  if (places.length < 2) return;
+  const cards = places.map((i) => library[i] as ObjId);
+  shuffle(state, cards);
+  places.forEach((at, k) => { library[at] = cards[k] as ObjId; });
+}
+
+export function look(run: Run, step: StepOf<'look'>, answers: Answer[] | null): Out {
+  const { state, memo } = run;
+  const seats = players(run, step.who, step.whoRef);
+  const n = step.zone === 'hand' ? 0 : whole(quantity(run, step.n));
+  if (n === null) {
+    memo.them = [];
+    return MANUAL('Look at the cards (the engine could not work out how many).');
+  }
+  const cardsOf = (seat: Seat): ObjId[] => (step.zone === 'hand' ? [...zoneList(state, 'hand', seat)] : topOf(state, seat, n));
+  // Who looks: everyone for a reveal, the controller for "look at target opponent's ...", else the player themself.
+  const looker = (seat: Seat): Seat => (step.by === 'you' ? run.you : seat);
+  if (step.reorder && seats.length > 1) {
+    memo.them = [];
+    return MANUAL('Each of those players looks at the cards and puts them back in any order.');
+  }
+  const first = seats[0];
+  if (answers && first !== undefined && step.reorder) {
+    // CR 401.4: back on top in the order chosen, the first chosen on top. Each card becomes a new
+    // object as it is put back (CR 400.7), so the look ends here.
+    const top = cardsOf(first);
+    let order = [...new Set(chosenOf(answers, 0))].filter((id) => top.includes(id));
+    order = [...order, ...top.filter((id) => !order.includes(id))];
+    const back: ObjId[] = [];
+    for (const id of [...order].reverse()) back.unshift(...moveAll(run, [id], 'library', 'effect', { pos: 'top' }));
+    memo.them = back;
+    return 'next';
+  }
+  if (answers) {
+    memo.them = seats.flatMap(cardsOf);
+    return 'next';
+  }
+  const all: ObjId[] = [];
+  for (const seat of seats) {
+    const ids = cardsOf(seat);
+    all.push(...ids);
+    if (step.reveal) showTo(state, ids, 'all');
+    else if (looker(seat) === seat) showTo(state, ids, [seat]);
+    else showForNow(run, ids, [looker(seat)]);
+  }
+  memo.them = all;
+  if (first === undefined || all.length === 0) return 'next';
+  if (step.reorder) {
+    if (all.length < 2) return 'next';
+    return askFor(run, makePrompt(state, {
+      seat: looker(first), title: 'putting cards back on top of a library', private: !step.reveal,
+      body: { k: 'chooseObjects', from: all, min: all.length, max: all.length, text: 'Choose all of these in the order they go back on the library: the first you choose will be the top card.' },
+      default: { k: 'chooseObjects', objs: all },
+    }));
+  }
+  // A look in private at somebody else's cards ends with the resolution: the game waits until
+  // the player has seen them, unless what comes next asks that same player something anyway.
+  const theirs = seats.flatMap((seat) => (looker(seat) === seat ? [] : cardsOf(seat)));
+  const next = memo.q[1];
+  // Cards revealed that the rest of the effect may move: the game waits for the player who
+  // revealed them, so that every view and the log name them where they are first.
+  if (step.reveal && next !== undefined) {
+    return askFor(run, makePrompt(state, {
+      seat: first, title: 'revealing cards',
+      body: { k: 'chooseObjects', from: all, min: 0, max: 0, text: 'These cards are revealed. Go on when everyone has seen them.' },
+      default: { k: 'chooseObjects', objs: [] },
+    }));
+  }
+  const asksAnyway = next !== undefined && (next.op === 'may' || next.op === 'chooses') && next.who === 'you';
+  if (step.reveal || theirs.length === 0 || asksAnyway) return 'next';
+  return askFor(run, makePrompt(state, {
+    seat: run.you, title: 'looking at cards', private: true,
+    body: { k: 'chooseObjects', from: theirs, min: 0, max: 0, text: 'You are looking at these cards. Go on when you have seen them.' },
+    default: { k: 'chooseObjects', objs: [] },
+  }));
+}
+
+export function revealUntil(run: Run, step: StepOf<'revealUntil'>, answers: Answer[] | null): Out {
+  const { state, lib, memo } = run;
+  const seat = players(run, step.who, step.whoRef)[0];
+  if (seat === undefined) {
+    memo.them = [];
+    return 'next';
+  }
+  // From the top down, to the first card that fits (CR 701.20a); with none, the whole library.
+  const top = [...zoneList(state, 'library', seat)].reverse();
+  const fits = new Set(allChars(state, lib, 'library')
+    .filter((d) => d.owner === seat && matchBody(state, { ...step.until, controller: 'any' }, d, seat, run.self)).map((d) => d.id));
+  const at = top.findIndex((id) => fits.has(id));
+  if (!answers) {
+    const revealed = at < 0 ? top : top.slice(0, at + 1);
+    if (revealed.length === 0) {
+      memo.them = [];
+      return 'next';
+    }
+    memo.scr = revealed;
+    // Everyone sees the cards where they are, and their controller says when to go on: the log
+    // and every view name them before they move.
+    showTo(state, revealed, 'all');
+    return askFor(run, makePrompt(state, {
+      seat, title: 'revealing cards from the top of a library',
+      body: { k: 'chooseObjects', from: revealed, min: 0, max: 0, text: 'These cards are revealed. Go on when everyone has seen them.' },
+      default: { k: 'chooseObjects', objs: [] },
+    }));
+  }
+  // The cards that were shown and are still there (a fix may have moved one meanwhile).
+  const revealed = (Array.isArray(memo.scr) ? (memo.scr as ObjId[]) : []).filter((id) => top.includes(id));
+  const hit = revealed.filter((id) => fits.has(id)).slice(0, 1);
+  const rest = revealed.filter((id) => !hit.includes(id));
+  const moved = moveAll(run, hit, step.to, 'effect', step.to === 'battlefield' ? { controller: seat, tapped: step.tapped === true } : {});
+  if (step.rest === 'graveyard') moveAll(run, rest, 'graveyard', 'effect');
+  else if (step.rest === 'shuffle') zones.shuffleLibrary(state, lib, seat);
+  else {
+    const under = moveAll(run, rest, 'library', 'effect', { pos: 'bottom' });
+    if (step.rest === 'bottomRandom') randomizeBottom(state, seat, under);
+  }
+  memo.them = moved;
+  return 'next';
+}

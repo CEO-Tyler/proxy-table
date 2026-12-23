@@ -4,8 +4,9 @@
 import type { Answer, Prompt } from '@proxytable/rules';
 import { describe, expect, it } from 'vitest';
 import { asFake, type FakeElement } from '../../testing/fakeDom.js';
-import { fakeRules, obj, prompt, roomOf, rulesPlayer, rulesUi, seatView } from '../../testing/rulesKit.js';
+import { fakeRules, obj, objRules, prompt, roomOf, rulesPlayer, rulesUi, seatView } from '../../testing/rulesKit.js';
 import { useFakeDom } from '../../testing/tableKit.js';
+import { hintLabel } from './cardRules.js';
 import { modeTexts, renderPrompt } from './promptPanel.js';
 
 useFakeDom();
@@ -273,6 +274,14 @@ describe('the question panel', () => {
     expect(p.answer()).toEqual({ k: 'pay', plan: null });
   });
 
+  it('the pay window says what changed the cost (a cost change in force), and nothing when nothing did', () => {
+    const cost = { mana: [{ kind: 'generic', n: 1 }] as never, parts: [] };
+    const changed = panel(prompt({ k: 'pay', cost, plan: PLAN, changes: ['{1} less (Thrift Engine)', '{2} more (Toll Gate)'] }, { k: 'pay', plan: PLAN }));
+    expect(changed.root.find('changes', (el) => el.className.includes('r-pay-changes')).textContent).toBe('Changed{1} less (Thrift Engine); {2} more (Toll Gate)');
+    const plain = panel(prompt({ k: 'pay', cost, plan: PLAN }, { k: 'pay', plan: PLAN }));
+    expect(plain.root.elements().some((el) => el.className.includes('r-pay-changes'))).toBe(false);
+  });
+
   it('with no way to pay, the window says so and the big button cancels', () => {
     const p = panel(prompt({ k: 'pay', cost: { mana: [{ kind: 'generic', n: 9 }] as never, parts: [] }, plan: null }, { k: 'pay', plan: null }), {
       myActions: [{ action: { t: 'cancel' }, obj: null, label: 'Cancel' }],
@@ -293,6 +302,45 @@ describe('the question panel', () => {
     expect(p.answer()).toEqual({ k: 'chooseObjects', objs: ['h1', 'h2'] });
     p.primary();
     expect(p.answer()).toEqual({ k: 'chooseObjects', objs: ['h1', 'h2'] });
+  });
+
+  it('crewing a Vehicle: each creature is named with its power, the total is shown, and too little power is not sent', () => {
+    const crewers = [
+      obj('c1', 'Dawn Recruit', { rules: objRules('Dawn Recruit', { types: ['creature'], pt: [1, 1] }) }),
+      obj('c2', 'Hill Ogre', { rules: objRules('Hill Ogre', { types: ['creature'], pt: [3, 3] }) }),
+    ];
+    const body = { k: 'chooseObjects' as const, from: ['c1', 'c2'], min: 0, max: 2, text: 'Tap creatures with total power 3 or more.', totalPower: 3 };
+    const p = panel(prompt(body, { k: 'chooseObjects', objs: ['c2'] }), { battlefield: crewers });
+    expect(p.root.textContent).toContain('Tap creatures with total power 3 or more.');
+    expect(p.root.textContent).toContain('Total power 3 of 3');
+    expect(p.label()).toBe('Confirm');
+    // Swap the 3/3 for the 1/1: not enough, so the big button offers the suggestion instead.
+    p.root.button('Hill Ogre (power 3)').click();
+    p.root.button('Dawn Recruit (power 1)').click();
+    expect(p.root.textContent).toContain('Total power 1 of 3');
+    expect(p.root.find('problem', (el) => el.className === 'r-problem').textContent).toBe('Total power 1: 3 or more is needed.');
+    expect(p.label()).toBe('Use the suggestion');
+    p.root.button('Hill Ogre (power 3)').click();
+    expect(p.root.textContent).toContain('Total power 4 of 3');
+    p.primary();
+    expect(p.answer()).toEqual({ k: 'chooseObjects', objs: ['c1', 'c2'] });
+  });
+
+  it('offers crew as an ability to activate and suspend under its own name', () => {
+    expect(hintLabel({ obj: 'v1', label: 'Crew 2', action: { t: 'activate', obj: 'v1', ability: 0 } } as never)).toBe('Activate: Crew 2');
+    expect(hintLabel({ obj: 'h1', label: 'Suspend 2 (exile it from your hand with 2 time counters)', action: { t: 'activate', obj: 'h1', ability: 1 } } as never)).toBe('Suspend 2 (exile it from your hand with 2 time counters)');
+  });
+
+  it('cards only shown (nothing to choose) are named, with no count and nothing to click but the big button', () => {
+    const p = panel(prompt({ k: 'chooseObjects', from: ['h1', 'h2'], min: 0, max: 0, text: 'You are looking at these cards. Go on when you have seen them.' }, { k: 'chooseObjects', objs: [] }));
+    expect(p.root.textContent).toContain('You are looking at these cards.');
+    expect(p.root.textContent).not.toContain('(0)');
+    expect(p.root.textContent).not.toContain('Click the glowing cards');
+    expect(chips(p.root, 'Plains')).toHaveLength(1);
+    expect(chips(p.root, 'Island')).toHaveLength(1);
+    expect(p.root.elements().filter((el) => el.tagName === 'BUTTON' && el.className.includes('r-chip'))).toStrictEqual([]);
+    p.primary();
+    expect(p.answer()).toEqual({ k: 'chooseObjects', objs: [] });
   });
 
   it('numbers the options of a choice for the number keys, and marks the one the big button sends', () => {
@@ -364,5 +412,36 @@ describe('the question panel', () => {
     expect(p.sent).toEqual([]);
     p.controller.primary(null);
     expect(p.sent.at(-1)).toEqual({ t: 'rules', action: { t: 'answer', prompt: 'p9', answer: { k: 'vote', choice: 0 } }, v: 5 });
+  });
+});
+
+describe('costs and requirements of combat in the prompts (CR 508.1g, 509.1c-d)', () => {
+  const two = { mana: [{ kind: 'generic', n: 2 }] as never, parts: [] };
+
+  it('an attacker that costs something says so on its chip, and one that must block or costs something on its row', () => {
+    const a = panel(prompt({ k: 'attackers', options: [{ id: 'a1', targets: [{ player: 1 }], costs: [two] }, { id: 'a2', targets: [{ player: 1 }] }], must: [] }, { k: 'attackers', attacks: [] }));
+    expect(chips(a.root, 'Dawn Recruit (costs {2})')).toHaveLength(1);
+    expect(chips(a.root, 'Dawn Recruit')).toHaveLength(1);
+    const b = panel(prompt({ k: 'blockers', options: [{ id: 'a1', canBlock: ['b1'], maxBlocks: 1, must: true }, { id: 'a2', canBlock: ['b1'], maxBlocks: 1, cost: two }] }, { k: 'blockers', blocks: [] }));
+    expect(b.root.textContent).toContain('Dawn Recruit (must block)');
+    expect(b.root.textContent).toContain('Dawn Recruit (costs {2})');
+  });
+
+  it('the cost of a declaration can be refused: the declaration is taken back; the big button pays the plan', () => {
+    const p = panel(prompt({ k: 'pay', cost: two, plan: PLAN, declaring: 'attack' }, { k: 'pay', plan: PLAN }));
+    expect(p.label()).toBe('Pay');
+    p.root.button("Don't pay: choose again").click();
+    expect(p.answer()).toEqual({ k: 'pay', plan: null, back: true });
+    // A payment for a spell has no such button.
+    const cast = panel(prompt({ k: 'pay', cost: two, plan: PLAN }, { k: 'pay', plan: PLAN }));
+    expect(cast.root.elements().some((el) => el.tagName === 'button' && el.textContent.startsWith("Don't pay"))).toBe(false);
+  });
+
+  it('with no way to pay it, the big button takes the declaration back instead of cancelling a cast', () => {
+    const p = panel(prompt({ k: 'pay', cost: two, plan: null, declaring: 'block' }, { k: 'pay', plan: null, back: true }));
+    expect(p.root.textContent).toContain("or don't pay and choose again");
+    expect(p.label()).toBe("Don't pay");
+    p.primary();
+    expect(p.answer()).toEqual({ k: 'pay', plan: null, back: true });
   });
 });

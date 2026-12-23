@@ -1,0 +1,272 @@
+// Looks, reveals, searches and choices without targets (CR 701.20, 701.23, 401, 608.2d):
+//  - "look at the top five cards of target opponent's library and put them back in any order",
+//    "reveal the top card of your library", "target opponent reveals their hand" (StepIR look);
+//  - "reveal cards from the top of your library until you reveal a creature card. Put that card
+//    into your hand and the rest on the bottom of your library in a random order" (revealUntil);
+//  - the searches thirdPerson.ts does not read: several zones ("your hand, graveyard, and/or
+//    library"), "any number of", "reveal and put it", a card put on top after the shuffle, and
+//    the cards found put in two places;
+//  - an object chosen as the effect resolves, with no target (CR 115.1): "tap up to two
+//    creatures", "exile X cards from your graveyard", "choose a creature an opponent controls".
+// effect.ts lists libraryClauses among its clauses and libraryAcross among the instructions that
+// run over a full stop. Whatever these do not read whole stays unread.
+import type { ObjectFilter, PlayerRef, Quantity, StepIR } from '../../ir.js';
+import type { Token } from '../lexer.js';
+import type { P } from './kit.js';
+import { alt, lit, map, opt, punct, seq, word } from './kit.js';
+import { filterPhrase, sortFilter } from './filter.js';
+import { player } from './player.js';
+import { amount, count } from './quantity.js';
+import { itRef } from './target.js';
+
+type Steps = StepIR[];
+type Look = Extract<StepIR, { op: 'look' }>;
+type Search = Extract<StepIR, { op: 'search' }>;
+type Chooses = Extract<StepIR, { op: 'chooses' }>;
+
+// --- whose cards -----------------------------------------------------------------------------
+
+/** Somebody else's library or hand, as the controller looks at it: one player, never a group. */
+const theirs = (zone: string): P<PlayerRef> => alt<P<PlayerRef>[]>(
+  map(lit("target opponent's " + zone), () => 'targetOpponent' as const),
+  map(lit("target player's " + zone), () => 'targetPlayer' as const),
+  // (Without the apostrophe: a slip the group makes.)
+  map(lit("that (player's|players|opponent's) " + zone), () => 'thatPlayer' as const),
+  map(lit("defending player's " + zone), () => 'defendingPlayer' as const),
+  map(lit("its controller's " + zone), () => 'controllerOfIt' as const),
+  map(lit("its owner's " + zone), () => 'ownerOfIt' as const),
+);
+
+/** One player who can be told to look or to reveal. */
+const ONE: readonly PlayerRef[] = ['thatPlayer', 'targetPlayer', 'targetOpponent', 'defendingPlayer', 'controllerOfIt', 'ownerOfIt'];
+
+const topN: P<Quantity> = alt<P<Quantity>[]>(
+  map(lit('the top card of'), () => 1 as Quantity),
+  map(seq(lit('the top'), amount, lit('cards of')), ([, n]) => n),
+);
+
+/** "... and put them back in any order" (CR 401.4): the player who looked chooses the order. */
+const backInAnyOrder = seq(opt(punct(',')), opt(word('and', 'then')), lit('put (them|it) back'), opt(seq(lit('on top'), opt(lit('of (your|their|that) library')))), lit('in any order'));
+
+const fields = (who: PlayerRef, zone: Look['zone'], n: Quantity, more: Pick<Look, 'by' | 'reveal' | 'reorder'>): Look =>
+  ({ op: 'look', who, zone, n, ...(more.by ? { by: more.by } : {}), ...(more.reveal ? { reveal: true as const } : {}), ...(more.reorder ? { reorder: true as const } : {}) });
+
+const looks: P<Steps> = alt<P<Steps>[]>(
+  // Your own library.
+  map(seq(lit('look at'), topN, lit('your library'), opt(backInAnyOrder)), ([, n, , back]): Steps => [fields('you', 'library', n, back ? { reorder: true } : {})]),
+  map(seq(word('reveal'), topN, lit('your library'), opt(backInAnyOrder)), ([, n, , back]): Steps => [fields('you', 'library', n, { reveal: true, ...(back ? { reorder: true as const } : {}) })]),
+  // Somebody else's, looked at by you (CR 401.2: only an effect lets anyone look).
+  map(seq(lit('look at'), topN, theirs('library'), opt(backInAnyOrder)), ([, n, who, back]): Steps => [fields(who, 'library', n, { by: 'you', ...(back ? { reorder: true as const } : {}) })]),
+  // "Target player reveals the top card of their library": everyone sees it.
+  map(seq(player, word('reveals'), topN, lit('their library')), ([who, , n]): Steps | null => (ONE.includes(who) ? [fields(who, 'library', n, { reveal: true })] : null)),
+  // Hands (CR 402.3).
+  map(seq(lit('look at'), theirs('hand')), ([, who]): Steps => [fields(who, 'hand', 0, { by: 'you' })]),
+  map(seq(player, word('reveals'), lit('their hand')), ([who]): Steps | null => (who === 'you' ? null : [fields(who, 'hand', 0, { reveal: true })])),
+  map(lit('reveal your hand'), (): Steps => [fields('you', 'hand', 0, { reveal: true })]),
+);
+
+// --- what happens to the card looked at ---------------------------------------------------------
+
+/** "put that card into your graveyard", "put it on the bottom of your library": a card always goes to its owner's (CR 400.3). */
+const putAway: P<Steps> = alt<P<Steps>[]>(
+  map(seq(word('put'), itRef, lit("into (your|their|its) (graveyard|owner's)"), opt(word('graveyard'))), ([, what]): Steps => [{ op: 'move', what, to: 'graveyard' }]),
+  map(seq(word('put'), itRef, lit("into that player's graveyard")), ([, what]): Steps => [{ op: 'move', what, to: 'graveyard' }]),
+  map(seq(word('put'), itRef, lit('on the bottom of (your|their|that) library')), ([, what]): Steps => [{ op: 'move', what, to: 'library', pos: 'bottom' }]),
+  map(seq(word('put'), itRef, lit("on the bottom of that player's library")), ([, what]): Steps => [{ op: 'move', what, to: 'library', pos: 'bottom' }]),
+);
+
+// --- reveal until ------------------------------------------------------------------------------
+
+const cardOnly = (f: ObjectFilter): ObjectFilter | null => {
+  const { zone, ...rest } = f;
+  // A card in a library has no controller and is in no other zone.
+  if ((zone !== undefined && zone !== 'library') || rest.controller !== undefined) return null;
+  return sortFilter(rest);
+};
+const stop = alt(punct('.'), seq(punct(','), opt(word('then', 'and'))), word('then', 'and'));
+const untilTo: P<{ to: 'hand' | 'battlefield'; tapped?: true }> = alt(
+  map(lit('into your hand'), () => ({ to: 'hand' as const })),
+  map(seq(lit('onto the battlefield'), opt(word('tapped'))), ([, tapped]) => ({ to: 'battlefield' as const, ...(tapped ? { tapped: true as const } : {}) })),
+);
+type Rest = Extract<StepIR, { op: 'revealUntil' }>['rest'];
+const untilRest: P<Rest> = alt<P<Rest>[]>(
+  map(seq(opt(word('put')), lit('the rest on the bottom of your library in a random order')), () => 'bottomRandom' as const),
+  map(seq(opt(word('put')), lit('the rest on the bottom of your library'), opt(lit('in any order'))), () => 'bottom' as const),
+  map(seq(opt(word('put')), lit('the rest into your graveyard')), () => 'graveyard' as const),
+  map(lit('shuffle the rest into your library'), () => 'shuffle' as const),
+);
+
+/** "Reveal cards from the top of your library until you reveal a land card. Put that card onto the battlefield and the rest into your graveyard." */
+const revealUntil: P<Steps> = map(
+  seq(lit('reveal cards from the top of your library until you reveal'), word('a', 'an'), filterPhrase, stop, word('put'), alt(lit('that card'), word('it')), untilTo, stop, untilRest),
+  ([, , f, , , , to, , rest]): Steps | null => {
+    const until = cardOnly(f.f);
+    return until === null ? null : [{ op: 'revealUntil', who: 'you', until, to: to.to, ...(to.tapped ? { tapped: true as const } : {}), rest }];
+  },
+);
+
+// --- searches ----------------------------------------------------------------------------------
+
+type Zone = NonNullable<Search['zones']>[number];
+const zoneWord: P<Zone> = map(word('hand', 'graveyard', 'library'), (w) => w as Zone);
+const zoneJoin = alt(seq(opt(punct(',')), word('and/or')), seq(opt(punct(',')), word('and'), punct('/'), word('or')), seq(punct(','), word('and', 'or')), word('and', 'or'), punct(','));
+/** "your library", "your hand, graveyard, and/or library", "your library and/or graveyard": undefined is the library alone. */
+const searchWhere: P<Zone[] | undefined> = alt<P<Zone[] | undefined>[]>(
+  map(seq(word('your'), zoneWord, zoneJoin, zoneWord, opt(seq(zoneJoin, zoneWord))), ([, a, , b, c]): Zone[] | undefined | null => {
+    const said = [a, b, ...(c ? [c[1]] : [])];
+    if (new Set(said).size !== said.length) return null;
+    // One fixed order, so the same words give the same IR.
+    return (['hand', 'graveyard', 'library'] as Zone[]).filter((z) => said.includes(z));
+  }),
+  map(lit('(your|their) library'), () => undefined),
+);
+const found: P<{ n: Quantity; anyNumber?: true }> = alt<P<{ n: Quantity; anyNumber?: true }>[]>(
+  map(lit('any number of'), () => ({ n: 0, anyNumber: true as const })),
+  map(seq(lit('up to'), amount), ([, n]) => ({ n })),
+  map(count, (n) => ({ n })),
+);
+const them = alt(seq(word('that', 'those'), word('card', 'cards')), word('it', 'them'));
+const where: P<{ to: 'hand' | 'battlefield'; tapped?: true }> = alt(
+  map(seq(lit('onto the battlefield'), opt(word('tapped'))), ([, tapped]) => ({ to: 'battlefield' as const, ...(tapped ? { tapped: true as const } : {}) })),
+  map(lit('into (your|their) hand'), () => ({ to: 'hand' as const })),
+);
+const comma = opt(punct(','));
+const and = opt(word('and', 'then'));
+/** "reveal it", "reveal them", and "reveal" with its object left out before "and put it ...". */
+const reveals = seq(comma, and, word('reveal', 'reveals'), opt(them));
+
+interface Tail { to: Search['to']; tapped?: true; reveal?: true; split?: NonNullable<Search['split']> }
+const tail: P<Tail> = alt<P<Tail>[]>(
+  // "put one of them into your hand and the other onto the battlefield tapped".
+  map(seq(opt(reveals), comma, and, word('put', 'puts'), word('one'), opt(lit('of them')), where, opt(punct(',')), word('and'), opt(word('put')), opt(word('the')), word('other'), where),
+    ([rv, , , , , , first, , , , , , second]): Tail => ({ to: second.to, ...(second.tapped ? { tapped: true as const } : {}), ...(rv ? { reveal: true as const } : {}), split: [{ to: first.to, n: 1, ...(first.tapped ? { tapped: true as const } : {}) }] })),
+  map(seq(opt(reveals), comma, and, word('put', 'puts'), them, where),
+    ([rv, , , , , w]): Tail => ({ to: w.to, ...(w.tapped ? { tapped: true as const } : {}), ...(rv ? { reveal: true as const } : {}) })),
+  // "then shuffle and put that card on top": back onto the library after the shuffle (CR 701.23, 701.24).
+  map(seq(opt(reveals), comma, lit('then shuffle and put'), them, lit('on top'), opt(lit('of your library'))),
+    ([rv]): Tail => ({ to: 'library', ...(rv ? { reveal: true as const } : {}) })),
+);
+
+/** One player the engine can find without a target of its own (thirdPerson.ts SEARCHERS). */
+const SEARCHERS: readonly PlayerRef[] = ['you', 'thatPlayer', 'controllerOfIt', 'ownerOfIt', 'defendingPlayer'];
+
+/** "cards named ~": other cards with the name of the card itself (ObjectFilter name '~'; CR 201.2). */
+const namedSelf = opt(lit('named ~'));
+
+const searches: P<Steps> = map(
+  seq(opt(player), word('search', 'searches'), searchWhere, word('for'), found, filterPhrase, namedSelf, tail),
+  ([p, verb, zones, , n, f, same, t]): Steps | null => {
+    const who = p ?? 'you';
+    if (!SEARCHERS.includes(who) || (who === 'you') !== (verb === 'search')) return null;
+    // Only your own cards, and only one place for somebody else's search.
+    if (who !== 'you' && (zones !== undefined || t.split || t.to === 'library')) return null;
+    const { zone, controller, ...said } = f.f;
+    if ((zone !== undefined && zone !== 'library') || controller !== undefined) return null;
+    if (same !== undefined && (said.name !== undefined || said.nameIsSelf)) return null;
+    const filter: ObjectFilter = same !== undefined ? { ...said, name: '~' } : said;
+    if (t.split && n.anyNumber) return null;
+    // The cards found go to two places only when exactly two are looked for.
+    if (t.split && n.n !== 2) return null;
+    return [{
+      op: 'search', who, filter: sortFilter(filter), to: t.to, n: n.n, ...(t.reveal ? { reveal: true as const } : {}), ...(t.tapped ? { tapped: true as const } : {}),
+      ...(zones ? { zones } : {}), ...(n.anyNumber ? { anyNumber: true as const } : {}), ...(t.split ? { split: t.split } : {}),
+    }];
+  },
+);
+
+/** "If you search your library this way, shuffle": what a search of several zones does by itself (effects/cards.ts). */
+export const shuffleIfSearched = seq(alt(lit('if you (search|searched) your library this way'), lit('if you (search|searched) your library')), opt(punct(',')), alt(lit('shuffle your library'), lit('shuffle it'), word('shuffle')));
+
+/** Whether the instructions end in a search of several zones with the library among them: the sentence above then adds nothing. */
+export function endsInWideSearch(steps: readonly StepIR[]): boolean {
+  const last = steps[steps.length - 1];
+  if (!last) return false;
+  if (last.op === 'may' && !last.ifYouDo && !last.whenYouDo && !last.ifYouDont) return endsInWideSearch(last.body.steps);
+  return last.op === 'search' && last.zones !== undefined && last.zones.includes('library');
+}
+
+/**
+ * "A; or B": where B ends when the sentence that ends at e is followed by "; or" (a choice between
+ * two instructions written without "choose one"), else null. toks[e] is the mark that ends A.
+ */
+export function orHalves(toks: readonly Token[], e: number, to: number): number | null {
+  const mark = toks[e];
+  const or = toks[e + 1];
+  if (!mark || mark.k !== 'punct' || mark.p !== ';' || !or || or.k !== 'word' || or.w !== 'or') return null;
+  for (let i = e + 1; i < to; i++) {
+    const tk = toks[i] as Token;
+    if (tk.k === 'punct' && (tk.p === '.' || tk.p === ';')) return i;
+  }
+  return to;
+}
+
+// --- choices without targets ---------------------------------------------------------------------
+
+const howMany: P<{ n: Quantity; upTo?: true }> = alt<P<{ n: Quantity; upTo?: true }>[]>(
+  map(seq(lit('up to'), amount), ([, n]) => ({ n, upTo: true as const })),
+  map(count, (n) => ({ n })),
+);
+
+/**
+ * The choice a description stands for. Your own permanents and the cards of your own hand are
+ * chosen as before (the filter without its "you control"); anything else is chosen among the
+ * objects of every player the description allows. null for what cannot be chosen from.
+ */
+function chosen(f: ObjectFilter, n: { n: Quantity; upTo?: true }, zones: readonly string[]): Chooses | null {
+  const zone = f.zone ?? 'battlefield';
+  if (!zones.includes(zone)) return null;
+  const upTo = n.upTo ? { upTo: true as const } : {};
+  if (zone === 'hand') {
+    if (f.controller !== 'you') return null;
+    const { controller: _c, ...filter } = f;
+    return { op: 'chooses', who: 'you', filter, n: n.n, ...upTo };
+  }
+  if (zone === 'battlefield' && f.controller === 'you') {
+    const { controller: _c, ...filter } = f;
+    return { op: 'chooses', who: 'you', filter, n: n.n, ...upTo };
+  }
+  if (f.controller === 'defendingPlayer') return null;
+  return { op: 'chooses', who: 'you', filter: f, n: n.n, ...upTo, any: true };
+}
+
+const chosenVerb: P<Steps> = alt<P<Steps>[]>(
+  // "exile up to two cards from a graveyard", "exile a legendary creature you control".
+  map(seq(word('exile'), howMany, filterPhrase), ([, n, f]): Steps | null => {
+    const c = chosen(f.f, n, ['battlefield', 'graveyard', 'hand']);
+    return c === null ? null : [c, { op: 'exile', what: { t: 'it' } }];
+  }),
+  map(seq(word('tap', 'untap', 'destroy'), howMany, filterPhrase), ([verb, n, f]): Steps | null => {
+    const c = chosen(f.f, n, ['battlefield']);
+    return c === null ? null : [c, { op: verb as 'tap' | 'untap' | 'destroy', what: { t: 'it' } }];
+  }),
+  // "return a creature card from your graveyard to your hand": chosen as the effect resolves (CR 608.2d).
+  map(seq(word('return'), howMany, filterPhrase, lit('to your hand')), ([, n, f]): Steps | null => {
+    if (f.f.zone !== 'graveyard' || f.f.controller !== 'you') return null;
+    const c = chosen(f.f, n, ['graveyard']);
+    return c === null ? null : [c, { op: 'returnToHand', what: { t: 'it' } }];
+  }),
+);
+
+/**
+ * "Choose a creature an opponent controls. Destroy it.", "Choose up to two creatures. ...": a
+ * sentence of its own, and the next one says "it" or "them". A choice the ability ends on is for
+ * something else to speak of later ("when the chosen creature dies"), which nothing remembers:
+ * that stays unread.
+ */
+const choiceFirst: P<Steps> = (t, i, c) => {
+  const r = map(seq(opt(word('you')), word('choose'), howMany, filterPhrase), ([, , n, f]): Steps | null => {
+    const made = chosen(f.f, n, ['battlefield', 'graveyard', 'hand']);
+    return made === null ? null : [made];
+  })(t, i, c);
+  if (r === null) return null;
+  const stopAt = t[r.i];
+  return stopAt?.k === 'punct' && stopAt.p === '.' && t.slice(r.i + 1).some((tk) => tk.k === 'word') ? r : null;
+};
+
+/** For the linked choices and exiles of grammar/linked.ts. */
+export { chosen as chosenAmong, howMany as chosenHowMany };
+
+/** Clauses of one sentence (effect.ts clause). */
+export const libraryClauses: P<Steps>[] = [looks, putAway, searches, chosenVerb];
+/** Instructions that run over a full stop (effect.ts acrossSentences). */
+export const libraryAcross: P<Steps> = alt(revealUntil, choiceFirst);

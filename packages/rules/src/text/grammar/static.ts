@@ -4,7 +4,9 @@
 // tapped", "~ enters with two +1/+1 counters on it", CR 614.1c-d).
 import type { AbilityIR, ConditionIR, ObjectFilter, Quantity, ReplacementIR, RuleModIR, StaticIR } from '../../ir.js';
 import type { P } from './kit.js';
-import { alt, lit, map, number, opt, punct, seq, tok, word } from './kit.js';
+import { castSpellRules, castStatics } from './casts.js';
+import { alt, lazy, lit, longest, map, number, opt, punct, seq, tok, word } from './kit.js';
+import { costChangeStatic, playerRuleStatic } from './playerRules.js';
 import { COLOR_WORDS, subtypeWord } from './vocab.js';
 import type { Color } from '@proxytable/shared';
 import { manaRun } from './cost.js';
@@ -13,6 +15,14 @@ import { cost } from './cost.js';
 import { granted } from './effect.js';
 import { filterPhrase, sortFilter } from './filter.js';
 import { count } from './quantity.js';
+import { xPump } from './staticMore.js';
+import { controlStatic, entersUnder } from './control.js';
+import { castOnly } from './activateOnly.js';
+import { combatChange, combatStatic, otherThan } from './combatRules.js';
+import { becomeChange } from './become.js';
+import { skipStatic } from './turns.js';
+import { monarchStatic } from './designations.js';
+import { generalReplacement } from './replacement.js';
 
 type Affected = { filter: ObjectFilter } | { t: 'self' } | { t: 'enchanted' } | { t: 'equipped' };
 
@@ -22,6 +32,7 @@ export const affected: P<Affected> = alt<P<Affected>[]>(
   map(lit('enchanted (creature|permanent|land|artifact|planeswalker)'), () => ({ t: 'enchanted' as const })),
   map(lit('equipped creature'), () => ({ t: 'equipped' as const })),
   map(seq(word('each', 'all'), filterPhrase), ([, f]) => ({ filter: f.f })),
+  otherThan,
   map(filterPhrase, (f) => (f.plural ? { filter: f.f } : null)),
 );
 
@@ -51,6 +62,7 @@ const rule = (r: RuleModIR): StaticIR => ({ rule: r });
 
 /** One change: "gets +1/+1", "has flying and ward {2}", "can't block", "attacks each combat if able". */
 const change = (who: Affected): P<StaticIR[]> => alt<P<StaticIR[]>[]>(
+  combatChange(who),
   // "gains +0/+4" is a slip for "gets".
   map(seq(word('get', 'gets', 'gain', 'gains'), addPT), ([, pt]) => [pumpMod(who, pt)]),
   map(seq(word('have', 'has', 'gain', 'gains'), granted), ([, ab]) => [grantMod(who, ab)]),
@@ -71,6 +83,8 @@ const change = (who: Affected): P<StaticIR[]> => alt<P<StaticIR[]>[]>(
   map(seq(alt(lit("doesn't untap during"), lit("don't untap during"), lit('does not untap during')),
     alt(lit('your untap step'), lit("its controller's untap step"), lit("it's controller's untap step"), lit("their controller's untap step"))),
   () => [rule({ k: 'doesntUntap', affected: who })]),
+  // "lose haste", "loses all abilities", "have base power and toughness 1/1", "is a 4/4 Giant creature" (become.ts).
+  lazy(() => becomeChange(who)),
 );
 
 /** Bare keywords after a joiner: "gets +2/+2 and trample" (the verb left out). */
@@ -95,7 +109,7 @@ const changes = (who: Affected): P<StaticIR[]> => (t, i, c) => {
   return { v: mods, i: at };
 };
 
-export type StaticRead = { mods: StaticIR[]; cond?: ConditionIR };
+export type StaticRead = { mods: StaticIR[]; cond?: ConditionIR; zone?: 'stack' };
 
 /** "<affected> <changes> [as long as <condition>]", or the condition first. */
 const affectedChanges: P<StaticRead> = alt<P<StaticRead>[]>(
@@ -111,7 +125,14 @@ const affectedChanges: P<StaticRead> = alt<P<StaticRead>[]>(
     const cond = seq(asLongAs, punct(','))(t, i, c);
     if (!cond) return null;
     const rest = affectedChanges(t, cond.i, c);
-    return rest && !rest.v.cond ? { v: { mods: rest.v.mods, cond: cond.v[0] }, i: rest.i } : null;
+    if (rest) return !rest.v.cond ? { v: { mods: rest.v.mods, cond: cond.v[0] }, i: rest.i } : null;
+    // "As long as ~ is renowned, it has double strike": after the condition "it" is the card itself.
+    // Only when the condition spoke of the card itself: after "enchanted permanent is a creature" it is that permanent.
+    const k = cond.v[0];
+    if (k.c !== 'is' || k.what.t !== 'self') return null;
+    const it = word('it')(t, cond.i, c);
+    const ch = it ? changes({ t: 'self' })(t, it.i, c) : null;
+    return ch ? { v: { mods: ch.v, cond: cond.v[0] }, i: ch.i } : null;
   },
 );
 
@@ -133,9 +154,10 @@ const ruleChange: P<StaticRead> = alt<P<StaticRead>[]>(
   map(seq(lit('you may play'), number, lit('additional lands on each of your turns')), ([, n]) => ({ mods: [rule({ k: 'extraLandDrops', who: 'you', n })] })),
   map(lit('you have no maximum hand size'), () => ({ mods: [rule({ k: 'maxHandSize', who: 'you', n: null })] })),
   map(seq(lit('your maximum hand size is'), number), ([, n]) => ({ mods: [rule({ k: 'maxHandSize', who: 'you', n })] })),
+  ...castStatics,   // "as though they had flash", "look at the top card of your library any time" (grammar/casts.ts)
 );
 
-export const staticAbility: P<StaticRead> = alt(affectedChanges, ruleChange);
+export const staticAbility: P<StaticRead> = longest(alt(affectedChanges, ruleChange, combatStatic(affected), xPump, controlStatic), lazy(() => playerRuleStatic as P<StaticRead>), lazy(() => costChangeStatic as P<StaticRead>), lazy(() => skipStatic as P<StaticRead>), lazy(() => monarchStatic as P<StaticRead>));
 
 /**
  * Rules about casting the card itself, which an instant or sorcery can have too: "~ can't be
@@ -144,6 +166,11 @@ export const staticAbility: P<StaticRead> = alt(affectedChanges, ruleChange);
 export const spellRule: P<StaticRead> = alt<P<StaticRead>[]>(
   map(seq(alt(lit("~ can't be countered"), lit("this spell can't be countered")), opt(lit('by spells or abilities'))), () => ({ mods: [rule({ k: 'cantBeCountered' })] })),
   map(seq(lit('as an additional cost to cast'), alt(lit('~'), lit('this spell')), punct(','), cost), ([, , , c]) => ({ mods: [rule({ k: 'additionalCost', cost: c })] })),
+  // What the card says of its own cost (CR 113.6d), and a spell's rule that works on the stack (CR 113.6): grammar/playerRules.ts.
+  map(lazy(() => costChangeStatic as P<StaticRead>), (r) => (r.mods.every((m) => 'rule' in m && m.rule.k === 'costChange' && m.rule.self) ? r : null)),
+  map(lazy(() => playerRuleStatic as P<StaticRead>), (r) => (r.zone === 'stack' ? r : null)),
+  lazy(() => castOnly as P<StaticRead>),
+  ...castSpellRules.map((p) => lazy(() => p)),   // an optional additional cost, another cost on a condition (grammar/casts.ts)
 );
 
 const counterKind: P<string> = tok((tk) => (tk.k === 'pt' ? tk.p + '/' + tk.t : tk.k === 'word' && !['counter', 'counters'].includes(tk.w) && tk.n === undefined ? tk.w : null));
@@ -167,6 +194,9 @@ export const entersReplacement: P<ReplacementIR[]> = alt<P<ReplacementIR[]>[]>(
   map(seq(filterPhrase, lit('enter tapped')), ([f]) => (f.plural ? [{ event: 'enter' as const, match: { what: f.f }, apply: { k: 'entersTapped' as const } }] : null)),
   map(seq(lit('~ enters with'), count, opt(word('additional')), counterKind, word('counter', 'counters'), lit('on it')), ([, n, , kind]) =>
     [{ event: 'enter', match: { what: 'self' }, apply: { k: 'entersWithCounters', kind, n } }]),
+  // "Instead" in general: zone changes, tokens, counters, damage, life, cards (grammar/replacement.ts).
+  lazy(() => generalReplacement),
+  lazy(() => entersUnder),   // "As ~ enters, choose an opponent, ~ enters under their control" (grammar/control.ts)
 );
 
 /** "~ enters tapped unless ...": the condition has no place in ReplacementIR (see gaps.ts). */

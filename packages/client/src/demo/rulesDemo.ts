@@ -5,7 +5,7 @@ import { cardRefForEntry } from '../data/cardIndex.js';
 import { createRoomClient } from '../net/roomClient.js';
 import { deckCardData } from '../net/rulesCards.js';
 import { deckChoice, summarizeDeck } from '../ui/lobbyModel.js';
-import { adaptView, deckRefs } from '../ui/rules/adapter.js';
+import { adaptView, deckRefs, tokenEntries } from '../ui/rules/adapter.js';
 import { RulesController } from '../ui/rules/controller.js';
 import { Overrides, renderTable } from '../ui/table.js';
 import { h } from '../ui/dom.js';
@@ -58,6 +58,7 @@ export function startRulesDemo(root: HTMLElement, images: (ref: CardRef) => Prom
   });
 
   const overrides = new Overrides(null);
+  const tokenEntry = tokenEntries(index);
   const draw = (): void => {
     const roomView = you.view;
     const sv = you.rules.view;
@@ -65,7 +66,7 @@ export function startRulesDemo(root: HTMLElement, images: (ref: CardRef) => Prom
       root.replaceChildren(h('p.pad', null, 'Starting the rules demo…'));
       return;
     }
-    const shown = adaptView(roomView, sv, { refs: deckRefs(sv.viewer, mine.cards), tax: rules.tax, commanderSeats: rules.commanderSeats });
+    const shown = adaptView(roomView, sv, { refs: deckRefs(sv.viewer, mine.cards), tax: rules.tax, commanderSeats: rules.commanderSeats, tokenEntry });
     renderTable(shown, { index, overrides, root, images, title: 'Rules demo · no server', send: (m) => void you.send(m), rules });
   };
   you.onChange(draw);

@@ -1,0 +1,181 @@
+// Instructions that decide what happens next: "if", a coin flip, reflexive and delayed triggers
+// (CR 603.7, 603.12, 705).
+import { makePrompt, pushTask } from '../agenda.js';
+import { chars } from '../characteristics.js';
+import { clone } from '../clone.js';
+import { emit } from '../events.js';
+import type { AbilityOf, ConditionIR } from '../ir.js';
+import { dataSpan } from '../ir.js';
+import { matchBody } from '../layers.js';
+import type { Answer } from '../prompts.js';
+import { newId, nextInt } from '../rng.js';
+import { manaSpent, spentFrom } from '../spent.js';
+import { condition, syncTurnLog } from '../triggers.js';
+import * as zones from '../zones.js';
+import type { Out, Run, StepOf } from './context.js';
+import { MANUAL, askFor, derivedOf, describe, filterEnv, players, quantity, sourceDerived, whole } from './context.js';
+import { isPlaying } from '../state.js';
+
+/** The most coins one instruction flips: each is a line in the log. */
+const MAX_FLIPS = 100;
+import { damagedObjects, mostDealtTo, resultItems } from './results.js';
+import { resolvedTimes, turnFact } from '../turnFacts.js';
+
+export function ifStep(run: Run, step: StepOf<'if'>, answers: Answer[] | null): Out {
+  const { state } = run;
+  if (answers) {
+    const a = answers[0];
+    return a?.k === 'yesNo' && a.yes ? step.then.steps : step.otherwise?.steps ?? [];
+  }
+  const holds = holdsNow(run, step.cond);
+  if (holds === null) {
+    // The engine cannot tell: the controller says (docs section 2.6).
+    return askFor(run, makePrompt(state, {
+      seat: run.you, for: run.obj.id, title: 'checking a condition',
+      body: { k: 'yesNo', text: 'Is this true? ' + (step.cond.c === 'manual' ? step.cond.text : step.cond.c === 'couldNot' ? 'what the card said to do just before could not be done' : step.cond.c === 'unpaid' ? 'the player did not pay' : 'the condition of this effect') }, default: { k: 'yesNo', yes: false },
+    }));
+  }
+  return holds ? step.then.steps : step.otherwise?.steps ?? [];
+}
+
+export function flip(run: Run, step: StepOf<'flip'>): Out {
+  const { state } = run;
+  // CR 705.2: the seeded generator flips; the player who flips wins or loses.
+  const once = (): boolean => {
+    const won = nextInt(state, 2) === 1;
+    emit(state, 'public', { k: 'coin', seat: run.you, won });
+    return won;
+  };
+  if (step.n !== undefined) {
+    // "Flip a coin three times": each flip is its own, and the flips won are counted ("for each flip you won").
+    const n = whole(quantity(run, step.n));
+    if (n === null || n > MAX_FLIPS) return MANUAL('Flip the coins (the engine could not work out how many).');
+    let wins = 0;
+    for (let k = 0; k < n; k++) if (once()) wins += 1;
+    run.st.bindings.flipsWon = { n: wins };
+    return 'next';
+  }
+  const won = once();
+  run.st.bindings.flipsWon = { n: won ? 1 : 0 };
+  return (won ? step.win : step.lose)?.steps ?? [];
+}
+
+export function reflexive(run: Run, step: StepOf<'_reflexive'>): Out {
+  const { state, lib, memo } = run;
+  // CR 603.12: the reflexive triggered ability goes on the stack, with targets chosen then.
+  const ability: AbilityOf<'triggered'> = {
+    kind: 'triggered', conf: run.st.confidence, span: dataSpan(step.text), when: { ev: 'step' }, optional: false, effect: clone(step.effect),
+  };
+  const bindings = clone(run.st.bindings);
+  if (memo.them[0] !== undefined) bindings.it = { obj: memo.them[0] };
+  const made = zones.createStackAbility(state, lib, {
+    kind: 'triggered', controller: run.you, source: run.st.source ?? (run.st.kind === 'spell' ? run.obj.id : null), ability, abilityIndex: null,
+    text: step.text, confidence: run.st.confidence, bindings, sourceLki: sourceDerived(run),
+  });
+  emit(state, 'public', { k: 'trigger', obj: made, controller: run.you });
+  pushTask(state, { k: 'custom', module: 'triggers', name: 'targets', stage: 0, memo: { obj: made } });
+  return 'next';
+}
+
+export function delayed(run: Run, step: StepOf<'delayed'>): Out {
+  const { state, memo } = run;
+  // CR 603.7: it triggers once, at the next such moment; with "this turn", every time until the turn ends (603.7b).
+  const when = clone(step.when);
+  if (step.watch === 'damaged') {
+    // "If that creature dies this way": only what the damage was really dealt to is watched
+    // (CR 603.7c), by the id it has on the battlefield; nothing damaged, nothing to wait for.
+    when.objs = damagedObjects(run).filter((id) => state.objects[id]?.zone === 'battlefield');
+    if (when.objs.length === 0) return 'next';
+  }
+  if (step.watch === 'shield') {
+    // "When damage is prevented this way": only the shield the instruction before made (CR 615.13); none made, nothing to wait for.
+    if (typeof memo.shield !== 'string') return 'next';
+    when.objs = [memo.shield];
+  }
+  const bindings = clone(run.st.bindings);
+  if (memo.them[0] !== undefined) bindings.it = { obj: memo.them[0] };
+  if (when.of !== undefined) {
+    // "At the beginning of its controller's next end step": who that is, is settled now (CR 603.7c),
+    // by the permanent as it last was on the battlefield (CR 608.2h); that player is "that player" in the body.
+    const was = when.of === 'controllerOfIt' || when.of === 'ownerOfIt' ? derivedOf(run, { t: 'it' }) : null;
+    const seat = was ? (when.of === 'ownerOfIt' ? was.owner : was.controller) : players(run, when.of)[0];
+    if (seat === undefined || !isPlaying(state, seat)) return MANUAL(describe(step.body) + ' (later; the engine could not tell in whose turn)');
+    delete when.of;
+    when.seat = seat;
+    bindings.player = { player: seat };
+  }
+  state.delayed.push({
+    id: newId(state, 'd', (id) => state.delayed.some((d) => d.id === id)), created: state.eventSeq, controller: run.you, source: run.self,
+    when, effect: clone(step.body), bindings, once: step.dur === undefined, duration: step.dur === 'untilEOT' ? 'untilEOT' : 'permanent', confidence: run.st.confidence,
+    text: describe(step.body), ...(step.dur === 'check' ? { untilChecked: true as const } : {}),
+  });
+  return 'next';
+}
+
+function holdsNow(run: Run, cond: ConditionIR): boolean | null {
+  // What this very effect has done so far this turn counts (CR 608.2h): the log is brought up to date first.
+  if (cond.c === 'happened' || cond.c === 'turnFact' || (cond.c === 'is' && cond.filter.enteredThisTurn)) syncTurnLog(run.state, run.lib);
+  switch (cond.c) {
+    case 'is': {
+      // What the instruction speaks of, as it is now or last was (CR 608.2h); nothing there, nothing true.
+      const d = derivedOf(run, cond.what);
+      if (!d) return false;
+      const { zone: _z, ...f } = cond.filter;
+      return matchBody(run.state, f, d, run.you, run.self, filterEnv(run));
+    }
+    case 'not': {
+      const v = holdsNow(run, cond.cond);
+      return v === null ? null : !v;
+    }
+    case 'all': case 'any': {
+      const vs = cond.conds.map((x) => holdsNow(run, x));
+      if (cond.c === 'all') return vs.includes(false) ? false : vs.includes(null) ? null : true;
+      return vs.includes(true) ? true : vs.includes(null) ? null : false;
+    }
+    case 'compare': {
+      const a = quantity(run, cond.a);
+      const b = quantity(run, cond.b);
+      if (a === null || b === null) return null;
+      return { '<': a < b, '<=': a <= b, '=': a === b, '>=': a >= b, '>': a > b, '!=': a !== b }[cond.cmp];
+    }
+    // What the instruction just before did (effects.ts keeps it in the memo); null when it was not watched.
+    case 'couldNot': return typeof run.memo.did === 'boolean' ? !run.memo.did : null;
+    case 'unpaid': return typeof run.memo.paid === 'boolean' ? !run.memo.paid : null;
+    // What an earlier instruction of this effect really did (results.ts, CR 608.2c).
+    case 'result': {
+      const items = resultItems(run, cond.of, cond.filter, cond.paid);
+      if (items === null) return null;
+      const [cmp, n] = cond.n ?? ['>=', 1];
+      const have = items.length;
+      return { '<': have < n, '<=': have <= n, '=': have === n, '>=': have >= n, '>': have > n, '!=': have !== n }[cmp];
+    }
+    case 'spentFrom': {
+      // CR 106.4: where the mana that paid for it came from; the controller says when that is no longer known.
+      const units = manaSpent(run.state, run.obj, cond.of);
+      return units === null ? null : spentFrom(run.state, run.lib, units, cond.filter, run.you);
+    }
+    case 'dealtThisWay': {
+      const seats = cond.who === 'you' ? [run.you] : cond.who === 'anOpponent' ? players(run, 'eachOpponent') : players(run, 'eachPlayer');
+      const most = mostDealtTo(run, seats);
+      const [cmp, n] = cond.n;
+      // "an opponent was dealt 4 or more": true of one of them; the other comparisons are not written on cards.
+      return cmp === '>=' ? most >= n : cmp === '>' ? most > n : null;
+    }
+    // Facts of this turn (turnFacts.ts): how often this ability has resolved, and of what the effect speaks of.
+    case 'turnFact': {
+      if (cond.fact.k === 'resolved') {
+        const n = resolvedTimes(run.state, run.st);
+        return n === null ? null : n === cond.fact.nth;
+      }
+      return turnFact(run.state, cond.fact, {
+        controller: run.you,
+        idOf: (ref) => (ref.t === 'self' ? run.self : derivedOf(run, ref)?.id ?? null),
+        fits: (f, id) => matchBody(run.state, f, chars(run.state, run.lib, id), run.you, run.self, filterEnv(run)),
+      });
+    }
+    default: {
+      const def = run.st.bindings.defender;
+      return condition(run.state, run.lib, cond, { controller: run.you, source: run.self, lki: run.st.sourceLki, ...(def && 'player' in def ? { defender: def.player } : {}) });
+    }
+  }
+}

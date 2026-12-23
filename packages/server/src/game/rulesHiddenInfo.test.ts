@@ -7,6 +7,7 @@
 // oracle reads the engine's internal state with its own statement of the visibility rules, never
 // the view code it checks. In the style of game/hiddenInfo.test.ts.
 import { describe, expect, it } from 'vitest';
+import type { RulesCard } from '@proxytable/shared';
 import type { Action, CardLibrary, FixOp, GameObject, GameState as EngineState, SeatView, ZoneName } from '@proxytable/rules';
 import { seedFrom, nextInt, ZONE_NAMES } from '@proxytable/rules';
 import type { Game } from '../game.js';
@@ -47,7 +48,38 @@ interface Failure { seed: number; step: number; viewer: number | null; what: str
 /** How often the situations that matter came up, so the property cannot pass by never meeting them. */
 const stats = { actions: 0, refused: 0, fixesSent: 0, doItAnyway: 0, undos: 0, reconnects: 0, stale: 0, hiddenIdProbes: 0, frames: 0, turns: 0 };
 
-function runSession(seed: number): Failure | null {
+/**
+ * The looks, reveals and searches the rules engine carries out by itself, three copies of each in
+ * a deck when a session asks for them: cheap sorceries named like the deck's creatures, so that
+ * NAME_PATTERN finds them. What each should show to whom is stated card by card in
+ * packages/rules/src/hiddenLooks.test.ts; here the frames the server sends must agree.
+ */
+const LOOKS = [
+  'Look at the top three cards of your library and put them back in any order.',
+  "Look at the top two cards of target opponent's library and put them back in any order.",
+  "Look at target opponent's hand.",
+  'Target opponent reveals their hand.',
+  "Reveal the top card of your library. If it's a creature card, put it into your hand.",
+  'Reveal cards from the top of your library until you reveal a creature card. Put that card into your hand and the rest on the bottom of your library in a random order.',
+  'Search your library for a card, then shuffle and put that card on top.',
+  'Search your library for a creature card, reveal it, put it into your hand, then shuffle.',
+  'Search your hand, graveyard, and/or library for a creature card and put it onto the battlefield. If you search your library this way, shuffle.',
+  'Exile up to two cards from a graveyard.',
+];
+function lookCards(tag: string): RulesCard[] {
+  return [...LOOKS, ...LOOKS, ...LOOKS].map((text, i) => ({
+    name: tag + 'N9' + String(i).padStart(2, '0'), text, typeLine: 'Sorcery', mainType: 'Sorcery', manaCost: '{G}', colors: ['G'], colorIdentity: ['G'],
+    layout: 'normal', side: 'front', isToken: false, related: [],
+  }));
+}
+const lookStats = { reveals: 0, privateReveals: 0, shuffles: 0 };
+
+function runSession(seed: number, looks = false): Failure | null {
+  const cardsOf = (tag: string): RulesCard[] => [...rulesCards(tag), ...(looks ? lookCards(tag) : [])];
+  const deckOf = (tag: string): ReturnType<typeof rulesDeck> => {
+    const d = rulesDeck(tag);
+    return looks ? { ...d, cards: [...d.cards, ...lookCards(tag).map((c) => ({ name: c.name, set: 'RUL', num: '1' }))] } : d;
+  };
   const r = { rng: seedFrom([seed, 4243]) };
   const int = (n: number): number => (n <= 0 ? 0 : nextInt(r, n));
   const chance = (p: number): boolean => int(1000) < p * 1000;
@@ -64,13 +96,13 @@ function runSession(seed: number): Failure | null {
   const actions: string[] = [];
   const seen = new Map<number | null, Set<string>>(viewers.map((v) => [v, new Set<string>()]));
   // A player knows their own decklist: it is what they sent.
-  for (let s = 0; s < seats; s++) for (const c of rulesCards('S' + s)) seen.get(s)!.add(c.name);
+  for (let s = 0; s < seats; s++) for (const c of cardsOf('S' + s)) seen.get(s)!.add(c.name);
   const read = new Map<unknown, number>();
   const conn = (v: number | null) => (v === null ? watcher : peers[v]!);
 
   for (let s = 0; s < seats; s++) {
-    act(room, peers[s]!, { t: 'rulesCards', cards: rulesCards('S' + s), reset: true } as never);
-    act(room, peers[s]!, rulesDeck('S' + s));
+    act(room, peers[s]!, { t: 'rulesCards', cards: cardsOf('S' + s), reset: true } as never);
+    act(room, peers[s]!, deckOf('S' + s));
   }
   act(room, peers[0]!, { t: 'start' });
 
@@ -119,6 +151,11 @@ function runSession(seed: number): Failure | null {
       read.set(p, p.got.length);
       stats.frames += frames.length;
       const text = frames.join('\n');
+      if (looks && v === null) {
+        lookStats.reveals += text.split('"k":"reveal","to":"all"').length - 1;
+        lookStats.shuffles += text.split('"k":"shuffle"').length - 1;
+      }
+      if (looks && v !== null) lookStats.privateReveals += text.split('"k":"reveal","to":[').length - 1;
       for (const name of text.match(NAME_PATTERN) ?? []) {
         if (!seen.get(v)!.has(name)) return { seed, step, viewer: v, what: name, actions: actions.slice(-10) };
       }
@@ -240,5 +277,19 @@ describe('no seat or spectator of a rules room is sent a hidden card', () => {
     // The sessions met what they are meant to test.
     for (const [what, n] of Object.entries(stats)) expect(n, what).toBeGreaterThan(SESSIONS);
     expect(stats.turns, 'turns played').toBeGreaterThan(SESSIONS * 3);
+  }, 120_000);
+
+  it('holds with looks, reveals and searches in every deck', () => {
+    const failures: Failure[] = [];
+    for (let seed = 101; seed <= 100 + SESSIONS; seed++) {
+      const f = runSession(seed, true);
+      if (f) failures.push(f);
+    }
+    console.log('rules hidden-information sessions with looks:', JSON.stringify({ sessions: SESSIONS, ...lookStats }));
+    expect(failures.slice(0, 3)).toEqual([]);
+    // The looks did happen: to the table, and in private to one seat.
+    expect(lookStats.reveals).toBeGreaterThan(SESSIONS);
+    expect(lookStats.privateReveals).toBeGreaterThan(SESSIONS);
+    expect(lookStats.shuffles).toBeGreaterThan(SESSIONS);
   }, 120_000);
 });

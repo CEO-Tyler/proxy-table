@@ -1,29 +1,16 @@
 # To do
 
-Open work as of 2026-12-21. Remove an item when it is done; the history is in git.
+Open work as of 2026-12-22. Remove an item when it is done; the history is in git.
 
 ## From playtests (20 and 21 December 2026)
 
 Taken from the group's own notes. Priorities are theirs where they gave one. Causes marked "guess"
 have not been looked into yet.
 
-Bugs in a rules game:
-1. Planeswalkers go straight to the graveyard when they resolve. Guess: they enter without their
-   loyalty counters (CR 306.5b), so the 0-loyalty rule (CR 704.5i) removes them.
-2. "Each other creature you control that's a Fungus or Saproling gets +1/+1" gave a Saproling
-   nothing. The static ability is not applied; check how the line is read.
-3. A Treasure token could not be sacrificed for mana.
-4. A trigger that adds X mana "in any combination of colors", restricted to casting spells and kept
-   until end of turn, gave no mana and did not ask for it to be done by hand.
-5. Once in the attack step, the fix tool cannot take the game back to an earlier step. A fix must
-   always be able to.
-6. A token made by a real Magic card (a 3/3 Beast) was drawn by the app instead of using the
-   token's own picture from the card database.
-
 Bugs when watching:
-7. Playmats do not update live for a watcher.
-8. A watcher sees their own playmat instead of the watched player's.
-9. Opening the watched player's graveyard or exile labels the window as "yours".
+7. A watcher is sent no playmats at all, in either kind of room: `RoomPlaymats.tell` sends to
+   seats only, and `server.ts` drops a spectator's `playmat` message, so a watcher never
+   subscribes. A server change.
 
 Wanted, in the group's order:
 10. Very high: a bell button to ding another player.
@@ -45,15 +32,41 @@ It is advice only and does not yet run for a free table.
 State and design are in `docs/RULES-ENGINE.md`; what the text reader cannot read yet is counted in
 `packages/rules/src/text/gaps.ts`.
 
-- Needs a playtest by people. Only scripted browser games have been played.
-- Not built: crew, cascade, storm, kicker, convoke, copying spells, extra turns and combats, casting
-  without paying a mana cost (suspend-style cards), state triggers, "becomes a ..." and "loses all
-  abilities" effects, monarch, dice, control exchange, enchant player. Each resolves by hand.
+- Needs a playtest by people. Scripted browser games with the real decks were played on
+  22 December; what they found and is still open is in the next list.
+- Coverage work is on `feature/engine-coverage`; the plan and its measurements are kept outside the
+  repo by whoever runs it. Not built yet: convoke, phasing, cloak, meld. Each resolves by hand.
+  (Built: the monarch, the city's blessing and ascend, emblems, Auras on players, and state
+  triggers whose effect takes their own source away; any other state trigger resolves by hand.)
 - Simplified on purpose (see the stage notes in the design doc): dependencies between continuous
-  effects (CR 613.8), choosing between replacement effects (616.1), prevention shields (615),
-  distinct targets (601.2c), sagas (714.4), "choose another player" read as "choose an opponent".
-- Prompt kinds never seen in a real browser: divide, replacement, choosePlayer, chooseColor,
-  chooseNumber, chooseType, legend, confirmReading. Unit tests cover them.
+  effects (CR 613.8), distinct targets (601.2c), sagas (714.4), "choose another player" read as
+  "choose an opponent".
+- Prompt kinds never seen in a real browser: divide, chooseColor, chooseType, confirmReading.
+  Unit tests cover them.
+
+Found in the scripted games of 22 December, still open:
+1. A static ability written on the same line as a trigger ("As long as ~ has seven or more
+   counters, it can't be blocked ...") is asked by hand each time the trigger resolves and never
+   enforced. The card file has two abilities on one line; the reader could split them.
+2. "As ~ enters, choose an opponent. ~ enters under their control" is unread and nothing is asked:
+   the permanent silently enters under its owner (CR 614.12).
+3. "As this land enters, choose a color" is never asked, and its "add one mana of the chosen
+   color" goes on the stack as a by-hand step (CR 605.3: a mana ability does not use the stack).
+4. "Counter target spell. Its controller loses life equal to its mana value": the counter works,
+   the amount is asked by hand although the card reads as understood (CR 608.2h).
+5. "You may pay {1}. If you do, ..." may still carry out the rest without the payment; the gate
+   added for discards and sacrifices does not cover payments (CR 118.12). Check and close.
+6. A creature exiled automatically whose return is by hand stays in exile until someone uses a
+   fix. Honest, but easy to miss: say so in the prompt.
+7. "This spell can't be countered" on a conditional line is asked as a by-hand step at resolution.
+8. Card files with hard line breaks inside a sentence leave triggers that never fire.
+9. Wording: yes/no prompts say "You may: move a card" where they should quote the card; a trigger
+   removed for having no target logs "An ability triggers." with no source; a delayed return
+   shows source "?"; the lose confirmation says "Seat 2" (`effects/gameEnd.ts`).
+10. The modes prompt offers modes with no legal target and refuses only after Confirm.
+11. A rules room refuses to start with one player while the waiting room suggests it can.
+12. A rules game has no token menu ("More" holds dice, coin and concede only); tokens come from
+    the fix window.
 - A long random run once reported "newId: the generator keeps repeating itself" while casting
   (seed 144 of a 300-game scan, before the last fixes). Not reproduced since; not explained.
 - Client: after a whole-library look fix the search panel returns on every library change until a

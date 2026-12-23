@@ -2,6 +2,7 @@
 // summoning sickness) as badges, the glow for what can be played or picked, a click that does the
 // card's action, and the right-click menu with its actions and fixes (for any card, anyone's).
 import type { CardView, Zone } from '@proxytable/shared';
+import { chosenWords } from '@proxytable/rules';
 import type { Action, ActionHint, ObjectView } from '@proxytable/rules';
 import { pileOf } from '../cards.js';
 import { h } from '../dom.js';
@@ -20,7 +21,8 @@ export function hintLabel(hint: ActionHint): string {
     case 'cast':
       return a.face === 'back' ? 'Cast (back face)' : 'Cast';
     case 'activate':
-      return 'Activate: ' + hint.label;
+      // Suspending a card is no activation (a special action, CR 702.62a): the engine's own words say it.
+      return /^Suspend \d/.test(hint.label) ? hint.label : 'Activate: ' + hint.label;
     case 'manaAbility':
       return 'Mana: ' + hint.label;
     default:
@@ -50,6 +52,11 @@ export function ptShown(rules: RulesController, obj: ObjectView): boolean {
   return printedPt(rules, obj) !== pt[0] + '/' + pt[1];
 }
 
+/** What was chosen for a permanent as it entered ("choose a color"), in words for its badge; null when nothing was. */
+export function chosenLabel(obj: Pick<ObjectView, 'chosen'>, who: (seat: number) => string): string | null {
+  return obj.chosen && Object.keys(obj.chosen).length > 0 ? 'chose ' + chosenWords(obj.chosen, who) : null;
+}
+
 /** The engine's facts about a card as small labels. */
 export function rulesBadges(rules: RulesController, card: CardView, zone: Zone): HTMLElement[] {
   const obj = rules.object(card.iid);
@@ -70,6 +77,8 @@ export function rulesBadges(rules: RulesController, card: CardView, zone: Zone):
     const blocks = asked.k === 'blockers' ? (draft.blocks.get(id) ?? []) : [];
     if (blocks.length > 0) out.push(h('span.badge.r-block.planned', { title: 'Will block when you confirm' }, '🛡 ' + blocks.map((a) => objName(names, a)).join(', ')));
   }
+  // A card in exile that a permanent exiled and still speaks of ("until it leaves the battlefield", "exiled with it"), face down or not.
+  if (obj?.exiledWith !== undefined) out.push(h('span.badge.r-exiled-with', { title: 'Exiled with ' + objName(names, obj.exiledWith) }, 'with ' + objName(names, obj.exiledWith)));
   if (!obj || !r) return out;
   if (zone === 'battlefield') {
     if (r.pt && isCreature(obj) && !obj.faceDown && ptShown(rules, obj)) {
@@ -82,6 +91,9 @@ export function rulesBadges(rules: RulesController, card: CardView, zone: Zone):
     if (r.attacking) out.push(h('span.badge.r-attack', { title: 'Attacking' }, '⚔ ' + targetName(names, r.attacking)));
     if (r.blocking.length > 0) out.push(h('span.badge.r-block', { title: 'Blocking' }, '🛡 ' + r.blocking.map((id) => objName(names, id)).join(', ')));
     if (r.attachedTo) out.push(h('span.badge.r-attached', { title: 'Attached' }, 'on ' + targetName(names, r.attachedTo)));
+    // CR 614.12: what was chosen for it as it entered is public.
+    const chose = chosenLabel(obj, (s) => seatName(names, s));
+    if (chose !== null) out.push(h('span.badge.r-chosen', { title: 'Chosen as it entered the battlefield (the fix tool can change it)' }, chose));
     if (r.partial) out.push(h('span.badge.r-check', { title: 'Two effects may depend on each other: check this card' }, 'check'));
   }
   return out;
@@ -255,6 +267,14 @@ export function playerMenu(ui: Ui, seat: number): MenuEntry[] {
     { separator: true },
     { label: 'Give them priority', action: () => void fix({ op: 'setPriority', seat }) },
     { label: 'Make it their turn…', action: () => void openFixPanel(rules, { kind: 'setStep', values: { active: seat, step: 'main1' } }) },
+  );
+  // The monarch, the city's blessing and emblems (CR 726, 702.131, 114): given and taken by hand.
+  entries.push(
+    { separator: true },
+    p.monarch ? { label: 'No longer the monarch', action: () => void fix({ op: 'monarch', seat: null }) } : { label: 'Make them the monarch', action: () => void fix({ op: 'monarch', seat }) },
+    { label: p.blessing ? "Take the city's blessing away" : "Give the city's blessing", action: () => void fix({ op: 'blessing', seat, has: !p.blessing }) },
+    { label: 'Give an emblem…', action: () => void openFixPanel(rules, { kind: 'emblem', values: { seat } }) },
+    ...(p.emblems ?? []).map((e) => ({ label: 'Remove emblem: ' + e.text.join(' ').slice(0, 60), action: () => void fix({ op: 'removeEmblem', obj: e.id }) })),
   );
   const away = ui.view.players.find((x) => x.seat === seat)?.connected === false;
   if (away && view.waiting.some((w) => w.seat === seat)) entries.push({ label: 'Answer for them (they are away)', action: () => void rules.actFor(seat) });

@@ -5,13 +5,15 @@
 // can see it, "a face-down card" when it is face down, and "a card" otherwise. It only ever
 // describes public events (events.visibleTo(event, null)); an event only some seats may know
 // about has no line at all.
+import { chosenWords, hasChoice, readChosen } from './chosen.js';
+import { emblemText } from './emblems.js';
 import type { FixOp } from './actions.js';
 import type { LogModule } from './contracts.js';
 import type { EventOf, GameEvent } from './events.js';
 import { visibleTo } from './events.js';
 import type { CardLibrary } from './library.js';
 import { findDef, printedName } from './library.js';
-import type { GameState, LossReason, ObjId, Seat, Step, Target, ZoneName } from './state.js';
+import type { GameObject, GameState, LossReason, ObjId, Seat, Step, Target, ZoneName } from './state.js';
 import { findObject } from './state.js';
 import { canSee, knownSource } from './view.js';
 
@@ -99,7 +101,8 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
           return name + ' moves from ' + zone(e.from, e.seat) + ' to ' + zone(e.to, e.seat) + (e.new === null ? ' and ceases to exist' : '') + '.';
       }
     }
-    case 'created': return who(e.controller) + ' creates ' + obj(e.obj) + '.';
+    // On the stack: a copy of a spell (CR 707.10), which is not cast.
+    case 'created': return e.zone === 'stack' ? who(e.controller) + ' copies ' + obj(e.obj) + '.' : who(e.controller) + ' creates ' + obj(e.obj) + '.';
     case 'cast': return who(e.controller) + ' casts ' + obj(e.obj) + '.';
     case 'activate': return who(e.controller) + ' activates ' + obj(e.obj) + '.';
     case 'trigger': return capital(obj(e.obj)) + ' triggers.';
@@ -123,6 +126,7 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
     case 'mana': return e.added.length === 0 ? null : who(e.seat) + ' adds ' + e.added.map((m) => (m.startsWith('{') ? m : '{' + m + '}')).join('') + '.';
     case 'attack': return capital(obj(e.obj)) + ' attacks ' + target(e.target) + '.';
     case 'block': return capital(obj(e.obj)) + ' blocks ' + obj(e.attacker) + '.';
+    case 'prevented': return e.n + ' damage to ' + target(e.to) + ' is prevented.';
     case 'attach': return e.to === null ? capital(obj(e.obj)) + ' becomes unattached.' : capital(obj(e.obj)) + ' is attached to ' + target(e.to) + '.';
     case 'control': return who(e.to) + ' gains control of ' + obj(e.obj) + ' from ' + who(e.from) + '.';
     case 'step': return 'Turn ' + e.turn + ' (' + who(e.active) + '): ' + STEP_NAMES[e.step] + '.';
@@ -137,6 +141,12 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
       return e.winners.map(who).join(' and ') + (e.winners.length === 1 ? ' wins' : ' win') + ' the game.';
     case 'shuffle': return who(e.seat) + ' shuffles their library.';
     case 'chosen': return who(e.seat) + ' chooses ' + (e.player === e.seat ? 'themself' : who(e.player)) + '.';
+    case 'roll': return who(e.seat) + ' rolls a d' + e.sides + ': ' + e.result + '.';
+    case 'random':
+      if (e.what === 'discard') return who(e.seat) + ' discards ' + count(e.n ?? 1, 'card') + ' at random.';
+      return 'Chosen at random' + (e.obj === null ? '' : ' for ' + obj(e.obj)) + ': ' + (e.text ?? 'a mode') + '.';
+    case 'choice': return who(e.seat) + ' chooses ' + e.text + '.';
+    case 'divided': return capital(obj(e.obj)) + ' is divided: ' + e.among.map((t, i) => (e.amounts[i] ?? 0) + ' to ' + target(t)).join(', ') + '.';
     case 'coin': return who(e.seat) + ' flips a coin and ' + (e.won ? 'wins' : 'loses') + ' the flip.';
     case 'reveal': {
       const what = e.to === 'all' ? e.objs.map(obj).join(', ') : count(e.objs.length, 'card');
@@ -145,6 +155,14 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
     case 'target': return e.targets.length === 0 ? null : capital(obj(e.obj)) + ' targets ' + e.targets.map(target).join(', ') + '.';
     case 'transform': return capital(obj(e.obj)) + ' transforms.';
     case 'loop': return 'The engine stopped a loop: fix the board by hand, or end the game.';
+    // A note written by the engine knows a player only as "Seat 2": the table reads the name.
+    case 'designation':
+      if (e.as === 'monarch') return e.seat === null ? 'There is no monarch any more.' : who(e.seat) + ' becomes the monarch.';
+      return e.seat === null ? (e.from === undefined ? null : who(e.from) + " no longer has the city's blessing.") : who(e.seat) + " gets the city's blessing for the rest of the game.";
+    case 'note': return e.text.replace(/\bSeat (\d+)\b/g, (seat: string, n: string) => names[Number(n) - 1] ?? seat);
+    case 'noEffect': return capital(obj(e.obj)) + ' changes nothing as it resolves. If it should have, use a fix.';
+    case 'requirement': return capital(obj(e.obj)) + (e.what === 'attack' ? ' had to attack' : ' had to block') + ' if able and was left out. The game did not check whether it could have: use a fix if it should be in combat.';
+    case 'becameBlocked': return capital(obj(e.obj)) + ' becomes blocked.';
     case 'fix': return who(e.seat) + ' fixes the game: ' + fixText(state, lib, e.op, who, obj, target) + '.';
   }
 };
@@ -160,6 +178,7 @@ function fixText(state: GameState, lib: CardLibrary, op: FixOp, who: (s: Seat) =
     case 'tap': return (op.tapped ? 'taps ' : 'untaps ') + obj(op.obj);
     case 'counters': return (op.delta >= 0 ? 'puts ' : 'removes ') + count(Math.abs(op.delta), op.kind + ' counter') + (op.delta >= 0 ? ' on ' : ' from ') + target(op.on);
     case 'damage': return 'sets the damage on ' + obj(op.obj) + ' to ' + op.set;
+    case 'choice': return hasChoice(readChosen(op.chosen)) ? 'sets what was chosen for ' + obj(op.obj) + ' to ' + chosenWords(readChosen(op.chosen), who) : 'clears what was chosen for ' + obj(op.obj);
     case 'pt': return (op.mode === 'add' ? 'gives ' + obj(op.obj) + ' ' + signed(op.power) + '/' + signed(op.toughness) : 'makes ' + obj(op.obj) + ' ' + op.power + '/' + op.toughness) + until(op.until);
     case 'keyword': return (op.grant ? 'gives ' + obj(op.obj) + ' ' : 'takes ' + op.kw + ' from ' + obj(op.obj)) + (op.grant ? op.kw : '') + until(op.until);
     case 'control': return 'gives ' + who(op.to) + ' control of ' + obj(op.obj) + until(op.until);
@@ -182,7 +201,12 @@ function fixText(state: GameState, lib: CardLibrary, op: FixOp, who: (s: Seat) =
     case 'look': return 'looks at the top ' + count(op.n, 'card') + ' of ' + who(op.seat) + "'s library";
     case 'setStep': return 'moves the game to the ' + STEP_NAMES[op.step] + (op.active === null ? '' : ' of ' + who(op.active) + "'s turn");
     case 'setPriority': return op.seat === null ? 'takes priority from everyone' : 'gives ' + who(op.seat) + ' priority';
+    case 'monarch': return op.seat === null ? 'says nobody is the monarch' : 'makes ' + who(op.seat) + ' the monarch';
+    case 'blessing': return (op.has ? 'gives ' + who(op.seat) : 'takes from ' + who(op.seat)) + " the city's blessing";
+    case 'emblem': return 'gives ' + who(op.seat) + ' an emblem: ' + op.text;
+    case 'removeEmblem': return 'removes an emblem' + (state.objects[op.obj] ? ' of ' + who((state.objects[op.obj] as GameObject).owner) + ': ' + emblemText(state.objects[op.obj] as GameObject).join(' ') : '');
     case 'reaskPrompt': return 'asks the waiting question again';
+    case 'undoVerdict': return 'takes back the win or loss an effect gave: the question is open again';
     case 'endGame': return op.winners.length === 0 ? 'ends the game in a draw' : 'ends the game: ' + op.winners.map(who).join(' and ') + (op.winners.length === 1 ? ' wins' : ' win');
   }
 }

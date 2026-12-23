@@ -1,0 +1,50 @@
+// A static change of power and toughness by an amount the game works out (CR 613.4c, 611.3a):
+// "Enchanted creature gets +X/+X, where X is the greatest power among creature cards in your
+// graveyard". static.ts lists it among the static abilities.
+//
+// Only amounts statics.ts can work out without running the layers are read (it counts from
+// copiable values): anything else would be a static ability that silently does nothing.
+import type { ObjectFilter, Quantity, StaticIR } from '../../ir.js';
+import type { P } from './kit.js';
+import { map, seq, tok, word } from './kit.js';
+import { whereX } from './quantity.js';
+import { affected } from './static.js';
+import type { StaticRead } from './static.js';
+
+/** "+X/+X", "+X/+0", "-X/-X": 'X', '-X' or a number for each side; at least one X. */
+const xChange: P<[string | number, string | number]> = tok((tk) => {
+  if (tk.k !== 'pt') return null;
+  const side = (s: string): string | number | null => (s === '+X' ? 'X' : s === '-X' ? '-X' : /^[+-]\d+$/.test(s) ? Number(s) + 0 : null);
+  const p = side(tk.p);
+  const t = side(tk.t);
+  return p === null || t === null || (typeof p === 'number' && typeof t === 'number') ? null : [p, t];
+});
+
+/** The filter fields statics.ts judges from copiable values and the permanents themselves (statics.ts matchesPrinted); power and toughness there are the printed ones, so they are left out. */
+const PRINTED: ReadonlySet<string> = new Set([
+  'types', 'allTypes', 'subtypes', 'allSubtypes', 'supertypes', 'colors', 'colorless', 'controller', 'tapped', 'other', 'nameIsSelf', 'token', 'name',
+  'keyword', 'zone', 'not', 'counters', 'damaged', 'colorCount', 'attached', 'anyOf',
+]);
+const printed = (f: ObjectFilter): boolean =>
+  Object.keys(f).every((k) => PRINTED.has(k)) && (f.not === undefined || printed(f.not)) && (f.anyOf ?? []).every(printed) && f.controller !== 'defendingPlayer';
+
+/** Whether statics.ts works the amount out by itself (statics.ts quantityPrinted). */
+export function staticAmount(q: Quantity): boolean {
+  if (typeof q === 'number') return true;
+  if ('count' in q) return (q.count.zone === undefined || q.count.zone === 'battlefield') && printed(q.count);
+  if ('total' in q) return (q.of.zone === 'graveyard' || q.of.zone === 'hand') && q.of.controller === 'you' && printed(Object.fromEntries(Object.entries(q.of).filter(([k]) => k !== 'power' && k !== 'toughness' && k !== 'manaValue')) as ObjectFilter) && !q.of.counters && !q.of.damaged && !q.of.attached;
+  if ('cards' in q) return q.of === 'you';
+  if ('lifeOf' in q) return q.lifeOf === 'you';
+  if ('countersOn' in q) return q.countersOn.t === 'self';
+  if ('happened' in q) return true;
+  if ('times' in q) return staticAmount(q.of);
+  if ('minus' in q) return staticAmount(q.minus[0]) && staticAmount(q.minus[1]);
+  return false;
+}
+
+export const xPump: P<StaticRead> = (t, i, c) => map(seq(affected, word('get', 'gets'), xChange, whereX), ([who, , [p, tg], x]): StaticRead | null => {
+  if (!staticAmount(x)) return null;
+  const side = (s: string | number): Quantity => (s === 'X' ? x : s === '-X' ? { times: -1, of: x } : s as number);
+  const mod: StaticIR = { layer: '7c', affected: who, modify: { k: 'addPT', power: side(p), toughness: side(tg) } };
+  return { mods: [mod] };
+})(t, i, c);

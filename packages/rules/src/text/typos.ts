@@ -31,6 +31,12 @@ export const TYPOS: readonly TypoRule[] = [
   w('begining', 'beginning'), w('cannot', "can't"), w('can´t', "can't"), w('cant', "can't"), w('doesnt', "doesn't"),
   w('dont', "don't"), w('doeant', "doesn't"), w('its controllers', "its controller's"), w('whenver', 'whenever'), w('wheneve', 'whenever'), w('ypu', 'you'), w('controler', 'controller'),
   w('an an additional cost', 'as an additional cost'), w('creautre', 'creature'), w('creatue', 'creature'), w('equiped', 'equipped'), w('abilites', 'abilities'),
+  w('all-abilities', 'all abilities'),
+  re('\\breturn (it|them|that card|those cards) onto the battlefield\\b', 'return $1 to the battlefield', 'wording'),
+  // "loose haste" for "lose haste": only before what can be lost, since "loose" is a word of its own (and in card names).
+  re('\\bloose(s?)\\s+(?=(?:all abilities|flying|haste|trample|vigilance|reach|defender|hexproof|indestructible|deathtouch|lifelink|menace|first strike|double strike)\\b)', 'lose$1 ', 'spelling'),
+  // "Creatures with haste, lose haste.": a comma between the subject and what is said of it.
+  re('^((?:other |all )?(?:creatures|permanents)(?: you control| your opponents control)?(?: with [a-z ]{1,25})?),\\s+(?=loses?\\b)', '$1 ', 'stray comma'),
   w('under you control', 'under your control'), w("control's", 'controls'), w('cast and instant', 'cast an instant'),
   w('put it into play', 'put it onto the battlefield', 'old wording'), w('put them into play', 'put them onto the battlefield', 'old wording'),
   re('\\btop (two|three|four|five|six|seven|eight|nine|ten|\\d+) card of\\b', 'top $1 cards of', 'spelling'),
@@ -67,8 +73,11 @@ export const TYPOS: readonly TypoRule[] = [
   re('^(\\{[^}]+\\}(?:\\s*,\\s*\\{[^}]+\\})*)\\s*:\\s*for\\s*(?=\\{)', '$1: Add ', 'loose wording'),
   re('^tap ~ for\\s*(?=\\{)', '{T}: Add ', 'loose wording'),
   re('^tap\\s*:', '{T}:', 'loose wording'),
-  // Trigger commas left out: "When ~ enters draw a card." (CR 603.1 templating).
-  re('^((?:when|whenever) ~ (?:enters|attacks|dies|blocks))\\s+(?!,|or\\b|and\\b|the\\b|under\\b|tapped\\b|with\\b|alone\\b)(?=[a-z~])', '$1, ', 'missing comma'),
+  // "You may create a Treasure token every time enchanted player draws a card from their library.": the event last (CR 603.1 puts it first; a card is always drawn from a library, CR 121.1).
+  re('^(you may [^.,:"]+?) every time ([^.,:"]+? draws a card)(?: from (?:their|his or her|your) library)?\\.?$', 'Whenever $2, $1.', 'loose wording'),
+  // Trigger commas left out: "When ~ enters draw a card." (CR 603.1 templating). Not before "a" after
+  // "blocks": "Whenever ~ blocks a creature, ..." has its comma further on (CR 509.3b).
+  re('^((?:when|whenever) ~ (?:enters|attacks|dies|blocks))\\s+(?!,|or\\b|and\\b|the\\b|under\\b|tapped\\b|with\\b|alone\\b|(?<=blocks\\s+)an?\\b)(?=[a-z~])', '$1, ', 'missing comma'),
   re('^(at the beginning of (?:your|each) (?:upkeep|end step))\\s+(?!,)(?=[a-z~])', '$1, ', 'missing comma'),
-  re('^((?:when|whenever) ~ deals combat damage to a player)\\s+(?!,)(?=[a-z~])', '$1, ', 'missing comma'),
+  re('^((?:when|whenever) ~ deals combat damage to a player)\\s+(?!,|or\\b)(?=[a-z~])', '$1, ', 'missing comma'),
 ];

@@ -5,9 +5,11 @@
 // abilities whose effect is empty. Everything else becomes the 'resolveByHand' prompt of docs
 // section 2.6: the controller does what the text says with fixes, then answers Done.
 import { ask, makePrompt, pushTask, takeAnswer } from './agenda.js';
+import { ascendAsResolving } from './blessing.js';
 import { abandonCast, isLegalTarget, effectSteps, isPermanentSpell, targetReqs } from './casting.js';
-import { fullyAutomatic, runEffects } from './effects.js';
-import { condition } from './triggers.js';
+import { fingerprint, fullyAutomatic, runEffects } from './effects.js';
+import { condition, itOf } from './triggers.js';
+import { noteResolving } from './turnFacts.js';
 import { chars } from './characteristics.js';
 import type { StackModule } from './contracts.js';
 import { emit } from './events.js';
@@ -16,6 +18,9 @@ import { givePriority } from './priority.js';
 import type { GameObject, GameState, MoveCause, ObjId, TaskOf } from './state.js';
 import { findObject, getObject, makeMoveRequest, stackTop } from './state.js';
 import * as zones from './zones.js';
+import { markKicked, wasKicked } from './kicker.js';
+import { copyBecomesToken } from './copies.js';
+import { SUSPEND_TAG, hasteFromSuspend } from './suspend.js';
 
 export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
   // CR 608.2c-m: the instructions are carried out by effects.ts, which keeps its own place.
@@ -34,7 +39,11 @@ export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
       if (obj && obj.zone === 'stack') return go(apply ? 'effects' : 'byHand');
     } else {
       takeAnswer(state, 'resolveByHand');
-      if (obj && obj.zone === 'stack') return go('finish');
+      if (obj && obj.zone === 'stack') {
+        // Done pressed with the game as it was: said in the log (events.ts 'noEffect').
+        if (typeof t.memo.mark === 'number' && t.memo.mark === fingerprint(state, obj.id) && !isPermanentSpell(chars(state, lib, obj.id))) emit(state, 'public', { k: 'noEffect', obj: obj.id });
+        return go('finish');
+      }
     }
   }
   if (!obj || obj.zone !== 'stack' || obj.stack === null) {
@@ -54,7 +63,11 @@ export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
       }
       // CR 603.4: an intervening "if" is checked again; when it is false the ability does nothing.
       if (st.ability?.kind === 'triggered' && st.ability.ifCond
-        && condition(state, lib, st.ability.ifCond, { controller: obj.controller, source: st.source, lki: st.sourceLki }) === false) return go('finish');
+        && condition(state, lib, st.ability.ifCond, { controller: obj.controller, source: st.source, lki: st.sourceLki, it: itOf(state, lib, st.bindings), ...(st.bindings.defender && 'player' in st.bindings.defender ? { defender: st.bindings.defender.player } : {}) }) === false) return go('finish');
+      // "if this is the second time this ability has resolved this turn": counted as it starts to resolve (turnFacts.ts).
+      noteResolving(state, st);
+      // CR 702.131a: a spell with ascend looks as it resolves.
+      ascendAsResolving(state, lib, obj);
       const steps = effectSteps(state, lib, obj);
       // What nobody read is resolved by hand as a whole: a stack item made by hand, an ability
       // without data, text the compiler understood nothing of (docs section 2.6).
@@ -85,7 +98,7 @@ export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
         body: { k: 'resolveByHand', obj: obj.id, text: st.text },
         default: { k: 'resolveByHand', done: true },
       });
-      ask(state, prompt, { ...t, stage: 1 });
+      ask(state, prompt, { ...t, stage: 1, memo: { ...t.memo, mark: fingerprint(state, obj.id) } });
       return;
     }
     case 'finish':
@@ -114,7 +127,9 @@ function allTargetsIllegal(state: GameState, lib: CardLibrary, obj: GameObject):
 /** The last part of resolving (CR 608.2n, 608.3): where the object goes. */
 function leaveStackResolved(state: GameState, lib: CardLibrary, obj: GameObject): void {
   const id = obj.id;
-  if (obj.kind === 'ability') {
+  if (copyBecomesToken(state, lib, obj)) {
+    // CR 707.10f, 608.3f: a copy of a permanent spell became a token (copies.ts).
+  } else if (obj.kind === 'ability') {
     // CR 608.2n: an ability is removed from the stack and ceases to exist (zones deletes it whatever the zone named).
     zones.moveObject(state, lib, makeMoveRequest(id, 'graveyard', 'resolve'));
   } else if (isPermanentSpell(chars(state, lib, id))) {
@@ -123,10 +138,19 @@ function leaveStackResolved(state: GameState, lib: CardLibrary, obj: GameObject)
     const d = chars(state, lib, id);
     const target = d.subtypes.includes('Aura') ? obj.stack?.targets[0]?.[0] ?? null : null;
     const face = obj.face;
+    const kicked = wasKicked(obj);
+    const escaped = obj.stack?.way?.tag === 'escape';
+    const suspended = obj.stack?.way?.tag === SUSPEND_TAG && d.types.includes('creature');
     const moved = zones.moveObject(state, lib, makeMoveRequest(id, 'battlefield', 'resolve', { controller: obj.controller, attachTo: target }));
     const now = moved.k === 'moved' && moved.obj !== null ? findObject(state, moved.obj) : undefined;
     // CR 712.10: it enters with the face up that was up on the stack.
     if (now && face === 'back') now.face = face;
+    // CR 702.33e: the permanent's own abilities may ask whether it was kicked.
+    if (now && kicked) markKicked(now);
+    // CR 702.138c: a permanent "escaped" if the spell it was had been cast for its escape cost.
+    if (now && escaped && !(now.designations ?? []).includes('escaped')) now.designations = [...(now.designations ?? []), 'escaped'];
+    // CR 702.62a: a creature cast by suspend's last ability has haste (suspend.ts).
+    if (now && suspended) hasteFromSuspend(state, now);
     if (now && now.attachedTo) emit(state, 'public', { k: 'attach', obj: now.id, to: { ...now.attachedTo } });
   } else {
     // CR 608.2n: an instant or sorcery is put into its owner's graveyard; CR 702.34a: one cast
@@ -150,7 +174,10 @@ export const removeFromStack: StackModule['removeFromStack'] = (state, lib, id, 
 
 /** CR 702.34a: the spell was cast from a graveyard by its flashback ability. */
 function flashedBack(state: GameState, lib: CardLibrary, obj: GameObject): boolean {
-  return obj.kind === 'card' && obj.stack?.kind === 'spell' && obj.stack.castFrom === 'graveyard' && chars(state, lib, obj.id).keywords.includes('flashback');
+  if (obj.kind !== 'card' || obj.stack?.kind !== 'spell') return false;
+  // The way it was cast says (castWays.ts): a card with flashback cast from a graveyard some other way is not exiled.
+  if (obj.stack.way !== undefined) return obj.stack.way.tag === 'flashback';
+  return obj.stack.castFrom === 'graveyard' && chars(state, lib, obj.id).keywords.includes('flashback');
 }
 
 /** Drops the work still queued for a stack object that is being taken away while it is cast. */

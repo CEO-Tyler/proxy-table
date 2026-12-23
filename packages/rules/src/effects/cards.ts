@@ -1,0 +1,328 @@
+// Drawing, discarding, milling, looking at and searching a library (CR 121, 701.9, 701.13, 701.16,
+// 701.22-701.25).
+import { insteadOfScry } from './replace.js';
+import { makePrompt } from '../agenda.js';
+import { allChars } from '../characteristics.js';
+import type { StepIR } from '../ir.js';
+import { matchBody } from '../layers.js';
+import type { Answer, Prompt } from '../prompts.js';
+import type { MoveRequest, ObjId, Seat, ZoneName } from '../state.js';
+import { emit } from '../events.js';
+import { nextInt } from '../rng.js';
+import { drawCards, searchForbidden } from '../playerRules.js';
+import { findObject, getObject, zoneList } from '../state.js';
+import * as zones from '../zones.js';
+import type { Out, Run, StepOf } from './context.js';
+import { MANUAL, addRule, askFor, chosenOf, moveAll, players, quantity, showTo, sourceDerived, topOf, whole } from './context.js';
+import { moveNoted } from './results.js';
+import { randomizeBottom } from './looks.js';
+import { grantCast } from '../castWays.js';
+
+export function draw(run: Run, step: StepOf<'draw'>): Out {
+  const { state, lib } = run;
+  const n = whole(quantity(run, step.n));
+  if (n === null) return MANUAL('Draw the cards (the engine could not work out how many).');
+  for (const seat of players(run, step.who, step.whoRef)) drawCards(state, lib, seat, n);   // as far as the rules in force allow (CR 121.3)
+  return 'next';
+}
+
+export function mill(run: Run, step: StepOf<'mill'>): Out {
+  const { state, memo } = run;
+  const n = whole(quantity(run, step.n));
+  if (n === null) return MANUAL('Mill the cards (the engine could not work out how many).');
+  // CR 701.13a.
+  // One instruction, whoever mills (CR 608.2c): "the cards milled this way" are all of them.
+  memo.them = moveNoted(run, 'milled', players(run, step.who, step.whoRef).flatMap((seat) => topOf(state, seat, n)), 'graveyard', 'mill');
+  return 'next';
+}
+
+export function shuffle(run: Run, step: StepOf<'shuffle'>): Out {
+  const { state, lib } = run;
+  for (const seat of players(run, step.who)) zones.shuffleLibrary(state, lib, seat);
+  return 'next';
+}
+
+export function impulse(run: Run, step: StepOf<'impulse'>): Out {
+  const { state, memo } = run;
+  const n = whole(quantity(run, step.n));
+  const seat = players(run, step.who)[0];
+  if (n === null || seat === undefined) return MANUAL('Exile the cards from the top of the library; they may be played for the time the card says.');
+  const moved = moveAll(run, topOf(state, seat, n), 'exile', 'effect');
+  // What the permission says beyond "play them", and whose ability gave it ("a spell cast this way"): castWays.ts.
+  grantCast(state, moved, seat, step.dur, { ...(step.free ? { free: true as const } : {}), ...(step.less ? { less: step.less } : {}), ...(run.self !== null ? { source: run.self } : {}) });
+  memo.them = moved;
+  return 'next';
+}
+
+// --- discard, scry, surveil ------------------------------------------------------------------
+
+export type CountStep = Extract<StepIR, { op: 'draw' | 'discard' | 'mill' | 'scry' | 'surveil' }>;
+
+export function discard(run: Run, step: CountStep, answers: Answer[] | null): Out {
+  const { state, memo } = run;
+  const n = whole(quantity(run, step.n));
+  if (n === null) return MANUAL('Discard the cards (the engine could not work out how many).');
+  const seats = players(run, step.who, step.whoRef);
+  // "Discard a black card": only the cards of the hand that fit.
+  const only = step.op === 'discard' ? step.filter : undefined;
+  const handOf = (seat: Seat): ObjId[] => (only === undefined ? [...zoneList(state, 'hand', seat)]
+    : allChars(state, run.lib, 'hand').filter((d) => d.owner === seat && matchBody(state, { ...only, controller: 'any' }, d, seat, run.self)).map((d) => d.id));
+  if (step.op === 'discard' && step.random) {
+    // CR 701.9b: at random. The generator picks among the cards that could be discarded; the
+    // cards are seen only as they reach the graveyard, like any discard.
+    const all: ObjId[] = [];
+    for (const seat of seats) {
+      const hand = handOf(seat);
+      const take = Math.min(n, hand.length);
+      if (take === 0) continue;
+      emit(state, 'public', { k: 'random', seat, what: 'discard', obj: run.obj.id, n: take });
+      for (let k = 0; k < take; k++) all.push(...hand.splice(nextInt(state, hand.length), 1));
+    }
+    memo.them = moveNoted(run, 'discarded', all, 'graveyard', 'discard');
+    return 'next';
+  }
+  if (!answers) {
+    // CR 701.9a, 101.4a: each player chooses in secret, all at once.
+    const prompts: Prompt[] = [];
+    const asked: Seat[] = [];
+    for (const seat of seats) {
+      const hand = handOf(seat);
+      if (hand.length <= n || n === 0) continue;
+      asked.push(seat);
+      prompts.push(makePrompt(state, {
+        seat, title: 'choosing what to discard', private: true,
+        body: { k: 'chooseObjects', from: hand, min: n, max: n, text: 'Discard ' + (n === 1 ? 'a card' : n + ' cards') + '.' },
+        default: { k: 'chooseObjects', objs: hand.slice(0, n) },
+      }));
+    }
+    if (prompts.length > 0) {
+      memo.scr = asked;
+      return askFor(run, prompts, 'parallel');
+    }
+  }
+  const asked = Array.isArray(memo.scr) ? (memo.scr as Seat[]) : [];
+  const all: ObjId[] = [];
+  for (const seat of seats) {
+    const hand = handOf(seat);
+    const k = asked.indexOf(seat);
+    let chosen = k >= 0 ? chosenOf(answers, k).filter((id) => hand.includes(id)) : [];
+    chosen = [...new Set(chosen)];
+    // A hand no larger than the number, or an answer the board outgrew: from the top of the list.
+    if (chosen.length < Math.min(n, hand.length)) chosen = [...chosen, ...hand.filter((id) => !chosen.includes(id))].slice(0, Math.min(n, hand.length));
+    all.push(...chosen.slice(0, n));
+  }
+  memo.them = moveNoted(run, 'discarded', all, 'graveyard', 'discard');
+  return 'next';
+}
+
+export function scry(run: Run, step: CountStep, answers: Answer[] | null): Out {
+  const { state, memo } = run;
+  const n = whole(quantity(run, step.n));
+  if (n === null) return MANUAL('Look at the cards (the engine could not work out how many).');
+  const seats = players(run, step.who, step.whoRef);
+  // One player at a time (CR 101.4): scr is how many have finished.
+  let done = typeof memo.scr === 'number' ? memo.scr : 0;
+  for (;;) {
+    const seat = seats[done];
+    if (seat === undefined) return 'next';
+    // "If you would scry, instead ..." (CR 614.1a): the scry does not happen for that player.
+    if (step.op === 'scry' && n > 0 && !(answers && answers[0]?.k === 'chooseObjects')) {
+      const other = insteadOfScry(run, seat, answers);
+      if (other === 'asked') { memo.scr = done; return 'asked'; }
+      if (other) { answers = null; done += 1; memo.scr = done; continue; }
+    }
+    const top = topOf(state, seat, n);
+    if (top.length > 0) {
+      if (!answers) {
+        // CR 701.22a, 701.25a: look at them, then choose which leave the top.
+        showTo(state, top, [seat]);
+        memo.scr = done;
+        const where = step.op === 'scry' ? 'on the bottom of your library' : 'into your graveyard';
+        return askFor(run, makePrompt(state, {
+          seat, title: step.op === 'scry' ? 'scrying' : 'surveilling', private: true,
+          body: { k: 'chooseObjects', from: top, min: 0, max: top.length, text: 'Choose the cards to put ' + where + '; the rest stay on top in the same order.' },
+          default: { k: 'chooseObjects', objs: [] },
+        }));
+      }
+      const chosen = [...new Set(chosenOf(answers, 0))].filter((id) => top.includes(id));
+      answers = null;
+      if (step.op === 'scry') moveAll(run, chosen, 'library', 'effect', { pos: 'bottom' });
+      else moveAll(run, chosen, 'graveyard', 'effect');
+    }
+    done += 1;
+    memo.scr = done;
+  }
+}
+
+// --- search, dig -----------------------------------------------------------------------------
+
+/** Where a search looks (StepIR search zones); the library alone when the text names no zone. */
+type SearchZone = 'library' | 'hand' | 'graveyard';
+
+export function search(run: Run, step: Extract<StepIR, { op: 'search' }>, answers: Answer[] | null): Out {
+  const { state, lib, memo } = run;
+  const seat = players(run, step.who)[0];
+  const n = step.anyNumber ? Number.MAX_SAFE_INTEGER : whole(quantity(run, step.n));
+  if (seat === undefined) return 'next';
+  if (n === null) return MANUAL('Search the library (the engine could not work out for how many cards).');
+  const where: SearchZone[] = step.zones ?? ['library'];
+  const other = where.filter((z) => z !== 'library');
+  // The parts of this instruction, in memo.scr: whether the library is searched ("and/or": the
+  // player says), then what was found, then where the cards found go when they go to two places.
+  const scr: { lib?: boolean; found?: ObjId[]; placed?: ObjId[][] } = typeof memo.scr === 'object' && memo.scr !== null && !Array.isArray(memo.scr) ? (memo.scr as typeof scr) : {};
+  memo.scr = scr;
+  const shuffles = (): void => {
+    zones.shuffleLibrary(state, lib, seat);
+    dropShuffle(run);
+  };
+  // CR 701.23, 101.2: a player who can't search libraries finds nothing there; the shuffle still happens.
+  const forbidden = where.includes('library') && searchForbidden(state, lib, seat);
+  if (forbidden && scr.lib === undefined) {
+    emit(state, 'public', { k: 'note', text: 'Seat ' + (seat + 1) + " can't search libraries: a rule in force stops it." });
+    if (other.length === 0) {
+      shuffles();
+      memo.them = [];
+      return 'next';
+    }
+    scr.lib = false;
+  }
+  if (scr.lib === undefined) {
+    if (!where.includes('library')) scr.lib = false;
+    else if (other.length === 0) scr.lib = true;
+    else if (answers && scr.found === undefined) {
+      const a = answers[0];
+      scr.lib = a?.k === 'yesNo' && a.yes;
+      answers = null;
+    } else {
+      // "your hand, graveyard, and/or library": searching the library is the player's choice, and it is shuffled only then.
+      return askFor(run, makePrompt(state, {
+        seat, for: run.obj.id, title: 'deciding whether to search their library',
+        body: { k: 'yesNo', text: 'Search your library as well? If you do, it is shuffled afterwards.' }, default: { k: 'yesNo', yes: true },
+      }));
+    }
+  }
+  const searched: SearchZone[] = [...other, ...(scr.lib ? ['library' as const] : [])];
+  // "cards named ~": the name the source has, or last had (CR 201.2, 608.2h).
+  const ownName = step.filter.name === '~' ? sourceDerived(run)?.name : undefined;
+  if (step.filter.name === '~' && ownName === undefined) return MANUAL('Search for the cards with the same name as this one (the engine no longer knows that name).');
+  const wanted = ownName === undefined ? step.filter : { ...step.filter, name: ownName };
+  const fits = (): ObjId[] => searched.flatMap((zone) => allChars(state, lib, zone)
+    .filter((d) => d.owner === seat && matchBody(state, { ...wanted, controller: 'any' }, d, seat, run.self)).map((d) => d.id));
+  if (scr.found === undefined) {
+    if (!answers) {
+      const library = scr.lib ? [...zoneList(state, 'library', seat)] : [];
+      if (scr.lib && library.length === 0 && other.length === 0) {
+        shuffles();
+        return 'next';
+      }
+      // CR 701.23a-b: the searcher looks at every card; finding one is optional when the cards
+      // are described by a quality nobody else can check.
+      showTo(state, library, [seat]);
+      const from = fits();
+      const max = Math.min(n, from.length);
+      return askFor(run, makePrompt(state, {
+        seat, title: scr.lib ? 'searching their library' : 'searching', private: true,
+        body: { k: 'chooseObjects', from, min: 0, max, text: 'Choose ' + (step.anyNumber ? 'any number' : 'up to ' + n) + ' of these' + (other.length === 0 ? ' from your library.' : '.') },
+        default: { k: 'chooseObjects', objs: [] },
+      }));
+    }
+    const from = fits();
+    scr.found = [...new Set(chosenOf(answers, 0))].filter((id) => from.includes(id)).slice(0, n);
+    answers = null;
+  }
+  const found = scr.found.filter((id) => findObject(state, id) !== undefined);
+  // "put one of them into your hand and the other onto the battlefield": the searcher says which, place by place.
+  const split = step.split ?? [];
+  scr.placed ??= [];
+  while (scr.placed.length < split.length) {
+    const part = split[scr.placed.length] as NonNullable<typeof step.split>[number];
+    const left = found.filter((id) => !(scr.placed as ObjId[][]).flat().includes(id));
+    if (left.length <= part.n) scr.placed.push(left);
+    else if (answers) {
+      let chosen = [...new Set(chosenOf(answers, 0))].filter((id) => left.includes(id)).slice(0, part.n);
+      if (chosen.length < part.n) chosen = [...chosen, ...left.filter((id) => !chosen.includes(id))].slice(0, part.n);
+      scr.placed.push(chosen);
+      answers = null;
+    } else {
+      const place = part.to === 'hand' ? 'into your hand' : 'onto the battlefield' + (part.tapped ? ' tapped' : '');
+      return askFor(run, makePrompt(state, {
+        seat, title: 'choosing where the cards found go', private: true,
+        body: { k: 'chooseObjects', from: left, min: part.n, max: part.n, text: 'Choose ' + (part.n === 1 ? 'the card' : 'the ' + part.n + ' cards') + ' to put ' + place + '.' },
+        default: { k: 'chooseObjects', objs: left.slice(0, part.n) },
+      }));
+    }
+  }
+  const placed = scr.placed;
+  const rest = found.filter((id) => !placed.flat().includes(id));
+  const arrive = (to: ZoneName, tapped: boolean | undefined): Partial<MoveRequest> => (to === 'battlefield' ? { tapped: tapped === true, controller: seat } : {});
+  if (step.to === 'library') {
+    // "Search, then shuffle and put that card on top" (CR 701.23, 701.24): the card goes back
+    // after the shuffle. A shuffle gives every card a new id, so the card is followed by its key.
+    const keys = rest.map((id) => getObject(state, id).card).filter((k): k is NonNullable<typeof k> => k !== null);
+    if (scr.lib) shuffles();
+    const now = keys.map((k) => state.cards[k]?.obj).filter((id): id is ObjId => typeof id === 'string' && findObject(state, id) !== undefined);
+    const top: ObjId[] = [];
+    for (const id of [...now].reverse()) top.unshift(...moveAll(run, [id], 'library', 'effect', { pos: 'top' }));
+    // The searcher knows what they put there; with "reveal it", so does everyone (CR 701.20a).
+    showTo(state, top, step.reveal ? 'all' : [seat]);
+    memo.them = top;
+    return 'next';
+  }
+  const moved: ObjId[] = [];
+  split.forEach((part, i) => moved.push(...moveAll(run, placed[i] ?? [], part.to, 'effect', arrive(part.to, part.tapped))));
+  moved.push(...moveAll(run, rest, step.to, 'effect', arrive(step.to, step.tapped)));
+  // CR 701.20a: shown to everyone when the effect says so (a card put onto the battlefield or into a graveyard already is).
+  if (step.reveal) showTo(state, moved.filter((id) => { const z = findObject(state, id)?.zone; return z === 'hand' || z === 'library'; }), 'all');
+  // CR 701.23: every search of a library ends with its shuffle; a "then shuffle" that follows is this one.
+  if (scr.lib) shuffles();
+  memo.them = moved.filter((id) => findObject(state, id) !== undefined);
+  return 'next';
+}
+
+/** Drops a "shuffle" that directly follows a search: the search has already shuffled. */
+export function dropShuffle(run: Run): void {
+  const next = run.memo.q[1];
+  if (next && next.op === 'shuffle') run.memo.q.splice(1, 1);
+}
+
+export function dig(run: Run, step: Extract<StepIR, { op: 'dig' }>, answers: Answer[] | null): Out {
+  const { state, lib, memo } = run;
+  const seat = players(run, step.who)[0];
+  const n = whole(quantity(run, step.n));
+  const take = whole(quantity(run, step.take));
+  if (seat === undefined) return 'next';
+  if (n === null || take === null) return MANUAL('Look at the top cards of the library and do what the card says with them.');
+  const top = topOf(state, seat, n);
+  if (top.length === 0) return 'next';
+  const fits = (): ObjId[] => (step.filter
+    ? allChars(state, lib, 'library').filter((d) => top.includes(d.id) && matchBody(state, { ...step.filter, controller: 'any' }, d, seat, run.self)).map((d) => d.id)
+    : top);
+  if (!answers) {
+    showTo(state, top, step.reveal ? 'all' : [seat]);
+    const from = fits();
+    const max = Math.min(take, from.length);
+    // Without a quality to check, the cards must be taken (CR 608.2d); with one, taking is up to the player.
+    const min = step.filter ? 0 : max;
+    // Asked even when nothing can be taken: the player is looking at the cards (CR 701.16a).
+    const where = step.to === 'hand' ? 'into your hand' : 'onto the battlefield';
+    return askFor(run, makePrompt(state, {
+      seat, title: 'looking at the top of their library', private: !step.reveal,
+      body: { k: 'chooseObjects', from, min, max, text: max === 0 ? 'None of these cards can be put ' + where + '.' : 'Choose ' + (min === max ? max : 'up to ' + max) + ' to put ' + where + '.' },
+      default: { k: 'chooseObjects', objs: from.slice(0, min) },
+    }));
+  }
+  const from = fits();
+  let chosen = [...new Set(chosenOf(answers, 0))].filter((id) => from.includes(id)).slice(0, take);
+  if (!step.filter && chosen.length < Math.min(take, from.length)) chosen = [...chosen, ...from.filter((id) => !chosen.includes(id))].slice(0, Math.min(take, from.length));
+  const rest = top.filter((id) => !chosen.includes(id));
+  const moved = moveAll(run, chosen, step.to, 'effect', step.to === 'battlefield' ? { controller: seat } : {});
+  // "You may reveal a creature card from among them": only what was taken is shown (CR 701.16a).
+  if (step.revealTaken && step.to === 'hand') showTo(state, moved, 'all');
+  if (step.rest === 'bottom') {
+    const under = moveAll(run, rest, 'library', 'effect', { pos: 'bottom' });
+    // "in a random order": nobody knows which of them is where, the player who looked included.
+    if (step.random) randomizeBottom(state, seat, under);
+  } else if (step.rest === 'graveyard') moveAll(run, rest, 'graveyard', 'effect');
+  memo.them = moved;
+  return 'next';
+}

@@ -1,0 +1,215 @@
+// Copying spells (CR 707.10) and cascade (CR 702.85) as instructions. copies.ts makes the copy and
+// says what its new targets may be; casting.castDuringResolution casts the card cascade finds.
+import { makePrompt } from '../agenda.js';
+import { announceTargets, castDuringResolution, castNowProblem } from '../casting.js';
+import { chars } from '../characteristics.js';
+import { MAX_COPIES, copyProblem, copySpellOnStack, newTargetsOffer, newTargetsPrompt } from '../copies.js';
+import type { Ref } from '../ir.js';
+import type { Answer } from '../prompts.js';
+import type { Json, ObjId, Seat } from '../state.js';
+import { findObject, makeMoveRequest, zoneList } from '../state.js';
+import * as zones from '../zones.js';
+import type { Memo, Out, Run, StepOf } from './context.js';
+import { MANUAL, askFor, moveAll, objectsOf, players, quantity, whole } from './context.js';
+import { randomizeBottom } from './looks.js';
+
+const asJson = (m: Memo): Record<string, Json> => JSON.parse(JSON.stringify(m)) as Record<string, Json>;
+
+// --- copySpell -------------------------------------------------------------------------------
+
+/** Where a copySpell instruction is: the copies still to make, those made, and the question open. */
+interface CopyScr { orig: ObjId; seat: Seat; left: number; made: ObjId[]; cur: ObjId | null; ph: 'may' | 'keep' | 'targets' | null }
+
+const isCopyScr = (v: unknown): v is CopyScr => typeof v === 'object' && v !== null && !Array.isArray(v) && typeof (v as { orig?: unknown }).orig === 'string' && Array.isArray((v as { made?: unknown }).made);
+
+/**
+ * "Copy that spell. You may choose new targets for the copy." (CR 707.10, 707.10c): each copy is
+ * put onto the stack with the spell's targets, then its controller may give it others; the next
+ * copy follows when that is settled. The spell must still be on the stack: for one that has left
+ * it the rules copy what it last was, which the game does not keep, so that is said and left to
+ * the players. Afterwards "it" and "them" are the copies.
+ */
+export function copySpell(run: Run, step: StepOf<'copySpell'>, answers: Answer[] | null): Out {
+  const { state, lib, memo } = run;
+  let scr: CopyScr | null = isCopyScr(memo.scr) ? memo.scr : null;
+  if (scr === null) {
+    const seat = step.by === undefined ? run.you : players(run, step.by)[0];
+    if (seat === undefined) { memo.them = []; return 'next'; }
+    const id = objectsOf(run, step.what)[0];
+    if (id === undefined) {
+      memo.them = [];
+      // A target that is gone leaves nothing to copy (CR 608.2b). Anything else named a spell that has left the stack.
+      if (step.what.t === 'target') return 'next';
+      return MANUAL('Copy that spell: it has left the stack, and the game does not keep what it last was. Put the copy on the stack by hand if it should be made (CR 707.10).');
+    }
+    const problem = copyProblem(state, lib, findObject(state, id));
+    if (problem !== null) { memo.them = []; return MANUAL('Copy that spell by hand: ' + problem + '.'); }
+    const n = step.n === undefined ? 1 : whole(quantity(run, step.n));
+    if (n === null) { memo.them = []; return MANUAL('Copy that spell: the game could not work out how many times.'); }
+    scr = { orig: id, seat, left: Math.max(0, Math.min(MAX_COPIES, n)), made: [], cur: null, ph: null };
+    if (step.optional && scr.left > 0) scr.ph = 'may';
+  }
+  const save = (): void => { memo.scr = scr as unknown as Json; };
+  const name = (): string => { const o = findObject(state, (scr as CopyScr).orig); return o ? chars(state, lib, o.id).name : 'that spell'; };
+  const ask = (): Out => {
+    const s = scr as CopyScr;
+    save();
+    if (s.ph === 'may') {
+      return askFor(run, makePrompt(state, {
+        seat: s.seat, for: run.obj.id, title: 'deciding whether to copy a spell',
+        body: { k: 'yesNo', text: 'Copy ' + name() + (s.left > 1 ? ' ' + s.left + ' times' : '') + '?' }, default: { k: 'yesNo', yes: false },
+      }));
+    }
+    const copy = s.cur === null ? undefined : findObject(state, s.cur);
+    if (s.ph === 'keep' && copy) {
+      return askFor(run, makePrompt(state, {
+        seat: s.seat, for: copy.id, title: 'deciding about the targets of a copy',
+        body: { k: 'yesNo', text: 'One or more targets of the copy are no longer legal. Choose new targets for it? (No keeps every target as it is.)' }, default: { k: 'yesNo', yes: false },
+      }));
+    }
+    const prompt = s.ph === 'targets' && copy ? newTargetsPrompt(state, lib, copy) : null;
+    if (prompt) return askFor(run, prompt);
+    s.ph = null;
+    return 'next';
+  };
+  /** The copy in hand has its targets: they are announced (CR 603.3d: "becomes the target" sees a copy too). */
+  const settle = (): void => {
+    const s = scr as CopyScr;
+    const copy = s.cur === null ? undefined : findObject(state, s.cur);
+    if (copy) announceTargets(state, copy);
+    s.cur = null;
+    s.ph = null;
+  };
+  if (scr.ph !== null) {
+    if (!answers) { const out = ask(); if (out === 'asked') return out; settle(); }
+    else {
+      const a = answers[0];
+      const copy = scr.cur === null ? undefined : findObject(state, scr.cur);
+      if (scr.ph === 'may') {
+        if (!(a?.k === 'yesNo' && a.yes)) { memo.them = []; return 'next'; }
+        scr.ph = null;
+      } else if (scr.ph === 'keep') {
+        if (a?.k === 'yesNo' && a.yes && copy) { scr.ph = 'targets'; const out = ask(); if (out === 'asked') return out; }
+        settle();
+      } else {
+        // CR 707.10c: the targets the controller named, each legal (casting.checkAnswer has checked).
+        if (a?.k === 'targets' && copy && copy.stack) copy.stack.targets = a.chosen.map((list) => list.map((t) => ({ ...t })));
+        settle();
+      }
+    }
+  }
+  while (scr.left > 0) {
+    const orig = findObject(state, scr.orig);
+    // The spell went away between two copies (a fix): the rest is the players'.
+    if (copyProblem(state, lib, orig) !== null || !orig) break;
+    scr.left -= 1;
+    const made = copySpellOnStack(state, lib, orig, scr.seat);
+    scr.made.push(made);
+    scr.cur = made;
+    const offer = step.newTargets ? newTargetsOffer(state, lib, findObject(state, made) as NonNullable<typeof orig>) : null;
+    if (offer) {
+      scr.ph = offer.stale ? 'keep' : 'targets';
+      const out = ask();
+      if (out === 'asked') return out;
+    }
+    settle();
+  }
+  memo.them = scr.made.filter((id) => findObject(state, id) !== undefined);
+  return 'next';
+}
+
+// --- cascade ---------------------------------------------------------------------------------
+
+interface CascadeScr { exiled: ObjId[]; hit: ObjId | null; spell?: ObjId }
+const isCascadeScr = (v: unknown): v is CascadeScr => typeof v === 'object' && v !== null && !Array.isArray(v) && Array.isArray((v as { exiled?: unknown }).exiled);
+
+/** How many {X} a mana cost has: on the stack each counts as the X announced (CR 107.3f, 202.3e). */
+const xCount = (cost: readonly { kind: string }[]): number => cost.filter((s) => s.kind === 'x').length;
+
+/**
+ * The mana value cascade compares with (CR 702.85a): of the spell that has it. On the stack that
+ * counts the X chosen for it (CR 202.3e); once the spell has left the stack, what it was when the
+ * ability triggered (its source as it was), with X as it would be anywhere else. null: not known.
+ */
+function cascadeValue(run: Run, of: Ref | undefined): number | null {
+  const { state, lib } = run;
+  const b = of !== undefined && of.t === 'it' ? run.st.bindings.it : undefined;
+  const id = of === undefined || of.t === 'self' ? run.st.source : b && 'obj' in b ? b.obj : null;
+  const spell = id === null ? undefined : findObject(state, id);
+  if (spell && spell.zone === 'stack' && spell.stack) {
+    const d = chars(state, lib, spell.id);
+    return d.manaValue + xCount(d.manaCost) * (spell.stack.x ?? 0);
+  }
+  if (of === undefined || of.t === 'self') return run.st.sourceLki ? run.st.sourceLki.manaValue : null;
+  // "Spells you cast have cascade": the spell as it left the stack, from the event of its leaving.
+  for (let i = state.events.length - 1; i >= 0; i--) {
+    const e = state.events[i]?.e;
+    if (e && e.k === 'zone' && e.from === 'stack' && e.old === id) return e.lki.manaValue;
+  }
+  return null;
+}
+
+/**
+ * Cascade (CR 702.85a). Cards are exiled from the top of the controller's library one at a time,
+ * face up, so everyone sees each of them and nothing else of the library, until a nonland card
+ * with lesser mana value than the spell's. That card may be cast without paying its mana cost
+ * (casting.castDuringResolution: timing does not matter, CR 608.2g; X is 0). Whatever was exiled
+ * this way and was not cast goes to the bottom of the library in an order nobody knows, from the
+ * game's generator. A cast that is taken back counts as not cast.
+ */
+export function cascade(run: Run, step: StepOf<'cascade'>, answers: Answer[] | null): Out {
+  const { state, lib, memo } = run;
+  const you = run.you;
+  const bottom = (ids: readonly ObjId[]): void => {
+    const rest = ids.filter((id) => findObject(state, id)?.zone === 'exile');
+    randomizeBottom(state, you, moveAll(run, rest, 'library', 'effect', { pos: 'bottom' }));
+  };
+  const scr: CascadeScr | null = isCascadeScr(memo.scr) ? memo.scr : null;
+  if (scr && memo.sub >= 1) {
+    // Back from the cast (1), or from a cast that was taken back (2).
+    const spell = memo.sub === 1 && scr.spell !== undefined ? findObject(state, scr.spell) : undefined;
+    memo.them = spell && spell.zone === 'stack' && spell.stack?.complete ? [spell.id] : [];
+    bottom(scr.exiled);
+    return 'next';
+  }
+  const question = (hit: ObjId): Out => askFor(run, makePrompt(state, {
+    seat: you, for: run.obj.id, title: 'deciding whether to cast the card cascade found',
+    body: { k: 'yesNo', text: 'Cascade: cast ' + chars(state, lib, hit).name + ' without paying its mana cost?' }, default: { k: 'yesNo', yes: false },
+  }));
+  if (scr === null) {
+    const limit = cascadeValue(run, step.of);
+    if (limit === null) { memo.them = []; return MANUAL('Cascade: the game could not tell the mana value of the spell, so nothing was exiled. Do it by hand.'); }
+    const exiled: ObjId[] = [];
+    let hit: ObjId | null = null;
+    for (let guard = 0; guard < 1000; guard++) {
+      const library = zoneList(state, 'library', you);
+      const top = library[library.length - 1];
+      if (top === undefined) break;
+      const d = chars(state, lib, top);
+      const moved = zones.moveObject(state, lib, makeMoveRequest(top, 'exile', 'effect'));
+      // Something else decides where it goes (a replacement effect, a question): the rest is the players'.
+      if (moved.k !== 'moved' || moved.obj === null || moved.to !== 'exile') {
+        memo.them = [];
+        return MANUAL('Cascade: a card did not go to exile as expected. Finish the cascade by hand; the cards exiled so far are still in exile.');
+      }
+      exiled.push(moved.obj);
+      if (!d.types.includes('land') && d.manaValue < limit) { hit = moved.obj; break; }
+    }
+    const next: CascadeScr = { exiled, hit };
+    memo.scr = next as unknown as Json;
+    // A card that cannot be cast (no legal target, a rule that forbids it) is not offered.
+    if (hit !== null && castNowProblem(state, lib, you, hit, { free: true }) === null) return question(hit);
+    memo.them = [];
+    bottom(exiled);
+    return 'next';
+  }
+  const hit = scr.hit !== null && findObject(state, scr.hit)?.zone === 'exile' ? scr.hit : null;
+  if (hit !== null && !answers && castNowProblem(state, lib, you, hit, { free: true }) === null) return question(hit);
+  const a = answers?.[0];
+  if (hit === null || !(a?.k === 'yesNo' && a.yes)) { memo.them = []; bottom(scr.exiled); return 'next'; }
+  const began = castDuringResolution(state, lib, you, hit, { free: true, via: run.self },
+    (spell) => ({ ...run.t, memo: asJson({ ...memo, sub: 1, scr: { exiled: scr.exiled, hit: null, spell } as unknown as Json, asked: null }) }),
+    { ...run.t, memo: asJson({ ...memo, sub: 2, scr: { exiled: scr.exiled, hit: null } as unknown as Json, asked: null }) });
+  if (!began.ok) { memo.them = []; bottom(scr.exiled); return 'next'; }
+  return 'asked';
+}

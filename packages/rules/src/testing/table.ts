@@ -170,6 +170,18 @@ export const TEXT_CARDS: readonly (readonly [name: string, type: string, cost: s
   ['Drill', 'Sorcery', '{1}{P}', '', 'Create a 1/4 white Wall creature token with "Whenever this creature attacks, tap target creature."'],
   ['Lesson', 'Instant', '{P}', '', 'Target creature gains "{T}: This creature deals 1 damage to any target." until end of turn.'],
   ['Leash', 'Enchantment — Aura', '{P}', '', 'Enchant creature\nEnchanted creature has "{1}: Tap target creature."'],
+  // Turns and phases. The random games cannot become endless through them: every game is a fixed
+  // number of actions (properties.node.test.ts ACTIONS), not of turns, each extra turn or phase
+  // costs a card and its mana, and a skipped turn uses up the effect that skipped it (CR 614.10a).
+  ['Encore', 'Sorcery', '{2}{P}', '', 'Take an extra turn after this one.'],
+  ['Spur', 'Sorcery', '{1}{P}', '', 'Untap all creatures that attacked this turn. After this main phase, there is an additional combat phase followed by an additional main phase.'],
+  ['Lull', 'Sorcery', '{1}{P}', '', 'Target player skips their next turn.'],
+  ['Hush', 'Instant', '{1}{P}', '', 'Target player skips their next combat phase this turn.'],
+  ['Dusk', 'Instant', '{2}{P}', '', 'End the turn.'],
+  ['Recall', 'Instant', '{1}{P}', '', 'End the combat phase.'],
+  // Crew and suspend (CR 702.122, 702.62): a cost paid with creatures' power, a card that waits in exile and is cast from there.
+  ['Cart', 'Artifact — Vehicle', '{2}', '3/2', 'Crew 1'],
+  ['Sleeper', 'Creature — Beast', '{3}{P}', '3/3', 'Suspend 2—{P}'],
 ];
 
 /** The text cards of a seat, compiled; names carry the colour word and the seat as the stock deck's do. */

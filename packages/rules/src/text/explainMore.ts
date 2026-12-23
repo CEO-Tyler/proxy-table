@@ -1,0 +1,57 @@
+// Words for the filter fields that look past the object itself (ir.ts ObjectFilter attached,
+// counters, damaged, colorCount, inCombatWith, powerVs, notRef, anyOf), as grammar/filterMore.ts
+// reads them back. explain.ts adds them to its adjectives and suffixes.
+import type { ObjectFilter, Ref } from '../ir.js';
+import { KEYWORDS } from '../keywords.js';
+
+export function moreAdjectives(f: ObjectFilter): string[] {
+  const out: string[] = [];
+  if (f.damaged) out.push('damaged');
+  if (f.designation) out.push(f.designation);
+  if (f.linkedTo === 'chosen') out.push('chosen');
+  if (f.colorCount && f.colorCount[0] === '>=' && f.colorCount[1] === 2) out.push('multicolored');
+  if (f.colorCount && f.colorCount[0] === '=' && f.colorCount[1] === 1) out.push('monocolored');
+  return out;
+}
+
+const THAN: Readonly<Record<string, string>> = { '>': 'greater than', '<': 'less than', '>=': 'greater than or equal to', '<=': 'less than or equal to', '=': 'equal to', '!=': 'different from' };
+
+function countersText(c: NonNullable<ObjectFilter['counters']>): string {
+  const kind = c.kind === '*' ? '' : c.kind + ' ';
+  if (!c.n) return 'with ' + (c.kind === '*' ? 'a' : /^[aeiou]/.test(c.kind) ? 'an' : 'a') + ' ' + kind + 'counter on it';
+  if (c.n[0] === '=' && c.n[1] === 0) return 'with no ' + kind + 'counters on it';
+  return 'with ' + c.n[1] + (c.n[0] === '>=' ? ' or more ' : c.n[0] === '<=' ? ' or fewer ' : ' ') + kind + 'counters on it';
+}
+
+export function moreSuffixes(f: ObjectFilter, many: boolean, refText: (r: Ref) => string): string[] {
+  const out: string[] = [];
+  if (f.attached) out.push((many ? 'that are ' : "that's ") + f.attached);
+  if (f.counters) out.push(countersText(f.counters));
+  if (f.colorCount && !moreAdjectives({ colorCount: f.colorCount }).length) {
+    out.push(f.colorCount[0] === '>=' ? 'with ' + f.colorCount[1] + ' or more colors' : "that's exactly " + f.colorCount[1] + ' colors');
+  }
+  if (f.inCombatWith) out.push('blocking or blocked by ' + refText(f.inCombatWith));
+  if (f.powerVs) {
+    const stat = f.powerVs.stat ?? 'power';
+    const of = f.powerVs.of;
+    const owner = of.t === 'self' ? "~'s" : of.t === 'enchanted' ? "enchanted creature's" : of.t === 'equipped' ? "equipped creature's" : 'its';
+    out.push('with ' + stat + ' ' + (THAN[f.powerVs.cmp] ?? '') + ' ' + owner + ' ' + (f.powerVs.ofStat ?? stat));
+  }
+  if (f.notRef) out.push('other than ' + refText(f.notRef));
+  if (f.enteredThisTurn) out.push('that entered this turn');
+  if (f.linkedTo === 'exiled') out.push('exiled with ~');
+  // Chosen as the source entered (CR 614.12; grammar/filterMore.ts reads these back).
+  if (f.chosenType) out.push('of the chosen type');
+  if (f.chosenColor) out.push('of the chosen color');
+  if (f.chosenName) out.push('with the chosen name');
+  if (f.attackedThisTurn) out.push('that attacked this turn');
+  // "a token that's a Food or an artifact" (grammar/eachPlayer.ts).
+  const nounOf = (g: ObjectFilter): string => (Object.keys(g).every((k) => k === 'subtypes' || k === 'types') ? [...(g.subtypes ?? []), ...(g.types ?? [])].join(' ') : '');
+  if (f.anyOf && f.anyOf.every((g) => nounOf(g) !== '')) {
+    out.push((many ? 'that are ' : "that's ") + f.anyOf.map((g) => (many ? nounOf(g) + 's' : (/^[aeiou]/i.test(nounOf(g)) ? 'an ' : 'a ') + nounOf(g))).join(' or '));
+  } else if (f.anyOf) {
+    const each = f.anyOf.map((g) => [...(g.keyword ? ['with ' + KEYWORDS[g.keyword].name.toLowerCase()] : []), ...moreSuffixes(g, many, refText)].join(' '));
+    out.push(each.map((s, i) => (i === 0 ? s : s.replace(/^with /, ''))).join(' or '));
+  }
+  return out;
+}

@@ -28,9 +28,30 @@ export const STEP_LABEL: Readonly<Record<Step, string>> = {
   cleanup: 'Cleanup',
 };
 
+/**
+ * What a player's seat plate says of their designations and emblems (all public: CR 726.1,
+ * 702.131c, 114.1): a short word each, and the whole of it for the tooltip.
+ */
+export function designationTags(p: SeatView['players'][number] | undefined): { kind: 'monarch' | 'blessing' | 'emblem'; text: string; title: string }[] {
+  if (!p) return [];
+  const out: { kind: 'monarch' | 'blessing' | 'emblem'; text: string; title: string }[] = [];
+  if (p.monarch) out.push({ kind: 'monarch', text: '♛ monarch', title: 'The monarch: draws a card at their end step. A creature that deals combat damage to them makes its controller the monarch.' });
+  if (p.blessing) out.push({ kind: 'blessing', text: "city's blessing", title: "Has the city's blessing for the rest of the game." });
+  const emblems = p.emblems ?? [];
+  if (emblems.length > 0) out.push({ kind: 'emblem', text: emblems.length === 1 ? 'emblem' : emblems.length + ' emblems', title: emblems.map((e) => 'Emblem: ' + e.text.join(' ')).join('\n') });
+  return out;
+}
+
 /** Text the engine words about a player ("keep their opening hand"), said to that player. */
 export function forYou(text: string): string {
   return text.replace(/\btheir\b/g, 'your').replace(/\bthemselves\b/g, 'yourself');
+}
+
+const STACK_KIND: Readonly<Record<string, string>> = { spell: 'Spell', triggered: 'Trigger', activated: 'Ability', manual: 'By hand' };
+
+/** The tag of a thing on the stack: what it is. A copy of a spell says so (it is no card and was not cast). */
+export function stackKindWord(item: { kind: string; copy?: true }): string {
+  return item.copy ? 'Copy' : STACK_KIND[item.kind] ?? 'Ability';
 }
 
 export function seatName(names: Names, seat: number): string {
@@ -124,7 +145,7 @@ export function answerText(names: Names, a: Answer | null | undefined): string {
     case 'confirmReading':
       return a.apply ? 'Apply' : 'By hand';
     case 'pay':
-      return a.plan ? 'Pay' : 'Pay from pool';
+      return a.plan ? 'Pay' : (a as { back?: boolean }).back ? "Don't pay" : 'Pay from pool';
     case 'attackers':
       return a.attacks.length === 0 ? 'No attack' : 'Attack with ' + a.attacks.length;
     case 'blockers':

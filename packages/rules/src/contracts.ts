@@ -94,6 +94,7 @@
 //     with its default at once [agenda.ask].
 // 25. payCost names the stack object it pays for (forObj): spending restrictions are checked
 //     against it (CR 106.6). There is no hidden "the cast in progress" default.
+import type { Chosen } from './chosen.js';
 import type { Color } from '@proxytable/shared';
 import type { Action, FixOp } from './actions.js';
 import type { GameEvent } from './events.js';
@@ -174,6 +175,8 @@ export const PROMPT_OWNER: Readonly<Partial<Record<PromptKind, ModuleName>>> = {
   mulligan: 'mulligan',
   bottom: 'mulligan',
   targets: 'casting',
+  // Modes chosen while an ability is being activated: one that was chosen earlier this turn may be shut (turnFacts.ts).
+  modes: 'casting',
   pay: 'costs',
   attackers: 'combat',
   blockers: 'combat',
@@ -275,7 +278,9 @@ export interface SeatView {
   viewer: Seat | null;
   stage: GameState['stage'];
   result: GameResult | null;
-  turn: { number: number; active: Seat; step: Step; priority: Seat | null };
+  turn: { number: number; active: Seat; step: Step; priority: Seat | null;
+    /** The turn is an extra one (CR 500.7), the phase being played is an extra one (CR 500.8); absent when neither. */
+    extra?: { turn?: true; phase?: true } };
   players: PlayerView[];
   /** Public zones in full, in zone order. A face-down object the viewer may not look at has def null. */
   battlefield: ObjectView[];
@@ -321,6 +326,12 @@ export interface PlayerView {
   commanderTax?: Record<CardKey, number>;
   mulligans: number;
   kept: boolean;
+  /** This player is the monarch (CR 726.1). Public. Absent when not. */
+  monarch?: true;
+  /** This player has the city's blessing (CR 702.131c). Public. Absent when not. */
+  blessing?: true;
+  /** The emblems this player has (CR 114), oldest first, each with the words of its abilities. Public. Absent when none. */
+  emblems?: { id: ObjId; text: string[] }[];
   /** The viewer's own stops; null for other seats. */
   stops: StopPrefs | null;
 }
@@ -331,15 +342,42 @@ export interface ObjectView {
   zone: ZoneName;
   owner: Seat;
   controller: Seat;
-  /** Which card and face this is; null when the viewer may not know (face down). */
-  def: { key: DefKey; name: string; face: 'front' | 'back' } | null;
+  /**
+   * Which card and face this is; null when the viewer may not know (face down).
+   * entry: for a token, the name of the card-database entry it is ("Beast Token" for a Beast), when
+   * the room has one (tokenDefs.ts): the entry whose picture to show.
+   * made: for a token, what it was made as (CR 111.4), before any effect changed it: what a client
+   * compares with its own card database to find a picture when the room has no entry for it.
+   */
+  def: { key: DefKey; name: string; face: 'front' | 'back'; entry?: string; made?: TokenPrint } | null;
   /** The physical card, for commander bookkeeping; null for tokens and for hidden cards. */
   card: CardKey | null;
   tapped: boolean;
   faceDown: boolean;
   counters: Record<string, number>;
+  /** What was chosen for the permanent as it entered ("choose a color", CR 614.12): public, like the permanent. Absent when nothing was, and for an object the viewer may not know. */
+  chosen?: Chosen;
   /** The engine's reading of the object (CardView.rules in docs section 5.2); null when def is null. */
   rules: ObjectRulesView | null;
+  /**
+   * For a card in exile: the permanent on the battlefield whose ability exiled it and still speaks
+   * of it ("until ~ leaves the battlefield", "exiled with ~", CR 607.2a, 610.3). Public also for a
+   * card exiled face down: which card it is stays hidden (def null), that it lies under that
+   * permanent does not (CR 406.3). Absent for every other object.
+   */
+  exiledWith?: ObjId;
+}
+
+/** A token as it was made (CR 111.4): its own characteristics, as card data writes them. */
+export interface TokenPrint {
+  supertypes: string[];
+  types: string[];
+  subtypes: string[];
+  colors: Color[];
+  /** "3/3"; a star where the effect computes the number ("*" + "/" + "*"); null for a token that is no creature. */
+  pt: string | null;
+  /** One entry per ability, as its text was written. */
+  text: string[];
 }
 
 export interface ObjectRulesView {
@@ -381,6 +419,8 @@ export interface StackItemView {
   confidence: Confidence;
   /** Still being cast or activated (CR 601.2a-h). */
   inProgress: boolean;
+  /** A copy of a spell (CR 707.10): not a card, and it ceases to exist when it leaves the stack. Absent otherwise. */
+  copy?: true;
 }
 
 export type CombatView = CombatState;

@@ -22,7 +22,7 @@ import { closeFixPanel, isFixPanelOpen, openFixPanel } from './fixPanel.js';
 import { closeShortcutSheet, isShortcutSheetOpen, openShortcutSheet, shortcutFor } from './keys.js';
 import { StackPanel } from './stackPanel.js';
 import { setStopsTarget } from './stops.js';
-import { manaText } from './words.js';
+import { designationTags, manaText } from './words.js';
 
 const NOTICE_MS = 6000;
 /** Cards settle into place (tapping, entering) for about this long: the arrows are measured again after it. */
@@ -366,6 +366,8 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
       if (rp && rp.status !== 'playing') words.push(rp.status === 'left' ? 'left the game' : 'lost');
       if (view.turn.priority === p.seat) words.push('priority');
       if (words.length > 0) bits.push(h('span.r-pstat', { class: rp && rp.status !== 'playing' ? 'out' : '' }, words.join(' · ')));
+      // The monarch, the city's blessing and emblems (public), each with its words on hover.
+      for (const tag of designationTags(rp)) bits.push(h('span.r-pstat.r-desig', { title: tag.title, dataset: { kind: tag.kind } }, tag.text));
       const head = seatPlate(p.seat);
       if (head) {
         for (const old of Array.from(head.childNodes) as HTMLElement[]) if (old.classList?.contains('r-pstat') || old.classList?.contains('r-aim-tag')) old.remove();

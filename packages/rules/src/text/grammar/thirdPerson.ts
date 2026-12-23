@@ -1,0 +1,101 @@
+// Instructions told of another player in the third person ("that player searches their library",
+// "discards their hand", "sacrifices all creatures they control"), and a subject that carries on
+// over a comma ("that player loses 3 life, searches ..., then shuffles"), CR 608.2c.
+import type { PlayerRef, Quantity, StepIR } from '../../ir.js';
+import type { Token } from '../lexer.js';
+import { lex } from '../lexer.js';
+import type { P } from './kit.js';
+import { alt, lit, map, opt, punct, seq, word } from './kit.js';
+import { filterPhrase } from './filter.js';
+import { PLAYER_WORDS, player } from './player.js';
+import { amount, count } from './quantity.js';
+
+type Steps = StepIR[];
+
+/** One player the engine can find without a target of its own: who may be told to search a library. */
+const SEARCHERS: readonly PlayerRef[] = ['you', 'thatPlayer', 'controllerOfIt', 'ownerOfIt', 'defendingPlayer'];
+/** One player, never a group: "their hand" is one hand. */
+const ONE_PLAYER: readonly PlayerRef[] = ['thatPlayer', 'targetPlayer', 'targetOpponent', 'controllerOfIt', 'ownerOfIt', 'defendingPlayer'];
+
+/** Verbs that go on with the subject of the clause before: "..., searches", "..., then shuffles". */
+const CARRIED_VERBS: ReadonlySet<string> = new Set(['searches', 'shuffles', 'discards', 'draws', 'loses', 'gains', 'sacrifices', 'mills', 'creates', 'scries', 'surveils', 'puts', 'returns']);
+
+/**
+ * The words of the player a step was told of, as tokens placed at offset at, when the token after
+ * them is a verb that carries that subject on; null otherwise. A clause that then reads with them
+ * in front reads the same player (a targeted player is one target however often it is named, CR 115.1).
+ */
+export function carriedSubject(before: StepIR | undefined, verb: Token | undefined, at: number): Token[] | null {
+  if (!before || !verb || verb.k !== 'word' || !CARRIED_VERBS.has(verb.w)) return null;
+  if (!('who' in before) || before.who === undefined || before.who === 'you' || before.op === 'may' || before.op === 'pay') return null;
+  return lex(PLAYER_WORDS[before.who]).map((tk) => ({ ...tk, from: at, to: at }));
+}
+
+/** "a", "two", "up to two": finding fewer is always allowed in a library nobody else sees (CR 701.23b). */
+const searchCount: P<Quantity> = alt<P<Quantity>[]>(map(seq(lit('up to'), amount), ([, n]) => n), count);
+
+const putWhere = alt(
+  map(seq(lit('onto the battlefield'), opt(word('tapped'))), ([, tapped]) => ({ to: 'battlefield' as const, tapped: tapped !== undefined })),
+  map(lit('into (your|their) hand'), () => ({ to: 'hand' as const, tapped: false })),
+);
+
+/** "Search your library for a basic land card, reveal it, put it into your hand" and the same told of one other player (CR 701.23). */
+export const search: P<Steps> = map(
+  seq(opt(player), word('search', 'searches'), lit('(your|their) library for'), searchCount, filterPhrase,
+    opt(seq(opt(punct(',')), opt(word('and')), word('reveal', 'reveals'), word('it', 'them', 'that'))), opt(punct(',')), opt(word('and')),
+    word('put', 'puts'), word('it', 'them', 'that'), opt(word('card', 'cards')), putWhere),
+  ([p, verb, , n, f, reveal, , , , , , where]): Steps | null => {
+    const who = p ?? 'you';
+    // "you search", "that player searches": the verb agrees with who is told.
+    if (!SEARCHERS.includes(who) || (who === 'you') !== (verb === 'search')) return null;
+    const filter = { ...f.f };
+    if (filter.zone === undefined || filter.zone === 'library') delete filter.zone;
+    else return null;
+    return [{ op: 'search', who, filter, to: where.to, n, ...(reveal ? { reveal: true as const } : {}), ...(where.tapped ? { tapped: true as const } : {}) }];
+  },
+);
+
+export const shuffle: P<Steps> = alt<P<Steps>[]>(
+  map(seq(player, word('shuffles'), opt(lit('their library'))), ([p]): Steps | null => (p === 'you' ? null : [{ op: 'shuffle', who: p }])),
+  map(alt(lit('shuffle your library'), lit('shuffle')), (): Steps => [{ op: 'shuffle', who: 'you' }]),
+);
+
+/** "That player discards their hand": every card in it, counted as the instruction runs (CR 608.2h). */
+export const discardsHand: P<Steps> = map(seq(player, word('discards'), lit('their hand')), ([p]): Steps | null =>
+  (ONE_PLAYER.includes(p) ? [{ op: 'discard', who: p, n: { cards: 'hand', of: p } }] : null));
+
+type Sacrifice = Extract<StepIR, { op: 'playerSacrifices' }>;
+type Given = Pick<Sacrifice, 'filter' | 'n' | 'all'>;
+
+/** What one player gives up: "a land", "two creatures", "all legendary creatures", each with an optional "they control". */
+const given: P<Given> = alt<P<Given>[]>(
+  map(seq(word('all'), filterPhrase, opt(lit('they control'))), ([, f]): Given => ({ filter: f.f, n: 0, all: true })),
+  map(seq(count, filterPhrase, opt(lit('they control'))), ([n, f]): Given => ({ filter: f.f, n })),
+);
+
+/**
+ * "Each opponent sacrifices a creature", "sacrifice two lands", "that player sacrifices a land and
+ * a nonland permanent they control", "target opponent sacrifices all legendary creatures they
+ * control": the player chooses which (CR 701.21); with "all" there is nothing to choose.
+ */
+export const playerSacrifices: P<Steps> = map(
+  seq(opt(player), word('sacrifice', 'sacrifices'), given, opt(seq(word('and'), given))),
+  ([p, verb, first, more]): Steps | null => {
+    const who = p ?? 'you';
+    // With nobody named it is an order to you: "sacrifice a creature".
+    if (p === undefined && verb !== 'sacrifice') return null;
+    const out: Steps = [];
+    for (const g of [first, ...(more ? [more[1]] : [])]) {
+      // "all" is read only of another player: of yourself it is "sacrifice each ...", another clause.
+      if (g.all && who === 'you') return null;
+      if (g.all || more) {
+        // Their own permanents only (CR 701.21a): a filter that names anybody else's is not read.
+        const c = g.filter.controller;
+        if (c !== undefined && !(who === 'you' ? c === 'you' : c === 'thatPlayer')) return null;
+        if (g.filter.zone !== undefined && g.filter.zone !== 'battlefield') return null;
+      }
+      out.push({ op: 'playerSacrifices', who, filter: g.filter, n: g.n, ...(g.all ? { all: true as const } : {}) });
+    }
+    return out;
+  },
+);

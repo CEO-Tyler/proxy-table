@@ -92,11 +92,13 @@ describe('invented keywords (docs section 3.2: reminder text is the definition)'
   });
 
   it('reads a keyword the engine does not run yet as unread, saying which', () => {
-    const [a] = compileText('Cascade, riot');
+    const [a] = compileText('Cascade, storm');
     expect([a?.kind, a?.conf]).toStrictEqual(['keyword', 'understood']);
-    const all = compileText('Riot');
+    // Storm is carried out since the copies package (copyKeywords.ts): a keyword with no executor is the example now.
+    expect(compileText('Storm')[0]).toMatchObject({ kind: 'keyword', kw: 'storm', conf: 'understood' });
+    const all = compileText('Convoke');
     expect(all[0]?.kind).toBe('unread');
-    expect(all[0]?.why).toContain('riot');
+    expect(all[0]?.why).toContain('convoke');
   });
 });
 

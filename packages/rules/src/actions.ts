@@ -4,6 +4,7 @@
 // priority (CR 117.1); manaAbility needs priority or an open pay prompt (CR 605.3a); cancel is
 // for the player who is casting (CR 734.1); answer is for the seat a waiting prompt names; fix,
 // concede and setStops are for anyone at any time.
+import type { Chosen } from './chosen.js';
 import type { KeywordId } from './ir.js';
 import type { Answer } from './prompts.js';
 import type { CardKey, ManaType, ObjId, Seat, Step, StopPrefs, Target, TokenDef, ZoneName } from './state.js';
@@ -52,6 +53,8 @@ export type FixOp =
   | { op: 'tap'; obj: ObjId; tapped: boolean }
   /** Add (or with a negative delta remove) counters on a permanent or a player; poison is a player counter. */
   | { op: 'counters'; on: Target; kind: string; delta: number }
+  /** Set, change or (with nothing in it) clear what was chosen for a permanent as it entered ("choose a color", CR 614.12; chosen.ts). */
+  | { op: 'choice'; obj: ObjId; chosen: Chosen }
   /** Set the damage marked on a permanent. */
   | { op: 'damage'; obj: ObjId; set: number }
   /** Change power and toughness: add to them (layer 7c) or set them (layer 7b). */
@@ -87,8 +90,18 @@ export type FixOp =
   /** Jump to a step, optionally of another player's turn; clears the stack of nothing and skips nothing else. */
   | { op: 'setStep'; step: Step; active: Seat | null }
   | { op: 'setPriority'; seat: Seat | null }
+  /** Who the monarch is (CR 726): a player, or nobody. No rule is asked. */
+  | { op: 'monarch'; seat: Seat | null }
+  /** Give or take the city's blessing (CR 702.131). */
+  | { op: 'blessing'; seat: Seat; has: boolean }
+  /** Give a player an emblem with these words (CR 114); they are read as card text is. */
+  | { op: 'emblem'; seat: Seat; text: string }
+  /** Take an emblem away: it stops existing. */
+  | { op: 'removeEmblem'; obj: ObjId }
   /** Throw the waiting prompt away and ask it again from the current board. */
   | { op: 'reaskPrompt' }
+  /** Take back the last "wins the game" or "loses the game" effect the table said yes to: the game is as it was when the question was asked, and the question is open again. */
+  | { op: 'undoVerdict' }
   /** End the game: a draw when winners is empty (CR 104.4). */
   | { op: 'endGame'; winners: Seat[] };
 

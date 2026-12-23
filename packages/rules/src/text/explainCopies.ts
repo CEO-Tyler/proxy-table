@@ -1,0 +1,44 @@
+// Words for copying a spell and for a copy's exceptions (ir.ts StepIR copySpell, TokenSpec except),
+// as grammar/copies.ts reads them back. explain.ts calls these.
+import type { Quantity, Ref, StepIR } from '../ir.js';
+import type { Modification } from '../state.js';
+
+const times = (n: Quantity | undefined): string => {
+  if (n === undefined || n === 1) return '';
+  if (n === 2) return ' twice';
+  if (typeof n === 'number') return ' ' + n + ' times';
+  if ('bound' in n && n.bound === 'castBefore') return ' for each spell cast before it this turn';
+  return ' that many times';
+};
+
+export function copySpellText(s: Extract<StepIR, { op: 'copySpell' }>, refText: (r: Ref) => string, by: string | null): string {
+  const many = s.n !== undefined && s.n !== 1;
+  const subject = by === null ? (s.optional ? 'you may copy ' : 'copy ') : by + (s.optional ? ' may copy ' : ' copies ');
+  const what = s.what.t === 'it' ? 'that spell' : refText(s.what);
+  const who = by === null ? 'You' : 'They';
+  return subject + what + times(s.n) + (s.newTargets ? '. ' + who + ' may choose new targets for the ' + (many ? 'copies' : 'copy') : '');
+}
+
+/** ", except it isn't legendary and it's a 1/1" (CR 707.9); '' with no exceptions. */
+export function exceptText(mods: readonly Modification[] | undefined, many: boolean): string {
+  if (!mods || mods.length === 0) return '';
+  const it = many ? 'they' : 'it';
+  const is = many ? 'they are' : "it's";
+  const article = (w: string): string => (many ? '' : /^[aeiou]/i.test(w) ? 'an ' : 'a ');
+  const parts = mods.map((m): string => {
+    switch (m.k) {
+      case 'removeTypes': {
+        const words = [...m.supertypes, ...m.types, ...m.subtypes];
+        return words.length === 1 ? (many ? "they aren't " : "it isn't ") + words[0] : it + ' ' + (many ? 'lose' : 'loses') + ' ' + words.join(', ');
+      }
+      case 'addTypes': {
+        const words = [...m.supertypes, ...m.subtypes, ...m.types].join(' ');
+        return is + ' ' + article(words) + words + ' in addition to ' + (many ? 'their' : 'its') + ' other types';
+      }
+      case 'setPT': return is + ' ' + (m.power === null ? '' : String(m.power)) + '/' + (m.toughness === null ? '' : String(m.toughness));
+      case 'addAbilities': return it + ' ' + (many ? 'have' : 'has') + ' ' + m.abilities.map((a) => (a.kind === 'keyword' ? a.span.text.toLowerCase() : '"' + a.span.text + '"')).join(' and ');
+      default: return it + ' ' + (many ? 'are' : 'is') + ' changed (' + m.k + ')';
+    }
+  });
+  return ', except ' + parts.join(' and ');
+}

@@ -459,6 +459,12 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
   their name in the dock) first: the creatures you click next attack that player. Then press the big
   button.
 - **Blocking.** Click one of your creatures, then the attacker it blocks. Then press the big button.
+- **Vehicles.** Click the Vehicle and choose **Crew**. The game asks which of your untapped creatures to
+  tap: each name shows its power, and the dock adds them up as you pick. Creatures that came in this
+  turn may crew. The Vehicle is a creature until the end of the turn.
+- **Suspend.** A card with suspend in your hand offers **Suspend** next to **Cast** whenever you could
+  cast it. It goes to exile, face up, with its time counters. The game takes one counter off at each of
+  your upkeeps and casts the card for free when the last one comes off.
 - **Arrows** show what is going on: red from each attacker to the player it attacks, light blue from each
   blocker to the creature it blocks, gold from a spell on the stack to its targets. Dashed arrows are
   what you have picked but not confirmed yet.
@@ -485,7 +491,8 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
 - **Doing part of a card by hand.** When the game reaches text it cannot do, the dock says
   "the game cannot do this by itself" with the words in question. Do what they say with **Fix…** (or the
   buttons in the box, such as Draw a card or Create a token…), then press **Done**. The rest of the card
-  carries on.
+  carries on. If a card resolves and nothing on the table changed, the log says so ("… changes nothing as
+  it resolves"): if it should have done something, put it right with **Fix…**.
 - When the game lets you see cards of your library (a search, or a look you asked for), they appear in a
   panel along the bottom of the table. **Done** hides it; it comes back when the cards change.
 - The log folds the steps of each turn under a heading ("Turn 5 · Ann"). Tick **Every step** above the
@@ -494,9 +501,30 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
   red note over the top of your hand says why. **Do it anyway** (when it is offered) does it anyway
   (everyone sees that in the log); **Fix by hand…** opens the fix window. The note goes away by itself
   after your next action that works, or with **Esc**.
+- **The monarch, the city's blessing and emblems** show next to a player's name; hold the pointer over
+  one to read what it does. The game keeps track of them by itself: the monarch draws a card at the end
+  of their turn, and a creature that deals combat damage to the monarch makes its controller the
+  monarch. To give or take one by hand, right-click the player.
 - **Fix…** (and right-click on any card or player) puts anything right: move a card anywhere, tap,
   counters, damage, power and toughness, life, poison, commander damage, mana, tokens, control, combat,
-  the stack, whose turn it is. Every fix is written in the log for everyone.
+  the stack, whose turn it is. Every fix is written in the log for everyone. **Go to a step** takes the
+  game to any step of the turn, back as well as forward, also in the middle of an attack: attackers and
+  blockers leave the fight (and untap when you go back), what is on the stack stays, and the log says
+  what was undone. If a card had given somebody an extra turn or an extra combat that had not
+  started yet, changing whose turn it is by hand cancels it, and the log says so.
+- A card that says "As this enters, choose a color" (or a creature type, a card name, a player, an
+  opponent, or one of two words such as "Dawn or Dusk") asks you as it comes onto the battlefield. What
+  you chose is written on the card for everyone ("chose red") and is forgotten when the card leaves. If
+  the card got there some other way, or you picked the wrong thing, **Fix…** has **Set what was chosen as
+  it entered**.
+- **A card that says a player wins or loses the game** never does it by itself. The player whose card it is
+  gets one question, with the card's words and who would win or lose: **No** (the usual answer) leaves the
+  game as it is, **Yes** does what the card says. A Yes given by mistake can be taken back by anyone: **Fix…**,
+  then **Take back a win or loss**, also when the game is already over. This works until the game goes on.
+- When a card changes what a spell costs, the payment box shows the changed cost and a line **Changed** that
+  says by how much and which card did it.
+- When a card says players can't do something (gain life, draw, cast a kind of spell, play a land), the game
+  does not offer it and says which card stops it. **Fix…** is never stopped by such a card.
 - **Undo** appears while you can take back your last action: only until someone else acts, and never after
   a draw, a shuffle, a reveal or a mulligan. A fix that drew, shuffled or showed cards cannot be undone
   either.
