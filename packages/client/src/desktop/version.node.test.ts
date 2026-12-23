@@ -10,4 +10,6 @@ it('the version is written once, in the top package.json, and the desktop app re
   expect(version).toMatch(/^\d+\.\d+\.\d+$/);
   expect(APP_VERSION).toBe(version);
   expect((JSON.parse(read('packages/desktop/src-tauri/tauri.conf.json')) as { version: string }).version).toBe('../../../package.json');
+  // Only the number is taken from that file: a build must not carry the rest of it.
+  expect(read('packages/shared/src/version.ts')).toContain("import { version } from '../../../package.json';");
 });

@@ -3,13 +3,14 @@
 // than itself: the two would not agree on the messages. A newer client is let in, so a game under
 // way is not cut off when a player updates before the host does.
 
-import project from '../../../package.json' with { type: 'json' };
+// Only the one field is named, so builds carry the number and not the rest of the file.
+import { version } from '../../../package.json';
 
 /**
  * The one place the version is written is the "version" of the package.json at the top of the repo;
  * the desktop app takes it from there too (tauri.conf.json points at that file).
  */
-export const APP_VERSION: string = project.version;
+export const APP_VERSION: string = version;
 
 const PREFIX = 'proxytable.v';
 
