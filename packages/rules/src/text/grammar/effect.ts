@@ -41,6 +41,7 @@ import { keywordActions } from './keywordsMore.js';
 import { alsoDeals, spellDeals } from './alsoDeals.js';
 import { endsInWideSearch, libraryAcross, libraryClauses, orHalves, shuffleIfSearched } from './library.js';
 import { replacementClauses } from './replacement.js';
+import { copyClauses, foldCopies } from './copies.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -388,6 +389,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   zoneMoves, sacrifice, fight, control, search, shuffle, attach, goad, playerSacrifices, oneShotRule, transform, choices,
   ...moreClauses,
   ...castClauses,
+  ...copyClauses,   // "copy that spell", a token copy "except ..." (copies.ts)
   ...laterClauses,
   // "~ also gains ...", "They gain ..." (subjects.ts).
   lazy(() => longest(...subjectClauses)),
@@ -869,7 +871,7 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
       out.steps = had ? [...out.steps.slice(0, start), ...defined] : [...out.steps, { op: 'manual', text: sliceText(text, toks, e, e0) }];
     }
   }
-  out.steps = joinTokenFollowers(out.steps);
+  out.steps = foldCopies(joinTokenFollowers(out.steps), sliceText(text, toks, from, to));   // "You may choose new targets for the copy" (copies.ts)
   return out;
 }
 

@@ -33,6 +33,13 @@ export function forYou(text: string): string {
   return text.replace(/\btheir\b/g, 'your').replace(/\bthemselves\b/g, 'yourself');
 }
 
+const STACK_KIND: Readonly<Record<string, string>> = { spell: 'Spell', triggered: 'Trigger', activated: 'Ability', manual: 'By hand' };
+
+/** The tag of a thing on the stack: what it is. A copy of a spell says so (it is no card and was not cast). */
+export function stackKindWord(item: { kind: string; copy?: true }): string {
+  return item.copy ? 'Copy' : STACK_KIND[item.kind] ?? 'Ability';
+}
+
 export function seatName(names: Names, seat: number): string {
   return names.players[seat] ?? 'Seat ' + (seat + 1);
 }

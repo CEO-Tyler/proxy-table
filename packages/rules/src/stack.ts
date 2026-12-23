@@ -18,6 +18,7 @@ import type { GameObject, GameState, MoveCause, ObjId, TaskOf } from './state.js
 import { findObject, getObject, makeMoveRequest, stackTop } from './state.js';
 import * as zones from './zones.js';
 import { markKicked, wasKicked } from './kicker.js';
+import { copyBecomesToken } from './copies.js';
 
 export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
   // CR 608.2c-m: the instructions are carried out by effects.ts, which keeps its own place.
@@ -122,7 +123,9 @@ function allTargetsIllegal(state: GameState, lib: CardLibrary, obj: GameObject):
 /** The last part of resolving (CR 608.2n, 608.3): where the object goes. */
 function leaveStackResolved(state: GameState, lib: CardLibrary, obj: GameObject): void {
   const id = obj.id;
-  if (obj.kind === 'ability') {
+  if (copyBecomesToken(state, lib, obj)) {
+    // CR 707.10f, 608.3f: a copy of a permanent spell became a token (copies.ts).
+  } else if (obj.kind === 'ability') {
     // CR 608.2n: an ability is removed from the stack and ceases to exist (zones deletes it whatever the zone named).
     zones.moveObject(state, lib, makeMoveRequest(id, 'graveyard', 'resolve'));
   } else if (isPermanentSpell(chars(state, lib, id))) {

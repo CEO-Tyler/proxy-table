@@ -18,6 +18,7 @@ import { DURATION_WORDS } from './grammar/duration.js';
 import { duringText } from './grammar/activateOnly.js';
 import { PLAYER_WORDS } from './grammar/player.js';
 import { COLOR_NAMES } from './grammar/vocab.js';
+import { copySpellText, exceptText } from './explainCopies.js';
 
 const NUMBER_NAMES = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -276,7 +277,7 @@ function tokenText(spec: TokenSpec, n: Quantity, tapped?: true, attacking?: true
   const tail = amountTail(n);
   const ta = attacking ? (many ? ' that are tapped and attacking' : " that's tapped and attacking") : '';
   const tappedWord = tapped && !attacking ? 'tapped ' : '';
-  if (spec.copyOf) return "a token that's a copy of " + refText(spec.copyOf);
+  if (spec.copyOf) return (n === 1 ? "a token that's a copy of " : countText(n) + ' tokens that are copies of ') + refText(spec.copyOf) + exceptText(spec.except?.mods, n !== 1);
   if (spec.predefined) return count + ' ' + tappedWord + spec.predefined + ' ' + (many ? 'tokens' : 'token') + ta + tail;
   if (spec.power === undefined && spec.name && spec.types.length === 0) return count + ' ' + tappedWord + spec.name + ' ' + (many ? 'tokens' : 'token') + ta + tail;
   const colors = spec.colors.length === 0 ? 'colorless' : list(spec.colors.map((c: Color) => COLOR_NAMES[c]), 'and');
@@ -575,6 +576,8 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       + (s.free ? ' without paying ' + (s.n === 1 ? 'its mana cost' : 'their mana costs') : '') + (s.less ? ', and spells you cast this way cost ' + s.less.map(symbolText).join('') + ' less to cast' : ''));
     case 'mayCast': return one('you may ' + (s.play ? 'play ' : 'cast ') + refText(s.what) + (s.dur === 'untilEOT' ? ' this turn' : s.dur === 'untilYourNextTurn' ? ' until your next turn' : s.dur === 'untilEndOfYourNextTurn' ? ' until the end of your next turn' : ' for as long as it remains exiled') + (s.free ? ' without paying its mana cost' : ''));
     case 'castNow': return one((s.optional ? 'you may cast ' : 'cast ') + refText(s.what) + (s.free ? ' without paying its mana cost' : ''));
+    case 'copySpell': return one(copySpellText(s, refText, s.by === undefined ? null : PLAYER_WORDS[s.by]));
+    case 'cascade': return one(s.of ? 'cascade for ' + refText(s.of) + ' (exile cards from the top of your library until you exile a nonland card with lesser mana value, you may cast it without paying its mana cost, and put the rest on the bottom in a random order)' : 'cascade');
     case 'rule': {
       const words = { cantBlock: "can't block", cantAttack: "can't attack", cantBeBlocked: "can't be blocked", mustAttack: 'attacks if able', doesntUntap: "doesn't untap", cantActivate: "can't have its activated abilities activated" }[s.rule];
       return one(refText(s.what) + ' ' + words + (s.dur === 'nextUntap' ? " during its controller's next untap step" : s.dur === 'untilEOT' ? ' this turn' : durText(s.dur)));

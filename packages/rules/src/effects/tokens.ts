@@ -5,6 +5,7 @@ import type { Quantity, StepIR, TokenSpec } from '../ir.js';
 import type { CardDef } from '../library.js';
 import { defByName, faceValues, findDef, printedValues } from '../library.js';
 import { tokenBaseName, tokenEntryFor } from '../tokenDefs.js';
+import { withExceptions } from '../copies.js';
 import type { CopiableValues, ObjId, Seat, StatValue, Target, TokenDef } from '../state.js';
 import { findObject, opponentsOf } from '../state.js';
 import * as zones from '../zones.js';
@@ -36,7 +37,10 @@ function tokenDefOf(run: Run, spec: TokenSpec): TokenDef | null {
     const o = id === undefined ? undefined : findObject(state, id);
     const values = o ? printedValues(state, lib, o) : null;
     if (!o || !values) return null;
-    return { values: clone(values) as CopiableValues, def: o.tokenDef ? o.tokenDef.def : o.card !== null ? state.cards[o.card]?.def ?? null : null };
+    // "except it isn't legendary", "except it's a 1/1" (CR 707.9): part of what the token is (copies.ts).
+    const made = spec.except ? withExceptions(values, spec.except.mods) : (clone(values) as CopiableValues);
+    if (made === null) return null;
+    return { values: made, def: o.tokenDef ? o.tokenDef.def : o.card !== null ? state.cards[o.card]?.def ?? null : null };
   }
   const given = spec.def !== undefined ? findDef(lib, spec.def) : undefined;
   // The card-database entries the creating card is linked to come first, then its owner's and its controller's.

@@ -99,7 +99,8 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
           return name + ' moves from ' + zone(e.from, e.seat) + ' to ' + zone(e.to, e.seat) + (e.new === null ? ' and ceases to exist' : '') + '.';
       }
     }
-    case 'created': return who(e.controller) + ' creates ' + obj(e.obj) + '.';
+    // On the stack: a copy of a spell (CR 707.10), which is not cast.
+    case 'created': return e.zone === 'stack' ? who(e.controller) + ' copies ' + obj(e.obj) + '.' : who(e.controller) + ' creates ' + obj(e.obj) + '.';
     case 'cast': return who(e.controller) + ' casts ' + obj(e.obj) + '.';
     case 'activate': return who(e.controller) + ' activates ' + obj(e.obj) + '.';
     case 'trigger': return capital(obj(e.obj)) + ' triggers.';

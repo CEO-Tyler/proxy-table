@@ -18,7 +18,7 @@ import { deferDraw, drawCount, isReplaceTask, putCounters, runReplaceTask } from
 import { riotAfterEntering, runRiot } from './keywordEnters.js';
 import { newId, shuffle } from './rng.js';
 import { rememberCastMana } from './spent.js';
-import type { Derived, GameObject, GameState, Json, MoveRequest, ObjId, Seat, Task, TaskOf, ZoneName } from './state.js';
+import type { CopiableValues, Derived, GameObject, GameState, Json, MoveRequest, ObjId, Seat, StackData, Task, TaskOf, ZoneName } from './state.js';
 import {
   HIDDEN_ZONES, cardOf, findObject, getObject, makeMoveRequest, makeObject, makeStackData, objectsIn,
   playerOf, stamp, task, zoneList,
@@ -425,6 +425,26 @@ export const createStackAbility: ZonesModule['createStackAbility'] = (state, lib
   state.zones.stack.push(obj.id);
   return obj.id;
 };
+
+/**
+ * Puts a copy of a spell onto the stack (CR 707.10): an object of kind 'spellCopy' with the
+ * copiable values and the stack data it is given, owned and controlled by that player. It is not
+ * cast, so no 'cast' event: a 'created' event says it came to be. It ceases to exist anywhere
+ * else (ceasesToExist; CR 707.10a). copies.ts says what the values and the stack data are.
+ */
+export function createSpellCopy(state: GameState, init: { values: CopiableValues; face: 'front' | 'back'; controller: Seat; stack: StackData }): ObjId {
+  const obj = makeObject({
+    id: freshId(state), kind: 'spellCopy', owner: init.controller, controller: init.controller, zone: 'stack',
+    timestamp: stamp(state), controlSinceTurn: state.turn.number,
+  });
+  obj.copyOf = clone(init.values);
+  obj.face = init.face;
+  obj.stack = clone(init.stack);
+  state.objects[obj.id] = obj;
+  state.zones.stack.push(obj.id);
+  emit(state, 'public', { k: 'created', obj: obj.id, zone: 'stack', controller: init.controller });
+  return obj.id;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Drawing and shuffling

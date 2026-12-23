@@ -45,7 +45,7 @@ export function replacementApplied(rep: import('../ir.js').ReplacementIR, nested
 }
 
 /** Keywords the engine knows by name but does not carry out (the table does). */
-const KEYWORDS_BY_HAND: readonly string[] = ['crew', 'cascade'];
+const KEYWORDS_BY_HAND: readonly string[] = ['crew'];
 
 /**
  * Whether the engine carries out the whole ability with no "resolve by hand" in it: it was

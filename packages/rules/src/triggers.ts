@@ -129,8 +129,10 @@ function moreEnv(state: GameState, lib: CardLibrary | undefined, ctx: Ctx): Filt
  * this turn the spell was ("if it's the third spell you've cast this turn") gets that number as
  * 'castNth', fixed as it triggers (CR 603.4 looks at the event, not at what was cast since).
  */
-function castBindings(fact: { ev: TriggerIR['ev']; nth?: number; bindings: Record<string, Binding> }, ir: AbilityOf<'triggered'>): Record<string, Binding> {
+function castBindings(fact: { ev: TriggerIR['ev']; nth?: number; before?: number; bindings: Record<string, Binding> }, ir: AbilityOf<'triggered'>): Record<string, Binding> {
   const out = clone(fact.bindings);
+  // Storm (CR 702.40a): the spells cast before it this turn, fixed as it triggers; copies are not cast and never counted.
+  if (fact.ev === 'cast' && fact.before !== undefined && JSON.stringify(ir.effect).includes('"bound":"castBefore"')) out.castBefore = { n: fact.before };
   if (fact.ev === 'cast' && fact.nth !== undefined && JSON.stringify(ir.effect).includes('"bound":"castNth"')) out.castNth = { n: fact.nth };
   return out;
 }
@@ -285,7 +287,7 @@ interface Candidate {
   /** For an object that left: the seq of its zone event and the batch number of the simultaneous move it belongs to. */
   left: { seq: number; run: number } | null;
   /** A card in a graveyard: only its abilities that trigger from there are looked at (CR 113.6); entered is then when it arrived. */
-  zone?: 'graveyard';
+  zone?: 'graveyard' | 'stack';
 }
 
 /** What one event is about, for matching. */
@@ -306,6 +308,8 @@ interface Fact {
   victim?: Derived | null;
   /** For a cast: which of that player's spells this turn it is (1 for the first). */
   nth?: number;
+  /** For a cast: how many spells every player together had cast this turn before it (storm, CR 702.40a). */
+  before?: number;
   /** For a draw and a loss of life: the event took that player's count for the turn from above the first number up to the second (turnFacts.ts). */
   nthRange?: [number, number];
   /** For a death: the object's id on the battlefield, as the turn's log knows it. */
@@ -696,13 +700,23 @@ function candidates(state: GameState, lib: CardLibrary, events: readonly GameEve
   for (const d of characteristics.allChars(state, lib, 'graveyard')) {
     if (d.abilities.some((a) => a.ir.kind === 'triggered' && a.ir.zone === 'graveyard')) out.push({ d, entered: arrived.get(d.id) ?? -1, left: null, zone: 'graveyard' });
   }
+  // A spell just cast, for its own "when you cast this spell" (storm, cascade; CR 113.6d, 601.2i): it sees its own casting and nothing else.
+  for (const e of events) {
+    if (e.e.k !== 'cast' || !findObject(state, e.e.obj)) continue;
+    const d = characteristics.chars(state, lib, e.e.obj);
+    if (d.abilities.some((a) => a.ir.kind === 'triggered' && ownCasting(a.ir.when))) out.push({ d, entered: -1, left: null, zone: 'stack' });
+  }
   return { pool: out, runs };
 }
+
+/** "When you cast this spell": the one trigger event an ability of a spell on the stack answers to. */
+const ownCasting = (w: TriggerIR): boolean => w.ev === 'cast' && w.filter?.nameIsSelf === true && !w.or;
 
 /** Whether a candidate saw an event: there right after it, or for a look-back event right before it. */
 function saw(c: Candidate, e: GameEvent, fact: Fact, runOf: (seq: number) => number): boolean {
   // From a graveyard: only what happened after the card got there (it sees no leaving it was part of, CR 603.10a).
   if (c.zone === 'graveyard') return c.entered < e.seq;
+  if (c.zone === 'stack') return e.e.k === 'cast' && e.e.obj === c.d.id;
   if (fact.looksBack) {
     if (c.entered >= e.seq) return false;
     return c.left === null || c.left.run >= runOf(e.seq);
@@ -771,6 +785,7 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
     const range = nthRange(state, e);
     for (const fact of factsOf(e, find, around)) {
       if (fact.ev === 'cast' && e.e.k === 'cast') fact.nth = readTurnLog(state)?.spells[e.e.controller] ?? 1;
+      if (fact.ev === 'cast' && e.e.k === 'cast') fact.before = Math.max(0, (readTurnLog(state)?.spells ?? []).reduce((a, b) => a + b, 0) - 1);
       if (range && (fact.ev === 'draws' || fact.ev === 'losesLife')) fact.nthRange = range;
       // Triggered abilities of objects (CR 603.2, 603.6, 603.10).
       for (const c of pool) {
@@ -780,6 +795,7 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
           const ir = a.ir;
           // CR 113.6: an ability works from the battlefield unless it says where else.
           if ((ir.zone === 'graveyard') !== (c.zone === 'graveyard')) return;
+          if (c.zone === 'stack' && !ownCasting(ir.when)) return;
           const ctx: Ctx = { controller: c.d.controller, source: c.d.id, lki: c.left !== null ? c.d : null, lib };
           if (!isPlaying(state, ctx.controller)) return;
           const all = eventsOf(ir.when);

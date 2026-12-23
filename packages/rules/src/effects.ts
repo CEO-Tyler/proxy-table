@@ -50,6 +50,7 @@ import { designate } from './effects/designations.js';
 import { endLooks, look, revealUntil } from './effects/looks.js';
 import { castNow, mayCast } from './effects/casts.js';
 import { replace } from './effects/replace.js';
+import { cascade, copySpell } from './effects/copies.js';
 
 // ---------------------------------------------------------------------------------------------
 // The driver
@@ -227,6 +228,8 @@ const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   mayCast,
   castNow,
   replace,
+  copySpell,
+  cascade,
 };
 
 function exec(run: Run, step: QStep, answers: Answer[] | null): Out {
