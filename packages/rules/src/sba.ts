@@ -9,6 +9,7 @@
 // Covered: CR 704.5a-d, f-j, m, n, p, q and 704.6c-d. Not covered: 704.5e (spell copies; zones
 // makes them cease to exist as they leave the stack), k (world rule), r-aa.
 import { ask, makePrompt, pushTasks, takeAnswers } from './agenda.js';
+import { checkAscend } from './blessing.js';
 import * as characteristics from './characteristics.js';
 import { leaveCombatUnlessCreature } from './combat.js';
 import type { AnswerChecker, SbaModule } from './contracts.js';
@@ -234,6 +235,8 @@ export const performSBAs: SbaModule['performSBAs'] = (state, lib) => {
   if (state.result !== null) return false;
   // Not a state-based action, but checked at the same moments (CR 506.4).
   leaveCombatUnlessCreature(state, lib);
+  // Nor is this one (CR 702.131b): the city's blessing, for a player with ascend and ten permanents.
+  checkAscend(state, lib);
   const found = findSBAs(state, lib);
 
   // The flags are consumed by this check whether or not anything happens (CR 704.5b, 704.5h).

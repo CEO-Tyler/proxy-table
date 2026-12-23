@@ -1,0 +1,209 @@
+// Designations of players and what goes with them, as cards write them:
+//  - the monarch (CR 726): "you become the monarch", "if you're the monarch", "whenever you become
+//    the monarch", "whenever the monarch draws a card", "you can't become the monarch";
+//  - ascend and the city's blessing (CR 702.131): the keyword, "if you have the city's blessing";
+//  - Auras on players (CR 303.4, 702.5d): "Enchant player", "Enchant opponent", "whenever
+//    enchanted player casts a spell", "at the beginning of enchanted player's upkeep" ("enchanted
+//    player" as the one an instruction is about is read with the other players, player.ts);
+//  - emblems (CR 114): 'you get an emblem with "..."', the quoted abilities read by the same reader;
+//  - state triggers (CR 603.8): "When you control no Islands, ...", "When ~ has no counters on it, ...".
+// keyword.ts, effect.ts, condition.ts, static.ts and triggerEvents.ts list them among their own;
+// text/settleDesignations.ts has the last word on what is carried out.
+import type { AbilityIR, ConditionIR, PlayerRef, StaticIR, StepIR, TriggerIR } from '../../ir.js';
+import { isAutomatic } from '../../effects/automatic.js';
+import type { Token } from '../lexer.js';
+import type { P } from './kit.js';
+import { alt, lazy, lit, map, opt, punct, seq, tok, word } from './kit.js';
+import { condition } from './condition.js';
+import type { KeywordRead } from './keyword.js';
+import { player } from './player.js';
+
+type Steps = StepIR[];
+
+// ---------------------------------------------------------------------------------------------
+// Keywords
+// ---------------------------------------------------------------------------------------------
+
+/** "Ascend" (CR 702.131), and an enchant ability that names players (CR 702.5d; casting.ts and sba.ts read arg). */
+export const designationKeywords: P<KeywordRead>[] = [
+  map(seq(word('ascend')), () => ({ kw: 'ascend' as const })),
+  map(seq(word('enchant'), word('player', 'opponent')), ([, who]) => ({ kw: 'enchant' as const, arg: who })),
+];
+
+// ---------------------------------------------------------------------------------------------
+// Instructions
+// ---------------------------------------------------------------------------------------------
+
+/** One player and no more: only one can be the monarch (CR 726.3). */
+const ONE_PLAYER: readonly PlayerRef[] = ['you', 'targetPlayer', 'targetOpponent', 'thatPlayer', 'chosenPlayer', 'defendingPlayer', 'controllerOfIt', 'ownerOfIt', 'enchantedPlayer', 'sourceController'];
+
+const becomeMonarch: P<Steps> = map(seq(opt(player), word('become', 'becomes'), lit('the monarch')), ([p, verb]) => {
+  const who: PlayerRef = p ?? 'you';
+  if (!ONE_PLAYER.includes(who) || (who === 'you') !== (verb === 'become')) return null;
+  return [{ op: 'becomeMonarch', who }];
+});
+
+const quoted: P<string> = tok((tk) => (tk.k === 'quote' ? tk.text : null));
+
+/** What an emblem can have and the engine carries out from the command zone: static and triggered abilities it reads whole (CR 114.4). */
+function emblemAbilities(nested: AbilityIR[]): AbilityIR[] | null {
+  if (nested.length === 0) return null;
+  const ok = nested.every((a) => a.conf === 'understood' && (a.kind === 'static' || a.kind === 'triggered') && isAutomatic(a)
+    // "~" in an emblem's words is nothing on the battlefield.
+    && !/"nameIsSelf":true|"t":"self"|"t":"enchanted"|"t":"equipped"/.test(JSON.stringify(a))
+    && (a.kind !== 'static' || a.zone === undefined) && (a.kind !== 'triggered' || a.zone === undefined));
+  return ok ? nested : null;
+}
+
+/** 'You get an emblem with "..."' (CR 114.2). The quoted words are read whole or the instruction is left to the players. */
+const getEmblem: P<Steps> = map(seq(lit('you get an emblem with'), quoted), ([, q], c) => {
+  const abilities = emblemAbilities(c.compileQuoted(q));
+  return abilities ? [{ op: 'emblem', abilities }] : null;
+});
+
+/** The clauses of this file; effect.ts lists them. */
+export const designationClauses: P<Steps>[] = [becomeMonarch, getEmblem];
+
+// ---------------------------------------------------------------------------------------------
+// Conditions
+// ---------------------------------------------------------------------------------------------
+
+const MONARCH: ConditionIR = { c: 'designated', as: 'monarch' };
+const BLESSING: ConditionIR = { c: 'designated', as: 'cityBlessing' };
+const no = (cond: ConditionIR): ConditionIR => ({ c: 'not', cond });
+
+/** "you're the monarch", "you have the city's blessing", and their negations. */
+export const designationCondition: P<ConditionIR> = alt<P<ConditionIR>[]>(
+  map(alt(lit("you're not the monarch"), lit("you aren't the monarch"), lit('you are not the monarch')), () => no(MONARCH)),
+  map(alt(lit("you're the monarch"), lit('you are the monarch')), () => MONARCH),
+  map(alt(lit("you don't have the city's blessing"), lit("you do not have the city's blessing")), () => no(BLESSING)),
+  map(lit("you have the city's blessing"), () => BLESSING),
+);
+
+// ---------------------------------------------------------------------------------------------
+// Static abilities
+// ---------------------------------------------------------------------------------------------
+
+type Group = 'you' | 'eachOpponent' | 'eachPlayer';
+const group: P<Group> = alt<P<Group>[]>(
+  map(word('you'), () => 'you' as const),
+  map(alt(lit('your opponents'), lit('each opponent'), word('opponents')), () => 'eachOpponent' as const),
+  map(alt(lit('each player'), word('players')), () => 'eachPlayer' as const),
+);
+
+/** "You can't become the monarch" (CR 726.1, 101.2). "may not" is how some cards say "can't". */
+export const monarchStatic: P<{ mods: StaticIR[] }> = map(
+  seq(group, alt(word("can't", 'cannot'), lit('can not'), lit('may not')), lit('become the monarch')),
+  ([who]) => ({ mods: [{ rule: { k: 'playerCant' as const, who, what: 'becomeMonarch' as const } }] }),
+);
+
+// ---------------------------------------------------------------------------------------------
+// Triggers
+// ---------------------------------------------------------------------------------------------
+
+const wordTok = (w: string, like: Token): Token => ({ k: 'word', w, raw: w, from: like.from, to: like.to });
+const isWord = (tk: Token | undefined, ...ws: string[]): boolean => tk !== undefined && tk.k === 'word' && ws.includes(tk.w);
+
+/** "enchanted player" or "the monarch" at i: which, or null. */
+function namedAt(t: readonly Token[], i: number, possessive: boolean): 'enchanted' | 'monarch' | null {
+  if (isWord(t[i], 'enchanted') && isWord(t[i + 1], possessive ? "player's" : 'player')) return 'enchanted';
+  if (isWord(t[i], 'the') && isWord(t[i + 1], possessive ? "monarch's" : 'monarch')) return 'monarch';
+  return null;
+}
+
+/**
+ * "enchanted player casts a spell", "the monarch draws a card": whatever event the reader knows
+ * of "a player", said of that one player (TriggerIR.player). base reads one event.
+ */
+export function namedPlayerEvent(base: P<TriggerIR>): P<TriggerIR> {
+  return (t, i, c) => {
+    const who = namedAt(t, i, false);
+    if (who === null) return null;
+    const as = [...t.slice(0, i), wordTok('a', t[i] as Token), wordTok('player', t[i + 1] as Token), ...t.slice(i + 2)];
+    const r = base(as, i, c);
+    // Only an event the reader took as "a player does ...": one of that player's own doing.
+    if (!r || r.v.whose !== 'each' || r.v.or || r.v.subject !== undefined || r.v.ev === 'dealsDamage' || r.v.ev === 'dealtDamage') return null;
+    return { v: { ...r.v, player: who }, i: r.i };
+  };
+}
+
+/** "At the beginning of enchanted player's upkeep", "... of the monarch's end step". plain reads the whole trigger. */
+export function namedPlayerStep(plain: P<TriggerIR>): P<TriggerIR> {
+  return (t, i, c) => {
+    if (!isWord(t[i], 'at') || !isWord(t[i + 1], 'the') || !isWord(t[i + 2], 'beginning') || !isWord(t[i + 3], 'of')) return null;
+    const who = namedAt(t, i + 4, true);
+    if (who === null) return null;
+    const as = [...t.slice(0, i + 4), wordTok('each', t[i + 4] as Token), wordTok("player's", t[i + 5] as Token), ...t.slice(i + 6)];
+    const r = plain(as, i, c);
+    if (!r || r.v.ev !== 'step' || r.v.whose !== 'each') return null;
+    return { v: { ...r.v, player: who }, i: r.i };
+  };
+}
+
+const whose: P<'your' | 'opponent' | 'each'> = alt(
+  map(word('you'), () => 'your' as const),
+  map(lit('an opponent'), () => 'opponent' as const),
+  map(lit('a player'), () => 'each' as const),
+);
+
+/** "you become the monarch", "an opponent becomes the monarch" (CR 726.3). */
+export const becomesMonarchEvent: P<TriggerIR> = map(seq(whose, word('become', 'becomes'), lit('the monarch')), ([w]) => ({ ev: 'becomesMonarch' as const, whose: w }));
+
+/** What a state trigger may watch: only what the engine can tell at any moment from the board. */
+function watchable(cond: ConditionIR): boolean {
+  switch (cond.c) {
+    case 'controls': return true;
+    case 'compare': return !/"(?:happened|bound|result|spent|x|players|targets)":/.test(JSON.stringify([cond.a, cond.b]));
+    case 'not': return watchable(cond.cond);
+    case 'all': case 'any': return cond.conds.every(watchable);
+    case 'is': return cond.what.t === 'self';
+    case 'designated': return true;
+    case 'forPlayer': return cond.who !== 'defendingPlayer' && watchable(cond.cond);
+    default: return false;
+  }
+}
+
+/**
+ * A state trigger (CR 603.8): "When" and a state, not an event. Read only after every event the
+ * reader knows has failed (compile.ts), with the comma that ends the state.
+ */
+export const stateTrigger: P<TriggerIR> = map(
+  seq(word('when', 'whenever'), lazy(() => condition), punct(',')),
+  ([, cond]) => (watchable(cond) ? { ev: 'state' as const, cond } : null),
+);
+
+// ---------------------------------------------------------------------------------------------
+// An ability a player is given
+// ---------------------------------------------------------------------------------------------
+
+/** Events of a player's own doing that an ability "whenever you ..." can be about. */
+const OWN_EVENTS: readonly string[] = ['cast', 'draws', 'gainsLife', 'losesLife', 'discards', 'mills', 'sacrificed', 'playsLand', 'activates'];
+/** Instructions that are about the player alone, with a plain number. */
+const OWN_STEPS: readonly string[] = ['loseLife', 'gainLife', 'draw', 'discard', 'mill'];
+
+/**
+ * 'The monarch has "Whenever you draw a card, you lose 2 life."', and the same of "enchanted
+ * player": an ability of a player. The engine carries it out as a trigger of the permanent that
+ * says so, about that player: the same instructions at the same moment (as "spells you cast have
+ * cascade", grammar/copies.ts). What differs: the ability on the stack is controlled by the
+ * permanent's controller, not by the player it speaks of. Only abilities that are about nothing
+ * but that player ("you lose 2 life", "you draw a card") are read so.
+ */
+export const playerHasAbility: P<{ kind: 'triggered'; when: TriggerIR; optional: false; effect: { steps: StepIR[] } }> = (t, i, c) => {
+  const who = namedAt(t, i, false);
+  if (who === null || !isWord(t[i + 2], 'has', 'gains', 'have', 'gain')) return null;
+  const q = quoted(t, i + 3, c);
+  if (!q) return null;
+  const nested = c.compileQuoted(q.v);
+  const a = nested[0];
+  if (nested.length !== 1 || !a || a.kind !== 'triggered' || a.conf !== 'understood' || a.optional || a.ifCond || a.limit || a.zone) return null;
+  const w = a.when;
+  if (w.whose !== 'your' || w.or || w.player || !OWN_EVENTS.includes(w.ev)) return null;
+  const steps: StepIR[] = [];
+  for (const s of a.effect.steps) {
+    if (!OWN_STEPS.includes(s.op) || !('who' in s) || s.who !== 'you' || !('n' in s) || typeof s.n !== 'number' || Object.keys(s).some((k) => !['op', 'who', 'n'].includes(k))) return null;
+    steps.push({ ...s, who: 'thatPlayer' } as StepIR);
+  }
+  if (steps.length === 0) return null;
+  return { v: { kind: 'triggered', when: { ...w, whose: 'each', player: who }, optional: false, effect: { steps } }, i: q.i };
+};

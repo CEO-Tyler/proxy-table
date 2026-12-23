@@ -17,6 +17,7 @@ import { alt, lit, longest, map, number, opt, seq, word } from './kit.js';
 import { counterKind } from './counterWords.js';
 import { attackYou } from './shields.js';
 import { nthEvent } from './triggerLimits.js';
+import { becomesMonarchEvent, namedPlayerEvent, namedPlayerStep } from './designations.js';
 import { filterPhrase, sortFilter } from './filter.js';
 import { attachedSubject, groupSubject, kindOf, knownEvent, subject, trigger as plainTrigger, whoseWord } from './trigger.js';
 
@@ -219,7 +220,9 @@ const moreEvents: P<TriggerIR> = (t, i, c) => {
 /** One event: what trigger.ts reads, or one of the above when it reads further; then "from exile" after "enters". */
 const oneEvent: P<TriggerIR> = (t, i, c) => {
   // (attackYou: grammar/shields.ts, with its own care about "them".)
-  const r = longest(knownEvent, moreEvents, nthEvent, attackYou)(t, i, c);
+  const base = longest(knownEvent, moreEvents, nthEvent, attackYou, becomesMonarchEvent);
+  // "enchanted player casts a spell", "the monarch draws a card" (designations.ts).
+  const r = longest(base, namedPlayerEvent(base))(t, i, c);
   if (!r) return null;
   if (r.v.ev === 'enters' && r.v.from === undefined && r.v.subject === undefined) {
     // Not "enters from your hand": a creature that is cast enters from the stack (CR 608.3), and
@@ -266,7 +269,7 @@ function nextEvent(t: readonly Token[], start: number, firstEnd: number, at: num
 export const trigger: P<TriggerIR> = (t, i, c) => {
   const w = word('when', 'whenever')(t, i, c);
   const first = w ? oneEvent(t, w.i, c) : null;
-  if (!w || !first) return plainTrigger(t, i, c);
+  if (!w || !first) return namedPlayerStep(plainTrigger)(t, i, c) ?? plainTrigger(t, i, c);
   const alone: Res<TriggerIR> = { v: first.v, i: first.i };
   const events: TriggerIR[] = [first.v];
   let at = first.i;

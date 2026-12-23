@@ -7,6 +7,9 @@
 //  - a spectator (seat null, or a seat number that is not at the table) sees only public things.
 // A hidden object never appears at all, not even by id: counts stand in for it.
 import { openPrompts } from './agenda.js';
+import { hasBlessing } from './blessing.js';
+import { emblemText, emblemsOf } from './emblems.js';
+import { monarchOf } from './monarch.js';
 import { chars, controllerOf } from './characteristics.js';
 import { chosenOf, hasChoice } from './chosen.js';
 import { clone } from './clone.js';
@@ -272,6 +275,10 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
     commanderTax: Object.fromEntries(Object.values(state.cards).filter((c) => c.commander && c.owner === p.seat).map((c) => [c.key, tax(state, c.key)])),
     mulligans: p.mulligans,
     kept: p.kept,
+    // Designations and emblems are public (CR 726.1, 702.131c, 114.1).
+    ...(monarchOf(state) === p.seat ? { monarch: true as const } : {}),
+    ...(hasBlessing(state, p.seat) ? { blessing: true as const } : {}),
+    ...(emblemsOf(state, p.seat).length > 0 ? { emblems: emblemsOf(state, p.seat).map((o) => ({ id: o.id, text: emblemText(o) })) } : {}),
     stops: p.seat === viewer ? clone(p.stops) : null,
   }));
 

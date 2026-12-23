@@ -24,6 +24,9 @@ import { linkedCount } from './linked.js';
 import type { ContinuousEffect, CopiableValues, GameObject, GameState, ObjId, Seat } from './state.js';
 import { LAYERS, apnapOrder, happened, isPlaying, objectsIn, readTurnLog } from './state.js';
 import { turnFact } from './turnFacts.js';
+import { hasBlessing } from './blessing.js';
+import { emblemIds } from './emblems.js';
+import { monarchOf } from './monarch.js';
 
 const cmp = (a: number, c: Comparison, b: number): boolean =>
   c === '<' ? a < b : c === '<=' ? a <= b : c === '=' ? a === b : c === '>=' ? a >= b : c === '>' ? a > b : a !== b;
@@ -200,6 +203,7 @@ function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printe
     case 'result': case 'dealtThisWay': case 'spentFrom': return null;
     case 'kicked': return (state.objects[source]?.designations ?? []).includes('kicked');
     case 'escaped': return (state.objects[source]?.designations ?? []).includes('escaped');   // CR 702.138c
+    case 'designated': return c.as === 'monarch' ? monarchOf(state) === you : hasBlessing(state, you);   // CR 726.1, 702.131c
     case 'manual': return null;
   }
 }
@@ -328,7 +332,8 @@ function sourcesOf(state: GameState, lib: CardLibrary): ObjId[] {
   const known = SOURCES.get(state);
   const n = state.zones.battlefield.length;
   if (known && known.ts === state.nextTimestamp && known.seq === state.eventSeq && known.n === n) return known.ids;
-  const ids = state.zones.battlefield.filter((id) => {
+  // (And the emblems, whose abilities work from the command zone, CR 114.4.)
+  const ids = [...state.zones.battlefield, ...emblemIds(state)].filter((id) => {
     const o = state.objects[id];
     return o !== undefined && !o.status.faceDown && makesEffects(abilitiesOf(state, lib, o));
   });

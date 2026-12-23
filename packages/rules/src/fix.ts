@@ -10,7 +10,11 @@
 import type { Action, FixOp, FixOf } from './actions.js';
 import { dropPending, pushTask } from './agenda.js';
 import { chars, controllerOf } from './characteristics.js';
+import { setBlessing } from './blessing.js';
 import { chosenProblem, writeChosen } from './chosen.js';
+import { createEmblem, removeEmblem } from './emblems.js';
+import { setMonarchByFix } from './monarch.js';
+import { compileText } from './text/compile.js';
 import { clone, findNonJson } from './clone.js';
 import { defenderFor, removeFromCombat } from './combat.js';
 import { noteController } from './control.js';
@@ -187,6 +191,10 @@ function problem(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): str
     case 'setPriority':
       if (op.seat === null) return null;
       return c.seat(op.seat) ?? (isPlaying(state, op.seat) ? null : 'That player is out of the game.');
+    case 'monarch': return op.seat === null ? null : c.seat(op.seat);
+    case 'blessing': return c.seat(op.seat) ?? (typeof op.has === 'boolean' ? null : 'Say whether they have it.');
+    case 'emblem': return c.seat(op.seat) ?? (typeof op.text === 'string' && op.text.trim() !== '' && op.text.length <= MAX_TEXT ? null : 'Type what the emblem says.');
+    case 'removeEmblem': return typeof op.obj === 'string' && state.objects[op.obj]?.kind === 'emblem' ? null : 'That is not an emblem.';
     case 'reaskPrompt': return state.pending ? null : 'No question is waiting.';
     case 'undoVerdict': return state.verdict?.applied && state.verdict.checkpoint ? null : 'There is no win or loss by an effect to take back (it can be taken back only until the game goes on).';
     case 'endGame':
@@ -561,6 +569,11 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
       if (waiting) pushTask(state, { ...waiting, stage: Math.max(0, waiting.stage - 1) });
       return;
     }
+    // The designations of players and emblems (CR 726, 702.131, 114): as the table says, no rule asked.
+    case 'monarch': setMonarchByFix(state, op.seat); return;
+    case 'blessing': setBlessing(state, op.seat, op.has); return;
+    case 'emblem': createEmblem(state, op.seat, compileText(op.text, {})); return;
+    case 'removeEmblem': removeEmblem(state, op.obj); return;
     case 'undoVerdict': undoVerdict(state); return;
     case 'endGame':
       // CR 104.4a: no winner is a draw.

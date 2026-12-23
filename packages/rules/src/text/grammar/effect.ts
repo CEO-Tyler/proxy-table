@@ -43,6 +43,7 @@ import { alsoDeals, spellDeals } from './alsoDeals.js';
 import { endsInWideSearch, libraryAcross, libraryClauses, orHalves, shuffleIfSearched } from './library.js';
 import { becomeAcross, becomeClauses, underLeadingDuration } from './become.js';
 import { turnClauses, turnSentences } from './turns.js';
+import { designationClauses } from './designations.js';
 import { replacementClauses } from './replacement.js';
 import { copyClauses, foldCopies } from './copies.js';
 import { chosenAmong, chosenHowMany } from './library.js';
@@ -410,6 +411,8 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   // "becomes a 3/3 Elk creature", "loses all abilities", "switch its power and toughness" (become.ts).
   ...becomeClauses,
   ...turnClauses,
+  // "you become the monarch", 'you get an emblem with "..."' (designations.ts).
+  ...designationClauses,
   lazy(() => playerSteps),
   combatClause,
   // "If that creature would die this turn, exile it instead" (replacement.ts).

@@ -141,6 +141,13 @@ function makeFace(card: WireCard, extra: AbilityIR[], warnings: string[]): FaceD
   const typeLine = parseTypeLine(card.typeLine, card.mainType);
   if (typeLine.types.length === 0) warnings.push(card.name + ': the type line "' + card.typeLine + '" names no card type');
   const pt = parsePT(card.pt);
+  // CR 303.4, 702.5a: only an Aura has an enchant ability. An Enchantment written with one and
+  // without the subtype is played as the Aura it describes, or it would never be attached to anything.
+  const subtypes = [...typeLine.subtypes];
+  if (typeLine.types.includes('enchantment') && !typeLine.types.includes('creature') && !subtypes.includes('Aura') && extra.some((a) => a.kind === 'keyword' && a.kw === 'enchant')) {
+    subtypes.push('Aura');
+    warnings.push(card.name + ': has an enchant ability and no Aura subtype; it is played as an Aura');
+  }
   if (card.pt !== undefined && card.pt.trim() !== '' && pt === null) warnings.push(card.name + ': the power/toughness "' + card.pt + '" could not be read');
   return {
     name: card.name,
@@ -151,7 +158,7 @@ function makeFace(card: WireCard, extra: AbilityIR[], warnings: string[]): FaceD
     colors: sortColors([...card.colors, ...colorsOfCost(manaCost)]),
     supertypes: typeLine.supertypes,
     types: typeLine.types,
-    subtypes: typeLine.subtypes,
+    subtypes,
     power: pt?.power ?? null,
     toughness: pt?.toughness ?? null,
     loyalty: parseLoyalty(card.loyalty),

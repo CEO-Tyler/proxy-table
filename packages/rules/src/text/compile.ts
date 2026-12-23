@@ -48,6 +48,8 @@ import { KEYWORD_IDS } from '../ir.js';
 import { KEYWORDS } from '../keywords.js';
 import type { AbilityBody } from './templates/table.js';
 import { COMPILED_TEMPLATES } from './templates/table.js';
+import { playerHasAbility, stateTrigger } from './grammar/designations.js';
+import { settleDesignations, settleEnchantPlayer } from './settleDesignations.js';
 
 /** Bumped whenever the same text may compile differently. */
 export const COMPILER_VERSION = 3;
@@ -363,7 +365,7 @@ function numberEffect(effect: EffectIR): EffectIR {
         return w.whoRef ? { ...copied, underRef: w.whoRef } : copied;
       }
       case 'may': return drop({ ...s, body: steps(s.body), ifYouDo: opt(s.ifYouDo), whenYouDo: later(s.whenYouDo), ifYouDont: opt(s.ifYouDont) });
-      case 'chooses': case 'loseGame': case 'winGame': case 'playerRule': case 'look': case 'revealUntil': case 'skip': return who(s);
+      case 'chooses': case 'loseGame': case 'winGame': case 'playerRule': case 'look': case 'revealUntil': case 'skip': case 'becomeMonarch': return who(s);
       case 'extraTurn': return drop({ ...who(s), atEndStep: later(s.atEndStep) });
       case 'extraPhase': return s.untap ? { ...s, untap: ref(s.untap) } : s;
       case 'removeFromCombat': return { ...s, what: ref(s.what) };
@@ -518,7 +520,8 @@ function settleInsteadOf(body: AbilityBody): AbilityBody {
 }
 
 function finish(unsettled: AbilityBody, span: Span, extraWhy?: string): AbilityIR {
-  const more = settleMore(settleThatPlayer(unsettled), span.text);
+  // "Enchanted player", "the monarch" and state triggers only where the engine carries them out (settleDesignations.ts).
+  const more = settleDesignations(settleMore(settleThatPlayer(unsettled), span.text));
   // Dice, random picks, chosen values and divided amounts, checked as a whole (settleChance.ts).
   const chance = more === null ? null : settleChance(more);
   // "Spent to cast it" only where "it" is surely the ability's own source (grammar/spent.ts).
@@ -661,7 +664,7 @@ const duringTurn = alt(
   map(lit('during your turn'), () => ({ c: 'yourTurn' as const })),
   map(alt(lit("during an opponent's turn"), lit("during each opponent's turn"), lit("during your opponents' turns")), () => ({ c: 'not' as const, cond: { c: 'yourTurn' as const } })),
 );
-const triggerHead = map(seq(alt(thisWayTrigger(trigger), trigger), opt(duringTurn), opt(punct(',')), opt(seq(ifCond, opt(punct(','))))), ([when, during, comma, cond]) => {
+const triggerHead = map(seq(alt(thisWayTrigger(trigger), trigger, stateTrigger), opt(duringTurn), opt(punct(',')), opt(seq(ifCond, opt(punct(','))))), ([when, during, comma, cond]) => {
   if (during && cond) return null;
   return [when, comma, during ? [during, undefined] as [typeof during, undefined] : cond] as const;
 });
@@ -743,6 +746,9 @@ function readAbility(written: string, modes: readonly string[], f: FaceCtx, c: P
   // "Legendary spells you cast have cascade": carried out as a trigger for each such spell (grammar/copies.ts).
   const cascading = whole(spellsHaveCascade)(toks, 0, c);
   if (cascading) return { bodies: [cascading.v] };
+  // 'The monarch has "Whenever you draw a card, you lose 2 life."': a trigger about that player (grammar/designations.ts).
+  const given = whole(playerHasAbility)(toks, 0, c);
+  if (given) return { bodies: [given.v] };
   // Static (CR 604).
   const st = whole(staticAbility)(toks, 0, c);
   if (st) return { bodies: [{ kind: 'static', mods: st.v.mods, ...(st.v.cond ? { cond: st.v.cond } : {}), ...(st.v.zone ? { zone: st.v.zone } : {}) }] };
@@ -1085,7 +1091,8 @@ export function compileFace(printed: Card, file?: OverrideFile | null, opts: Com
   // What speaks of a choice made as the card enters is kept only where that choice is made and followed (enterChoice.ts).
   const settled = settleChoices(abilities);
   // Abilities of one card that speak of each other's exiles and choices (CR 607.2; links.ts).
-  const linked = linkFace(settled);
+  // "Enchant player" where the card means a creature by it stays unread (settleDesignations.ts).
+  const linked = settleEnchantPlayer(linkFace(settled));
   const summary = linked.reduce<Confidence>((acc, a) => minConfidence(acc, a.conf), 'understood');
   return { abilities: linked, summary, notes: [...new Set(f.notes)] };
 }

@@ -90,6 +90,14 @@ export type FixOp =
   /** Jump to a step, optionally of another player's turn; clears the stack of nothing and skips nothing else. */
   | { op: 'setStep'; step: Step; active: Seat | null }
   | { op: 'setPriority'; seat: Seat | null }
+  /** Who the monarch is (CR 726): a player, or nobody. No rule is asked. */
+  | { op: 'monarch'; seat: Seat | null }
+  /** Give or take the city's blessing (CR 702.131). */
+  | { op: 'blessing'; seat: Seat; has: boolean }
+  /** Give a player an emblem with these words (CR 114); they are read as card text is. */
+  | { op: 'emblem'; seat: Seat; text: string }
+  /** Take an emblem away: it stops existing. */
+  | { op: 'removeEmblem'; obj: ObjId }
   /** Throw the waiting prompt away and ask it again from the current board. */
   | { op: 'reaskPrompt' }
   /** Take back the last "wins the game" or "loses the game" effect the table said yes to: the game is as it was when the question was asked, and the question is open again. */

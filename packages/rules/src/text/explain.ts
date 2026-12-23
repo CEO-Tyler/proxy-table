@@ -604,6 +604,8 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     }
     case 'transform': return one('transform ' + refText(s.what));
     case 'designate': return one(refText(s.what) + ' becomes ' + s.as);
+    case 'becomeMonarch': return one(PLAYER_WORDS[s.who] + (s.who === 'you' ? ' become' : ' becomes') + ' the monarch');
+    case 'emblem': return one('you get an emblem with "' + s.abilities.map((a) => a.span.text).join(' ') + '"');
     case 'loseGame': return one(PLAYER_WORDS[s.who] + (s.who === 'you' ? ' lose' : ' loses') + ' the game');
     case 'winGame': return one(PLAYER_WORDS[s.who] + (s.who === 'you' ? ' win' : ' wins') + ' the game');
     case 'playerRule': {
@@ -626,6 +628,8 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
         ? (JSON.parse(JSON.stringify(s.then.steps).split(JSON.stringify(c.a)).join('{"bound":"amount"}')) as StepIR[]) : s.then.steps;
       const instead = insteadText(s);
       if (instead !== null) return one(instead);
+      // "Sacrifice it. When you do, ..." of a state trigger (settleDesignations.ts).
+      if (c.c === 'couldNot' && s.then.steps.length === 0 && s.otherwise) return one('if you do, ' + chainText(s.otherwise.steps));
       return one('if ' + conditionText(s.cond) + ', ' + chainText(then) + (s.otherwise ? '. Otherwise, ' + chainText(s.otherwise.steps) : ''));
     }
   }
@@ -700,7 +704,11 @@ const STEP_WORDS: Partial<Record<Step, string>> = { upkeep: 'upkeep', draw: 'dra
 
 /** A trigger in words: lists of events and the events of grammar/triggerEvents.ts are worded in explainTrigger.ts. */
 function triggerText(w: TriggerIR): string {
-  return triggerWords(w, plainTriggerText, { filterText, aFilter, article });
+  const words = triggerWords(w, plainTriggerText, { filterText, aFilter, article });
+  // "enchanted player", "the monarch" in place of "a player" (TriggerIR.player).
+  if (w.player === undefined) return words;
+  const name = w.player === 'monarch' ? 'the monarch' : 'enchanted player';
+  return w.ev === 'step' ? words.replace(' of each ', ' of ' + name + "'s ") : words.replace(/\ba player\b/, name);
 }
 
 function plainTriggerText(w: TriggerIR): string {
@@ -742,6 +750,8 @@ function plainTriggerText(w: TriggerIR): string {
       const whose = w.whose === 'your' ? 'your' : w.whose === 'opponent' ? "each opponent's" : 'each';
       return 'At the beginning of ' + whose + ' ' + (STEP_WORDS[w.step as Step] ?? String(w.step));
     }
+    case 'state': return 'When ' + (w.cond ? conditionText(w.cond) : 'a state is true');
+    case 'becomesMonarch': return 'Whenever ' + whoseP + (w.whose === 'your' ? ' become' : ' becomes') + ' the monarch';
     default: return 'Whenever ' + subject + ' ' + w.ev;
   }
 }
@@ -781,6 +791,7 @@ export function conditionText(c: ConditionIR): string {
     case 'dealtThisWay': return (c.who === 'you' ? 'you were' : c.who === 'anOpponent' ? 'an opponent was' : 'a player was') + ' dealt ' + c.n[1] + ' or more damage this way';
     case 'spentFrom': return 'you spent mana from ' + aFilter(c.filter) + (c.of === 'this' ? ' to activate this ability' : ' to cast it');
     case 'kicked': return '~ was kicked';
+    case 'designated': return c.as === 'monarch' ? "you're the monarch" : "you have the city's blessing";
     case 'escaped': return '~ escaped';
     case 'couldNot': return "you can't";
     case 'unpaid': return "they don't";
@@ -1023,6 +1034,7 @@ const GROUP_WORDS: Readonly<Partial<Record<PlayerRef, string>>> = { you: 'You', 
 function playerCantText(r: Extract<RuleModIR, { k: 'playerCant' }>, one: boolean): string {
   switch (r.what) {
     case 'gainLife': return "can't gain life";
+    case 'becomeMonarch': return "can't become the monarch";
     case 'drawCards': return r.limitPerTurn === undefined ? "can't draw cards" : "can't draw more than " + r.limitPerTurn + (r.limitPerTurn === 1 ? ' card' : ' cards') + ' each turn';
     case 'search': return "can't search libraries";
     case 'getCounters': return "can't get " + (r.counterKind ?? 'any') + ' counters';

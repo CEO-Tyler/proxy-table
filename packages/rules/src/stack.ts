@@ -5,6 +5,7 @@
 // abilities whose effect is empty. Everything else becomes the 'resolveByHand' prompt of docs
 // section 2.6: the controller does what the text says with fixes, then answers Done.
 import { ask, makePrompt, pushTask, takeAnswer } from './agenda.js';
+import { ascendAsResolving } from './blessing.js';
 import { abandonCast, isLegalTarget, effectSteps, isPermanentSpell, targetReqs } from './casting.js';
 import { fingerprint, fullyAutomatic, runEffects } from './effects.js';
 import { condition, itOf } from './triggers.js';
@@ -64,6 +65,8 @@ export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
         && condition(state, lib, st.ability.ifCond, { controller: obj.controller, source: st.source, lki: st.sourceLki, it: itOf(state, lib, st.bindings), ...(st.bindings.defender && 'player' in st.bindings.defender ? { defender: st.bindings.defender.player } : {}) }) === false) return go('finish');
       // "if this is the second time this ability has resolved this turn": counted as it starts to resolve (turnFacts.ts).
       noteResolving(state, st);
+      // CR 702.131a: a spell with ascend looks as it resolves.
+      ascendAsResolving(state, lib, obj);
       const steps = effectSteps(state, lib, obj);
       // What nobody read is resolved by hand as a whole: a stack item made by hand, an ability
       // without data, text the compiler understood nothing of (docs section 2.6).

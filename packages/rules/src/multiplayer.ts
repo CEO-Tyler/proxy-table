@@ -13,6 +13,7 @@ import type { GameObject, GameState, LossReason, ObjId, Seat } from './state.js'
 import {
   findObject, isPlaying, livingSeats, makeMoveRequest, objectsIn, playerOf, ZONE_NAMES,
 } from './state.js';
+import { monarchLeft } from './monarch.js';
 import { moveOn } from './priority.js';
 import { dropExtraTurns, dropSkips } from './turnOrder.js';
 import * as zones from './zones.js';
@@ -46,6 +47,8 @@ export function eliminatePlayers(state: GameState, lib: CardLibrary, leaving: re
     p.pool = [];
   }
   for (const l of out) emit(state, 'public', { k: statusFor(l.why), seat: l.seat, why: l.why });
+  // CR 726.4: the monarch leaving hands the designation on at that moment.
+  monarchLeft(state, lib, seats);
 
   removeFromGame(state, lib, seats);
   dropTheirWork(state, seats);

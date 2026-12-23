@@ -495,6 +495,10 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
   red note over the top of your hand says why. **Do it anyway** (when it is offered) does it anyway
   (everyone sees that in the log); **Fix by hand…** opens the fix window. The note goes away by itself
   after your next action that works, or with **Esc**.
+- **The monarch, the city's blessing and emblems** show next to a player's name; hold the pointer over
+  one to read what it does. The game keeps track of them by itself: the monarch draws a card at the end
+  of their turn, and a creature that deals combat damage to the monarch makes its controller the
+  monarch. To give or take one by hand, right-click the player.
 - **Fix…** (and right-click on any card or player) puts anything right: move a card anywhere, tap,
   counters, damage, power and toughness, life, poison, commander damage, mana, tokens, control, combat,
   the stack, whose turn it is. Every fix is written in the log for everyone. **Go to a step** takes the

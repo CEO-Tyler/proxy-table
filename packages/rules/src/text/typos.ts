@@ -73,6 +73,8 @@ export const TYPOS: readonly TypoRule[] = [
   re('^(\\{[^}]+\\}(?:\\s*,\\s*\\{[^}]+\\})*)\\s*:\\s*for\\s*(?=\\{)', '$1: Add ', 'loose wording'),
   re('^tap ~ for\\s*(?=\\{)', '{T}: Add ', 'loose wording'),
   re('^tap\\s*:', '{T}:', 'loose wording'),
+  // "You may create a Treasure token every time enchanted player draws a card from their library.": the event last (CR 603.1 puts it first; a card is always drawn from a library, CR 121.1).
+  re('^(you may [^.,:"]+?) every time ([^.,:"]+? draws a card)(?: from (?:their|his or her|your) library)?\\.?$', 'Whenever $2, $1.', 'loose wording'),
   // Trigger commas left out: "When ~ enters draw a card." (CR 603.1 templating). Not before "a" after
   // "blocks": "Whenever ~ blocks a creature, ..." has its comma further on (CR 509.3b).
   re('^((?:when|whenever) ~ (?:enters|attacks|dies|blocks))\\s+(?!,|or\\b|and\\b|the\\b|under\\b|tapped\\b|with\\b|alone\\b|(?<=blocks\\s+)an?\\b)(?=[a-z~])', '$1, ', 'missing comma'),

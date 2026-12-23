@@ -20,6 +20,7 @@ import type { CardLibrary } from './library.js';
 import * as mulligan from './mulligan.js';
 import * as sba from './sba.js';
 import * as stack from './stack.js';
+import { collectStateTriggers } from './stateTriggers.js';
 import type { GameState, Seat, Task, TaskOf } from './state.js';
 import { isPlaying, livingSeats, nextSeat, stackTop, task, yieldKey } from './state.js';
 import * as triggers from './triggers.js';
@@ -108,6 +109,8 @@ export const advance: PriorityModule['advance'] = (state, lib) => {
     // is one event, CR 704.3), then waiting triggers go on the stack (CR 603.3), and again.
     if (sba.performSBAs(state, lib)) continue;
     triggers.collect(state, lib);
+    // State triggers whose state is true now (CR 603.8).
+    collectStateTriggers(state, lib);
     // "If it is destroyed this way": such a watch ends with the check that follows the damage (CR 704.5g).
     if (state.delayed.some((d) => d.untilChecked)) state.delayed = state.delayed.filter((d) => !d.untilChecked);
     if (triggers.putPendingTriggers(state, lib)) continue;

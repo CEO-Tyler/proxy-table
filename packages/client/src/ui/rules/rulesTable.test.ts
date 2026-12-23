@@ -224,3 +224,20 @@ describe('the rules table', () => {
     expect(seated.root.find('pile viewer', (el) => el.className === 'pile-viewer').textContent).toContain('Your graveyard');
   });
 });
+
+describe("a player's designations and emblems on the seat plate", () => {
+  it("shows the monarch, the city's blessing and emblems, and keeps emblems out of the command pile", () => {
+    const emblem = obj('e1', 'Emblem', { kind: 'emblem', zone: 'command', owner: 1 });
+    const t = open(seatView({
+      command: [emblem],
+      players: [rulesPlayer(0, { stops: STOPS, monarch: true }), rulesPlayer(1, { blessing: true, emblems: [{ id: 'e1', text: ['Creatures you control get +1/+1.'] }] })],
+      myActions: [{ action: { t: 'pass' }, obj: null, label: 'Pass' }],
+    }));
+    // The opponent's area is drawn before the viewer's own.
+    const tags = t.root.elements().filter((el) => el.className.includes('r-desig'));
+    expect(tags.map((el) => [el.dataset.kind, el.textContent])).toStrictEqual([['blessing', "city's blessing"], ['emblem', 'emblem'], ['monarch', '♛ monarch']]);
+    expect(tags[1]?.title).toBe('Emblem: Creatures you control get +1/+1.');
+    // No card is drawn for the emblem.
+    expect(t.root.elements().filter((el) => el.dataset.iid === 'e1').length).toBe(0);
+  });
+});
