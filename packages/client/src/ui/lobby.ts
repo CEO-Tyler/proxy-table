@@ -3,7 +3,8 @@
 import { ROOM_GONE, type RoomSummary } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
 import { connect } from '../net/connection.js';
-import { isDesktopApp, serverChoice } from '../net/serverAddress.js';
+import { firstAnswering } from '../net/findHost.js';
+import { isDesktopApp, serverChoice, socketUrl } from '../net/serverAddress.js';
 import { createRoomClient, type RoomClient } from '../net/roomClient.js';
 import { openRoomFeed, type RoomFeed } from '../net/roomFeed.js';
 import type { OverrideFile } from '@proxytable/rules';
@@ -37,6 +38,8 @@ export interface LobbyServices {
   onDeckEditor?: () => void;
   /** Whether this is the desktop app, which must ask where the game server is. Default: found out from the page. */
   desktop?: boolean;
+  /** The desktop app: the group's game servers, in the order to try them (each as an address a player could type). */
+  hosts?: () => readonly string[];
   /** More of the desktop app's own settings for the home screen (where its cards are kept); a new one is asked for each time the screen is drawn. */
   homeExtra?: () => HTMLElement;
 }
@@ -49,7 +52,7 @@ export interface Lobby {
 /** How a room is entered. */
 type Entry = { how: 'create'; mode: RoomSummary['mode']; roomName: string } | { how: 'join'; room: string; roomName: string } | { how: 'watch'; room: string; roomName: string };
 
-export function enterLobby({ root, index, overrides, onDeckEditor, desktop = isDesktopApp(), homeExtra }: LobbyServices): Lobby {
+export function enterLobby({ root, index, overrides, onDeckEditor, desktop = isDesktopApp(), hosts, homeExtra }: LobbyServices): Lobby {
   const seats = createSeatStore();
   const preferences = browserStrings('localStorage');
   const prefer = (key: string, value: string): void => {
@@ -62,6 +65,37 @@ export function enterLobby({ root, index, overrides, onDeckEditor, desktop = isD
 
   /** Where the game server is: whoever served the page, or in the desktop app the address the player gave. */
   const server = serverChoice(location, preferences, desktop);
+
+  // The desktop app is served by nobody: it uses the first server that answers, of the address the
+  // player typed (if any) and then the group's hosts in their listed order.
+  /** The server in use, once one has answered. */
+  let found: { label: string; url: string } | null = null;
+  let search: 'not yet' | 'looking' | 'done' = 'not yet';
+  let searchNo = 0;
+  let searchEndedAt = 0;
+  let homeError: string | undefined;
+  const candidates = (): { label: string; url: string }[] => {
+    const out: { label: string; url: string }[] = [];
+    for (const label of [server.typed, ...(hosts?.() ?? [])]) {
+      const url = socketUrl(label);
+      if (url !== null && !out.some((c) => c.url === url)) out.push({ label, url });
+    }
+    return out;
+  };
+  const activeUrl = (): string | null => (server.asks ? (found?.url ?? null) : server.url);
+  function lookForHost(): void {
+    const list = candidates();
+    const mine = ++searchNo;
+    found = null;
+    search = 'looking';
+    void firstAnswering(list.map((c) => c.url)).then((url) => {
+      if (mine !== searchNo) return;
+      found = list.find((c) => c.url === url) ?? null;
+      search = 'done';
+      searchEndedAt = Date.now();
+      if (home) showHome(homeError);
+    });
+  }
 
   let client: RoomClient | null = null;
   let waiting: WaitingRoom | null = null;
@@ -101,6 +135,7 @@ export function enterLobby({ root, index, overrides, onDeckEditor, desktop = isD
     closeHome();
     waiting = null;
     banner.hide();
+    homeError = error;
     const screen = createRoomList({
       cardsReady: index.byName.size,
       warnings: index.warnings,
@@ -120,9 +155,11 @@ export function enterLobby({ root, index, overrides, onDeckEditor, desktop = isD
     });
     home = screen;
     root.replaceChildren(screen.element);
-    // The desktop app before the player has said where the server is: no list yet, only the question.
-    if (server.url === null) return;
-    const rooms = openRoomFeed(server.url);
+    if (server.asks && search === 'not yet') lookForHost();
+    // The desktop app before a server has answered: no list yet.
+    const url = activeUrl();
+    if (url === null) return;
+    const rooms = openRoomFeed(url);
     feed = rooms;
     rooms.onChange(() => {
       screen.update(rooms);
@@ -131,14 +168,35 @@ export function enterLobby({ root, index, overrides, onDeckEditor, desktop = isD
     screen.update(rooms);
   }
 
-  /** The desktop app's "where is the game server" card: the address is kept, and the list is asked for again. */
+  /** How long "Look again" stays off after a look, so a host that is up is not asked over and over. */
+  const LOOK_AGAIN_MS = 10_000;
+
+  /** The desktop app's "which game server" card: which host answered, a way to look again, and an address of the player's own. */
   function serverCard(): HTMLElement {
-    const input = h('input', { id: 'ptl-server', type: 'text', value: server.typed, placeholder: 'for example  name.example.ts.net  or  192.168.1.20:8787', spellcheck: false, autocomplete: 'off' });
-    const note = h('p.ptl-head-note', null, server.url === null ? 'Ask whoever is hosting tonight for their address. It is remembered for next time.' : 'Rooms on this server are listed below.');
-    const use = (): void => {
-      if (input.value.trim() === server.typed && server.url !== null) return;
-      if (!server.set(input.value)) return void (note.textContent = 'That does not look like an address. Try something like  name.example.ts.net  or  192.168.1.20:8787.');
+    const listed = candidates().length;
+    const status =
+      search !== 'done'
+        ? 'Looking for a host…'
+        : found
+          ? `Playing on ${found.label}.`
+          : listed === 0
+            ? 'No hosts are listed yet. Ask whoever is hosting for their address and enter it below.'
+            : 'No host is online right now.';
+    const again = h('button.ptl-btn', { type: 'button', disabled: true }, 'Look again');
+    const wait = search === 'done' ? Math.max(0, searchEndedAt + LOOK_AGAIN_MS - Date.now()) : -1;
+    if (wait === 0) again.disabled = false;
+    else if (wait > 0) setTimeout(() => (again.disabled = false), wait);
+    const lookAgain = (): void => {
+      lookForHost();
       showHome();
+    };
+    again.addEventListener('click', lookAgain);
+    const input = h('input', { id: 'ptl-server', type: 'text', value: server.typed, placeholder: 'for example  name.example.ts.net  or  192.168.1.20:8787', spellcheck: false, autocomplete: 'off' });
+    const note = h('p.ptl-head-note', null, 'An address entered here is tried before the group\'s hosts. Empty the box to go back to them.');
+    const use = (): void => {
+      if (input.value.trim() === server.typed && found !== null) return;
+      if (!server.set(input.value)) return void (note.textContent = 'That does not look like an address. Try something like  name.example.ts.net  or  192.168.1.20:8787.');
+      lookAgain();
     };
     return h(
       'form.ptl-card.ptl-server-card',
@@ -148,9 +206,9 @@ export function enterLobby({ root, index, overrides, onDeckEditor, desktop = isD
           use();
         },
       },
-      h('div.ptl-field', null, h('label', { htmlFor: 'ptl-server' }, 'Game server'), input),
-      h('button.ptl-btn', { type: 'submit' }, 'Connect'),
-      note,
+      h('p.ptl-server-status', { role: 'status' }, h('strong', null, 'Game server'), ' ', status),
+      again,
+      h('details', { open: search === 'done' && found === null && listed === 0 }, h('summary', null, 'Use a different address'), h('div.ptl-server-own', null, input, h('button.ptl-btn', { type: 'submit' }, 'Connect')), note),
       homeExtra?.() ?? null,
     );
   }
@@ -261,8 +319,8 @@ export function enterLobby({ root, index, overrides, onDeckEditor, desktop = isD
 
   /** Into a room: a new one, a seat in one from the list, or watching one. */
   async function enter(entry: Entry, name: string, selection?: DeckSelection | null): Promise<void> {
-    const url = server.url;
-    if (url === null) return showHome('Say where the game server is first.');
+    const url = activeUrl();
+    if (url === null) return showHome('There is no game server to play on yet.');
     closeHome();
     drop();
     playerName = name;

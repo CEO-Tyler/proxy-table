@@ -103,13 +103,13 @@ async function reconnect(key: string): Promise<void> {
 }
 
 describe('the desktop app, which nobody serves', () => {
-  const desktopLobby = (saved?: string) => {
+  const desktopLobby = (saved?: string, hosts: string[] = []) => {
     FakeWebSocket.all = [];
     const kept = new Map<string, string>(saved ? [['proxytable:server', saved]] : []);
     vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
     vi.stubGlobal('location', { protocol: 'http:', host: 'tauri.localhost', origin: 'http://tauri.localhost', hostname: 'tauri.localhost', search: '' });
     root = new FakeElement('div');
-    lobby = enterLobby({ root: asElement(root), index, overrides: new Overrides(null), desktop: true });
+    lobby = enterLobby({ root: asElement(root), index, overrides: new Overrides(null), desktop: true, hosts: () => hosts });
     return kept;
   };
   const serverBox = () => root.find('server box', (el) => el.id === 'ptl-server');
@@ -127,6 +127,44 @@ describe('the desktop app, which nobody serves', () => {
     submit();
     expect(socket().url).toBe('wss://host.example.ts.net/ws');
     expect(kept.get('proxytable:server')).toBe('host.example.ts.net');
+  });
+
+  const answer = (ws: FakeWebSocket): void => {
+    ws.onopen?.();
+    ws.receive({ t: 'roomList', rooms: [], now: 0 });
+  };
+
+  it('uses the first of the group\'s hosts that answers, whichever answers soonest', async () => {
+    desktopLobby(undefined, ['one.example.ts.net', 'two.example.ts.net', 'three.example.ts.net']);
+    expect(text()).toContain('Looking for a host');
+    const [one, two, three] = FakeWebSocket.all;
+    expect([one!.url, two!.url, three!.url]).toEqual(['wss://one.example.ts.net/ws', 'wss://two.example.ts.net/ws', 'wss://three.example.ts.net/ws']);
+    answer(three!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(text()).toContain('Looking for a host');
+    one!.onclose?.({ code: 1006 });
+    answer(two!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(text()).toContain('Playing on two.example.ts.net.');
+    // The room list is then that server's, on a connection of its own.
+    expect(socket().url).toBe('wss://two.example.ts.net/ws');
+    expect(FakeWebSocket.all).toHaveLength(4);
+  });
+
+  it('says so when no host is online, and "Look again" cannot be pressed over and over', async () => {
+    desktopLobby(undefined, ['one.example.ts.net']);
+    await vi.advanceTimersByTimeAsync(4000); // nothing answered in time
+    expect(text()).toContain('No host is online right now.');
+    expect(FakeWebSocket.all).toHaveLength(1);
+    expect(root.button('Look again').disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    root.button('Look again').click();
+    expect(text()).toContain('Looking for a host');
+    expect(FakeWebSocket.all).toHaveLength(2);
+    expect(root.button('Look again').disabled).toBe(true);
+    answer(socket());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(text()).toContain('Playing on one.example.ts.net.');
   });
 
   it('goes straight to the remembered server next time, and a browser is never asked', () => {

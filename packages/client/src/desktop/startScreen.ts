@@ -17,7 +17,7 @@ import { applyPlan, fetchBytes, readState, type SyncState } from './syncRun.js';
 
 /** Below this, an update is simply fetched; above it the player is asked first. */
 const ASK_ABOVE_BYTES = 150 * 1024 * 1024;
-const SERVER_KEY = 'proxytable:server';
+const HOSTS_KEY = 'proxytable:hosts';
 
 const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const megabytes = (bytes: number): string => (bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GB` : `${Math.round(bytes / 2 ** 20)} MB`);
@@ -30,15 +30,24 @@ async function fetchManifest(): Promise<Manifest> {
   return manifest;
 }
 
-/** The group's hosts, when the shared folder has a hosts.txt: the first becomes the game server unless the player chose one. */
+/** The group's hosts, from the shared folder's hosts.txt, kept for the home screen (and for a day the folder cannot be reached). */
 async function rememberHosts(manifest: Manifest): Promise<void> {
   try {
     const entry = manifest.extra?.find((f) => f.name.toLowerCase() === 'hosts.txt');
-    if (!entry || localStorage.getItem(SERVER_KEY)) return;
-    const first = parseHosts(new TextDecoder().decode(await fetchBytes(downloadUrl(entry.id)))).hosts[0];
-    if (first) localStorage.setItem(SERVER_KEY, first.label);
+    const hosts = entry ? parseHosts(new TextDecoder().decode(await fetchBytes(downloadUrl(entry.id)))).hosts : [];
+    localStorage.setItem(HOSTS_KEY, JSON.stringify(hosts.map((host) => host.label)));
   } catch {
-    // The player can still type an address on the home screen.
+    // The list from last time stays; the player can still type an address on the home screen.
+  }
+}
+
+/** The hosts as last read, in their listed order. */
+export function savedHosts(): string[] {
+  try {
+    const list: unknown = JSON.parse(localStorage.getItem(HOSTS_KEY) ?? '[]');
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
   }
 }
 
@@ -158,7 +167,7 @@ export function prepareLibrary(root: HTMLElement, options: { rejoining?: string 
         say("The group's card folder could not be reached.", describe(error));
         return show(retry, other);
       }
-      void rememberHosts(manifest);
+      await rememberHosts(manifest);
       const plan = planSync(manifest, state);
       if (plan.download.length === 0 && plan.remove.length === 0) return load();
       if (hasCards && plan.bytes <= ASK_ABOVE_BYTES) return run();
@@ -213,9 +222,14 @@ export function prepareLibrary(root: HTMLElement, options: { rejoining?: string 
   });
 }
 
-/** For the home screen: where the cards are kept, and a button to keep them somewhere else (the app then starts over from that folder). */
+/** For the home screen: the app's version, where the cards are kept, and a button to keep them somewhere else (the app then starts over from that folder). */
 export function libraryRow(): HTMLElement {
   const where = h('span');
+  const version = h('span');
+  void import('@tauri-apps/api/app').then((app) => app.getVersion()).then(
+    (v) => setText(version, `Proxy Table ${v} · `),
+    () => undefined,
+  );
   const change = h('button.ptl-btn', { type: 'button' }, 'Change folder…');
   void libraryLocation().then(
     (path) => setText(where, path),
@@ -227,5 +241,5 @@ export function libraryRow(): HTMLElement {
       () => undefined,
     );
   });
-  return h('p.ptl-head-note', null, 'Cards are kept in ', where, ' ', change);
+  return h('p.ptl-head-note', null, version, 'Cards are kept in ', where, ' ', change);
 }

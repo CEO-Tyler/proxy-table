@@ -55,7 +55,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
   if (isDesktopApp()) {
     const desktop = await import('./desktop/startScreen.js');
     const index = await desktop.prepareLibrary(root, { rejoining });
-    enterLobby({ root, index, overrides, onDeckEditor: deckEditorOpener(index), homeExtra: desktop.libraryRow });
+    enterLobby({ root, index, overrides, onDeckEditor: deckEditorOpener(index), hosts: desktop.savedHosts, homeExtra: desktop.libraryRow });
     return;
   }
   const index = await loadFromFolder(root, { rejoining });

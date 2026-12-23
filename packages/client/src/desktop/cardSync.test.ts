@@ -106,3 +106,13 @@ describe('names and addresses', () => {
     expect(downloadUrl('abc-DEF_123')).toBe('https://drive.usercontent.google.com/download?id=abc-DEF_123&export=download&confirm=t');
   });
 });
+
+describe('the stock card lists', () => {
+  const f = (name: string, n: number) => ({ name, id: `stock-file-id-${n}`, md5: String(n).repeat(32).slice(0, 32), size: 1000 * n });
+  it('are kept at the top of the card folder, whether the shared folder has them among the set files or beside the folders', () => {
+    const among = planSync({ version: 1, sets: { cards: { xml: f('cards.xml', 1), cards: [] }, Tokens: { xml: f('Tokens.xml', 2), cards: [] } } }, {});
+    expect(among.download.map((d) => d.path)).toEqual(['cards.xml', 'tokens.xml']);
+    const beside = planSync({ version: 1, sets: {}, extra: [f('Cards.xml', 1), f('hosts.txt', 3)] }, { 'cards.xml': { md5: f('', 1).md5 } });
+    expect(beside).toMatchObject({ download: [], remove: [], unchanged: 1 });
+  });
+});

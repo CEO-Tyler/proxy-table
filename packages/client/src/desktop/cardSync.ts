@@ -75,6 +75,9 @@ export function parseManifest(json: unknown): Manifest | null {
 }
 
 /** Compares the folder's list with this computer's files. */
+/** The stock card and token lists, as Cockatrice names them. */
+const STOCK_LIST = /^(cards|tokens)\.xml$/i;
+
 export function planSync(manifest: Manifest, local: LocalFiles): SyncPlan {
   const plan: SyncPlan = { download: [], remove: [], unchanged: 0, bytes: 0, skipped: [] };
   const wanted = new Set<string>();
@@ -95,6 +98,11 @@ export function planSync(manifest: Manifest, local: LocalFiles): SyncPlan {
       plan.skipped.push(`set "${set}": the name cannot be a folder name`);
       continue;
     }
+    // cards.xml and tokens.xml put among the set files are the stock card lists, not sets of the group's own.
+    if (STOCK_LIST.test(`${set}.xml`) && entry.cards.length === 0 && entry.xml !== null) {
+      want(`${set.toLowerCase()}.xml`, entry.xml);
+      continue;
+    }
     if (entry.xml === null) plan.skipped.push(`set "${set}": has pictures but no ${set}.xml`);
     else want(`customsets/${set}.xml`, entry.xml);
     for (const card of entry.cards) {
@@ -102,6 +110,8 @@ export function planSync(manifest: Manifest, local: LocalFiles): SyncPlan {
       else want(`pics/CUSTOM/${set}/${card.name}`, card);
     }
   }
+  // The same two lists kept beside the folders instead.
+  for (const f of manifest.extra ?? []) if (STOCK_LIST.test(f.name)) want(f.name.toLowerCase(), f);
   for (const path of Object.keys(local)) if (!wanted.has(path.toLowerCase())) plan.remove.push(path);
   plan.remove.sort();
   return plan;

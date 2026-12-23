@@ -36,7 +36,7 @@ export interface ServerChoice {
   readonly typed: string;
   /** The websocket address to use; null until there is a usable one. */
   readonly url: string | null;
-  /** Remember what the player typed. Returns false, and changes nothing, when it is not an address. */
+  /** Remember what the player typed; '' forgets it. Returns false, and changes nothing, when it is not an address. */
   set(typed: string): boolean;
 }
 
@@ -61,7 +61,7 @@ export function serverChoice(
       return socketUrl(typed);
     },
     set(next: string): boolean {
-      if (socketUrl(next) === null) return false;
+      if (next.trim() !== '' && socketUrl(next) === null) return false;
       typed = next.trim();
       try {
         storage?.setItem(SERVER_KEY, typed);

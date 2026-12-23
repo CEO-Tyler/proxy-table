@@ -36,7 +36,7 @@ export async function migrateFrom(
     wanted.set(item.md5, [...(wanted.get(item.md5) ?? []), item.path]);
     sizes.add(item.size);
   }
-  const candidates: FileHandleLike[] = [...(await filesIn(await findDirectory(source, 'customsets')))];
+  const candidates: FileHandleLike[] = [...(await filesIn(source)).filter((f) => /^(cards|tokens)\.xml$/i.test(f.name)), ...(await filesIn(await findDirectory(source, 'customsets')))];
   const custom = await findDirectory(source, 'pics', 'CUSTOM');
   if (custom) {
     for (const entry of (await listDirectory(custom)).values()) if (entry.kind === 'directory') candidates.push(...(await filesIn(entry)));
