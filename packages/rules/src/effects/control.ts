@@ -1,0 +1,73 @@
+// Control of permanents changed by a resolving effect (CR 613.1b, 701.12): "gain control of",
+// "target opponent gains control of", "exchange control of". What follows from the change (out
+// of combat, summoning sick, the event) is control.ts.
+import { controllerOf } from '../characteristics.js';
+import { giveControl, mayTake } from '../control.js';
+import type { ControlChange } from '../control.js';
+import { emit } from '../events.js';
+import { findObject, getObject } from '../state.js';
+import type { Out, Run, StepOf } from './context.js';
+import { durationOf, objectsOf, players } from './context.js';
+
+/**
+ * "Gain control of target creature [for a while]"; with who, that player gains control instead
+ * ("target opponent gains control of it"). Layer 2, with the timestamp of now (CR 613.7b).
+ */
+export function control(run: Run, step: StepOf<'control'>): Out {
+  const { state, lib, memo } = run;
+  const ids = objectsOf(run, step.what).filter((id) => getObject(state, id).zone === 'battlefield');
+  memo.them = ids;
+  const to = step.who === undefined ? run.you : players(run, step.who, step.whoRef)[0];
+  // Nobody to give it to (the player left, or was a target that is no longer legal, CR 608.2b).
+  if (to === undefined) return 'next';
+  // CR 611.2b: "until ~ leaves the battlefield" and "for as long as you control ~" do nothing when
+  // that time is already over as the effect would begin: it neither starts nor lasts forever.
+  const tied = step.dur === 'whileSource' || step.dur === 'whileYouControlSource';
+  if (tied) {
+    const source = run.self === null ? undefined : findObject(state, run.self);
+    const over = source === undefined || source.zone !== 'battlefield' || (step.dur === 'whileYouControlSource' && controllerOf(state, lib, source) !== run.you);
+    if (over) {
+      if (ids.length > 0) emit(state, 'public', { k: 'note', text: 'Control does not change: what the effect lasts for is already gone.' });
+      return 'next';
+    }
+  }
+  const changes: ControlChange[] = [];
+  for (const id of ids) {
+    const o = getObject(state, id);
+    if (controllerOf(state, lib, o) === to) continue;
+    if (!mayTake(state, lib, o, to)) continue;   // CR 101.2: "opponents can't gain control of permanents you own"
+    changes.push({ obj: id, to });
+  }
+  if (changes.length > 0) giveControl(state, lib, changes, { source: run.self, controller: run.you, duration: durationOf(run, step.dur), youControl: step.dur === 'whileYouControlSource' });
+  return 'next';
+}
+
+/**
+ * "Exchange control of A and B" (CR 701.12): both or nothing. Nothing when one of the two is no
+ * longer there or no longer a legal target (CR 701.12a, 608.2b), when one player controls both
+ * (CR 701.12b), or when a rule stops one of the two players from gaining control (CR 101.2).
+ * Otherwise each gains control of the other's permanent at the same time, for the rest of the game.
+ */
+export function exchangeControl(run: Run, step: StepOf<'exchangeControl'>): Out {
+  const { state, lib, memo } = run;
+  const here = (ids: string[]): string[] => ids.filter((id) => getObject(state, id).zone === 'battlefield');
+  const first = here(objectsOf(run, step.a));
+  const both = step.b === undefined ? first : [...first, ...here(objectsOf(run, step.b))];
+  const wanted = step.b === undefined ? first.length === 2 : first.length === 1 && both.length === 2;
+  const [a, b] = both;
+  const nothing = (why: string): Out => {
+    emit(state, 'public', { k: 'note', text: 'No control is exchanged: ' + why + '.' });
+    memo.them = [];
+    return 'next';
+  };
+  if (!wanted || a === undefined || b === undefined || a === b) return nothing('the two permanents are not both there');
+  const oa = getObject(state, a);
+  const ob = getObject(state, b);
+  const ca = controllerOf(state, lib, oa);
+  const cb = controllerOf(state, lib, ob);
+  if (ca === cb) return nothing('one player controls both');
+  if (!mayTake(state, lib, oa, cb) || !mayTake(state, lib, ob, ca)) return nothing('a rule stops one of the players from gaining control');
+  giveControl(state, lib, [{ obj: a, to: cb }, { obj: b, to: ca }], { source: run.self, controller: run.you, duration: 'permanent' });
+  memo.them = [a, b];
+  return 'next';
+}

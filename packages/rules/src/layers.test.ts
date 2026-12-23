@@ -5,7 +5,7 @@ import { keywordAbility, tapForMana } from './ir.js';
 import type { ContinuousEffect, Derived, Modification, ObjId, Seat } from './state.js';
 import { LAYERS } from './state.js';
 import type { Scenario } from './testing/scenario.js';
-import { basic, creature, enchantment, land, placed, scenario } from './testing/scenario.js';
+import { artifact, basic, creature, enchantment, land, placed, scenario } from './testing/scenario.js';
 
 // Every example below uses invented cards; the numbers come from the kinds of example CR 613 gives.
 
@@ -447,27 +447,43 @@ describe('who an effect affects (CR 611.2c)', () => {
   });
 });
 
-describe('dependency (CR 613.8) is not implemented; it is flagged', () => {
+describe('dependency (CR 613.8): an effect waits for the effects it depends on; a loop is flagged', () => {
   const addArtifact: Modification = { k: 'addTypes', supertypes: [], types: ['artifact'], subtypes: [] };
+  const addCreature: Modification = { k: 'addTypes', supertypes: [], types: ['creature'], subtypes: [] };
   const addElf: Modification = { k: 'addTypes', supertypes: [], types: [], subtypes: ['Elf'] };
 
-  it('an earlier effect whose filter reads what a later one changes marks the objects it touches', () => {
+  it('an earlier effect whose set of objects a later one changes applies after it, for every permanent alike (CR 613.8a-b)', () => {
     const sc = scenario({ battlefield: [[creature('Bear', '{1}{G}', 2, 2), land('Quiet Pool', ['U']), enchantment('Totem', '{1}')]] });
     const add = effects(sc);
     add({ layer: '4', modify: addElf, affected: { filter: { types: ['creature'] } }, timestamp: 1 });
-    add({ layer: '4', modify: { k: 'addTypes', supertypes: [], types: ['creature'], subtypes: [] }, affected: { filter: { types: ['land'] } }, timestamp: 2 });
-    const flags = Object.fromEntries(['Bear', 'Quiet Pool', 'Totem'].map((n) => [n, chars(sc.state, sc.lib, sc.id(n)).partial]));
-    // The Bear is touched by the suspect effect; the land by the later one that is in the pair; the Totem by neither.
-    expect(flags).toStrictEqual({ Bear: true, 'Quiet Pool': true, Totem: false });
+    add({ layer: '4', modify: addCreature, affected: { filter: { types: ['land'] } }, timestamp: 2 });
+    // "Lands are creatures" changes what "creatures are Elves" applies to: the land is an Elf too.
+    const one = Object.fromEntries(['Bear', 'Quiet Pool', 'Totem'].map((n) => { const d = chars(sc.state, sc.lib, sc.id(n)); return [n, [d.subtypes.includes('Elf'), d.partial]]; }));
+    expect(one).toStrictEqual({ Bear: [true, false], 'Quiet Pool': [true, false], Totem: [false, false] });
+    // The same answer when all are worked out together.
+    const all = Object.fromEntries(allChars(sc.state, sc.lib).map((d) => [d.name, [d.subtypes.includes('Elf'), d.partial]]));
+    expect(all).toStrictEqual(one);
   });
 
-  it('two effects that each read what the other writes are flagged, and applied in timestamp order', () => {
+  it('two effects that each change what the other applies to are a loop: timestamp order, and "check this" (CR 613.8b)', () => {
+    const sc = scenario({ battlefield: [[creature('Bear', '{1}{G}', 2, 2), artifact('Relic', '{1}')]] });
+    const add = effects(sc);
+    add({ layer: '4', modify: addArtifact, affected: { filter: { types: ['creature'] } }, timestamp: 1 });
+    add({ layer: '4', modify: addCreature, affected: { filter: { types: ['artifact'] } }, timestamp: 2 });
+    const d = chars(sc.state, sc.lib, sc.id('Bear'));
+    expect([d.partial, d.types]).toStrictEqual([true, ['creature', 'artifact']]);
+    // In timestamp order the Relic is not yet a creature when the first applies, and is one after the second.
+    const relic = chars(sc.state, sc.lib, sc.id('Relic'));
+    expect([relic.partial, relic.types]).toStrictEqual([true, ['artifact', 'creature']]);
+  });
+
+  it('with nothing on the battlefield that makes it one, the same pair is no loop and nothing is flagged', () => {
     const sc = scenario({ battlefield: [[creature('Bear', '{1}{G}', 2, 2)]] });
     const add = effects(sc);
     add({ layer: '4', modify: addArtifact, affected: { filter: { types: ['creature'] } }, timestamp: 1 });
-    add({ layer: '4', modify: { k: 'addTypes', supertypes: [], types: ['creature'], subtypes: [] }, affected: { filter: { types: ['artifact'] } }, timestamp: 2 });
+    add({ layer: '4', modify: addCreature, affected: { filter: { types: ['artifact'] } }, timestamp: 2 });
     const d = chars(sc.state, sc.lib, sc.id('Bear'));
-    expect([d.partial, d.types]).toStrictEqual([true, ['creature', 'artifact']]);
+    expect([d.partial, d.types]).toStrictEqual([false, ['creature', 'artifact']]);
   });
 
   it('a later effect that depends on an earlier one is in the right order and is not flagged', () => {
@@ -479,6 +495,16 @@ describe('dependency (CR 613.8) is not implemented; it is flagged', () => {
     expect([d.partial, d.subtypes]).toStrictEqual([false, ['Elf']]);
   });
 
+  it('"creatures with flying lose flying" waits for a later grant of flying (CR 613.8a), whichever came first', () => {
+    const sc = scenario({ battlefield: [[creature('Bear', '{1}{G}', 2, 2)]] });
+    const add = effects(sc);
+    const bear = sc.id('Bear');
+    add({ layer: '6', modify: { k: 'removeAbilities', which: ['flying'] }, affected: { filter: { types: ['creature'], keyword: 'flying' } }, timestamp: 1 });
+    add({ layer: '6', modify: { k: 'addAbilities', abilities: [keywordAbility('flying')] }, affected: on(bear), timestamp: 2 });
+    const d = chars(sc.state, sc.lib, bear);
+    expect([d.keywords, d.partial]).toStrictEqual([[], false]);
+  });
+
   it('independent effects, locked sets and different layers are never flagged', () => {
     const sc = scenario({ battlefield: [[creature('Bear', '{1}{G}', 2, 2)]] });
     const add = effects(sc);
@@ -488,6 +514,39 @@ describe('dependency (CR 613.8) is not implemented; it is flagged', () => {
     add({ layer: '5', modify: { k: 'setColors', colors: ['W'] }, affected: { filter: { colors: ['G'] } }, timestamp: 3 });
     add({ layer: '4', modify: addArtifact, affected: { filter: { colors: ['W'] } }, timestamp: 4 });
     expect(chars(sc.state, sc.lib, bear).partial).toBe(false);
+  });
+});
+
+describe('layers 4 to 7 of one "becomes" (CR 613.1d-f, 613.4b, 205.1a)', () => {
+  it('"becomes a Frog" replaces the creature types and leaves the subtypes of its other card types', () => {
+    const knight = creature('Clockwork Knight', '{3}', 2, 2);
+    const sc = scenario({ battlefield: [[{ ...knight, card: { ...knight.card, typeLine: 'Artifact Creature \u{2014} Equipment Knight' } }]] });
+    const id = sc.id('Clockwork Knight');
+    effects(sc)({ layer: '4', modify: { k: 'setTypes', supertypes: null, types: null, subtypes: ['Frog'], creatureTypes: true }, affected: on(id) });
+    const d = chars(sc.state, sc.lib, id);
+    expect([d.types, d.subtypes]).toStrictEqual([['artifact', 'creature'], ['Equipment', 'Frog']]);
+  });
+
+  it('abilities given earlier go with "loses all abilities", those given later stay (CR 613.7); counters and pumps survive a base power and toughness (CR 613.4b-c)', () => {
+    const sc = scenario({ battlefield: [[placed(creature('Hawk', '{1}{W}', 1, 1, { abilities: [keywordAbility('flying')] }), { counters: { '+1/+1': 2 } })]] });
+    const add = effects(sc);
+    const id = sc.id('Hawk');
+    add({ layer: '6', modify: { k: 'addAbilities', abilities: [keywordAbility('haste')] }, affected: on(id), timestamp: 1 });
+    add({ layer: '6', modify: { k: 'removeAbilities', which: 'all' }, affected: on(id), timestamp: 2 });
+    add({ layer: '7b', modify: setPT(0, 1), affected: on(id), timestamp: 2 });
+    add({ layer: '6', modify: { k: 'addAbilities', abilities: [keywordAbility('reach')] }, affected: on(id), timestamp: 3 });
+    add({ layer: '7c', modify: addPT(1, 0), affected: on(id), timestamp: 0 });
+    const d = chars(sc.state, sc.lib, id);
+    expect([d.keywords, pt(d), d.partial]).toStrictEqual([['reach'], [3, 3], false]);
+  });
+
+  it('a keyword counter on a permanent that loses all abilities: which came first is not kept, so it says "check this"', () => {
+    const sc = scenario({ battlefield: [[placed(creature('Hawk', '{1}{W}', 1, 1), { counters: { flying: 1 } })]] });
+    const id = sc.id('Hawk');
+    expect(chars(sc.state, sc.lib, id).keywords).toStrictEqual(['flying']);
+    effects(sc)({ layer: '6', modify: { k: 'removeAbilities', which: 'all' }, affected: on(id) });
+    const d = chars(sc.state, sc.lib, id);
+    expect([d.keywords, d.partial]).toStrictEqual([[], true]);
   });
 });
 

@@ -12,5 +12,5 @@ import { createPlaymatSync } from './sync.js';
 const store = createPlaymatStore(defaultStore());
 const sync = createPlaymatSync(store);
 onServerMessage(sync.onServerMessage);
-registerTableFeature((parts) => createPlaymatFeature(parts, store, sync));
+registerTableFeature((parts, ui) => createPlaymatFeature(parts, store, sync, () => ui.rules?.spectator === true));
 registerSettingsSection(playmatSection(store));

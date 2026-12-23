@@ -5,14 +5,19 @@ import { paintMat } from './paint.js';
 import type { PlaymatStore } from './store.js';
 import type { PlaymatSync } from './sync.js';
 
-export function createPlaymatFeature(parts: TableParts, store: PlaymatStore, sync: PlaymatSync): TableFeature {
+/**
+ * `watching`: the viewer watches a rules game, where a player's seat is drawn below as if it were the
+ * viewer's own. The mat there is then that player's, never the watcher's.
+ */
+export function createPlaymatFeature(parts: TableParts, store: PlaymatStore, sync: PlaymatSync, watching: () => boolean = () => false): TableFeature {
   let view: PlayerView | null = null;
 
   function paint(): void {
     if (!view) return;
     for (const { seat } of view.players) {
-      const mine = seat === view.seat;
-      const area = mine ? parts.own : parts.opponentArea(seat);
+      const below = seat === view.seat;
+      const mine = below && !watching();
+      const area = below ? parts.own : parts.opponentArea(seat);
       const battlefield = area?.querySelector<HTMLElement>('.bf');
       if (!battlefield) continue;
       const mat = mine ? store.mat : store.hideOthers ? null : sync.remote(seat);

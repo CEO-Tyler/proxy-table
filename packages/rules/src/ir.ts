@@ -66,7 +66,12 @@ export type KeywordId = Stage1Keyword | Stage4Keyword | (typeof MORE_KEYWORDS)[n
  * One ability of a card face (CR 113.3). conf is the confidence of the whole ability; why says,
  * for a person, what was not understood.
  */
-export type AbilityIR = { conf: Confidence; span: Span; why?: string } & (
+export type AbilityIR = { conf: Confidence; span: Span; why?: string;
+  /**
+   * An anchor word's ability ("• Dawn — ..." under "As ~ enters, choose Dawn or Dusk."): the
+   * permanent has it only while this is the word that was chosen for it (CR 614.12b, 607.2d; chosen.ts).
+   */
+  onlyIfWord?: string } & (
   /** A keyword ability (CR 702): "Flying", "Ward {2}" (cost), "Equip {3}" (cost), "Crew 2" (n), "Protection from red" (filter), "Partner with X" (arg). */
   | { kind: 'keyword'; kw: KeywordId; n?: number; cost?: CostIR; filter?: ObjectFilter; arg?: string }
   /** The body of an instant or sorcery (CR 113.3a). */
@@ -265,7 +270,21 @@ export type StepIR =
   | { op: 'grant'; what: Ref; abilities: AbilityIR[]; dur: Duration;
       /** "gains your choice of flying, vigilance, or lifelink": one of abilities, chosen by the controller as the instruction runs (CR 608.2d). */
       oneOf?: true }
-  | { op: 'control'; what: Ref; dur: Duration }
+  | { op: 'control'; what: Ref; dur: Duration;
+      /** "Target opponent gains control of ...", "that player gains control of it": who gains control; you, when absent. whoRef as for draw. */
+      who?: PlayerRef; whoRef?: Ref }
+  /**
+   * "Exchange control of A and B" (CR 701.12): both change controller or neither does. Without b,
+   * a names exactly two permanents ("two target creatures").
+   */
+  | { op: 'exchangeControl'; a: Ref; b?: Ref }
+  /**
+   * What permanents are is changed for a while (CR 611.2, 613.1d-f, 613.4): "becomes a 3/3 Golem
+   * artifact creature until end of turn", "loses all abilities", "has base power and toughness
+   * 1/1", "switch its power and toughness". Each part is one Modification in its layer; all of
+   * them last for dur and are about the same objects, fixed as the instruction runs (CR 611.2c).
+   */
+  | { op: 'become'; what: Ref; mods: BecomeMod[]; dur: Duration }
   | { op: 'fight'; a: Ref; b: Ref }                                                       // CR 701.14
   /**
    * A replacement effect a resolving spell or ability makes for a while (CR 614.1, 611.2): "If that
@@ -304,7 +323,9 @@ export type StepIR =
    * binding is its place in the list from 0; what the card does with the word is read as "if"
    * instructions about it that follow.
    */
-  | { op: 'chooseValue'; of: 'number' | 'word'; min?: number; max?: number; values?: number[]; options?: string[] }
+  | { op: 'chooseValue'; of: 'number' | 'word'; min?: number; max?: number; values?: number[]; options?: string[];
+      /** "When ~ enters, choose Dawn or Dusk.": the word is remembered on the source while it is still the permanent that entered (CR 607.2d, 400.7; chosen.ts). */
+      remember?: true }
   /** Any number of permanents and players with counters get one more of each kind they have. */
   | { op: 'proliferate' }                                                                 // CR 701.34
   | { op: 'goad'; what: Ref }                                                             // CR 701.15
@@ -329,7 +350,9 @@ export type StepIR =
       attacking?: true;
       /** Of what the reference names, only n the controller chooses as the effect resolves ("a creature card discarded this way", "up to three ...": upTo), CR 608.2d. */
       pick?: { n: Quantity; upTo?: true } }   // any other zone change
-  | { op: 'addMana'; choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; restriction?: SpendRestrictionIR;
+  | { op: 'addMana';
+      /** chosenColor: "one mana of the chosen color", the colour chosen for the source as it entered (CR 614.12); no mana while none was (CR 106.5). */
+      choices: ManaChoice[] | 'anyColor' | 'commanderIdentity' | 'chosenColor'; n: Quantity; restriction?: SpendRestrictionIR;
       /** "n mana in any combination of colors": each of the n is chosen on its own among the choices (CR 106.1). */
       combination?: true;
       /** "You don't lose this mana as steps and phases end" for the rest of the turn (CR 500.5). */
@@ -414,9 +437,40 @@ export type StepIR =
    * this turn". The players are those who names as the effect resolves; the rule's own who is the same word.
    */
   | { op: 'playerRule'; who: PlayerRef; whoRef?: Ref; rule: PlayerRuleIR; dur: Duration }
+  /**
+   * "Take an extra turn after this one" (CR 500.7): each player of who gets n (1 when absent) extra
+   * turns directly after the turn being played; the most recently made is taken first. atEndStep:
+   * "At the beginning of that turn's end step, ...", a delayed trigger for that turn only (CR 603.7);
+   * it is gone with the turn when the turn is skipped or has no end step.
+   */
+  | { op: 'extraTurn'; who: PlayerRef; whoRef?: Ref; n?: number; atEndStep?: EffectIR }
+  /**
+   * "After this phase, there is an additional combat phase [followed by an additional main phase]"
+   * (CR 500.8): the phases come directly after the phase being played, in this order. An additional
+   * main phase is a postcombat one (CR 505.1a). untap: "untap it after this phase and there is an
+   * additional combat phase", what untaps as the first of them begins.
+   */
+  | { op: 'extraPhase'; phases: ('combat' | 'main')[]; untap?: Ref }
+  /**
+   * "End the turn" and "end the combat phase" (CR 725.1, 725.2): the stack is exiled, combat is left
+   * and the game goes straight to the cleanup step, or to the phase after combat. What the same
+   * effect says after it is carried out first; ending is the last thing the effect does.
+   */
+  | { op: 'endTurn' | 'endCombat' }
+  /**
+   * "Target player skips their next turn", "skip your next draw step" (CR 500.11, 614.10): the next
+   * n (1 when absent) such turns, steps or phases of each player of who do not happen. thisTurn:
+   * "skips their next combat phase this turn", gone when this turn is over.
+   */
+  | { op: 'skip'; who: PlayerRef; whoRef?: Ref; unit: SkipWhat; n?: number; thisTurn?: true }
+  /** "Remove target creature from combat" (CR 506.4): it stops attacking, blocking, being blocked. */
+  | { op: 'removeFromCombat'; what: Ref }
   /** One step the compiler could not read inside an otherwise read ability: makes it 'partial'. */
   | { op: 'manual'; text: string };
 export type StepOp = StepIR['op'];
+
+/** One part of a 'become' instruction: a characteristic change and the layer it belongs to (CR 613.1). */
+export interface BecomeMod { layer: Layer; modify: Modification }
 
 /** Which object or player an instruction acts on. */
 export type Ref =
@@ -455,6 +509,8 @@ export type PlayerRef = 'you' | 'eachOpponent' | 'eachPlayer' | 'targetPlayer' |
   | 'thatPlayer'
   /** A player target restricted to opponents; the step's whoRef carries the requirement. */
   | 'targetOpponent'
+  /** "the chosen player": the player chosen for the source as it entered (CR 614.12, 607.2d); nobody when none was. */
+  | 'chosenPlayer'
   /** "each other opponent": every opponent but the player the event was about ('thatPlayer'). */
   | 'eachOtherOpponent'
   /** "~'s controller": who controls the source as the instruction runs; not "you" in an ability another player may activate (CR 602.2). */
@@ -527,6 +583,15 @@ export interface ObjectFilter {
   enteredThisTurn?: true;
   /** "exiled with ~", "the chosen creature": only what a linked ability of the source exiled or chose (CR 607.2a, 607.2d; linked.ts). */
   linkedTo?: 'exiled' | 'chosen';
+  /**
+   * "of the chosen type", "of the chosen color", "with the chosen name": what was chosen for the
+   * source as it entered (CR 614.12, 607.2d; chosen.ts). With no such choice nothing fits.
+   */
+  chosenType?: true;
+  chosenColor?: true;
+  chosenName?: true;
+  /** "creatures that attacked this turn": a permanent that was declared as an attacker this turn (CR 508.1), from the turn's log. */
+  attackedThisTurn?: true;
 }
 
 /** A number an instruction uses, fixed when the instruction runs (CR 608.2h) unless it sits in a static ability. */
@@ -785,7 +850,9 @@ export type RuleModIR =
       /** Only that player's nth spell of the turn ("the first spell you cast each turn"). */
       nth?: number;
       /** On the spell itself: it changes only what that spell costs, from the stack (CR 113.6d). */
-      self?: true }
+      self?: true;
+      /** "Spells you cast that target the chosen player": only spells with the player chosen for the source among their targets (CR 601.2c, 614.12). */
+      targetsChosenPlayer?: true }
   /**
    * Something a player can't do (CR 101.2: "can't" beats "can"). filter: for cast, the spells; for
    * activate, the sources of the abilities. limitPerTurn: "can't cast more than one spell each
@@ -810,6 +877,8 @@ export type RuleModIR =
    */
   | { k: 'lifeCantChange'; who: PlayerRef; only?: 'gain' | 'lose'; exceptCombatDamage?: true }
   | { k: 'maxHandSize'; who: PlayerRef; n: number | null }                              // CR 402.2; null is no maximum
+  /** "Skip your draw step", "players skip their untap steps" (CR 500.11, 614.10): each such step or phase of those players does not happen. */
+  | { k: 'skip'; who: PlayerRef; what: Exclude<SkipWhat, 'turn'> }
   /**
    * "You may cast creature spells from the top of your library", "you may play lands from your
    * graveyard" (CR 601.2a, 601.3, 305.1): zone 'library' is its top card only. play: "play", so a
@@ -835,6 +904,9 @@ export type RuleModIR =
    */
   | { k: 'castOnlyIf'; cond?: ConditionIR; during?: Step[] }
   | { k: 'manual'; text: string };
+
+/** What a player can be made to skip (CR 500.11): a turn, a step of the beginning phase, or the combat phase. */
+export type SkipWhat = 'turn' | 'untap' | 'upkeep' | 'draw' | 'combat';
 
 /** The rule changes that are about players; a resolving effect can make one for a while (StepIR playerRule). */
 export type PlayerRuleIR = Extract<RuleModIR, { k: 'playerCant' | 'lifeCantChange' | 'extraLandDrops' | 'costChange' }>;
@@ -903,12 +975,21 @@ export type ReplacementOutcome =
   | { k: 'prevent'; n: Quantity | 'all' }              // CR 615
   | { k: 'change'; by: Quantity; times?: number }      // "that much plus 1", "twice that many"
   | { k: 'skip' }                                      // CR 614.10
+  /**
+   * "As ~ enters, choose a color" (a creature type, a card name, a player, an opponent, one of the
+   * anchor words in options), CR 614.12: its controller chooses as it enters and the choice stays
+   * with the permanent (GameObject.chosen, chosen.ts) for its other abilities (CR 607.2d). n: how
+   * many creature types ("choose two creature types"), one when absent.
+   */
+  | { k: 'chooseAsEnters'; of: 'color' | 'creatureType' | 'cardName' | 'player' | 'opponent' | 'word'; n?: number; options?: string[] }
   /** "If it would die, instead return it to the battlefield tapped": it comes back as a new object and never was in a graveyard (CR 614.6, 400.7). */
   | { k: 'returnInstead'; tapped?: true; counters?: { kind: string; n: number } }
   /** Tokens: "those tokens plus an additional 1/1 Soldier token" (CR 111.1, 614.1a). */
   | { k: 'also'; token: TokenSpec; n: Quantity }
   /** "would scry, that player instead loses 2 life": these instructions take the event's place; "that player" is the player of the event. */
   | { k: 'instead'; effect: EffectIR }
+  /** "As ~ enters, choose an opponent. ~ enters under their control" (CR 110.2, 614.12): its controller chooses as it enters (control.ts). */
+  | { k: 'entersUnder'; who: 'chosenOpponent' }
   | { k: 'manual'; text: string };
 
 /** unless: the replacement does not apply while this holds ("enters tapped unless you control ...", CR 614.1c). */
@@ -961,7 +1042,12 @@ export type Duration = 'untilEOT' | 'untilYourNextTurn' | 'whileSource' | 'perma
    * ends with that turn's "until end of turn" effects, CR 514.2), or until their next end step or
    * upkeep begins (this turn's when it is still to come).
    */
-  | 'untilEndOfYourNextTurn' | 'untilYourNextEndStep' | 'untilYourNextUpkeep';
+  | 'untilEndOfYourNextTurn' | 'untilYourNextEndStep' | 'untilYourNextUpkeep'
+  /**
+   * "For as long as you control ~" (CR 611.2b): as whileSource ("until ~ leaves the battlefield"),
+   * and it also ends when another player gains control of the source (ContinuousEffect.youControl).
+   */
+  | 'whileYouControlSource';
 
 // ---------------------------------------------------------------------------------------------
 // Small builders for IR supplied as data (Stage 1 cards, intrinsic abilities, tests)
@@ -997,3 +1083,16 @@ export function tapForMana(...choices: string[]): AbilityOf<'activated'> {
 export const BASIC_LAND_MANA: Readonly<Record<string, Color>> = {
   Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G',
 };
+
+/**
+ * The subtypes that are not creature types (CR 205.3g-k: artifact, enchantment, land and battle
+ * types), lower case: what stays when only the creature types are replaced. A subtype a homemade
+ * set invents for an artifact or a land is taken for a creature type.
+ */
+export const OTHER_SUBTYPES: ReadonlySet<string> = new Set([
+  'attraction', 'blood', 'bobblehead', 'clue', 'contraption', 'equipment', 'food', 'fortification', 'gold', 'incubator', 'junk', 'map',
+  'powerstone', 'treasure', 'vehicle',
+  'aura', 'background', 'cartouche', 'case', 'class', 'curse', 'role', 'room', 'rune', 'saga', 'shard', 'shrine',
+  'cave', 'desert', 'forest', 'gate', 'island', 'lair', 'locus', 'mine', 'mountain', 'plains', 'power-plant', 'sphere', 'swamp', 'tower', 'town', "urza's",
+  'siege',
+]);

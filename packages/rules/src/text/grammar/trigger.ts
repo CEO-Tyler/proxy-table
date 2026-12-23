@@ -164,7 +164,9 @@ const playerEvent: P<TriggerIR> = alt<P<TriggerIR>[]>(
   map(lit('you cast ~'), () => ({ ev: 'cast' as const, filter: SELF, whose: 'your' as const })),
   map(seq(whoseWord, word('cast', 'casts'), word('a', 'an'), filterPhrase), ([w, , , f]) => {
     const filter: ObjectFilter = { ...f.f };
-    if (filter.zone !== 'stack') return null;
+    // ("an instant or sorcery" without "spell": what is cast is a spell, and only a spell is either, CR 304.1, 307.1.)
+    const bare = filter.zone === undefined && Object.keys(filter).length === 1 && (filter.types ?? []).length > 0 && (filter.types ?? []).every((x) => x === 'instant' || x === 'sorcery');
+    if (filter.zone !== 'stack' && !bare) return null;
     delete filter.zone;
     return Object.keys(filter).length === 0 ? { ev: 'cast' as const, whose: w } : { ev: 'cast' as const, filter: sortFilter(filter), whose: w };
   }),

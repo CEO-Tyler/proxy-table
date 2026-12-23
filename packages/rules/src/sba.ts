@@ -10,6 +10,7 @@
 // makes them cease to exist as they leave the stack), k (world rule), r-aa.
 import { ask, makePrompt, pushTasks, takeAnswers } from './agenda.js';
 import * as characteristics from './characteristics.js';
+import { leaveCombatUnlessCreature } from './combat.js';
 import type { AnswerChecker, SbaModule } from './contracts.js';
 import { emit } from './events.js';
 import type { ObjectFilter } from './ir.js';
@@ -231,6 +232,8 @@ function anything(f: SbaFindings): boolean {
 /** One pass of CR 704.3; see SbaModule in contracts.ts. */
 export const performSBAs: SbaModule['performSBAs'] = (state, lib) => {
   if (state.result !== null) return false;
+  // Not a state-based action, but checked at the same moments (CR 506.4).
+  leaveCombatUnlessCreature(state, lib);
   const found = findSBAs(state, lib);
 
   // The flags are consumed by this check whether or not anything happens (CR 704.5b, 704.5h).

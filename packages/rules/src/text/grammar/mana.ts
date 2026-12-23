@@ -29,9 +29,12 @@ const orSep = alt(seq(punct(','), word('or')), seq(punct(','), word('and/or')), 
 /** "{R}{W}, {W}{U}, or {U}{R}": choices of what one activation makes. */
 const choiceList: P<ManaChoice[]> = map(seq(opt(word('one', 'a', 'an')), many(group, orSep, 1), opt(word('mana'))), ([, cs]) => cs);
 
-type AddBody = { choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; combination?: true };
+type AddBody = { choices: ManaChoice[] | 'anyColor' | 'commanderIdentity' | 'chosenColor'; n: Quantity; combination?: true };
 
 const colorWord = alt(word('color'), word('colour'));
+/** "one mana of the chosen color": the colour chosen as the permanent entered (CR 614.12). */
+const chosenColor: P<AddBody> = map(seq(opt(word('one', 'a')), lit('mana of the chosen'), colorWord), () => ({ choices: 'chosenColor' as const, n: 1 }));
+
 const anyColor: P<AddBody> = alt<P<AddBody>[]>(
   map(seq(opt(word('one', 'a')), lit('mana of any'), colorWord, lit("in your commander's color identity")), () => ({ choices: 'commanderIdentity' as const, n: 1 })),
   map(seq(opt(word('one', 'a')), lit('mana of any'), colorWord, lit("in your commander's colour identity")), () => ({ choices: 'commanderIdentity' as const, n: 1 })),
@@ -64,6 +67,6 @@ export const restriction: P<SpendRestrictionIR> = alt<P<SpendRestrictionIR>[]>(
 
 /** The whole clause: "add {G} or {U}", with "for each" and a restriction sentence after it. */
 export const addMana: P<StepIR> = map(
-  seq(word('add'), alt<P<AddBody>[]>(combination, anyColor, amountOf, map(seq(choiceList, opt(forEach)), ([choices, each]) => ({ choices, n: each ?? 1 })))),
+  seq(word('add'), alt<P<AddBody>[]>(combination, chosenColor, anyColor, amountOf, map(seq(choiceList, opt(forEach)), ([choices, each]) => ({ choices, n: each ?? 1 })))),
   ([, body]): StepIR => ({ op: 'addMana', choices: body.choices, n: body.n, ...(body.combination ? { combination: true as const } : {}) }),
 );

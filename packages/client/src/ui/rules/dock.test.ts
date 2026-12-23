@@ -145,6 +145,18 @@ describe('whom the game waits for', () => {
     expect(t.dock().find('status', (el) => el.className === 'r-status').textContent).toBe('Your moveAlso waiting on Bob · deciding whether to keep their opening hand');
     expect(t.dock().textContent).toContain('Mulligans');
   });
+
+  it('says when the turn or the phase is an extra one', () => {
+    const plain = open(seatView({ turn: { number: 4, active: 1, step: 'beginCombat', priority: 1 } }));
+    expect(plain.dock().textContent).toContain("Bob's turn");
+    expect(plain.dock().textContent).not.toContain('extra');
+    const theirs = open(seatView({ turn: { number: 4, active: 1, step: 'beginCombat', priority: 1, extra: { turn: true, phase: true } } }));
+    expect(theirs.dock().textContent).toContain("Bob's extra turn");
+    expect(theirs.dock().textContent).toContain('(extra phase)');
+    const mine = open(seatView({ turn: { number: 5, active: 0, step: 'main2', priority: 0, extra: { turn: true } } }));
+    expect(mine.dock().textContent).toContain('Your extra turn');
+    expect(mine.dock().textContent).not.toContain('(extra phase)');
+  });
 });
 
 describe('the step pips', () => {

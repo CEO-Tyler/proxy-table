@@ -25,6 +25,7 @@ import { poolToken, tokenPhrase } from './token.js';
 import { ifYouDid, joinTokenFollowers } from './namedTokens.js';
 import { zoneMoves } from './zoneMove.js';
 import { moreClauses } from './others.js';
+import { controlClauses } from './control.js';
 import { castClauses, castPermission, castsAcross } from './casts.js';
 import { subjectClauses } from './subjects.js';
 import { eachPlayerClauses, toldBefore } from './eachPlayer.js';
@@ -40,6 +41,8 @@ import { chanceClauses, chanceSentences, rollTable } from './chance.js';
 import { keywordActions } from './keywordsMore.js';
 import { alsoDeals, spellDeals } from './alsoDeals.js';
 import { endsInWideSearch, libraryAcross, libraryClauses, orHalves, shuffleIfSearched } from './library.js';
+import { becomeAcross, becomeClauses, underLeadingDuration } from './become.js';
+import { turnClauses, turnSentences } from './turns.js';
 import { replacementClauses } from './replacement.js';
 import { chosenAmong, chosenHowMany } from './library.js';
 import { how } from './zoneMove.js';
@@ -352,7 +355,7 @@ function cardFilter(f: NonNullable<Extract<StepIR, { op: 'dig' }>['filter']>): N
 }
 
 /** Instructions that run over a full stop; effectBody tries them at the start of each sentence. */
-const acrossSentences: P<Steps> = alt(castsAcross, impulse, dig, combatSentences, chanceSentences, libraryAcross);
+const acrossSentences: P<Steps> = alt(castsAcross, impulse, dig, combatSentences, chanceSentences, libraryAcross, becomeAcross, lazy(() => turnSentences));
 
 /** An invented keyword action the cards explain in reminder text: "loot", "recruit twice". */
 const actionWord: P<Steps> = (toks, i, c) => {
@@ -390,6 +393,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   map(seq(objectRef, lit('becomes tapped')), ([what]) => one({ op: 'tap', what })),
   zoneMoves, sacrifice, fight, control, search, shuffle, attach, goad, playerSacrifices, oneShotRule, transform, choices,
   ...moreClauses,
+  ...controlClauses,
   ...castClauses,
   ...laterClauses,
   // "~ also gains ...", "They gain ..." (subjects.ts).
@@ -401,6 +405,9 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   ...chanceClauses,
   ...keywordActions, alsoDeals,
   ...libraryClauses,
+  // "becomes a 3/3 Elk creature", "loses all abilities", "switch its power and toughness" (become.ts).
+  ...becomeClauses,
+  ...turnClauses,
   lazy(() => playerSteps),
   combatClause,
   // "If that creature would die this turn, exile it instead" (replacement.ts).
@@ -472,6 +479,8 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
   const t = toks.slice(0, to);
   const steps: StepIR[] = [];
   let i = from;
+  /** Where the clause before began, when it was "~ deals damage ..." with the source named. */
+  let namedSelf: number | null = null;
   while (i < to) {
     const j = at(t, i, joiner, c);
     if (j !== null && steps.length > 0) { i = j; continue; }
@@ -511,7 +520,12 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
     }
     const r = clause(t, i, c);
     if (r && (r.i === to || at(t, r.i, joiner, c) !== null || at(t, r.i, end, c) !== null)) {
-      steps.push(...r.v);
+      // "~ deals 2 damage to each opponent and put a +1/+1 counter on it": the sentence is about the
+      // source and the damage went to players, so "it" is the source (CR 608.2c), whatever an
+      // earlier sentence did to another object.
+      const about = steps.length > 0 && before === steps[steps.length - 1] && namedSelf !== null && before?.op === 'damage' && !('from' in before) && before.to.t === 'player';
+      steps.push(...(about && r.v.length === 1 && r.v[0]?.op === 'counters' && r.v[0].on.t === 'it' ? [{ ...r.v[0], on: { t: 'self' as const } }] : r.v));
+      namedSelf = steps.length > 0 && r.v.length === 1 && r.v[0]?.op === 'damage' && at(t, i, lit('~'), c) !== null ? i : null;
       i = r.i;
       continue;
     }
@@ -520,14 +534,18 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
       const it: Token = { k: 'word', w: 'it', raw: 'it', from: verb.from, to: verb.from };
       const t2 = [...t.slice(0, i), it, ...t.slice(i)];
       const r2 = clause(t2, i, c);
-      if (r2 && (r2.i === to + 1 || at(t2, r2.i, joiner, c) !== null || at(t2, r2.i, end, c) !== null)) {
-        steps.push(...r2.v);
+      const said = r2 && at(t, from, seq(duration, punct(',')), c) !== null ? underLeadingDuration(r2.v, before) : r2?.v;
+      if (r2 && said && (r2.i === to + 1 || at(t2, r2.i, joiner, c) !== null || at(t2, r2.i, end, c) !== null)) {
+        steps.push(...said);
         i = r2.i - 1;
         continue;
       }
     }
-    // Not read: skip to the next joiner after which a clause reads, and keep the words.
-    let k = i + 1;
+    // Not read: skip to the next joiner after which a clause reads, and keep the words. A sentence
+    // that begins with a condition nobody read ("If this is the second time ..., X") stays whole: X
+    // on its own would be done whether or not the condition holds (CR 608.2c).
+    const first = t[i];
+    let k = i === from && first?.k === 'word' && first.w === 'if' ? to : i + 1;
     while (k < to) {
       const jj = at(t, k, joiner, c);
       if (jj !== null && jj < to && clause(t, jj, c) !== null) break;

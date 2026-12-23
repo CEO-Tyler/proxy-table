@@ -16,6 +16,8 @@ import { emit } from './events.js';
 import { enteringChanges, enteringLoyalty, orderPrompt, replaceEntering, replaceLeaving } from './replace.js';
 import { deferDraw, drawCount, isReplaceTask, putCounters, runReplaceTask } from './replaceTasks.js';
 import { riotAfterEntering, runRiot } from './keywordEnters.js';
+import { chooseAfterEntering, runEnterChoice } from './enterChoice.js';
+import { ENTERS_UNDER, entersUnderAfterEntering, runEntersUnder } from './control.js';
 import { newId, shuffle } from './rng.js';
 import { rememberCastMana } from './spent.js';
 import type { Derived, GameObject, GameState, Json, MoveRequest, ObjId, Seat, Task, TaskOf, ZoneName } from './state.js';
@@ -289,6 +291,10 @@ function moveOne(
   if (loyalty === 'ask' && result.k === 'moved' && result.obj !== null && result.to === 'battlefield') askLoyalty(state, result.obj, 1);
   // CR 702.136a: riot's choice, for a permanent that entered by the rules (a fix places it as the players say).
   if (result.k === 'moved' && result.obj !== null && result.to === 'battlefield' && enters && req.cause !== 'fix') riotAfterEntering(state, lib, result.obj);
+  // "As ~ enters, choose an opponent. ~ enters under their control" (control.ts), the same way.
+  if (result.k === 'moved' && result.obj !== null && result.to === 'battlefield' && enters && req.cause !== 'fix') entersUnderAfterEntering(state, lib, result.obj);
+  // CR 614.12: "As ~ enters, choose ..." (enterChoice.ts), likewise.
+  if (result.k === 'moved' && result.obj !== null && result.to === 'battlefield' && enters && req.cause !== 'fix') chooseAfterEntering(state, lib, result.obj);
   // Counters it entered with whose number two or more effects change: its controller is asked about their order now.
   if (result.k === 'moved' && result.obj !== null && result.to === 'battlefield') for (const l of entering.later) putCounters(state, lib, result.obj, l.kind, l.n, undefined, l.n);
   // Said in the log: players expect a death here, and there was none (CR 614.6).
@@ -394,6 +400,8 @@ export const createToken: ZonesModule['createToken'] = (state, lib, def, control
     if (loyalty === 'ask') askLoyalty(state, obj.id, 1);
     for (const l of entering.later) putCounters(state, lib, obj.id, l.kind, l.n, undefined, l.n);
     riotAfterEntering(state, lib, obj.id);
+    entersUnderAfterEntering(state, lib, obj.id);
+    chooseAfterEntering(state, lib, obj.id);
     // CR 508.4: put onto the battlefield attacking; it was never declared, so no 'attack' event.
     if (opts.attacking && state.turn.combat) {
       const defender = defenderFor(state, lib, opts.attacking);
@@ -525,6 +533,8 @@ function memoOf(t: Task): MoveMemo | null {
  */
 export const runTask: ZonesModule['runTask'] = (state, lib, t) => {
   if (isReplaceTask(t as Task)) return runReplaceTask(state, lib, t as Task, resumeDraw);
+  if ((t as Task).k === 'custom' && (t as Task & { name?: string }).name === 'enterChoice') return runEnterChoice(state, lib, t as Task);
+  if ((t as Task).k === 'custom' && (t as Task & { name?: string }).name === ENTERS_UNDER) return runEntersUnder(state, lib, t as Task);
   if ((t as Task).k === 'custom') return (t as Task & { name?: string }).name === 'riot' ? runRiot(state, lib, t as Task) : runLoyalty(state, lib, t as Task);
   const memo = memoOf(t);
   let req = t.req;

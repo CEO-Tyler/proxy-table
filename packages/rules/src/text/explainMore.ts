@@ -40,6 +40,11 @@ export function moreSuffixes(f: ObjectFilter, many: boolean, refText: (r: Ref) =
   if (f.notRef) out.push('other than ' + refText(f.notRef));
   if (f.enteredThisTurn) out.push('that entered this turn');
   if (f.linkedTo === 'exiled') out.push('exiled with ~');
+  // Chosen as the source entered (CR 614.12; grammar/filterMore.ts reads these back).
+  if (f.chosenType) out.push('of the chosen type');
+  if (f.chosenColor) out.push('of the chosen color');
+  if (f.chosenName) out.push('with the chosen name');
+  if (f.attackedThisTurn) out.push('that attacked this turn');
   // "a token that's a Food or an artifact" (grammar/eachPlayer.ts).
   const nounOf = (g: ObjectFilter): string => (Object.keys(g).every((k) => k === 'subtypes' || k === 'types') ? [...(g.subtypes ?? []), ...(g.types ?? [])].join(' ') : '');
   if (f.anyOf && f.anyOf.every((g) => nounOf(g) !== '')) {

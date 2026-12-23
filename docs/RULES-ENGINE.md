@@ -56,12 +56,14 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `typeLine.ts` | Parses `typeLine`/`mainType`/`pt`/`loyalty` into supertypes, types and subtypes ("Legendary Creature — Bird Witch", "Basic Land — Mountain") | 205, 208, 209 |
 | `zones.ts` | `moveObject()`: new object on every zone change, LKI capture, hidden-zone id refresh, library top/bottom, tokens ceasing to exist | 400-408, 400.7, 111.8 |
 | `characteristics.ts` | `chars(state, lib, id)`: copiable values, intrinsic basic-land mana abilities, then layers. `controllerOf` and `controlledBy` are how every module asks who controls a permanent now (`GameObject.controller` is only the base, before layer 2). Any cache must be unobservable: the draft changes many times within one action while `state.v` stays the same, so `v` alone is not a cache key | 109.3, 613, 305.6 |
-| `layers.ts` | Layers 1-7d pipeline, timestamps, CDAs first in each layer (`ContinuousEffect.cda`), dependency hook (613.8 is flagged, not solved). Effects come from `state.effects` and, each time, from the static abilities of permanents (`statics.ts`) | 613.1-613.8 |
+| `layers.ts` | Layers 1-7d pipeline, timestamps, CDAs first in each layer (`ContinuousEffect.cda`), dependency (613.8: within a layer an effect waits for the effects that change whether it exists or what it applies to; a loop is applied in timestamp order and flagged `partial`). Effects come from `state.effects` and, each time, from the static abilities of permanents (`statics.ts`); a static ability a permanent was given is applied after layer 6 when it only changes power and toughness, and flagged otherwise. When effects can depend on each other, `applyLayersAmong` works out the whole battlefield together | 613.1-613.8 |
 | `statics.ts` | The continuous effects of static abilities, derived from the permanents on the battlefield every time characteristics are asked for (nothing is stored): anthems, keyword grants, "equipped/enchanted creature", control, colour; conditions and counts are read from copiable values. Durations of one-shot effects end in `turn.ts` `expire` | 604, 611.3, 613 |
+| `control.ts` | What follows from a change of controller, whatever made it (a resolved effect, an exchange, an Aura's "you control enchanted creature", an effect ending, a player leaving): `settleControl`, run in every round of `priority.advance`, removes the permanent from combat, makes it summoning sick for its new controller and emits the `control` event; it compares with `GameObject.heldBy`, the controller last seen when that is not the base controller. Ends "for as long as you control ~" effects (`ContinuousEffect.youControl`). `giveControl` makes the layer 2 effects of an executor (`effects/control.ts`); `entersUnderAfterEntering` asks which opponent a permanent enters under ("As ~ enters, choose an opponent"), from `zones.ts` like riot | 108.4, 110.2, 302.6, 506.4, 611.2b, 613.1b, 701.12 |
 | `rules.ts` | What rule-changing effects allow (613.11): can't attack/block/be blocked, must attack, doesn't untap, extra land drops, hand size, "may play it this turn", hexproof/shroud/protection (`untargetable`, `protectedFrom`), who may block whom (`mayBlock`), and the combat rules `combat.ts` asks about: must block, lure, how many it may block, costs to attack and block, combat damage by toughness | 613.11, 702.11, 702.16, 702.18, 508.1c-g, 509.1a-d, 510.1a |
 | `playerRules.ts` | Rules about players and the "can't" rules about objects that go with them, from static abilities (also a spell's "as long as ~ is on the stack") and from resolved effects (`GameState.playerRules`): can't gain life, draw, search, get counters, cast, activate, play lands, lose or win; can't be sacrificed, countered or targeted; life totals that can't change; cost changes that count (`spellCostChanges`). Each action asks here where it happens (`casting.ts`, `mana.ts`, `costs.ts`, `damage.ts`, `sba.ts`, the executors); a fix asks nothing, so no rule stops a correction | 101.2, 104.3, 119.7, 119.8, 121.3, 601.2f, 601.3, 602.5, 614.17 |
 | `linked.ts` | Linked abilities: what a permanent exiled or chose is kept on that object (`GameObject.linked`), so a new object has none; `zones.ts` calls `afterMove`, which returns the cards held "until ~ leaves the battlefield" at once and keeps the links of a permanent that left for its leaves and sacrifice abilities (`GameState.leftLinks`). `text/links.ts` joins the abilities of one card after reading; `ObjectView.exiledWith` tells clients which exiled card lies with which permanent | 607, 610.3, 400.7, 406.3 |
 | `later.ts` | Durations that end in a later turn of one player (`EffectDuration.untilTurnOf`): until the end of your next turn, until your next end step or upkeep. Asked by `layers.ts` and ended in `turn.ts` | 500.5, 611.2 |
+| `turnOrder.ts` | What waits in the turn structure, as plain lists on `TurnState`: extra turns (`extraTurns`, the most recent first, each with what it carries for its end step in `extraTurnRiders`), extra phases of this turn (`extraPhases`), and skips used up when they apply (`skips`). `turn.ts` takes from them (`leavePhase`, `goTo`, `beginNextTurn`) and also ends the turn or the combat phase (`endTheTurn`, `endTheCombat`); `fix.ts` and `multiplayer.ts` drop what can no longer be played and say so | 500.7, 500.8, 500.11, 614.10, 725, 800.4 |
 | `restrictions.ts` | When and by whom an ability may be activated or a spell cast, from the card's own words: steps, a number of times a turn, "any player may activate", "cast only if / only during". Asked by `casting.ts` and `mana.ts` for the legal actions and again when the action is taken; the refusal says why and carries the usual "do it anyway" | 601.3, 602.2, 602.5 |
 | `replace.ts` | Replacement effects (pure planners that replay the affected player's picks): enters tapped / with counters (also "unless ..." and other permanents' "enter tapped"), "would die, exile it instead" and "return it to the battlefield instead" (also once each turn), token and counter doubling and "plus an additional token", damage "plus N" and doubled, life gained, cards drawn, scry replaced, "triggers an additional time". Two or more on one event: the affected player is asked which applies first, a self-replacement effect first, each once per event. The commander's 903.9b choice is in `zones.ts` | 614, 614.5, 614.15, 616.1 |
 | `replaceTasks.ts` | The same for places that cannot stop to ask (counters put by proliferate, riot or as a permanent enters, lifelink's gain, a draw inside another action): the question goes on the agenda as a `zones` task and the event is finished when it is answered | 616.1, 122.6 |
@@ -84,6 +86,7 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `spent.ts` | The mana spent on a spell or ability (`StackData.paid`), kept on the permanent a spell becomes only when one of its abilities asks (`GameObject.castMana`), and what produced it | 106.3, 601.2h |
 | `keywordAbilities.ts` | The triggered abilities melee, rampage, renown and vanishing stand for, built as IR when the keyword is on an object (hooked into `builtin.ts`); `effects/designations.ts` carries out the `designate` step (renowned) | 702.121, 702.23, 702.112, 702.63 |
 | `keywordEnters.ts` | What a keyword does as its permanent enters: riot's choice of a +1/+1 counter or haste (asked from `zones.ts`), vanishing's time counters (`replace.ts`) | 702.136, 702.63 |
+| `chosen.ts`, `enterChoice.ts` | A choice made as a permanent enters ("As ~ enters, choose a color": a colour, creature types, a card name, a player, an opponent, an anchor word). `enterChoice.ts` asks its controller once it has entered, before state-based actions and triggers (asked from `zones.ts`, as riot is); `chosen.ts` keeps the answer on the object (`GameObject.chosen`, lost with the object, never copied, shown in the view) and is what filters ("of the chosen type"), "the chosen player", "mana of the chosen color" and an anchor word's abilities (`AbilityIR.onlyIfWord`) read. The fix `choice` sets or clears it. The reader is `text/enterChoice.ts` | 614.12, 607.2d, 400.7 |
 | `kicker.ts` | Kicker: the question while casting, the cost added to the total and named in the pay prompt, "if it was kicked" for the spell and the permanent it becomes; `text/grammar/keywordsMore.ts` reads these keywords and the keyword actions connive and detain | 702.33, 601.2b, 701.50, 701.35 |
 | `castWays.ts` | Ways to cast a card: permissions to cast or play from a graveyard, exile or the top of a library (statics `castFrom`, effects `RuleEffect` 'mayPlay', flashback, escape), what is paid (mana cost, an alternative cost, nothing: `StackData.way`), the question which way and the one about optional additional costs while casting, flash by a static ability, "look at the top card of your library any time" (`seenTopCards`, used by `view.ts`). `casting.castDuringResolution` casts a card while an effect resolves (the function for "cast it without paying its mana cost"); `effects/casts.ts` carries out `mayCast` and `castNow`; `text/grammar/casts.ts` reads the wordings | 601.2a-b, 601.3, 118.8, 118.9, 305.1, 401.5, 608.2g, 702.34, 702.137, 702.138 |
 | `builtin.ts` | The predefined tokens (Treasure, Food, Clue, Blood, Gold, Map) and the abilities keywords stand for (prowess, exalted, undying, persist, ward, equip, cycling) | 111.10, 702 |
@@ -108,7 +111,9 @@ an entry. The executors live in `effects/`, one file per group of ops:
 |---|---|
 | `cards.ts` | draw, discard, mill, scry, surveil, search, shuffle, dig, impulse |
 | `zones.ts` | destroy, exile, sacrifice, playerSacrifices, returnToHand, move |
-| `permanents.ts` | tap, untap, pump, grant, control, goad, rule, transform, attach |
+| `permanents.ts` | tap, untap, pump, grant, goad, rule, transform, attach |
+| `control.ts` | control, exchangeControl |
+| `become.ts` | become: "becomes a 3/3 Elk creature", "loses all abilities", base power and toughness, switching them: one continuous effect per layer it changes (CR 613.1d-f, 613.4b, 613.4d) |
 | `counters.ts` | counters, proliferate |
 | `tokens.ts` | token |
 | `mana.ts` | addMana |
@@ -122,6 +127,7 @@ an entry. The executors live in `effects/`, one file per group of ops:
 | `gameEnd.ts` | loseGame, winGame (always one yes/no question to the controller first, default no; a yes can be taken back with the `undoVerdict` fix), playerRule (a rule about players for a while, kept in `GameState.playerRules`) |
 | `byHand.ts` | manual |
 | `combat.ts` | combatRule (a combat rule for the turn: who can't block it, must block, "all creatures able to block it do so", a cost to attack or block; kept in `state.combatRules`), becomeBlocked |
+| `turns.ts` | extraTurn (with what happens at that turn's end step), extraPhase (in the ending phase: by hand), endTurn and endCombat (the rest of the instructions first, then the stack is exiled and the game moves on in the middle of the resolution), skip, removeFromCombat |
 | `context.ts` | no op: what every executor shares (`Run`, `askFor`, `objectsOf`, `players`, `quantity`, `moveAll`, ...) |
 | `automatic.ts` | no op: `fullyAutomatic` and `isAutomatic` |
 | `linked.ts` | exile with `until`, `linked` or `faceDown` (handed over by `zones.ts`), link ("choose a creature" that another ability of the card calls "the chosen creature"); `linkedObjects` for `Ref` `linked` |
@@ -144,7 +150,7 @@ The real types are in `packages/rules/src/state.ts`, `events.ts`, `prompts.ts` a
 - **`Target`** (`{ obj } | { player }`) replaces the mixed `Seat | ObjId` and `TargetChoice`/`Candidate` spellings everywhere.
 - **`GameState`** adds `settings` (`RulesSettings`), `stage` (`'mulligan' | 'playing' | 'over'`) and `casting` (the cancel checkpoint of CR 734.1, a whole earlier state, never nested).
 - **`PlayerState`** adds `maxHandSize` and `lastTurn` (for summoning sickness, CR 302.6); `StopPrefs` holds the per-step stops, "pass until" and the commander auto-answer.
-- **`TurnState`** adds `tbaDone`, `extraTurns` and `startingPlayer`; `CombatState` adds `attackersDeclared` and `blockersDeclared`.
+- **`TurnState`** adds `tbaDone`, `extraTurns` and `startingPlayer` (and, all optional, `extraTurnRiders`, `extra`, `extraPhases`, `extraPhase` and `skips`: `turnOrder.ts`); `CombatState` adds `attackersDeclared` and `blockersDeclared`.
 - **`ReplacementEffect`** is `event`, `match` (`EventFilter`) and `apply` (`ReplacementOutcome`); `ReplacementIR` in `ir.ts` has the same three. Effects, replacements and delayed triggers carry a duration and the turn they began.
 - **`Task`** (the agenda) is a tagged union: `mulligan`, `beginGame`, `turnBasedAction`, `declareAttackers`, `declareBlockers`, `combatDamage`, `cleanup`, `endStep`, `cast` (one per 601.2 sub-step), `pay`, `resolveTop`, `putTriggers`, `sbaChoice`, `move`, `loopStopped`, and `custom` for later stages. Every task has a `stage` counter and a JSON `memo` private to its module.
 - **`PromptGroup`** has no `task` index: while prompts are waiting, the task on top of the agenda is the one that takes the answers (`agenda.ts`).
@@ -467,7 +473,7 @@ type StepIR =
   | { op: 'gainLife' | 'loseLife'; who: PlayerRef; n: Quantity } | { op: 'counters'; kind: string; n: Quantity; on: Ref; remove?: true }
   | { op: 'token'; spec: TokenSpec; n: Quantity; under?: PlayerRef; tapped?: true; attacking?: true }
   | { op: 'pump'; what: Ref; p: Quantity; t: Quantity; dur: Duration } | { op: 'grant'; what: Ref; abilities: AbilityIR[]; dur: Duration }
-  | { op: 'control'; what: Ref; dur: Duration } | { op: 'fight'; a: Ref; b: Ref } | { op: 'goad'; what: Ref }
+  | { op: 'control'; what: Ref; dur: Duration; who?: PlayerRef } | { op: 'exchangeControl'; a: Ref; b?: Ref } | { op: 'fight'; a: Ref; b: Ref } | { op: 'goad'; what: Ref }
   | { op: 'search'; who: PlayerRef; filter: ObjectFilter; to: ZoneName; n: Quantity; reveal?: true; tapped?: true }
   | { op: 'addMana'; choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; restriction?: SpendRestrictionIR }
   | { op: 'modal'; min: number; max: number; modes: EffectIR[] } | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR }
@@ -739,7 +745,7 @@ Actions are `pass`, `playLand`, `cast`, `activate`, `manaAbility`, `cancel`, `an
 - Hexproof, shroud, protection, ward, flash, equip, enchant, partner (the Stage 4 keywords). Targets for triggered abilities (CR 603.3d), dividing (601.2d), an Aura attaching as it resolves, a copy of a permanent spell becoming a token.
 - Static abilities read from permanents, replacement effects other than the commander's, dependencies between effects (613.8 is flagged `partial`), layer 3.
 - Phasing, day and night, "doesn't untap", SBAs 704.5e, k and r onward, CR 400.4a.
-- The right turn order after another player's extra turn (there is no extra-turn effect yet).
+- The right turn order after another player's extra turn (there is no extra-turn effect yet). (Done since: `turnOrder.ts`.)
 
 **Decisions made when the modules first ran together** are numbered in the header of `contracts.ts`; the ones a caller meets:
 - A seat is not passed for while its own object is on top of the stack (it holds priority until it passes, or sets "pass until").
@@ -1026,9 +1032,16 @@ engine and applied with fix, as before.
 
 **Simplified on purpose** (correct the table with fix when it matters):
 
-- 613.8 dependency is not solved: effects in one layer apply in timestamp order. A static
-  ability's condition and "for each" count are read from copiable values and counters, not from
-  other continuous effects; a static ability granted by another effect is not seen as a source.
+- 613.8 dependency is worked out for two things only: whether an effect still exists (its source
+  lost the ability in layer 6) and which objects it applies to (another effect of the layer
+  changes what its filter reads). What an effect does to the objects it applies to (613.8a's
+  third case) is not compared, and a loop is applied in timestamp order with the "check this"
+  mark. A static ability's condition and "for each" count are read from copiable values and
+  counters, not from other continuous effects. A static ability granted by another effect is
+  applied only when all it changes is power and toughness (layer 7); one that would change
+  types, colours or abilities is not applied, and the permanents it would touch say "check this".
+  A keyword counter on a permanent that loses all abilities is taken with them and flagged: the
+  engine does not keep when a counter was put on (613.7).
 - 616.1: the affected player is asked the order of replacement effects on a zone change, tokens,
   counters, damage, life gained, cards drawn. Simplifications: "enters tapped" and "enters
   with counters" are applied together without a question (they do not change one another); a
@@ -1071,6 +1084,18 @@ again. What is left, with counts, is in `text/gaps.ts`.
   of that step and its question are dropped, the stack and every effect stay, creatures are removed
   from combat when the game leaves it (untapped when going back), and going back does not repeat the
   untap, the draw or a Saga's counter. What it did is said in the log (event `note`).
+- Turns and phases (`turnOrder.ts`, `effects/turns.ts`, `text/grammar/turns.ts`,
+  `turnsPlay.test.ts`): "take an extra turn after this one" (also a target player, several, and
+  "at the beginning of that turn's end step, ..."), "after this phase, there is an additional
+  combat phase" (also "followed by an additional main phase" and "untap it after this phase"),
+  "skip your next turn / draw step / untap step / upkeep / combat phase" and the static "skip your
+  draw step", "end the turn", "end the combat phase", "remove it from combat". After an extra turn
+  the order goes on from the player whose turn came before it (`TurnState.extra.after`), also when
+  that player has left. An extra turn or phase in a sentence of its own after "If you do" is left
+  by hand: the words do not say whether it was paid for. The view says when the turn or the phase
+  is an extra one (`SeatView.turn.extra`). The fix "go to a step" drops the extra phases that had
+  not begun, and, when it changes whose turn it is, the extra turns still waiting; the log names
+  what was dropped.
 - Amounts: "where X is ...", "for each ..." as a product (`Quantity.times`), cards in a hand or
   graveyard, and what happened this turn (`Quantity.happened`, `ConditionIR.happened`): spells
   cast, life gained or lost, creatures that died, attackers. The turn's log is `TurnState.log`.
