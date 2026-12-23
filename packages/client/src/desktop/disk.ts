@@ -1,0 +1,101 @@
+// The desktop app's own card folder on this computer, laid out as Cockatrice lays out its data
+// folder (customsets/, pics/CUSTOM/<set>/, decks/, cards.xml, tokens.xml), so the same loader reads
+// it and Cockatrice itself could be pointed at it. Paths here use "/" and are inside that folder.
+import type { DirHandleLike, FileHandleLike } from '../fs/cockatriceFolder.js';
+
+export interface Disk {
+  /** The entries of a folder ('' is the card folder itself); none when it does not exist. */
+  list(dir: string): Promise<{ name: string; dir: boolean }[]>;
+  read(path: string): Promise<{ bytes: Uint8Array; modified: number }>;
+  /** Writes a file, making the folders above it. */
+  write(path: string, bytes: Uint8Array): Promise<void>;
+  /** Removes a file; nothing happens when it is not there. */
+  remove(path: string): Promise<void>;
+}
+
+const join = (dir: string, name: string): string => (dir === '' ? name : `${dir}/${name}`);
+
+/** A folder of the disk as the card loader wants it. */
+export function dirHandle(disk: Disk, path = '', name = 'Proxy Table cards'): DirHandleLike {
+  return {
+    kind: 'directory',
+    name,
+    async *entries() {
+      for (const entry of await disk.list(path)) {
+        const at = join(path, entry.name);
+        const handle: FileHandleLike | DirHandleLike = entry.dir
+          ? dirHandle(disk, at, entry.name)
+          : {
+              kind: 'file',
+              name: entry.name,
+              async getFile() {
+                const { bytes, modified } = await disk.read(at);
+                return new File([bytes as BlobPart], entry.name, { lastModified: modified });
+              },
+            };
+        yield [entry.name, handle] as [string, FileHandleLike | DirHandleLike];
+      }
+    },
+  };
+}
+
+/** A disk in memory, for tests. */
+export function memoryDisk(files: Record<string, Uint8Array> = {}): Disk & { files: Map<string, Uint8Array> } {
+  const kept = new Map(Object.entries(files));
+  return {
+    files: kept,
+    async list(dir) {
+      const prefix = dir === '' ? '' : `${dir}/`;
+      const seen = new Map<string, boolean>();
+      for (const path of kept.keys()) {
+        if (!path.startsWith(prefix)) continue;
+        const [first, ...more] = path.slice(prefix.length).split('/');
+        if (first) seen.set(first, seen.get(first) === true || more.length > 0);
+      }
+      return [...seen].map(([name, isDir]) => ({ name, dir: isDir }));
+    },
+    async read(path) {
+      const bytes = kept.get(path);
+      if (!bytes) throw new Error(`No such file: ${path}`);
+      return { bytes, modified: 1 };
+    },
+    async write(path, bytes) {
+      kept.set(path, bytes);
+    },
+    async remove(path) {
+      kept.delete(path);
+    },
+  };
+}
+
+/** The real folder: "library" under the app's local data folder (on Windows, in %LOCALAPPDATA%). */
+export async function appDisk(): Promise<Disk> {
+  const fs = await import('@tauri-apps/plugin-fs');
+  const base = { baseDir: fs.BaseDirectory.AppLocalData };
+  const at = (path: string): string => join('library', path);
+  return {
+    async list(dir) {
+      try {
+        return (await fs.readDir(at(dir), base)).map((entry) => ({ name: entry.name, dir: entry.isDirectory }));
+      } catch {
+        return [];
+      }
+    },
+    async read(path) {
+      const [bytes, info] = await Promise.all([fs.readFile(at(path), base), fs.stat(at(path), base)]);
+      return { bytes, modified: info.mtime?.getTime() ?? 0 };
+    },
+    async write(path, bytes) {
+      const parent = at(path).split('/').slice(0, -1).join('/');
+      await fs.mkdir(parent, { ...base, recursive: true });
+      await fs.writeFile(at(path), bytes, base);
+    },
+    async remove(path) {
+      try {
+        await fs.remove(at(path), base);
+      } catch {
+        // Already gone.
+      }
+    },
+  };
+}

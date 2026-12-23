@@ -1,13 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the client window may ask the shell for: check for an update, install it, restart.",
+  "description": "What the client window may ask the shell for: check for an update, install it, restart, and read and write the app's own card folder under its local data folder.",
   "windows": [
     "main"
   ],
   "permissions": [
     "core:default",
     "updater:default",
-    "process:allow-restart"
+    "process:allow-restart",
+    "fs:allow-applocaldata-read-recursive",
+    "fs:allow-applocaldata-write-recursive"
   ]
 }

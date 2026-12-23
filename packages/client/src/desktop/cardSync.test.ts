@@ -19,27 +19,27 @@ const manifest = (): Manifest => ({
 describe('planSync', () => {
   it('fetches everything on a first run', () => {
     const plan = planSync(manifest(), {});
-    expect(plan.download.map((d) => d.path)).toEqual(['sets/Alpha.xml', 'cards/Alpha/Ash Wolf.png', "cards/Alpha/Brine's Edge.jpg"]);
+    expect(plan.download.map((d) => d.path)).toEqual(['customsets/Alpha.xml', 'pics/CUSTOM/Alpha/Ash Wolf.png', "pics/CUSTOM/Alpha/Brine's Edge.jpg"]);
     expect(plan).toMatchObject({ remove: [], unchanged: 0, bytes: 2_501_000, skipped: [] });
   });
 
   it('fetches only what is new or changed, removes what is gone, and leaves the rest', () => {
     const plan = planSync(manifest(), {
-      'sets/Alpha.xml': { md5: MD5('a') },
-      'cards/Alpha/Ash Wolf.png': { md5: MD5('0') },
-      'cards/Alpha/Cut Card.png': { md5: MD5('d') },
-      'cards/Gone/Old.png': { md5: MD5('e') },
+      'customsets/Alpha.xml': { md5: MD5('a') },
+      'pics/CUSTOM/Alpha/Ash Wolf.png': { md5: MD5('0') },
+      'pics/CUSTOM/Alpha/Cut Card.png': { md5: MD5('d') },
+      'pics/CUSTOM/Gone/Old.png': { md5: MD5('e') },
     });
     expect(plan.download).toEqual([
-      { path: 'cards/Alpha/Ash Wolf.png', id: ID(2), md5: MD5('b'), size: 2_000_000 },
-      { path: "cards/Alpha/Brine's Edge.jpg", id: ID(3), md5: MD5('c'), size: 500_000 },
+      { path: 'pics/CUSTOM/Alpha/Ash Wolf.png', id: ID(2), md5: MD5('b'), size: 2_000_000 },
+      { path: "pics/CUSTOM/Alpha/Brine's Edge.jpg", id: ID(3), md5: MD5('c'), size: 500_000 },
     ]);
-    expect(plan.remove).toEqual(['cards/Alpha/Cut Card.png', 'cards/Gone/Old.png']);
+    expect(plan.remove).toEqual(['pics/CUSTOM/Alpha/Cut Card.png', 'pics/CUSTOM/Gone/Old.png']);
     expect(plan.unchanged).toBe(1);
   });
 
   it('does nothing when everything matches', () => {
-    const local = { 'sets/Alpha.xml': { md5: MD5('a') }, 'cards/Alpha/Ash Wolf.png': { md5: MD5('b') }, "cards/Alpha/Brine's Edge.jpg": { md5: MD5('c') } };
+    const local = { 'customsets/Alpha.xml': { md5: MD5('a') }, 'pics/CUSTOM/Alpha/Ash Wolf.png': { md5: MD5('b') }, "pics/CUSTOM/Alpha/Brine's Edge.jpg": { md5: MD5('c') } };
     const plan = planSync(manifest(), local);
     expect(plan).toMatchObject({ download: [], remove: [], unchanged: 3, bytes: 0 });
     expect(planSummary(plan)).toBe('Your cards are up to date.');
@@ -56,9 +56,9 @@ describe('planSync', () => {
     );
     m.sets['..'] = { xml: { name: '...xml', id: ID(9), md5: MD5('6'), size: 1 }, cards: [{ name: 'x.png', id: ID(10), md5: MD5('7'), size: 1 }] };
     const plan = planSync(m, {});
-    expect(plan.download.map((d) => d.path)).toEqual(['sets/Alpha.xml', 'cards/Alpha/Ash Wolf.png', "cards/Alpha/Brine's Edge.jpg"]);
+    expect(plan.download.map((d) => d.path)).toEqual(['customsets/Alpha.xml', 'pics/CUSTOM/Alpha/Ash Wolf.png', "pics/CUSTOM/Alpha/Brine's Edge.jpg"]);
     expect(plan.skipped).toHaveLength(6);
-    for (const d of plan.download) expect(d.path).toMatch(/^(sets|cards)\/[^/\\]+(\/[^/\\]+)?$/);
+    for (const d of plan.download) expect(d.path).toMatch(/^(customsets\/[^/\\]+|pics\/CUSTOM\/[^/\\]+\/[^/\\]+)$/);
   });
 
   it('skips what has no checksum, a set with no set file, and a second file of the same name', () => {
@@ -66,12 +66,12 @@ describe('planSync', () => {
     m.sets.Alpha!.cards.push({ name: 'Notes', id: ID(4), md5: null, size: 0 }, { name: 'ash wolf.PNG', id: ID(5), md5: MD5('9'), size: 1 });
     m.sets.Beta = { xml: null, cards: [{ name: 'Lone.png', id: ID(6), md5: MD5('8'), size: 10 }] };
     const plan = planSync(m, {});
-    expect(plan.skipped).toEqual(['cards/Alpha/Notes: not an ordinary file', 'cards/Alpha/ash wolf.PNG: listed twice', 'set "Beta": has pictures but no Beta.xml']);
-    expect(plan.download.map((d) => d.path)).toContain('cards/Beta/Lone.png');
+    expect(plan.skipped).toEqual(['pics/CUSTOM/Alpha/Notes: not an ordinary file', 'pics/CUSTOM/Alpha/ash wolf.PNG: listed twice', 'set "Beta": has pictures but no Beta.xml']);
+    expect(plan.download.map((d) => d.path)).toContain('pics/CUSTOM/Beta/Lone.png');
   });
 
   it('sums up what is to come', () => {
-    expect(planSummary(planSync(manifest(), { 'cards/Alpha/Old.png': { md5: MD5('f') } }))).toBe('Cards: 3 to download (2.4 MB), 1 to remove.');
+    expect(planSummary(planSync(manifest(), { 'pics/CUSTOM/Alpha/Old.png': { md5: MD5('f') } }))).toBe('Cards: 3 to download (2.4 MB), 1 to remove.');
   });
 });
 

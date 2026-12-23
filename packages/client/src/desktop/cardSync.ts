@@ -25,7 +25,7 @@ export interface Manifest {
 export type LocalFiles = Readonly<Record<string, { md5: string }>>;
 
 export interface Download {
-  /** Where it goes inside the app's card folder: "sets/<set>.xml" or "cards/<set>/<picture>". */
+  /** Where it goes inside the app's card folder: "customsets/<set>.xml" or "pics/CUSTOM/<set>/<picture>", as Cockatrice lays them out. */
   path: string;
   id: string;
   md5: string;
@@ -96,10 +96,10 @@ export function planSync(manifest: Manifest, local: LocalFiles): SyncPlan {
       continue;
     }
     if (entry.xml === null) plan.skipped.push(`set "${set}": has pictures but no ${set}.xml`);
-    else want(`sets/${set}.xml`, entry.xml);
+    else want(`customsets/${set}.xml`, entry.xml);
     for (const card of entry.cards) {
       if (!safeName(card.name)) plan.skipped.push(`${set}/${card.name}: the name cannot be a file name`);
-      else want(`cards/${set}/${card.name}`, card);
+      else want(`pics/CUSTOM/${set}/${card.name}`, card);
     }
   }
   for (const path of Object.keys(local)) if (!wanted.has(path.toLowerCase())) plan.remove.push(path);

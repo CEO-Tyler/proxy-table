@@ -1,0 +1,189 @@
+// The desktop app's first screen, in place of "choose your Cockatrice folder": it brings the app's
+// own card folder up to date with the group's shared folder, then loads the cards from it. The
+// first time, when everything would have to be downloaded, the player may point at a Cockatrice
+// folder they already have and only what differs is fetched.
+import { loadIndex, type CardIndex } from '../data/cardIndex.js';
+import { dirFromFileList } from '../fs/fileListFolder.js';
+import { h, setText } from '../ui/dom.js';
+import { loadFromFolder } from '../ui/folderScreen.js';
+import { brand } from '../ui/lobbyKit.js';
+import { downloadUrl, parseManifest, planSummary, planSync, type Manifest } from './cardSync.js';
+import { MANIFEST_URL } from './config.js';
+import { appDisk, dirHandle, type Disk } from './disk.js';
+import { parseHosts } from './hosts.js';
+import { migrateFrom } from './migrate.js';
+import { applyPlan, readState, type SyncState } from './syncRun.js';
+
+/** Below this, an update is simply fetched; above it the player is asked first. */
+const ASK_ABOVE_BYTES = 150 * 1024 * 1024;
+const SERVER_KEY = 'proxytable:server';
+
+const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const megabytes = (bytes: number): string => (bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GB` : `${Math.round(bytes / 2 ** 20)} MB`);
+
+async function fetchManifest(): Promise<Manifest> {
+  const response = await fetch(MANIFEST_URL);
+  if (!response.ok) throw new Error(`the card folder's list answered ${response.status}`);
+  const manifest = parseManifest(await response.json());
+  if (!manifest) throw new Error("the card folder's list is not in a form this version understands");
+  return manifest;
+}
+
+/** The group's hosts, when the shared folder has a hosts.txt: the first becomes the game server unless the player chose one. */
+async function rememberHosts(manifest: Manifest): Promise<void> {
+  try {
+    const entry = manifest.extra?.find((f) => f.name.toLowerCase() === 'hosts.txt');
+    if (!entry || localStorage.getItem(SERVER_KEY)) return;
+    const first = parseHosts(await (await fetch(downloadUrl(entry.id))).text()).hosts[0];
+    if (first) localStorage.setItem(SERVER_KEY, first.label);
+  } catch {
+    // The player can still type an address on the home screen.
+  }
+}
+
+/** Draws the screen in `root` and resolves with the loaded cards. */
+export function prepareLibrary(root: HTMLElement, options: { rejoining?: string | undefined } = {}): Promise<CardIndex> {
+  return new Promise((resolve) => {
+    const line = h('p.ptl-step-text');
+    const detail = h('p.ptl-hint');
+    const bar = h('span.ptl-bar-fill');
+    const barBox = h('div.ptl-bar', { role: 'progressbar', hidden: true }, bar);
+    const status = h('pre.load-status');
+    const download = h('button.ptl-btn.primary.big', { type: 'button', hidden: true }, 'Download');
+    const migrate = h('button.ptl-btn', { type: 'button', hidden: true }, 'I already have these in a Cockatrice folder');
+    const skip = h('button.ptl-btn', { type: 'button', hidden: true }, 'Not now');
+    const retry = h('button.ptl-btn.primary', { type: 'button', hidden: true }, 'Try again');
+    const other = h('button.ptl-btn', { type: 'button', hidden: true }, 'Use a Cockatrice folder instead');
+    const input = h('input', { type: 'file', hidden: true, multiple: true });
+    input.setAttribute('webkitdirectory', '');
+    const buttons = [download, migrate, skip, retry, other];
+    const show = (...shown: HTMLButtonElement[]): void => buttons.forEach((b) => (b.hidden = !shown.includes(b)));
+    const say = (text: string, more = ''): void => {
+      setText(line, text);
+      setText(detail, more);
+    };
+    const progress = (done: number, total: number): void => {
+      barBox.hidden = false;
+      bar.style.width = `${total === 0 ? 100 : Math.max(3, Math.round((done / total) * 100))}%`;
+    };
+
+    root.replaceChildren(
+      h(
+        'div.ptl.ptl-center',
+        null,
+        h(
+          'main.ptl-card.ptl-folder',
+          null,
+          brand('big'),
+          h('p.ptl-lead', null, "Play your group's own cards together."),
+          options.rejoining ? h('p.ptl-alert.warn', null, `You will be put back into room ${options.rejoining} once your cards are loaded.`) : null,
+          line,
+          barBox,
+          detail,
+          h('div.ptl-actions.stack', null, download, migrate, skip, retry, other),
+          status,
+          input,
+        ),
+      ),
+    );
+
+    let disk: Disk;
+    let state: SyncState = {};
+    let manifest: Manifest | null = null;
+
+    const load = async (): Promise<void> => {
+      show();
+      barBox.hidden = true;
+      say('Loading your cards…');
+      try {
+        const index = await loadIndex(dirHandle(disk), (text) => (status.textContent = `${status.textContent ?? ''}${text}\n`.split('\n').slice(-6).join('\n')));
+        resolve(index);
+      } catch (error) {
+        say('Your cards could not be loaded.', describe(error));
+        show(retry, other);
+      }
+    };
+
+    const run = async (): Promise<void> => {
+      if (!manifest) return;
+      show();
+      const plan = planSync(manifest, state);
+      say('Downloading cards…', `0 of ${plan.download.length}`);
+      progress(0, 1);
+      const result = await applyPlan(plan, state, { disk }, (p) => {
+        progress(p.bytesDone, p.bytesTotal);
+        setText(detail, `${p.done} of ${p.total} · ${megabytes(p.bytesDone)} of ${megabytes(p.bytesTotal)}`);
+      });
+      if (result.failed.length === 0) return load();
+      say(`${result.failed.length} of ${plan.download.length} could not be downloaded.`, `They will be tried again next time. First: ${result.failed[0]}`);
+      barBox.hidden = true;
+      retry.textContent = 'Try those again';
+      skip.textContent = 'Continue without them';
+      show(retry, skip);
+    };
+
+    const check = async (): Promise<void> => {
+      show();
+      say("Checking the group's card folder…");
+      try {
+        disk = await appDisk();
+        state = await readState(disk);
+      } catch (error) {
+        say("The app's card folder could not be opened.", describe(error));
+        return show(retry, other);
+      }
+      const hasCards = Object.keys(state).length > 0;
+      try {
+        manifest = await fetchManifest();
+      } catch (error) {
+        if (hasCards) {
+          status.textContent = `Could not check for new cards (${describe(error)}). Using the cards already here.\n`;
+          return load();
+        }
+        say("The group's card folder could not be reached.", describe(error));
+        return show(retry, other);
+      }
+      void rememberHosts(manifest);
+      const plan = planSync(manifest, state);
+      if (plan.download.length === 0 && plan.remove.length === 0) return load();
+      if (hasCards && plan.bytes <= ASK_ABOVE_BYTES) return run();
+      say(planSummary(plan), hasCards ? 'You can play with the cards you have and download these later.' : 'This is a one-time download. If Cockatrice on this computer already has these cards, they can be copied from its folder instead, and only what differs is downloaded.');
+      download.textContent = `Download ${megabytes(plan.bytes)}`;
+      skip.textContent = 'Not now';
+      show(...(hasCards ? [download, skip] : [download, migrate, other]));
+    };
+
+    download.addEventListener('click', () => void run());
+    skip.addEventListener('click', () => void load());
+    retry.addEventListener('click', () => void (manifest && retry.textContent !== 'Try again' ? run() : check()));
+    other.addEventListener('click', () => void loadFromFolder(root, options).then(resolve));
+    migrate.addEventListener('click', () => input.click());
+    input.addEventListener('change', () => {
+      if (!input.files || input.files.length === 0 || !manifest) return;
+      const picked = input.files;
+      const list = manifest;
+      void (async () => {
+        show();
+        say('Looking through your Cockatrice folder…', 'Pictures are compared by content, so this reads each one once.');
+        try {
+          const result = await migrateFrom(dirFromFileList(picked), list, state, disk, progress);
+          input.value = '';
+          const left = planSync(list, state);
+          status.textContent = `Found ${result.matched} of the group's files in your Cockatrice folder${result.copied.length > 0 ? `, and copied ${result.copied.length} of your decks and card lists` : ''}.\n`;
+          if (left.download.length === 0) return void load();
+          barBox.hidden = true;
+          say(planSummary(left), 'These are new or changed since your Cockatrice folder was last updated.');
+          download.textContent = `Download ${megabytes(left.bytes)}`;
+          show(download);
+        } catch (error) {
+          input.value = '';
+          barBox.hidden = true;
+          say('That folder could not be used.', describe(error));
+          show(download, migrate, other);
+        }
+      })();
+    });
+
+    void check();
+  });
+}
