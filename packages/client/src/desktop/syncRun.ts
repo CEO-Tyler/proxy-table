@@ -54,8 +54,12 @@ export async function writeState(disk: Disk, state: LocalFiles): Promise<void> {
   await disk.write(STATE_FILE, new TextEncoder().encode(JSON.stringify(state)));
 }
 
-/** Fetches one file of the shared folder. */
+/**
+ * Fetches one file of the shared folder, through the shell rather than the window: Google refuses
+ * (403) a download asked for by a page of another site, which is what the window's own fetch is.
+ */
 export async function fetchBytes(url: string): Promise<Uint8Array> {
+  const { fetch } = await import('@tauri-apps/plugin-http');
   const response = await fetch(url);
   if (!response.ok) throw new Error(`the download answered ${response.status}`);
   return new Uint8Array(await response.arrayBuffer());

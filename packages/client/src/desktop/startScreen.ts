@@ -13,7 +13,7 @@ import { appDisk, dirHandle, type Disk } from './disk.js';
 import { parseHosts } from './hosts.js';
 import { chooseLibrary, chosenLibrary, libraryLocation, rememberLibrary } from './library.js';
 import { migrateFrom } from './migrate.js';
-import { applyPlan, readState, type SyncState } from './syncRun.js';
+import { applyPlan, fetchBytes, readState, type SyncState } from './syncRun.js';
 
 /** Below this, an update is simply fetched; above it the player is asked first. */
 const ASK_ABOVE_BYTES = 150 * 1024 * 1024;
@@ -35,7 +35,7 @@ async function rememberHosts(manifest: Manifest): Promise<void> {
   try {
     const entry = manifest.extra?.find((f) => f.name.toLowerCase() === 'hosts.txt');
     if (!entry || localStorage.getItem(SERVER_KEY)) return;
-    const first = parseHosts(await (await fetch(downloadUrl(entry.id))).text()).hosts[0];
+    const first = parseHosts(new TextDecoder().decode(await fetchBytes(downloadUrl(entry.id)))).hosts[0];
     if (first) localStorage.setItem(SERVER_KEY, first.label);
   } catch {
     // The player can still type an address on the home screen.

@@ -3,6 +3,7 @@ pub fn run() {
   tauri::Builder::default()
     .plugin(tauri_plugin_fs::init())
     .plugin(tauri_plugin_dialog::init())
+    .plugin(tauri_plugin_http::init())
     // After the two above: it saves and restores the folders the player has chosen, so a card folder
     // picked once can still be read after a restart.
     .plugin(tauri_plugin_persisted_scope::init())
