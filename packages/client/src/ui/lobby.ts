@@ -240,7 +240,7 @@ export function enterLobby({ root, index, overrides, onDeckEditor, desktop = isD
     waiting = createWaitingRoom({
       index,
       entering,
-      page: location,
+      page: { origin: location.origin, hostname: location.hostname, app: server.asks },
       deck,
       spectator: client?.spectator === true,
       onOverrides: (file) => void client?.send({ t: 'rulesOverrides', file: file as OverrideFile | null }),

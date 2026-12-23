@@ -340,15 +340,18 @@ export function heldDeckNotice(view: PlayerView, shown: DeckSelection | null): s
 }
 
 /** Under the room's name in the waiting room: how friends get here. Nothing has to be sent to them. */
-export function shareHint(page: { origin: string; hostname: string }): string {
+export function shareHint(page: { origin: string; hostname: string; app?: boolean }): string {
+  // The desktop app has no address of its own to hand out: friends' apps find the same host.
+  if (page.app) return 'Friends will see this room in the list when they open Proxy Table.';
   if (/^(.*\.)?localhost$|^127\.|^\[::1\]$/.test(page.hostname)) {
     return 'You opened the game as localhost, which only works on this computer. Friends need the "On your network" address from the server window; they will see this room in the list there.';
   }
   return `Friends will see this room in the list when they open ${page.origin}.`;
 }
 
-/** A link that opens the game straight at this room. */
-export function roomLink(page: { origin: string }, room: string): string {
+/** A link that opens the game straight at this room; null in the desktop app, whose own address means nothing to anyone else. */
+export function roomLink(page: { origin: string; app?: boolean }, room: string): string | null {
+  if (page.app) return null;
   return `${page.origin}/?room=${room}`;
 }
 
