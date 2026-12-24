@@ -9,7 +9,7 @@ import { startCosmetics } from './store/apply.js';
 import { openStore } from './store/store.js';
 import { openInventory } from './store/inventory.js';
 import { openHub } from './progress/hub.js';
-import { STARTERS, hasStoreKey, itemEntry } from '@proxytable/shared';
+import { hasStoreKey, itemEntry } from '@proxytable/shared';
 import { browserBacking, onProfile, openProfile, payGame, profile, profileState, useDeck, type ProfileBacking } from './progress/profile.js';
 import { button, make, showReceipt, xpBar } from './progress/ui.js';
 import { loadFromFolder } from './ui/folderScreen.js';
@@ -74,7 +74,7 @@ function progression(openShop: () => void, openDeckEditor: () => void) {
       const note = make('p', 'pg-dim');
       const say = (): void => {
         const { profile: p, problem } = profileState();
-        const items = new Set([...STARTERS, ...p.owned.filter((id) => itemEntry(id))]).size;
+        const items = p.owned.filter((id) => itemEntry(id)).length;
         const waiting = p.chests.length + p.drafts.length;
         purse.textContent = `${p.rolls.toLocaleString('en-US')} Pizza Rolls · ${items.toLocaleString('en-US')} items${waiting ? ` · ${waiting} chest${waiting > 1 ? 's' : ''} waiting` : ''}`;
         note.textContent = problem ?? '';

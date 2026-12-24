@@ -23,7 +23,7 @@ export const CATEGORIES: readonly { id: Category; label: string; note: string }[
   { id: 'emote', label: 'Emojis', note: 'Put up to 6 on the wheel, then send them during a match.' },
   { id: 'sound', label: 'Soundboard', note: 'Put up to 6 on the wheel, then fire them during a match.' },
   { id: 'theme', label: 'UI themes', note: 'Equip one and the whole app changes. Only you see it.' },
-  { id: 'back', label: 'Card backs', note: 'Equip one and face-down cards and decks use it on your screen.' },
+  { id: 'back', label: 'Card backs', note: 'Equip one: it backs your library, hand and face-down cards, for everyone at the table.' },
 ];
 
 type Listed = { id: string; name: string; rarity: Rarity; blurb: string; flavour?: string };

@@ -205,8 +205,8 @@ describe('a stored profile', () => {
     expect(old.drafts).toEqual([['chest-usa']]);
   });
 
-  it('gives the starters back to a wheel whose items have all left the store', () => {
-    expect(normalizeProfile({ equipped: { emote: ['gone-1', 'gone-2'], sound: [] } }).equipped).toEqual({ emote: freshProfile().equipped.emote, sound: [] });
+  it('takes off what is not owned, such as the old free starters', () => {
+    expect(normalizeProfile({ equipped: { emote: ['gone-1', 'emote-magic-2-0'], sound: ['sound-swish'] }, owned: [] }).equipped).toEqual({ emote: [], sound: [] });
   });
 
   it('repairs only what a hand edit broke', () => {

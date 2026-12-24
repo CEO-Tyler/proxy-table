@@ -321,7 +321,10 @@ nobody hosting.
   attack; nothing on the table changes.
 - **Emojis and sounds:** each has a wheel of up to 6. Set them up in your Inventory, where you can
   also change the keys. In a game, **V** opens emojis and **C** opens sounds.
-- **UI themes and card backs** are equipped from the Inventory.
+- **UI themes and card backs** are equipped from the Inventory. A theme changes only your screen. A
+  card back is seen by everyone at the table: on your library, your hand and your face-down cards, and
+  it takes the stage whenever you shuffle.
+- **Everyone starts with nothing.** Buy things with Pizza Rolls or win them from chests.
 - To turn effects off: **Settings** > **Card effects**.
 - A change to a card's cosmetics during a game shows from your next game.
 

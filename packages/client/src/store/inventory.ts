@@ -2,7 +2,7 @@
 // the cards wearing them (they are put on a card in the deck editor); themes and card backs are
 // equipped here; emojis and sounds are placed on their wheels. It reads the player's own profile and
 // needs no server.
-import { CARD_KINDS, SLOTS, STARTERS, isCardKind, isWheelKind, usersOf, type WheelKind } from '@proxytable/shared';
+import { CARD_KINDS, SLOTS, isCardKind, isWheelKind, usersOf, type WheelKind } from '@proxytable/shared';
 import './store.css';
 import './inventory.css';
 import './content/emotes.css';
@@ -185,7 +185,7 @@ export function openInventory(root: HTMLElement, { onClose, onShop, onDeckEditor
 
   function render(): void {
     const chests = profile().chests.length + profile().drafts.length;
-    const count = new Set([...STARTERS, ...profile().owned]).size;
+    const count = profile().owned.length;
     head.replaceChildren(
       button('st-btn', '← Back', () => close()),
       make('h1', '', 'Inventory'),

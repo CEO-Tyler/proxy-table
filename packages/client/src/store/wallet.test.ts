@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { CATEGORIES, ITEMS, PRICE } from './catalog.js';
 import { EMOTES } from './content/emotes.js';
 import { SOUNDS } from './content/sounds.js';
-import { STARTERS, buy, coins, earn, equipped, grant, owns, resetWallet, toggle, unlockAll } from './wallet.js';
+import { buy, coins, earn, equipped, grant, owns, resetWallet, toggle, unlockAll } from './wallet.js';
 
 beforeEach(() => resetWallet());
 
@@ -29,9 +29,10 @@ describe('the catalog', () => {
     expect(SOUNDS.length).toBe(230);
   });
 
-  it('starts everyone with the starters', () => {
-    expect(STARTERS.every((id) => ITEMS.some((i) => i.id === id) && owns(id))).toBe(true);
-    expect(equipped('emote')).toHaveLength(4);
+  it('starts everyone with nothing', () => {
+    expect(ITEMS.filter((i) => owns(i.id))).toEqual([]);
+    expect(equipped('emote')).toEqual([]);
+    expect(equipped('sound')).toEqual([]);
   });
 });
 
@@ -50,7 +51,7 @@ describe('the wallet', () => {
     expect([PRICE.common, PRICE.uncommon]).toEqual([1250, 2000]);
     earn(1_000_000);
     for (const rarity of ['rare', 'epic', 'legendary', 'super-epic-legendary'] as const) {
-      const item = ITEMS.find((i) => i.rarity === rarity && !STARTERS.includes(i.id))!;
+      const item = ITEMS.find((i) => i.rarity === rarity)!;
       expect(PRICE[rarity]).toBeNull();
       expect(await buy(item.id)).toBe('chest-only');
       expect(owns(item.id)).toBe(false);

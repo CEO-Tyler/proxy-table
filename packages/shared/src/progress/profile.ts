@@ -1,6 +1,6 @@
 // The whole of what is saved for one player, and everything a player may ask to have done to it.
 // Pure: the player's own app keeps the profile and applies these to it.
-import { CARD_KINDS, CATEGORY_IDS, CHESTS, chestId, SLOTS, STARTERS, TIERS, WHEEL_KINDS, isCardKind, isWheelKind, itemEntry, rollChest, type LookKind, type Category, type Look, type WheelKind } from './catalog.js';
+import { CARD_KINDS, CATEGORY_IDS, CHESTS, chestId, SLOTS, TIERS, WHEEL_KINDS, isCardKind, isWheelKind, itemEntry, rollChest, type LookKind, type Category, type Look, type WheelKind } from './catalog.js';
 import { templateOf, type Challenge, type DeckProfile } from './challenges.js';
 import { BOARD_SIZE } from './challenges.js';
 import { REFRESHES, capBoard, freshProgress, pickDraft, refreshChallenge, takeChest, type Progress } from './state.js';
@@ -36,14 +36,14 @@ export const freshProfile = (): Profile => ({
   ...freshProgress(),
   rolls: 0,
   owned: [],
-  equipped: { emote: STARTERS.slice(0, 4), sound: STARTERS.slice(4) },
+  equipped: {},
   paidGames: [],
   copies: {},
   worn: {},
   keys: freshKeys(),
 });
 
-export const ownsItem = (p: Profile, id: string): boolean => STARTERS.includes(id) || p.owned.includes(id);
+export const ownsItem = (p: Profile, id: string): boolean => p.owned.includes(id);
 
 /** How many of this the player has: one for anything owned, more for repeats of a card item. */
 export const copiesOf = (p: Profile, id: string): number => (ownsItem(p, id) ? 1 + (Object.hasOwn(p.copies, id) ? p.copies[id]! : 0) : 0);
@@ -168,10 +168,8 @@ export function normalizeProfile(raw: unknown): Profile {
     const worn = record(r.equipped)[category];
     if (worn === undefined || isCardKind(category)) continue;
     const holes = isWheelKind(category);
-    const saved = strings(worn);
-    const known = saved.filter((id) => (holes && id === '') || itemEntry(id)?.category === category).slice(-SLOTS[category]);
-    // A wheel whose every item has since left the store gets the starters back.
-    equipped[category] = holes && saved.some(Boolean) && !known.some(Boolean) ? [...(fresh.equipped[category] ?? [])] : known;
+    // Only what is owned stays on: nobody keeps wearing what they do not have.
+    equipped[category] = strings(worn).filter((id) => (holes && id === '') || (itemEntry(id)?.category === category && strings(r.owned).includes(id))).slice(-SLOTS[category]);
   }
   const refresh = record(r.refresh);
   const out: Profile = {

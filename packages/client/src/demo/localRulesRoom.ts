@@ -139,10 +139,10 @@ export class LocalRulesRoom {
 
   private apply(peer: Peer, m: ClientOut): void {
     if (peer.seat === null) {
-      if (m.t !== 'leave' && m.t !== 'playmat') this.deliver(peer, { t: 'error', text: 'Spectators can only watch.' });
+      if (m.t !== 'leave' && m.t !== 'playmat' && m.t !== 'back') this.deliver(peer, { t: 'error', text: 'Spectators can only watch.' });
       return;
     }
-    if (m.t === 'playmat' || m.t === 'leave') return;
+    if (m.t === 'playmat' || m.t === 'back' || m.t === 'leave') return;
     this.game.applyMessage(peer.seat, m as ClientMsg);
     this.broadcast();
   }

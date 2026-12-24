@@ -9,6 +9,7 @@ import { realTimers, type TimerId, type Timers } from './clock.js';
 import type { Game } from './game.js';
 import type { GameResult } from './game/rulesApi.js';
 import { LobbyGrace } from './lobbyGrace.js';
+import { RoomBacks } from './backs.js';
 import { PlaymatBudget, RoomPlaymats } from './playmats.js';
 import { RulesClock } from './rulesClock.js';
 import { closeGap } from './seatShift.js';
@@ -42,6 +43,7 @@ export class Room {
   private readonly grace: LobbyGrace;
 
   readonly playmats: RoomPlaymats;
+  readonly backs: RoomBacks;
   private readonly now: () => number;
   /** When the room was created, for the room list. */
   readonly createdAt: number;
@@ -61,6 +63,7 @@ export class Room {
     now: () => number = Date.now,
   ) {
     this.playmats = new RoomPlaymats(playmatBudget, this.peers);
+    this.backs = new RoomBacks(this.peers, this.spectators);
     this.rulesClock = new RulesClock(timers, now, (seat, v, present) => {
       if (this.game.rulesTimeout(seat, v, present)) this.broadcast();
       else this.syncRulesClock();
@@ -142,6 +145,7 @@ export class Room {
     closeGap(this.peers, seat);
     closeGap(this.awaySince, seat);
     this.playmats.removeSeat(seat);
+    this.backs.removeSeat(seat);
     return true;
   }
 

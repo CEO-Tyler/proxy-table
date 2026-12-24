@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { ITEM_ENTRIES, STARTERS } from './catalog.js';
+import { ITEM_ENTRIES } from './catalog.js';
 import { buyItem, copiesOf, freshProfile, grantItem, lookOf, normalizeProfile, setSlot, toggleItem, usersOf, wear } from './profile.js';
 
 const of = (category: string, rarity?: string) => ITEM_ENTRIES.filter((i) => i.category === category && (!rarity || i.rarity === rarity)).map((i) => i.id);
 const [border, border2] = of('border', 'common') as [string, string];
-const emotes = of('emote').filter((id) => !STARTERS.includes(id));
+const emotes = of('emote');
 
 describe('copies', () => {
   it('counts one for an owned card item and adds one for a repeat', () => {
@@ -21,11 +21,14 @@ describe('copies', () => {
     expect(buyItem(p, border)).toBe('bought');
     expect(buyItem(p, border)).toBe('bought');
     expect(copiesOf(p, border)).toBe(2);
-    expect(buyItem(p, STARTERS[0]!)).toBe('owned');
+    expect(grantItem(p, emotes[0]!)).toBe(true);
+    expect(buyItem(p, emotes[0]!)).toBe('owned');
   });
 
   it('gives nothing for a repeat of anything else', () => {
-    expect(grantItem(freshProfile(), STARTERS[0]!)).toBe(false);
+    const p = freshProfile();
+    grantItem(p, emotes[0]!);
+    expect(grantItem(p, emotes[0]!)).toBe(false);
   });
 });
 
@@ -84,12 +87,12 @@ describe('the wheels', () => {
 
   it('fills the first empty slot on equip, and holds six', () => {
     const p = freshProfile();
-    emotes.slice(0, 4).forEach((id) => grantItem(p, id));
+    emotes.slice(0, 8).forEach((id) => grantItem(p, id));
     emotes.slice(0, 2).forEach((id) => toggleItem(p, id));
     toggleItem(p, p.equipped.emote![0]!);
     toggleItem(p, emotes[2]!);
     expect(p.equipped.emote![0]).toBe(emotes[2]);
-    toggleItem(p, emotes[3]!);
+    emotes.slice(3, 8).forEach((id) => toggleItem(p, id));
     expect(p.equipped.emote).toHaveLength(6);
   });
 });

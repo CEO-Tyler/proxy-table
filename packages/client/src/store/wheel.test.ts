@@ -6,6 +6,7 @@ describe('wheel keys', () => {
   it('opens a wheel with its key and fires a slot with that slot’s key', () => {
     const p = freshProfile();
     p.keys.emote.slots[1] = 'q';
+    p.equipped.emote = ['', 'emote-magic-2-0'];
     expect(wheelAction(p, { key: 'v' })).toEqual({ open: 'emote' });
     expect(wheelAction(p, { key: 'C' })).toEqual({ open: 'sound' });
     expect(wheelAction(p, { key: 'q' })).toEqual({ use: p.equipped.emote![1] });

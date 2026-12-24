@@ -182,7 +182,7 @@
   views e4f4fc2602682575 79133de025a4a7f7 ca21d9bc6d00b720 3745ee7a0d2f91ff started false seats [{"seatKey":"key-1","connected":true},{"seatKey":"key-3","connected":true},{"seatKey":"key-7","connected":true}]
   keys 0 -1 1 -1
 #048 msg 1 {"t":"start"}
-  out 0,1,2: [{"t":"log","text":"The game starts. Bob goes first."}]
+  out 0,1,2: [{"t":"cue","cue":"shuffle","seat":0},{"t":"cue","cue":"shuffle","seat":1},{"t":"cue","cue":"shuffle","seat":2},{"t":"log","text":"The game starts. Bob goes first."}]
   views 77920f4ef3fb2b89 88945affb0060928 5b1eda8613d75524 104e391f3613fb06 started true seats [{"seatKey":"key-1","connected":true},{"seatKey":"key-3","connected":true},{"seatKey":"key-7","connected":true}]
   keys 0 -1 1 -1
 #049 msg 1 {"t":"start"}
@@ -223,7 +223,7 @@
   views 77920f4ef3fb2b89 88945affb0060928 5b1eda8613d75524 104e391f3613fb06 started true seats [{"seatKey":"key-1","connected":true},{"seatKey":"key-3","connected":true},{"seatKey":"key-7","connected":true}]
   keys 0 -1 1 -1
 #058 msg 0 {"t":"mulligan"}
-  out 0,1,2: [{"t":"log","text":"Ann mulligans (mulligan 1: draws 7, puts 1 on the bottom)"}]
+  out 0,1,2: [{"t":"cue","cue":"shuffle","seat":0},{"t":"log","text":"Ann mulligans (mulligan 1: draws 7, puts 1 on the bottom)"}]
   views 12e05b3c161d7e59 ceee9ab2e868c65b 888f05c12f14a489 debf8e7cfd1b2701 started true seats [{"seatKey":"key-1","connected":true},{"seatKey":"key-3","connected":true},{"seatKey":"key-7","connected":true}]
   keys 0 -1 1 -1
 #059 msg 0 {"t":"move","iid":"cvga1lihnru","to":"library","index":-1}
@@ -239,11 +239,11 @@
   views c7955679de6c8768 9b946291b93e0b98 8ac32dcfbb407f3d 01b22fa250b8757d started true seats [{"seatKey":"key-1","connected":true},{"seatKey":"key-3","connected":true},{"seatKey":"key-7","connected":true}]
   keys 0 -1 1 -1
 #062 msg 1 {"t":"mulligan"}
-  out 0,1,2: [{"t":"log","text":"Cat mulligans (mulligan 1: draws 7, puts 1 on the bottom)"}]
+  out 0,1,2: [{"t":"cue","cue":"shuffle","seat":1},{"t":"log","text":"Cat mulligans (mulligan 1: draws 7, puts 1 on the bottom)"}]
   views edd790f757e013ea b8236fa4459fa253 32191b654a645494 b451c2b65cfbcf6a started true seats [{"seatKey":"key-1","connected":true},{"seatKey":"key-3","connected":true},{"seatKey":"key-7","connected":true}]
   keys 0 -1 1 -1
 #063 msg 1 {"t":"mulligan"}
-  out 0,1,2: [{"t":"log","text":"Cat mulligans (mulligan 2: draws 7, puts 2 on the bottom)"}]
+  out 0,1,2: [{"t":"cue","cue":"shuffle","seat":1},{"t":"log","text":"Cat mulligans (mulligan 2: draws 7, puts 2 on the bottom)"}]
   views ef4f520171ec605c adb5b5e6ed3838d9 9ff407eec78892dc ae68931fc2ab69c1 started true seats [{"seatKey":"key-1","connected":true},{"seatKey":"key-3","connected":true},{"seatKey":"key-7","connected":true}]
   keys 0 -1 1 -1
 #064 msg 1 {"t":"move","iid":"c6hifgyezbz","to":"library","index":0}
@@ -564,7 +564,7 @@
   views 9296b5bcc36331b7 7a187c774cd2d3fa 96db7b21b4a30549 2b8a3762df4cbfb9 started true seats [{"seatKey":"key-1","connected":true},{"seatKey":"key-3","connected":true},{"seatKey":"key-7","connected":true}]
   keys 0 -1 1 -1
 #144 msg 1 {"t":"shuffle"}
-  out 0,1,2: [{"t":"log","text":"Cat shuffles their library"}]
+  out 0,1,2: [{"t":"cue","cue":"shuffle","seat":1},{"t":"log","text":"Cat shuffles their library"}]
   views fb24604a5edbcecb 02713482780b7adf 29fc3100610c4177 b8a2e5c767f27953 started true seats [{"seatKey":"key-1","connected":true},{"seatKey":"key-3","connected":true},{"seatKey":"key-7","connected":true}]
   keys 0 -1 1 -1
 #145 msg 1 {"t":"undo"}
@@ -615,7 +615,7 @@
   views dab4bd25a5a5537b 335c98e9ff3cf816 3f8ba6bb3e3a3fdf 4a516e138043b47a started true seats [{"seatKey":"key-1","connected":true},{"seatKey":"key-3","connected":true},{"seatKey":"key-7","connected":true}]
   keys 0 -1 1 -1
 #156 msg 1 {"t":"mulligan"}
-  out 0,1,2: [{"t":"log","text":"Cat mulligans (mulligan 3: draws 7, puts 3 on the bottom)"}]
+  out 0,1,2: [{"t":"cue","cue":"shuffle","seat":1},{"t":"log","text":"Cat mulligans (mulligan 3: draws 7, puts 3 on the bottom)"}]
   views 5730bd4fc1f9216d 0fd8144a43b95b2c 7e2287d52d37b3f1 3ecd09266dfec8d2 started true seats [{"seatKey":"key-1","connected":true},{"seatKey":"key-3","connected":true},{"seatKey":"key-7","connected":true}]
   keys 0 -1 1 -1
 #157 msg 0 {"t":"attack","seat":2}

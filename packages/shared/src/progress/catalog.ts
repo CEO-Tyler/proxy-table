@@ -35,9 +35,6 @@ export const WHEEL_KINDS = ['emote', 'sound'] as const;
 export type WheelKind = (typeof WHEEL_KINDS)[number];
 export const isCardKind = (c: Category): c is LookKind => (CARD_KINDS as readonly string[]).includes(c);
 export const isWheelKind = (c: Category): c is WheelKind => (WHEEL_KINDS as readonly string[]).includes(c);
-/** Everyone owns these from the start. */
-export const STARTERS: readonly string[] = ['emote-hoops-2-0', 'emote-scrolls-2-0', 'emote-usa-2-0', 'emote-magic-2-0', 'sound-buzzer', 'sound-swish'];
-
 export interface ItemEntry {
   id: string;
   category: Category;

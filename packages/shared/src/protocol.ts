@@ -123,7 +123,9 @@ export type ClientMsg =
    * game. `mat` left out keeps what the server has, null removes it. `hideOthers` false asks for the
    * other players' mats: the server sends them all, then every change.
    */
-  | { t: 'playmat'; mat?: Playmat | null; hideOthers: boolean };
+  | { t: 'playmat'; mat?: Playmat | null; hideOthers: boolean }
+  /** Your equipped card back, an item id or null; sent after every join and on change, like the playmat. */
+  | { t: 'back'; id: string | null };
 
 export interface GameSettings {
   startingLife: number;
@@ -280,6 +282,10 @@ export type ServerMsg =
   | { t: 'room'; id: string; name: string; mode: 'manual' | 'rules'; spectators: number }
   /** A momentary event for sounds and effects, such as an attack declaration. */
   | { t: 'cue'; cue: 'attack'; from: number; to: number; iid?: string }
+  /** A library was just shuffled (a rules room says so in its events instead). */
+  | { t: 'cue'; cue: 'shuffle'; seat: number }
+  /** A seat's card back. `removed`: the seat was freed before the start, so later seats move down one. */
+  | { t: 'seatBack'; seat: number; id: string | null; removed?: true }
   /**
    * Another seat's playmat; null: it has none now. `removed`: the seat was freed before the start,
    * so later seats' mats move down one with their players.

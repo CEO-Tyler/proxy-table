@@ -1,4 +1,5 @@
 // The card backs: a pattern, a frame and an emblem, drawn as SVG.
+import type { Flavour } from '../../cosmetics/packs/themes.js';
 import { retier } from '../../cosmetics/rarity.js';
 import type { Rarity } from '../types.js';
 import { border, grain, medallion, metal, radial, rect, shade, svg, vignette, type Style, type Texture } from './backArt.js';
@@ -125,4 +126,15 @@ const BASE: readonly CardBack[] = [
   back('Founders Edition', 'legendary', 'You were here first.', 'burst', 'mark', '#0c0c10', '#c9a227', '#ffe48a'),
 ];
 
-export const BACKS: readonly CardBack[] = [...retier(BASE), ...PACK_BACKS];
+/** The theme each of the first backs belongs to; the later ones carry their own. */
+const THEMED: Record<Flavour, readonly string[]> = {
+  magic: ['Crescent', 'The Watcher', 'Inferno Seal', 'Flawless', 'Phantom', 'Vertigo', 'Koi Pond', 'Nightshade', 'Hypnotic', 'House Original', 'Founders Edition', 'Galaxy Brain', 'Evergreen'],
+  scrolls: ['Jolly Roger', 'Steel Guard', 'En Garde', 'Wolfpack', 'Blood Oath', 'Bone Zone', 'Set Sail', 'Gold Standard', 'Good Dog', 'Midnight Sun'],
+  hoops: ['Game Ball', 'Nothing But Net', 'Dynasty', 'The Larry', 'Hustle Card', 'Buckets', 'Iced Veins', 'Heat Check', 'Lockdown', 'Balance', 'Cold Snap', 'Big Brain', 'Banner Night', 'Purple Reign', 'Thunderclap', 'Mamba', 'Green Light', 'Rim Rocker', 'Guardian', 'Love of the Game', 'Champion Seal'],
+  usa: ['All-Star', 'High Voltage', 'Sweetheart', 'Good Vibes', 'Synth Sunset', 'Carnival'],
+};
+/** The two that top their theme, so that every theme has a back of the highest rarity. */
+const TOP = new Set(['Founders Edition', 'The Larry']);
+const themeOf = new Map(Object.entries(THEMED).flatMap(([flavour, names]) => names.map((name) => [name, flavour as Flavour] as const)));
+
+export const BACKS: readonly CardBack[] = [...retier(BASE).map((b) => ({ ...b, flavour: themeOf.get(b.name)!, ...(TOP.has(b.name) ? { rarity: 'super-epic-legendary' as const } : {}) })), ...PACK_BACKS];
