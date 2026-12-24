@@ -11,6 +11,8 @@ const DRAWN: Partial<Record<FxId, { markup: string; behind: boolean }>> = { flyi
 
 /** More than this many animated looks on one card hides the art; the rest show as icons only. */
 export const MAX_LOOKS = 2;
+/** The demo playground raises this to show every look at once. */
+export const limits = { looks: MAX_LOOKS };
 
 /** How many pieces each look is made of (particles, links, wings). */
 const PIECES: Partial<Record<FxId, number>> = {
@@ -58,7 +60,7 @@ export function decorate(card: HTMLElement, fx: FxCard, colors: readonly string[
   const icons = span('kwicons');
   // Flash has no resting look.
   const looks = fx.ids.filter((id) => id !== 'flash');
-  for (const id of looks.slice(0, MAX_LOOKS)) {
+  for (const id of looks.slice(0, limits.looks)) {
     const layer = span('fx fx-' + id);
     for (let i = 0; i < (PIECES[id] ?? 0); i++) {
       const piece = span('p');
