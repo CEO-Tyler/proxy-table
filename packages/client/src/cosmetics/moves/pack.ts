@@ -13,7 +13,7 @@ export const MOVES: Record<Flavour, readonly Move[]> = { magic: MAGIC, scrolls: 
 
 /** A first word and the colours that go with it: bright, second, dark. */
 type Way = readonly [name: string, a: string, b: string, d: string];
-const WAYS: Record<Flavour, readonly Way[]> = {
+export const WAYS: Record<Flavour, readonly Way[]> = {
   magic: [
     ['Infernal', '#ff8a2a', '#ff2a1a', '#3a0602'], ['Tidal', '#4ac4ff', '#2a5aff', '#031436'], ['Verdant', '#7ee05a', '#2aa84a', '#08260c'], ['Umbral', '#b06cff', '#5a2ac0', '#160430'],
     ['Radiant', '#ffe27a', '#ffb02a', '#4a2c00'], ['Spectral', '#6fffd0', '#2ab8c8', '#032a28'], ['Frostbound', '#bfefff', '#5ab0ff', '#0a2a4a'], ['Eldritch', '#ff6ad5', '#8a2ae0', '#2a042a'],

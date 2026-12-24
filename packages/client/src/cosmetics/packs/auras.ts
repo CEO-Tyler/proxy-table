@@ -1,163 +1,94 @@
-// The themed auras: what drifts, spins and shines behind a card.
-import { aura, type Air } from '../auras/base.js';
-import { glow, rng } from '../fx.js';
-import { TAU, addBox, edge, frac } from '../frames/common.js';
+// A hundred and fifty themed auras: ten ideas for each theme in its theme's colourways, named for
+// both. The higher the tier, the more layers an idea is given.
+import * as art from '../art/things.js';
+import { star, type C } from '../art/kit.js';
+import { aura, lookOf } from '../auras/base.js';
+import * as L from '../auras/layers.js';
+import type { Layer } from '../auras/layers.js';
+import { WAYS } from '../moves/pack.js';
 import type { AuraCosmetic } from '../types.js';
-import { rgb } from './borders.js';
-import { paintMotif } from './motifs.js';
-import { seeds, type Seed } from './themes.js';
+import { seeds, slugOf, type Flavour } from './themes.js';
 
-type Style = (air: Air, seed: Seed, count: number, rand: readonly number[]) => void;
-
-const STYLES: readonly Style[] = [
-  // Rising.
-  ({ c, r, u, s }, { motif, ink: [a, b] }, count, rand) => {
-    for (let i = 0; i < count; i++) {
-      const life = frac(rand[i]! + s * (0.18 + rand[i + 20]! * 0.14));
-      c.globalAlpha = Math.sin(life * Math.PI);
-      paintMotif(c, motif, r.x + r.width * (rand[i + 40]! * 1.4 - 0.2), r.y + r.height + 12 * u - life * (r.height + 34 * u), (5 + rand[i + 60]! * 4) * u, a, b, Math.sin(s + i) * 0.3);
-    }
-  },
-  // Falling and turning.
-  ({ c, r, u, s }, { motif, ink: [a, b] }, count, rand) => {
-    for (let i = 0; i < count; i++) {
-      const life = frac(rand[i]! + s * (0.14 + rand[i + 20]! * 0.12));
-      c.globalAlpha = Math.sin(life * Math.PI);
-      paintMotif(c, motif, r.x + r.width * (rand[i + 40]! * 1.5 - 0.25) + Math.sin(s * 2 + i) * 4 * u, r.y - 24 * u + life * (r.height + 40 * u), (4 + rand[i + 60]! * 4) * u, a, b, s * (i % 2 ? 1.4 : -1.4) + i);
-    }
-  },
-  // Orbit.
-  ({ c, r, cx, cy, u, s }, { motif, ink: [a, b] }, count) => {
-    const n = Math.min(10, 4 + Math.floor(count / 3));
-    for (let i = 0; i < n; i++) {
-      const at = (i / n) * TAU + s * 0.7;
-      paintMotif(c, motif, cx + Math.cos(at) * r.width * 0.68, cy + Math.sin(at) * r.height * 0.6, 8.5 * u, a, b);
-    }
-  },
-  // Sun rays.
-  ({ c, r, cx, cy, s }, { ink: [a, b], n }, count) => {
-    const spokes = 8 + (n % 4) * 2 + Math.floor(count / 4);
-    for (let i = 0; i < spokes; i++) {
-      const at = (i / spokes) * TAU + s * (n % 2 ? 0.2 : -0.2);
-      c.globalAlpha = 0.3 + 0.2 * Math.sin(s * 2 + i);
-      c.fillStyle = i % 2 ? a : b;
-      c.beginPath();
-      c.moveTo(cx, cy);
-      c.lineTo(cx + Math.cos(at) * r.width * 0.79, cy + Math.sin(at) * r.width * 0.79);
-      c.lineTo(cx + Math.cos(at + 0.14) * r.width * 0.79, cy + Math.sin(at + 0.14) * r.width * 0.79);
-      c.fill();
-    }
-  },
-  // Rings going out.
-  ({ c, r, u, s }, { ink: [a, b] }, count) => {
-    const n = 3 + Math.floor(count / 8);
-    for (let i = 0; i < n; i++) {
-      const life = frac(i / n + s * 0.4);
-      c.globalAlpha = (1 - life) * 0.9;
-      c.strokeStyle = i % 2 ? a : b;
-      c.lineWidth = (4 - 3 * life) * u;
-      c.beginPath();
-      addBox(c, r, life * 24 * u, (6 + life * 24) * u);
-      c.stroke();
-    }
-  },
-  // Flying outward.
-  ({ c, r, u, s }, { motif, ink: [a, b] }, count, rand) => {
-    for (let i = 0; i < count; i++) {
-      const life = frac(rand[i]! + s * (0.22 + rand[i + 20]! * 0.2));
-      const p = edge(r, rand[i + 40]!);
-      c.globalAlpha = 1 - life;
-      paintMotif(c, motif, p.x + p.nx * life * 22 * u, p.y + p.ny * life * 22 * u, (3 + 5 * life) * u, a, b, life * 3 * (i % 2 ? 1 : -1));
-    }
-  },
-  // Wings: fans of the shape on both sides, beating.
-  ({ c, r, u, s }, { motif, ink: [a, b] }, count) => {
-    const feathers = 3 + Math.min(4, Math.floor(count / 6));
-    const beat = Math.sin(s * 2.4) * 0.14;
-    for (const side of [-1, 1]) {
-      const x = side < 0 ? r.x : r.x + r.width;
-      for (let i = 0; i < feathers; i++) {
-        const spread = (i / Math.max(1, feathers - 1) - 0.55) * 1.7 + beat * (1 + i * 0.3);
-        paintMotif(c, motif, x + side * Math.cos(spread) * 17 * u, r.y + r.height * 0.34 + Math.sin(spread) * 40 * u, (10 - i * 0.6) * u, i % 2 ? a : b, i % 2 ? b : a, side * spread);
-      }
-    }
-  },
-  // A turning circle on the floor.
-  ({ c, r, cx, u, s }, { motif, other, ink: [a, b] }, count) => {
-    const y = r.y + r.height + 4 * u;
-    c.strokeStyle = a;
-    c.lineWidth = 2 * u;
-    for (const k of [1, 0.72]) {
-      c.beginPath();
-      c.ellipse(cx, y, r.width * 0.76 * k, 20 * u * k, 0, 0, TAU);
-      c.stroke();
-    }
-    const n = 6 + Math.floor(count / 5);
-    for (let i = 0; i < n; i++) {
-      const at = (i / n) * TAU + s * 0.6;
-      paintMotif(c, i % 2 ? motif : other, cx + Math.cos(at) * r.width * 0.67, y + Math.sin(at) * 17 * u, 5.5 * u, b, a);
-    }
-  },
-  // Crackling arcs.
-  ({ c, r, u, s }, { ink: [a, b] }, count, rand) => {
-    const frame = Math.floor(s * 12);
-    const bolts = 3 + Math.floor(count / 5);
-    for (let i = 0; i < bolts; i++) {
-      const start = frac(rand[(frame + i * 7) % 60]!);
-      c.strokeStyle = i % 2 ? a : b;
-      c.lineWidth = 1.4 * u;
-      c.beginPath();
-      for (let j = 0; j <= 6; j++) {
-        const p = edge(r, start + j * 0.02);
-        const jag = (rand[(frame + i + j * 3) % 90]! * 16 + 2) * u;
-        if (j === 0) c.moveTo(p.x, p.y);
-        else c.lineTo(p.x + p.nx * jag, p.y + p.ny * jag);
-      }
-      c.stroke();
-    }
-  },
-  // Spiralling out from behind.
-  ({ c, r, cx, cy, u, s }, { motif, ink: [a, b] }, count) => {
-    const n = 8 + Math.floor(count / 2);
-    for (let i = 0; i < n; i++) {
-      const life = frac(i / n + s * 0.12);
-      const at = life * TAU * 2 + s * 0.4;
-      const reach = r.width * (0.35 + life * 0.43);
-      c.globalAlpha = Math.min(1, (1 - life) * 2);
-      paintMotif(c, motif, cx + Math.cos(at) * reach, cy + Math.sin(at) * reach * 1.15, (3 + life * 5) * u, a, b, at);
-    }
-  },
-];
-
-const BLURB = ['A faint', 'A soft', 'A steady', 'A bright', 'A restless', 'A surging', 'A roaring', 'An overwhelming', 'A world-ending'];
-
-export function paintAura(seed: Seed): (air: Air) => void {
-  const { tier, ink, n } = seed;
-  const random = rng(n * 613 + 3);
-  const rand = Array.from({ length: 100 }, () => random());
-  const first = STYLES[(n * 3 + Math.floor(n / STYLES.length)) % STYLES.length]!;
-  const second = STYLES[(n * 7 + 4) % STYLES.length]!;
-  const count = 6 + tier * 2;
-  return (air) => {
-    const { c, r, cx, cy, s } = air;
-    glow(c, cx, cy, r.height * (0.52 + tier * 0.012 + Math.sin(s * 1.7 + n) * 0.03), rgb(ink[0]), 0.25 + tier * 0.06);
-    if (tier >= 8) glow(c, cx, cy, r.height * 0.6, rgb(ink[1]), 0.35 + 0.25 * Math.sin(s * 3));
-    if (tier >= 5 && second !== first) {
-      c.save();
-      second(air, { ...seed, motif: seed.other, ink: [ink[1], ink[0], ink[2]] }, Math.floor(count / 2), rand.slice().reverse());
-      c.restore();
-    }
-    if (tier >= 7) {
-      c.save();
-      STYLES[3]!(air, seed, count, rand);
-      c.restore();
-    }
-    c.save();
-    first(air, seed, count, rand);
-    c.restore();
-  };
+interface Idea {
+  name: string;
+  blurb: string;
+  /** What flows behind, and what drifts: always worn. */
+  base: Layer[];
+  /** The set piece, from Rare up. */
+  piece: Layer;
+  /** A second, from Epic up. */
+  extra: Layer;
 }
 
-export const PACK_AURAS: readonly AuraCosmetic[] = seeds(150, 1, ['Aura', 'Presence', 'Halo', 'Surge', 'Mantle']).map((seed) =>
-  aura(seed.slug, seed.name, seed.rarity, `${BLURB[seed.tier]} ${seed.name.split(' ').slice(0, -1).join(' ').toLowerCase()} aura.`, paintAura(seed)),
-);
+const idea = (name: string, blurb: string, base: Layer[], piece: Layer, extra: Layer): Idea => ({ name, blurb, base, piece, extra });
+const drift = (motion: L.Motion, bit: keyof typeof L.BITS, size = 5, count = 18): Layer => L.particles(motion, L.BITS[bit], size, count);
+const ring = (draw: (c: C) => void, size = 15, n = 4): Layer => L.orbit((c) => draw(c), size, n);
+const over = (draw: (c: C, s: number) => void, size = 17): Layer => L.crest((c, _look, s) => draw(c, s), size);
+
+const IDEAS: Record<Flavour, readonly Idea[]> = {
+  magic: [
+    idea('Inferno', 'Living fire pours off the card.', [L.flames, drift('rise', 'ember', 4.5, 22)], L.floor('runes'), L.wings('flame')),
+    idea('Tempest', 'A storm with your card at its eye.', [L.arcs, drift('swarm', 'rune', 4, 8)], L.pulse, ring((c) => art.soulGem(c, '#8ad8ff'), 11)),
+    idea('Glacier', 'Frozen air and falling snow.', [L.mist, drift('fall', 'snow', 5, 22)], ring((c) => art.iceShard(c), 17, 5), L.aurora),
+    idea('Wildwood', 'Vines of green light and turning leaves.', [L.ribbons, drift('fall', 'leaf', 5.5)], L.floor('runes'), drift('swarm', 'firefly', 4, 12)),
+    idea('Archmage', 'Circles within circles, all of them working.', [L.rays, drift('rise', 'rune', 4.5, 10)], L.floor('runes'), ring((c) => art.soulGem(c, '#c88aff'), 13, 5)),
+    idea('Phoenix', 'Wings of flame that never burn out.', [L.flames, drift('rise', 'ember', 4, 20)], L.wings('flame'), over((c, s) => art.phoenix(c, Math.sin(s * 6)), 18)),
+    idea('Abyss', 'Things look out of the dark at you.', [L.mist, drift('rise', 'soul', 6, 12)], ring((c) => art.skullWraith(c, 0), 15, 3), L.ribbons),
+    idea('Seraph', 'Wide wings of clean light.', [L.rays, drift('fall', 'feather', 5, 14)], L.wings('light'), drift('rise', 'glitter', 4.5, 14)),
+    idea('Tidecaller', 'The sea rises round you and stays.', [L.tide, drift('rise', 'bubble', 4.5, 20)], L.pulse, drift('burst', 'glitter', 4, 10)),
+    idea('Starweaver', 'A night sky, spun close.', [L.aurora, drift('swarm', 'star', 3.5, 16)], ring((c) => art.meteor(c), 12, 4), drift('fall', 'glitter', 5, 14)),
+  ],
+  scrolls: [
+    idea('Dragon Wings', 'The wings of something very old unfold behind you.', [L.mist, drift('rise', 'ash', 4, 22)], L.wings('dragon'), L.floor('runes')),
+    idea('Voice of the Peak', 'The air still shakes with the word you said.', [L.pulse, drift('burst', 'rune', 5, 12)], over((c) => art.dragonHead(c, 0.3, '#5a6478', '#1a1e28', '#ffd23f'), 19), L.ribbons),
+    idea('Sovngarde', 'The lights of the hall of heroes.', [L.aurora, drift('rise', 'soul', 5, 14)], L.floor('runes'), over((c) => art.hornedHelm(c), 16)),
+    idea('Daedric Shroud', 'A bargain you can see.', [L.mist, drift('rise', 'ash', 4.5, 24)], ring((c) => art.ebonyBlade(c, '#ff3a2a'), 22, 3), L.wings('bone')),
+    idea('Companion’s Fury', 'Axes and fire from the mead hall.', [L.flames, drift('burst', 'spark', 4.5, 20)], ring((c) => art.nordAxe(c), 18, 3), L.floor('runes')),
+    idea('Winterhold', 'The college weather follows you out.', [L.mist, drift('fall', 'snow', 5, 24)], ring((c) => art.iceShard(c), 17, 5), L.aurora),
+    idea('Dwemer Engine', 'Brass turns, steam hisses, nobody knows why.', [L.arcs, drift('burst', 'spark', 4, 16)], L.floor('gear'), ring((c) => art.dwemerGear(c, 0), 15, 5)),
+    idea('Night Hunt', 'The pack walks with you.', [L.mist, drift('swarm', 'firefly', 4, 14)], ring((c) => art.wolfHead(c, '#c8d4e4', '#1a2030'), 15, 3), drift('rise', 'soul', 5, 8)),
+    idea('Soul Harvest', 'Every soul you take, circling.', [L.ribbons, drift('rise', 'soul', 6, 16)], over((c) => art.soulGem(c, '#c87aff'), 15), L.floor('runes')),
+    idea('Jarl’s Honor', 'Gold, a helm and a long title.', [L.rays, drift('fall', 'coin', 5, 16)], over((c) => art.hornedHelm(c), 17), ring((c) => art.sweetroll(c), 12, 4)),
+  ],
+  hoops: [
+    idea('On Fire', 'Three straight and the rim is smoking.', [L.flames, drift('rise', 'ember', 4.5, 22)], over((c) => art.basketball(c), 15), ring((c) => art.basketball(c), 12, 4)),
+    idea('Showtime', 'Spotlights, confetti and the rock in orbit.', [L.rays, drift('fall', 'confetti', 4, 24)], ring((c) => art.basketball(c), 14, 4), L.floor('court')),
+    idea('Hall of Fame', 'The hardware, under lights.', [L.rays, drift('rise', 'glitter', 5, 16)], over((c) => art.trophy(c), 18), L.floor('court')),
+    idea('Buzzer', 'Zero on the clock and the arena erupts.', [L.pulse, drift('burst', 'spark', 4.5, 18)], over((c) => art.shotClock(c, '0.0'), 18), drift('fall', 'confetti', 4, 20)),
+    idea('Home Court', 'Your floor, your shoes, your rules.', [L.mist, drift('fall', 'confetti', 4, 14)], L.floor('court'), ring((c) => art.sneaker(c, '#ffffff', '#c8102e'), 17, 3)),
+    idea('Splash Zone', 'Every one of them finds water.', [L.tide, drift('fall', 'ball', 4, 8)], over((c) => art.hoop(c), 18), drift('rise', 'bubble', 4, 16)),
+    idea('Crowd Roar', 'Every seat is on its feet.', [L.pulse, drift('fall', 'confetti', 4.5, 26)], ring((c) => art.foamFinger(c, '#ffd23f'), 16, 4), L.rays),
+    idea('Crossover', 'Too quick to follow.', [L.arcs, drift('swarm', 'spark', 4, 12)], ring((c) => art.basketball(c), 14, 3), L.floor('court')),
+    idea('Ice Water', 'Never once rattled.', [L.mist, drift('fall', 'snow', 5, 22)], over((c) => art.basketball(c), 14), L.aurora),
+    idea('Above the Rim', 'You live up there now.', [L.ribbons, drift('rise', 'glitter', 4.5, 14)], ring((c) => art.dunkArm(c, '#c8844a', '#ffd23f'), 17, 3), over((c) => art.hoop(c), 18)),
+  ],
+  usa: [
+    idea('Eagle Wings', 'Spread wide, as is only right.', [L.rays, drift('fall', 'feather', 5.5, 14)], L.wings('feather'), over((c, s) => art.eagle(c, Math.sin(s * 4)), 18)),
+    idea('Fourth of July', 'The display never ends.', [L.pulse, drift('burst', 'glitter', 6, 22)], ring((c) => art.firework(c, '#d4172a'), 14, 5), drift('rise', 'spark', 5, 14)),
+    idea('Old Glory', 'The colors, the stars and a salute.', [L.ribbons, drift('rise', 'star', 4, 14)], over((c, s) => art.flag(c, s), 19), L.floor('stars')),
+    idea('Liberty', 'A torch held high over the harbor.', [L.rays, drift('rise', 'ember', 4, 16)], over((c, s) => art.libertyTorch(c, s), 17), L.floor('stars')),
+    idea('Frontier Dust', 'Hats, tumbleweed country, long shadows.', [L.mist, drift('swarm', 'leaf', 4, 14)], ring((c) => art.stetson(c), 16, 3), over((c) => star(c, 0, 0, 44, '#ffd23f', '#5a3a00', 6, 0.55), 12)),
+    idea('Stampede', 'The ground shakes and the dust rises.', [L.mist, drift('burst', 'ash', 4.5, 24)], over((c) => art.bisonHead(c), 18), L.flames),
+    idea('Bell Toll', 'Ringing, and not stopping.', [L.pulse, drift('rise', 'star', 4, 14)], over((c) => art.libertyBell(c), 17), L.rays),
+    idea('Gold Rush', 'You struck it.', [L.rays, drift('fall', 'coin', 5, 22)], drift('burst', 'glitter', 5, 14), L.floor('stars')),
+    idea('Lone Star', 'One big one and the sky to itself.', [L.aurora, drift('fall', 'star', 3.5, 16)], over((c) => star(c, 0, 0, 48, '#ffffff', '#c8102e', 5, 0.42), 15), L.floor('stars')),
+    idea('Cannon Smoke', 'The smoke of an opening volley.', [L.mist, drift('burst', 'spark', 4.5, 18)], ring((c) => art.cannonball(c), 12, 5), over((c) => art.cannon(c), 16)),
+  ],
+};
+
+const counts: Record<Flavour, number> = { magic: 0, scrolls: 0, hoops: 0, usa: 0 };
+
+export const PACK_AURAS: readonly AuraCosmetic[] = seeds(150, 1, ['Aura']).map(({ flavour, rarity, tier }) => {
+  const nth = counts[flavour]++;
+  const ideas = IDEAS[flavour];
+  const made = ideas[nth % ideas.length]!;
+  const ways = WAYS[flavour];
+  const [word, a, b, d] = ways[(Math.floor(nth / ideas.length) + (nth % ideas.length) + 3) % ways.length]!;
+  const name = `${word} ${made.name}`;
+  const layers: Layer[] = [L.bloom, ...made.base];
+  if (tier >= 3) layers.push(made.piece);
+  if (tier >= 4) layers.push(made.extra);
+  if (tier >= 6) layers.push(L.pulse);
+  if (tier >= 8) layers.push(L.prism);
+  return aura(slugOf(name), name, rarity, made.blurb, lookOf(a, b, d, tier), layers);
+});
