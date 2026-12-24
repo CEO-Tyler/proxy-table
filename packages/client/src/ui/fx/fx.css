@@ -37,19 +37,24 @@
 .fx-hexproof { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='49' viewBox='0 0 28 49'%3E%3Cpath d='M14 0v8L0 16v17l14 8v8M14 8l14 8v17l-14 8' fill='none' stroke='%235effe0' stroke-width='1.3'/%3E%3C/svg%3E") 0 0 / 18px 31px; box-shadow: inset 0 0 14px #2fe6c4; animation: fx-pulse 2.4s ease-in-out infinite; }
 @keyframes fx-pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 0.75; } }
 
-/* Indestructible: heavy gold trim and forge sparks. */
+/* Indestructible: heavy gold plating with glints at the corners. */
 .fx-indestructible { border: 4px solid; border-image: linear-gradient(135deg, #fff1b0, #b8860b, #ffe27a, #6e4f00, #ffd54a) 1; box-shadow: 0 0 8px #d9a400; }
-.fx-indestructible .p { bottom: 2px; left: calc(8% + var(--i) * 20%); width: 3px; height: 3px; border-radius: 50%; background: #ffd070; box-shadow: 0 0 5px #ff8c00; animation: fx-rise 2.1s calc(var(--i) * -0.47s) linear infinite; }
+.fx-indestructible .p { width: 12px; height: 12px; background: #fff; clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%); animation: fx-twinkle 2.6s calc(var(--i) * -0.52s) ease-in-out infinite; left: -7px; top: -7px; }
+.fx-indestructible .p:nth-child(2) { left: calc(100% - 5px); }
+.fx-indestructible .p:nth-child(3) { top: calc(100% - 5px); }
+.fx-indestructible .p:nth-child(4) { left: calc(100% - 5px); top: calc(100% - 5px); }
+.fx-indestructible .p:nth-child(5) { display: none; }
+@keyframes fx-twinkle { 0%, 60%, 100% { scale: 0.3; opacity: 0.4; } 75% { scale: 1.2; opacity: 1; } }
 
 /* Lifelink: a heartbeat. */
 .fx-lifelink { box-shadow: 0 0 0 1px #fff4c4, 0 0 14px 3px #ffe58aaa, inset 0 0 12px #fff0b066; animation: fx-beat 1.5s ease-in-out infinite; }
 @keyframes fx-beat { 0%, 45%, 100% { opacity: 0.35; scale: 1; } 12% { opacity: 1; scale: 1.05; } 22% { opacity: 0.55; scale: 1.01; } 32% { opacity: 0.95; scale: 1.04; } }
 
-/* Trample: dust and tremor rings. */
-.fx-trample .p { left: 8%; right: 8%; bottom: -7px; height: 14px; border: 2px solid #c9a878; border-radius: 50%; animation: fx-tremor 1.5s calc(var(--i) * -0.5s) ease-out infinite; }
-.fx-trample::after { content: ''; position: absolute; left: -8%; right: -8%; bottom: -8px; height: 16px; background: radial-gradient(circle at 20% 60%, #c9a878aa 0 5px, #0000 7px), radial-gradient(circle at 50% 80%, #a98a60aa 0 7px, #0000 9px), radial-gradient(circle at 80% 55%, #c9a878aa 0 4px, #0000 6px); animation: fx-rumble 0.35s linear infinite; }
-@keyframes fx-tremor { from { scale: 0.6; opacity: 1; } to { scale: 1.3 1.6; opacity: 0; } }
-@keyframes fx-rumble { 25% { translate: -1px 0; } 75% { translate: 1px 1px; } }
+/* Trample: its weight slams the mat. */
+.fx-trample .p { left: -6%; right: -6%; bottom: -8px; height: 14px; border-bottom: 4px solid #ffb45c; border-radius: 0 0 40% 40%; animation: fx-stomp 1.5s calc(var(--i) * -0.12s) ease-out infinite; }
+.fx-trample::after { content: ''; position: absolute; left: -10%; right: -10%; bottom: -12px; height: 12px; background: linear-gradient(60deg, #0000 45%, #ffd9a0 46% 54%, #0000 55%) left / 14px 100% no-repeat, linear-gradient(-60deg, #0000 45%, #ffd9a0 46% 54%, #0000 55%) right / 14px 100% no-repeat; animation: fx-stomp-marks 1.5s ease-out infinite; }
+@keyframes fx-stomp { 0%, 20% { opacity: 0; translate: 0 -8px; scale: 0.9; } 30% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 7px; scale: 1.2 1; } }
+@keyframes fx-stomp-marks { 0%, 25% { opacity: 0; scale: 0.8; } 32% { opacity: 1; scale: 1; } 80%, 100% { opacity: 0; scale: 1.15; } }
 
 /* Vigilance: a compass halo turning behind the card. */
 .fx-vigilance::before { content: ''; position: absolute; left: 50%; top: 50%; width: 138%; aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; background: repeating-conic-gradient(#fff2b4 0 3deg, #0000 3deg 30deg); mask: radial-gradient(closest-side, #0000 80%, #000 82% 98%, #0000); animation: fx-spin 14s linear infinite; }
@@ -64,23 +69,33 @@
 .fx-banding .p { top: 42%; left: -9%; width: 16%; height: 16%; border: 3px solid #ffd257; border-radius: 50%; box-shadow: 0 0 8px #ffb300; animation: fx-pulse 1.8s ease-in-out infinite; }
 .fx-banding .p:last-child { left: auto; right: -9%; }
 
-/* Fear: black smoke dripping round the border. */
-.fx-fear { box-shadow: 0 0 16px 5px #000, inset 0 0 18px 4px #000c; }
-.fx-fear .p { bottom: -14px; left: calc(6% + var(--i) * 30%); width: 30%; height: 30%; border-radius: 50%; background: radial-gradient(#000e, #0000 70%); animation: fx-ooze 2.7s calc(var(--i) * -0.9s) ease-in infinite; }
-@keyframes fx-ooze { 0% { opacity: 0; translate: 0 -20px; scale: 0.6; } 40% { opacity: 1; } 100% { opacity: 0; translate: 0 14px; scale: 1.3; } }
+/* Fear: shadow hands gripping the card from both sides. */
+.fx-fear { box-shadow: 0 0 14px 4px #000, inset 0 0 18px 4px #000b; animation: fx-dread 2.4s ease-in-out infinite; }
+.fx-fear .p { top: 38%; left: -9%; width: 34%; height: 34%; background: #07050c; filter: drop-shadow(0 0 3px #b9a7ff); clip-path: polygon(0 20%, 55% 18%, 100% 0, 68% 30%, 100% 34%, 66% 48%, 98% 62%, 62% 64%, 84% 92%, 45% 76%, 0 82%); animation: fx-grip 2.4s ease-in-out infinite; }
+.fx-fear .p:last-child { left: auto; right: -9%; scale: -1 1; top: 52%; animation-delay: -1.2s; }
+@keyframes fx-grip { 50% { translate: 3px 0; } }
+@keyframes fx-dread { 50% { box-shadow: 0 0 22px 8px #000, inset 0 0 28px 8px #000d; } }
 
 /* Intimidate: an aura of the card's own color. */
 .fx-intimidate { box-shadow: 0 0 6px 3px var(--tint), 0 0 20px 8px color-mix(in srgb, var(--tint) 60%, transparent); animation: fx-flare 0.8s ease-in-out infinite alternate; }
 @keyframes fx-flare { from { opacity: 0.55; scale: 1; } to { opacity: 1; scale: 1.035; } }
 
-/* Landwalk: terrain particles around the base. */
-.fx-landwalk { box-shadow: inset 0 -16px 14px -8px var(--tint); }
-.fx-landwalk .p { bottom: calc(2% + var(--i) * 2%); left: 45%; width: 8px; height: 8px; border-radius: 50% 0; background: var(--tint); box-shadow: 0 0 6px var(--tint); animation: fx-orbit 3s calc(var(--i) * -0.6s) linear infinite; }
-@keyframes fx-orbit { 0% { translate: -36px 0; rotate: 0deg; } 25% { translate: 0 8px; } 50% { translate: 36px 0; opacity: 1; } 75% { translate: 0 -6px; opacity: 0.3; } 100% { translate: -36px 0; rotate: 360deg; } }
+/* Landwalk: footsteps pacing round the base. */
+.fx-landwalk { box-shadow: inset 0 -3px 0 var(--tint); }
+.fx-landwalk .p { bottom: -9px; left: calc(2% + var(--i) * 20%); width: 7px; height: 11px; border-radius: 50% 50% 45% 45%; background: var(--tint); box-shadow: 0 0 5px var(--tint); rotate: 75deg; animation: fx-step 2.5s calc(var(--i) * 0.45s) linear infinite backwards; }
+.fx-landwalk .p:nth-child(even) { bottom: -3px; rotate: 105deg; }
+@keyframes fx-step { 0% { opacity: 0; scale: 1.4; } 8% { opacity: 1; scale: 1; } 45%, 100% { opacity: 0; } }
 
-/* Shroud: fog over the edges, the card a little muted. */
-.fx-shroud { inset: -4px !important; background: radial-gradient(closest-side, #0000 55%, #9d8cc8aa 85%, #d9d6ee99); box-shadow: 0 0 12px 4px #9d8cc899; backdrop-filter: saturate(0.65) contrast(0.9); animation: fx-fog 4s ease-in-out infinite; }
-@keyframes fx-fog { 50% { opacity: 0.65; scale: 1.05; rotate: 1.5deg; } }
+/* Shroud: a silver veil hanging over the card. */
+.fx-shroud { inset: -4px !important; overflow: hidden; border: 1px solid #d9d2f0; background: repeating-linear-gradient(96deg, #cfc6ee00 0 7%, #cfc6ee66 10%, #ffffff55 12%, #cfc6ee00 17%); box-shadow: 0 0 10px 2px #b7a8e088; backdrop-filter: saturate(0.65); mask: linear-gradient(90deg, #000, #0007 35%, #0007 65%, #000); animation: fx-sway 3.6s ease-in-out infinite; }
+@keyframes fx-sway { 50% { background-position: 14px 0; opacity: 0.7; } }
+
+/* Siphon: motes drawn into the card. */
+.fx-siphon { box-shadow: 0 0 0 1px #42e8c0, inset 0 0 14px #7b3fd0aa; }
+.fx-siphon .p { left: 50%; top: 50%; width: 7px; height: 7px; margin: -3.5px; border-radius: 50%; background: #9dffe4; box-shadow: 0 0 8px 2px #8a4dff; rotate: calc(var(--i) * 60deg); animation: fx-suck 1.6s calc(var(--i) * -0.27s) ease-in infinite; transform-origin: 50% 50%; }
+.fx-siphon::after { content: ''; position: absolute; inset: -8px; border: 2px solid #8a4dff; border-radius: 12px; animation: fx-draw 1.6s ease-in infinite; }
+@keyframes fx-suck { from { translate: calc(cos(var(--i) * 60deg) * 62px) calc(sin(var(--i) * 60deg) * 78px); opacity: 0; } 35% { opacity: 1; } to { translate: 0 0; opacity: 0.1; scale: 0.3; } }
+@keyframes fx-draw { from { scale: 1.3; opacity: 0; } 40% { opacity: 0.9; } to { scale: 0.92; opacity: 0; } }
 
 /* ---- the action effects' pieces ------------------------------------------------------------- */
 .fxlayer { position: fixed; inset: 0; pointer-events: none; z-index: 80; overflow: hidden; }
@@ -93,19 +108,17 @@
 .fxbit.slash { border-radius: 50%; background: linear-gradient(90deg, #0000, var(--tint), #0000); box-shadow: 0 0 12px var(--tint); }
 .fxbit.skull::after { content: '☠'; display: grid; place-items: center; width: 100%; height: 100%; font-size: 52px; color: #8dff6a; text-shadow: 0 0 18px #0a3a00, 0 0 6px #000; }
 .fxbit.barrier { border-radius: 4px; background: #dfe8ff; box-shadow: 0 0 18px 4px #9fb4ff; }
-.fxbit.bolt { background: #e8f8ff; filter: drop-shadow(0 0 8px #52b8ff); clip-path: polygon(55% 0, 20% 45%, 48% 45%, 25% 100%, 85% 38%, 56% 38%, 80% 0); }
+.fxbit.shard { background: linear-gradient(135deg, #fff, #b9a8ff); box-shadow: 0 0 8px #fff; clip-path: polygon(50% 0, 100% 100%, 0 80%); }
 .fxbit.sickness { border-radius: 8px; background: repeating-conic-gradient(from 0deg, #7d86a8aa 0 25deg, #2a2f45cc 25deg 60deg); }
-.fxbit.speed { border-radius: 3px; background: linear-gradient(90deg, #0000, var(--tint)); }
 .fxbit.spark { border-radius: 3px; background: linear-gradient(90deg, #0000, var(--tint)); box-shadow: 0 0 10px var(--tint); }
 .fxbit.arrow { border-radius: 3px; background: var(--tint); box-shadow: 0 0 10px var(--tint); }
 .fxbit.arrow::after { content: ''; position: absolute; right: -10px; top: -6px; border: 9px solid #0000; border-left: 13px solid var(--tint); border-right: 0; }
 .fxbit.cracks { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 84'%3E%3Cpath d='M30 0L27 18 38 30 24 44 33 56 22 70 28 84M27 18L12 24 0 22M38 30L52 27 60 34M24 44L9 52 0 66M33 56L47 62 60 76' fill='none' stroke='%23fff2b0' stroke-width='1.8'/%3E%3C/svg%3E") center / 100% 100%; filter: drop-shadow(0 0 5px #ff9a00); }
-.fxbit.slot { border: 3px dashed #ff4d68; border-radius: 8px; box-shadow: 0 0 12px #b30027, inset 0 0 12px #b30027; }
-.fxbit.tether { background: repeating-linear-gradient(90deg, #d9f36a 0 9px, #6f9a1c 9px 13px); box-shadow: 0 0 8px #b6e34a; }
 .fxbit.chain { background: repeating-radial-gradient(ellipse 7px 4px at 6px 4px, #0000 0 45%, #d8b6ff 55% 80%, #0000 90%); background-size: 12px 9px; filter: drop-shadow(0 0 5px #a45cff); }
 .fxbit.link { border-radius: 6px; background: linear-gradient(#fff0b0, #e0a400, #fff0b0); box-shadow: 0 0 14px #ffc933; }
-.fxbit.portal { border-radius: 50%; background: radial-gradient(#05060a 25%, var(--tint) 60%, #0000 72%); box-shadow: 0 0 18px var(--tint); }
-.fxbit.mist { border-radius: 50%; background: radial-gradient(#e4ddffdd, #9d8cc800 70%); }
+.fxbit.portal { background: conic-gradient(from 45deg, var(--tint), #05060a, var(--tint), #05060a, var(--tint)); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); filter: drop-shadow(0 0 8px var(--tint)); }
+.fxbit.mist { background: #e4ddff; box-shadow: 0 0 6px #b7a8e0; }
+.fxbit.count { display: grid; place-items: center; font: 800 18px/1 system-ui, sans-serif; color: var(--tint); text-shadow: 0 0 6px #000, 0 0 2px #000; white-space: nowrap; }
 
 /* Motion "Minimal" or "Off": the looks stay, nothing moves. */
 body.pt-motion-minimal .kwfx *, body.pt-motion-off .kwfx *,

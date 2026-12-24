@@ -50,12 +50,15 @@ export async function firstStrike(source: HTMLElement, target: HTMLElement, answ
 
 export async function flash(card: HTMLElement): Promise<void> {
   const c = centre(card);
-  sound('zap');
-  for (const dx of [-0.35, 0.1, 0.4]) {
-    void fly(bit('bolt', { x: c.x + dx * c.w, y: c.y - c.h * 0.6 }, c.w * 0.3, c.h * 1.2), [{ opacity: 0 }, { opacity: 1, offset: 0.15 }, { opacity: 0.2, offset: 0.35 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], { duration: 380 });
+  sound('ping');
+  // Shards of the card's outline rush in and snap together.
+  for (let i = 0; i < 10; i++) {
+    const angle = (i / 10) * Math.PI * 2;
+    const far = `${Math.cos(angle) * c.w * 1.4}px ${Math.sin(angle) * c.h}px`;
+    void fly(bit('shard', c, c.w * 0.22, c.w * 0.3), [{ translate: far, rotate: `${i * 77}deg`, opacity: 0 }, { opacity: 1, offset: 0.5 }, { translate: '0 0', rotate: '0deg', opacity: 0.6 }], { duration: 300, easing: 'ease-in' });
   }
-  void ring({ x: c.x, y: c.y + c.h * 0.4 }, '#8fd8ff', c.w * 1.8, 650);
-  await run(card, [{ scale: '0.1 1.6', filter: 'brightness(4)', opacity: 0 }, { scale: '1.15 0.95', filter: 'brightness(2)', opacity: 1, offset: 0.55 }, { scale: 1, filter: 'none' }], { duration: 420, easing: 'ease-out' });
+  await run(card, [{ opacity: 0, scale: 1.3 }, { opacity: 0, scale: 1.3, offset: 0.7 }, { opacity: 1, scale: 0.94, filter: 'brightness(2.5)', offset: 0.85 }, { opacity: 1, scale: 1, filter: 'none' }], { duration: 440 });
+  void ring(c, '#d9d0ff', c.w * 1.5, 450);
 }
 
 export async function hexproof(card: HTMLElement, from: Element): Promise<void> {
@@ -85,13 +88,13 @@ export async function arrow(from: Element, to: Element, color = '#ff5d5d'): Prom
 
 export async function indestructible(card: HTMLElement): Promise<void> {
   const c = centre(card);
-  flashOn(card, '#ffb02e', 900);
+  flashOn(card, '#fff0b8', 700);
   const cracks = bit('cracks', c, c.w, c.h);
   void shake(card, 5, 250);
   await run(cracks, [{ opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1 }], { duration: 220, fill: 'forwards' });
   await wait(280);
   sound('anvil');
-  burst(c, '#ffd36b', 16, 70, 7);
+  burst(c, '#fff3c4', 12, 60, 6);
   await fly(cracks, [{ opacity: 1, scale: 1, filter: 'brightness(1)' }, { opacity: 0, scale: 0.9, filter: 'brightness(4)' }], { duration: 300 });
 }
 
@@ -115,18 +118,18 @@ export async function lifelink(damaged: Element, life: HTMLElement): Promise<voi
 export async function trample(source: HTMLElement, blocker: HTMLElement | null, player: HTMLElement): Promise<void> {
   if (blocker) {
     void wait(190).then(() => {
-      burst(centre(blocker), '#c9a878', 14, 75, 10);
+      burst(centre(blocker), '#ffd9a0', 14, 75, 8);
       void run(blocker, [{ translate: '0 0', rotate: '0deg' }, { translate: '46px 14px', rotate: '28deg', offset: 0.35 }, { translate: '0 0', rotate: '0deg' }], { duration: 750, easing: 'ease-out' });
     });
   }
   await lunge(source, player, {
     ms: 600,
     share: 0.92,
-    trail: '#b98c5a',
+    trail: '#ffb45c',
     onHit: () => {
       screenShake();
       void ring(centre(player), '#ffb36b', 130);
-      burst(centre(player), '#c9a878', 16, 90, 10);
+      burst(centre(player), '#ffd9a0', 16, 90, 8);
     },
   });
 }
@@ -214,7 +217,7 @@ export async function shroud(card: HTMLElement, from: Element): Promise<void> {
   const edge = { x: c.x + Math.sign(a.x - c.x) * c.w * 0.55, y: c.y };
   // No bounce: the arrow's tip simply turns to mist.
   for (let i = 0; i < 9; i++) {
-    void fly(bit('mist', edge, 34, 34), [{ translate: '0 0', opacity: 0.9, scale: 0.4 }, { translate: `${((i % 3) - 1) * 40}px ${-20 - i * 6}px`, opacity: 0, scale: 1.8 }], { duration: 800, delay: i * 40, easing: 'ease-out' });
+    void fly(bit('mist', edge, 9, 9), [{ translate: '0 0', opacity: 1 }, { translate: `${((i % 3) - 1) * 40}px ${-20 - i * 6}px`, opacity: 0, rotate: '180deg', scale: 0.4 }], { duration: 800, delay: i * 40, easing: 'ease-out' });
   }
   await wait(900);
 }
@@ -245,4 +248,35 @@ export async function enchantSnap(host: Element, aura?: HTMLElement, graveyard?:
     const d = delta(aura, graveyard, 1);
     await run(aura, [{ translate: '0 0', opacity: 1 }, { translate: px(d), opacity: 0.2, scale: 0.6 }], { duration: 650, easing: 'ease-in' });
   }
+}
+
+/** A number that rises off a card: what a counter just did to it. */
+function count(card: Element, text: string, color: string): Promise<void> {
+  const c = centre(card);
+  const el = bit('count', c, 70, 24, color);
+  el.textContent = text;
+  return fly(el, [{ translate: '0 8px', scale: 0.5, opacity: 0 }, { translate: '0 -8px', scale: 1.3, opacity: 1, offset: 0.3 }, { translate: '0 -34px', scale: 1, opacity: 0 }], { duration: 1100 });
+}
+
+/** Siphon: draws from what it damaged. A player gives no -1/-1 counter. */
+export async function siphon(source: HTMLElement, victim: Element, creature: boolean): Promise<void> {
+  const from = centre(victim);
+  const to = centre(source);
+  const flights: Promise<void>[] = [];
+  for (let i = 0; i < 9; i++) {
+    const side = ((i % 3) - 1) * 46;
+    flights.push(fly(bit('orb', from, 13, 13, i % 2 ? '#8a4dff' : '#42e8c0'), [
+      { translate: '0 0', opacity: 0 },
+      { translate: `${(to.x - from.x) / 2 + side}px ${(to.y - from.y) / 2 - side}px`, opacity: 1, offset: 0.45 },
+      { translate: `${to.x - from.x}px ${to.y - from.y}px`, opacity: 0.8, scale: 0.5 },
+    ], { duration: 560, delay: i * 45, easing: 'ease-in' }));
+  }
+  if (creature) {
+    void count(victim, '-1/-1', '#ff8095');
+    void run(victim, [{ scale: 1, filter: 'none' }, { scale: 0.88, filter: 'saturate(.2) brightness(.7)', offset: 0.4 }, { scale: 1, filter: 'none' }], { duration: 800 });
+  }
+  await Promise.all(flights);
+  void ring(to, '#42e8c0', to.w * 1.5, 450);
+  void run(source, [{ scale: 1 }, { scale: 1.14, offset: 0.35 }, { scale: 1 }], { duration: 420 });
+  await count(source, '+1/+1', '#7dffb0');
 }

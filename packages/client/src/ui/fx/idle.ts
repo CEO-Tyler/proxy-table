@@ -14,8 +14,8 @@ export const MAX_LOOKS = 2;
 
 /** How many pieces each look is made of (particles, links, wings). */
 const PIECES: Partial<Record<FxId, number>> = {
-  deathtouch: 5, indestructible: 5, flying: 2, menace: 2, reach: 3, trample: 3, landwalk: 5,
-  banding: 2, fear: 3, enchant: 2, haste: 4,
+  deathtouch: 5, indestructible: 5,  trample: 3, landwalk: 5,
+  banding: 2, fear: 2, enchant: 2, siphon: 6,
 };
 
 const TINT: Readonly<Record<string, string>> = { white: '#f5eeca', blue: '#4aa8ff', black: '#8a6bb0', red: '#ff5a48', green: '#4fd06a' };

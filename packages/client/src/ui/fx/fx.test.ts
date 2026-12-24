@@ -5,18 +5,21 @@ import { FX, FX_IDS, keywordsFromText, mergeKeywords } from './spec.js';
 const ids = (text: string) => keywordsFromText(text).ids;
 
 describe('keywords on a card', () => {
-  it('has an entry for all 21 in the specification', () => {
-    expect(FX_IDS).toHaveLength(21);
+  it('has an entry for the 21 in the specification, and siphon', () => {
+    expect(FX_IDS).toHaveLength(22);
     for (const id of FX_IDS) expect(FX[id].action).not.toBe('');
   });
   it('finds each as a printed keyword', () => {
-    const lines = ['Deathtouch', 'Defender', 'Double strike', 'Enchant creature', 'First strike', 'Flash', 'Flying', 'Haste', 'Hexproof', 'Indestructible', 'Lifelink', 'Menace', 'Reach', 'Trample', 'Vigilance', 'Protection from red', 'Banding', 'Fear', 'Intimidate', 'Islandwalk', 'Shroud'];
+    const lines = ['Deathtouch', 'Defender', 'Double strike', 'Enchant creature', 'First strike', 'Flash', 'Flying', 'Haste', 'Hexproof', 'Indestructible', 'Lifelink', 'Menace', 'Reach', 'Trample', 'Vigilance', 'Protection from red', 'Banding', 'Fear', 'Intimidate', 'Islandwalk', 'Shroud', 'Siphon'];
     expect(lines.map((line) => ids(line)[0])).toEqual([...FX_IDS]);
   });
   it('reads a keyword line with reminder text, a tint and a land', () => {
     expect(ids('Flying, vigilance (This creature can attack.)')).toEqual(['flying', 'vigilance']);
     expect(keywordsFromText('Protection from black and from red').protection).toEqual(['black', 'red']);
     expect(keywordsFromText('Forestwalk').land).toBe('forest');
+  });
+  it('knows siphon written out in full', () => {
+    expect(ids('Whenever this creature deals combat damage, put a +1/+1 counter on it. For each creature dealt combat damage by this creature this way, put a -1/-1 counter on that creature.')).toEqual(['siphon']);
   });
   it('ignores a keyword a sentence only mentions', () => {
     expect(ids('Creatures you control gain flying.\nDestroy target creature with flying.')).toEqual([]);
@@ -62,5 +65,13 @@ describe('what an event sets off', () => {
     const steps = plan([{ k: 'attack', obj: 'a', target: { player: 1 } }, { k: 'block', obj: 'r', attacker: 'a' }], b, newMemory());
     expect(steps[0]).toMatchObject({ fx: 'attack', ineligible: ['r'] });
     expect(steps[1]).toEqual({ fx: 'reach', src: 'r', flyer: 'a' });
+  });
+});
+
+describe('siphon', () => {
+  it('drains only on combat damage', () => {
+    const b = board({ a: known('Siphon'), b: known('', { controller: 1 }) });
+    expect(plan([hit('a', { obj: 'b' })], b, newMemory())).toEqual([{ fx: 'siphon', src: 'a', target: { obj: 'b' } }]);
+    expect(plan([{ ...hit('a', { obj: 'b' }), combat: false }], b, newMemory())).toEqual([]);
   });
 });

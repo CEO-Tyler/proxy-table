@@ -29,6 +29,7 @@ export type Step =
   | { fx: 'strike'; src: string; target: Ref; ids: FxId[]; hit: 1 | 2 }
   | { fx: 'trample'; src: string; blocker: string; seat: number }
   | { fx: 'lifelink'; target: Ref; seat: number }
+  | { fx: 'siphon'; src: string; target: Ref }
   | { fx: 'indestructible'; obj: string }
   | { fx: 'ward'; obj: string; from: string; kind: 'hexproof' | 'shroud' | 'protection' }
   | { fx: 'enchant'; src: string; host: string }
@@ -94,6 +95,7 @@ export function plan(events: readonly EventBody[], board: Board, memory: CombatM
         if (e.combat === true && 'player' in target && has(who, 'trample') && blockers.length > 0) {
           steps.push({ fx: 'trample', src, blocker: blockers[0]!, seat: target.player });
         } else if (ids.length > 0) steps.push({ fx: 'strike', src, target, ids, hit });
+        if (e.combat === true && has(who, 'siphon')) steps.push({ fx: 'siphon', src, target });
         if (has(who, 'lifelink')) steps.push({ fx: 'lifelink', target, seat: who.controller });
       }
       if (hurt && 'obj' in target && has(hurt, 'indestructible')) {
@@ -177,6 +179,11 @@ async function play(step: Step, board: Board): Promise<void> {
       const from = refEl(step.target);
       const life = lifeEl(step.seat);
       return from && life ? act.lifelink(from, life) : undefined;
+    }
+    case 'siphon': {
+      const a = cardEl(step.src);
+      const b = refEl(step.target);
+      return a && b ? act.siphon(a, b, 'obj' in step.target) : undefined;
     }
     case 'indestructible': {
       const el = cardEl(step.obj);

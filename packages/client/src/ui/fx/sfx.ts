@@ -1,6 +1,6 @@
 // The few sounds the effects ask for, made in the browser so there are no files to ship.
 
-export type FxSound = 'clank' | 'ping' | 'anvil' | 'snap' | 'zap';
+export type FxSound = 'clank' | 'ping' | 'anvil' | 'snap';
 
 /** [start frequency, end frequency, seconds, wave] for each partial. */
 const VOICES: Record<FxSound, [number, number, number, OscillatorType][]> = {
@@ -8,7 +8,6 @@ const VOICES: Record<FxSound, [number, number, number, OscillatorType][]> = {
   ping: [[1400, 2600, 0.22, 'sine']],
   anvil: [[1050, 1040, 0.5, 'triangle'], [2630, 2600, 0.35, 'sine']],
   snap: [[900, 90, 0.12, 'sawtooth']],
-  zap: [[2200, 200, 0.16, 'sawtooth']],
 };
 
 let context: AudioContext | null = null;

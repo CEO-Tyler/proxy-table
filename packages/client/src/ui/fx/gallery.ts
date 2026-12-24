@@ -68,6 +68,7 @@ async function demo(id: FxId, s: Scene): Promise<void> {
     case 'intimidate': return act.intimidate(a, [b], 'R');
     case 'landwalk': return act.landwalk(a, life, 'island');
     case 'shroud': return act.shroud(a, b);
+    case 'siphon': await act.lunge(a, b); return act.siphon(a, b, true);
   }
 }
 
@@ -127,7 +128,7 @@ mute.addEventListener('click', () => {
 });
 bar.append(el('h1', '', 'Keyword animations'), still, mute);
 app.append(bar);
-for (const group of ['Evergreen', 'Deciduous and retired'] as const) {
+for (const group of ['Evergreen', 'Deciduous and retired', 'Homebrew'] as const) {
   app.append(el('h2', '', group));
   const grid = el('div', 'grid');
   grid.append(...FX_IDS.filter((id) => FX[id].group === group).map(panel));
