@@ -1,0 +1,140 @@
+/* Keyword effects: the resting looks on a card, and the throwaway pieces of the action effects. */
+.kwfx { position: absolute; inset: 0; pointer-events: none; z-index: 1; border-radius: inherit; }
+.kwfx .fx, .kwfx .p { position: absolute; display: block; }
+.kwfx .fx { inset: 0; border-radius: inherit; }
+.kwicons { position: absolute; top: 2px; right: 2px; z-index: 2; display: flex; flex-direction: column; gap: 1px; }
+.kwicon { font-size: 10px; line-height: 13px; width: 13px; text-align: center; background: #0b0d14cc; border-radius: 3px; color: #fff; }
+.card.fx-moving { z-index: 40; }
+
+/* Deathtouch: venom dripping from the bottom edge. */
+.fx-deathtouch { box-shadow: inset 0 -14px 12px -8px #1f8a24cc; }
+.fx-deathtouch .p { bottom: -6px; left: calc(10% + var(--i) * 19%); width: 7%; height: 9%; border-radius: 50% 50% 60% 60%; background: #5ee04d; box-shadow: 0 0 6px #0c2a0c; animation: fx-drip 1.9s calc(var(--i) * -0.41s) ease-in infinite; }
+@keyframes fx-drip { 0% { opacity: 0; translate: 0 -10px; scale: 0.5; } 30% { opacity: 1; scale: 1; } 100% { opacity: 0; translate: 0 16px; scale: 0.6 1.3; } }
+
+/* Defender: a stone wall along the bottom. */
+.fx-defender::after { content: ''; position: absolute; left: -4%; right: -4%; bottom: -5px; height: 20%; border: 2px solid #c9cfda; border-radius: 3px 3px 6px 6px; background: repeating-linear-gradient(90deg, #0000 0 22%, #0006 22% 24%), linear-gradient(#8d95a6cc, #555c6bdd); box-shadow: 0 3px 8px #000a; }
+
+/* Double strike: a golden shimmer and crossed blades. */
+.fx-doubleStrike { box-shadow: 0 0 0 2px #ffc94a, 0 0 10px #ffb300; animation: fx-glow 1.6s ease-in-out infinite; }
+.fx-doubleStrike::before, .fx-doubleStrike::after { content: ''; position: absolute; top: -8px; left: 50%; width: 3px; height: 26px; margin-left: -1px; border-radius: 2px; background: linear-gradient(#fff, #ffcf55 70%, #7a5200); rotate: 45deg; }
+.fx-doubleStrike::after { rotate: -45deg; }
+@keyframes fx-glow { 50% { filter: brightness(1.6); opacity: 0.6; } }
+
+/* Enchant: chains wrapped round the card. */
+.fx-enchant .p { left: -5%; right: -5%; top: calc(22% + var(--i) * 46%); height: 8px; rotate: -7deg; background: repeating-radial-gradient(ellipse 7px 4px at 6px 4px, #0000 0 45%, #d8b6ff 55% 80%, #0000 90%); background-size: 12px 8px; filter: drop-shadow(0 0 4px #a45cff); animation: fx-slide 2.4s linear infinite; }
+.fx-enchant .p:last-child { rotate: 7deg; animation-direction: reverse; }
+@keyframes fx-slide { to { background-position-x: 48px; } }
+
+/* First strike: a glint across the art and a spearhead on top. */
+.fx-firstStrike { overflow: hidden; }
+.fx-firstStrike::before { content: ''; position: absolute; top: -30%; bottom: -30%; width: 22%; left: -40%; rotate: 25deg; background: linear-gradient(90deg, #0000, #ffffffd0, #0000); animation: fx-glint 3s ease-in infinite; }
+.fx-firstStrike::after { content: ''; position: absolute; top: 0; left: 50%; margin-left: -6px; width: 12px; height: 17px; background: #eef4ff; clip-path: polygon(50% 0, 100% 62%, 58% 55%, 58% 100%, 42% 100%, 42% 55%, 0 62%); }
+@keyframes fx-glint { 0%, 55% { left: -40%; } 85%, 100% { left: 140%; } }
+
+/* Flying: wings, a hover and a deep shadow. */
+.card.has-fx-flying { animation: fx-hover 2.8s ease-in-out infinite; box-shadow: 0 20px 18px -6px #000c; }
+@keyframes fx-hover { 0%, 100% { translate: 0 -5px; } 50% { translate: 0 -10px; } }
+.fx-flying .p { top: 12%; width: 34%; height: 52%; right: 96%; background: linear-gradient(225deg, #ffffffee, #7fd0ff88 55%, #7fd0ff00); clip-path: polygon(100% 20%, 0 0, 25% 25%, 5% 38%, 36% 48%, 20% 66%, 55% 66%, 48% 92%, 100% 70%); transform-origin: 100% 45%; animation: fx-flap 1.7s ease-in-out infinite; }
+.fx-flying .p:last-child { right: auto; left: 96%; scale: -1 1; transform-origin: 100% 45%; }
+@keyframes fx-flap { 50% { rotate: 11deg; filter: brightness(1.3); } }
+.fx-flying .p:last-child { animation-name: fx-flap-right; }
+@keyframes fx-flap-right { 50% { rotate: -11deg; filter: brightness(1.3); } }
+
+/* Haste: an ember-lit ready border. */
+.fx-haste { box-shadow: 0 0 0 2px #ff7a1f, 0 0 12px 2px #ff4d0099; animation: fx-glow 0.9s ease-in-out infinite; }
+.fx-haste .p { bottom: 0; left: calc(12% + var(--i) * 25%); width: 5px; height: 5px; border-radius: 50%; background: #ffb347; box-shadow: 0 0 6px #ff5a00; animation: fx-rise 1.3s calc(var(--i) * -0.33s) ease-out infinite; }
+@keyframes fx-rise { from { opacity: 1; translate: 0 0; } to { opacity: 0; translate: 6px -34px; scale: 0.3; } }
+
+/* Hexproof: a hexagon grid. */
+.fx-hexproof { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='49' viewBox='0 0 28 49'%3E%3Cpath d='M14 0v8L0 16v17l14 8v8M14 8l14 8v17l-14 8' fill='none' stroke='%235effe0' stroke-width='1.3'/%3E%3C/svg%3E") 0 0 / 18px 31px; box-shadow: inset 0 0 14px #2fe6c4; animation: fx-pulse 2.4s ease-in-out infinite; }
+@keyframes fx-pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 0.75; } }
+
+/* Indestructible: heavy gold trim and forge sparks. */
+.fx-indestructible { border: 4px solid; border-image: linear-gradient(135deg, #fff1b0, #b8860b, #ffe27a, #6e4f00, #ffd54a) 1; box-shadow: 0 0 8px #d9a400; }
+.fx-indestructible .p { bottom: 2px; left: calc(8% + var(--i) * 20%); width: 3px; height: 3px; border-radius: 50%; background: #ffd070; box-shadow: 0 0 5px #ff8c00; animation: fx-rise 2.1s calc(var(--i) * -0.47s) linear infinite; }
+
+/* Lifelink: a heartbeat. */
+.fx-lifelink { box-shadow: 0 0 0 1px #fff4c4, 0 0 14px 3px #ffe58aaa, inset 0 0 12px #fff0b066; animation: fx-beat 1.5s ease-in-out infinite; }
+@keyframes fx-beat { 0%, 45%, 100% { opacity: 0.35; scale: 1; } 12% { opacity: 1; scale: 1.05; } 22% { opacity: 0.55; scale: 1.01; } 32% { opacity: 0.95; scale: 1.04; } }
+
+/* Menace: shadow wisps and two eyes. */
+.fx-menace { box-shadow: 0 0 12px 3px #5a0f3acc, inset 0 0 16px #2b0626; }
+.fx-menace .p { top: 30%; left: calc(30% + var(--i) * 30%); width: 10%; height: 4%; border-radius: 50%; background: #ff3b52; box-shadow: 0 0 8px 2px #d10030; rotate: 18deg; animation: fx-pulse 2s ease-in-out infinite; }
+.fx-menace .p:last-child { rotate: -18deg; }
+.fx-menace::before, .fx-menace::after { content: ''; position: absolute; width: 34%; height: 26%; top: -8%; left: -8%; border-radius: 50%; background: radial-gradient(#6a1b5ecc, #6a1b5e00 70%); animation: fx-wisp 2.6s ease-in-out infinite; }
+.fx-menace::after { left: auto; right: -8%; top: auto; bottom: -8%; animation-delay: -1.3s; }
+@keyframes fx-wisp { 50% { translate: 0 -8px; scale: 1.35; opacity: 0.5; } }
+
+/* Reach: wind-lines and arrowheads above the frame. */
+.fx-reach { box-shadow: inset 0 10px 12px -8px #b6e34a; }
+.fx-reach .p { bottom: 94%; left: calc(20% + var(--i) * 28%); width: 3px; height: 17%; background: linear-gradient(#d9f36a, #7fae2100); animation: fx-stretch 1.8s calc(var(--i) * -0.6s) ease-in-out infinite; }
+.fx-reach .p::before { content: ''; position: absolute; top: -5px; left: -3.5px; border: 5px solid #0000; border-bottom: 8px solid #e8ff7a; border-top: 0; }
+@keyframes fx-stretch { 50% { translate: 0 -5px; scale: 1 1.25; } }
+
+/* Trample: dust and tremor rings. */
+.fx-trample .p { left: 8%; right: 8%; bottom: -7px; height: 14px; border: 2px solid #c9a878; border-radius: 50%; animation: fx-tremor 1.5s calc(var(--i) * -0.5s) ease-out infinite; }
+.fx-trample::after { content: ''; position: absolute; left: -8%; right: -8%; bottom: -8px; height: 16px; background: radial-gradient(circle at 20% 60%, #c9a878aa 0 5px, #0000 7px), radial-gradient(circle at 50% 80%, #a98a60aa 0 7px, #0000 9px), radial-gradient(circle at 80% 55%, #c9a878aa 0 4px, #0000 6px); animation: fx-rumble 0.35s linear infinite; }
+@keyframes fx-tremor { from { scale: 0.6; opacity: 1; } to { scale: 1.3 1.6; opacity: 0; } }
+@keyframes fx-rumble { 25% { translate: -1px 0; } 75% { translate: 1px 1px; } }
+
+/* Vigilance: a compass halo turning behind the card. */
+.fx-vigilance::before { content: ''; position: absolute; left: 50%; top: 50%; width: 138%; aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; background: repeating-conic-gradient(#fff2b4 0 3deg, #0000 3deg 30deg); mask: radial-gradient(closest-side, #0000 80%, #000 82% 98%, #0000); animation: fx-spin 14s linear infinite; }
+.fx-vigilance { box-shadow: 0 0 14px #ffe9a0; }
+@keyframes fx-spin { to { rotate: 360deg; } }
+
+/* Protection: a barrier in the protected color. */
+.fx-protection { inset: -5px !important; border: 2px solid var(--tint); background: color-mix(in srgb, var(--tint) 16%, transparent); box-shadow: 0 0 14px var(--tint), inset 0 0 12px var(--tint); animation: fx-hum 1.1s ease-in-out infinite; }
+@keyframes fx-hum { 50% { scale: 1.03; opacity: 0.7; } }
+
+/* Banding: gold links at the sides. */
+.fx-banding .p { top: 42%; left: -9%; width: 16%; height: 16%; border: 3px solid #ffd257; border-radius: 50%; box-shadow: 0 0 8px #ffb300; animation: fx-pulse 1.8s ease-in-out infinite; }
+.fx-banding .p:last-child { left: auto; right: -9%; }
+
+/* Fear: black smoke dripping round the border. */
+.fx-fear { box-shadow: 0 0 16px 5px #000, inset 0 0 18px 4px #000c; }
+.fx-fear .p { bottom: -14px; left: calc(6% + var(--i) * 30%); width: 30%; height: 30%; border-radius: 50%; background: radial-gradient(#000e, #0000 70%); animation: fx-ooze 2.7s calc(var(--i) * -0.9s) ease-in infinite; }
+@keyframes fx-ooze { 0% { opacity: 0; translate: 0 -20px; scale: 0.6; } 40% { opacity: 1; } 100% { opacity: 0; translate: 0 14px; scale: 1.3; } }
+
+/* Intimidate: an aura of the card's own color. */
+.fx-intimidate { box-shadow: 0 0 6px 3px var(--tint), 0 0 20px 8px color-mix(in srgb, var(--tint) 60%, transparent); animation: fx-flare 0.8s ease-in-out infinite alternate; }
+@keyframes fx-flare { from { opacity: 0.55; scale: 1; } to { opacity: 1; scale: 1.035; } }
+
+/* Landwalk: terrain particles around the base. */
+.fx-landwalk { box-shadow: inset 0 -16px 14px -8px var(--tint); }
+.fx-landwalk .p { bottom: calc(2% + var(--i) * 2%); left: 45%; width: 8px; height: 8px; border-radius: 50% 0; background: var(--tint); box-shadow: 0 0 6px var(--tint); animation: fx-orbit 3s calc(var(--i) * -0.6s) linear infinite; }
+@keyframes fx-orbit { 0% { translate: -36px 0; rotate: 0deg; } 25% { translate: 0 8px; } 50% { translate: 36px 0; opacity: 1; } 75% { translate: 0 -6px; opacity: 0.3; } 100% { translate: -36px 0; rotate: 360deg; } }
+
+/* Shroud: fog over the edges, the card a little muted. */
+.fx-shroud { inset: -4px !important; background: radial-gradient(closest-side, #0000 55%, #9d8cc8aa 85%, #d9d6ee99); box-shadow: 0 0 12px 4px #9d8cc899; backdrop-filter: saturate(0.65) contrast(0.9); animation: fx-fog 4s ease-in-out infinite; }
+@keyframes fx-fog { 50% { opacity: 0.65; scale: 1.05; rotate: 1.5deg; } }
+
+/* ---- the action effects' pieces ------------------------------------------------------------- */
+.fxlayer { position: fixed; inset: 0; pointer-events: none; z-index: 80; overflow: hidden; }
+.fxbit { position: absolute; display: block; }
+.fxbit.dot { border-radius: 50%; background: var(--tint); box-shadow: 0 0 8px var(--tint); }
+.fxbit.orb { border-radius: 50%; background: radial-gradient(#fff, var(--tint) 55%, #0000); box-shadow: 0 0 14px #ffd86b; }
+.fxbit.ring { border-radius: 50%; border: 4px solid var(--tint); box-shadow: 0 0 16px var(--tint); }
+.fxbit.wash { border-radius: 8px; background: var(--tint); mix-blend-mode: screen; }
+.fxbit.ghost { border-radius: 8px; background: linear-gradient(180deg, var(--tint), transparent); filter: blur(3px); }
+.fxbit.slash { border-radius: 50%; background: linear-gradient(90deg, #0000, var(--tint), #0000); box-shadow: 0 0 12px var(--tint); }
+.fxbit.skull::after { content: '☠'; display: grid; place-items: center; width: 100%; height: 100%; font-size: 52px; color: #8dff6a; text-shadow: 0 0 18px #0a3a00, 0 0 6px #000; }
+.fxbit.barrier { border-radius: 4px; background: #dfe8ff; box-shadow: 0 0 18px 4px #9fb4ff; }
+.fxbit.bolt { background: #e8f8ff; filter: drop-shadow(0 0 8px #52b8ff); clip-path: polygon(55% 0, 20% 45%, 48% 45%, 25% 100%, 85% 38%, 56% 38%, 80% 0); }
+.fxbit.sickness { border-radius: 8px; background: repeating-conic-gradient(from 0deg, #7d86a8aa 0 25deg, #2a2f45cc 25deg 60deg); }
+.fxbit.speed { border-radius: 3px; background: linear-gradient(90deg, #0000, var(--tint)); }
+.fxbit.spark { border-radius: 3px; background: linear-gradient(90deg, #0000, var(--tint)); box-shadow: 0 0 10px var(--tint); }
+.fxbit.arrow { border-radius: 3px; background: var(--tint); box-shadow: 0 0 10px var(--tint); }
+.fxbit.arrow::after { content: ''; position: absolute; right: -10px; top: -6px; border: 9px solid #0000; border-left: 13px solid var(--tint); border-right: 0; }
+.fxbit.cracks { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 84'%3E%3Cpath d='M30 0L27 18 38 30 24 44 33 56 22 70 28 84M27 18L12 24 0 22M38 30L52 27 60 34M24 44L9 52 0 66M33 56L47 62 60 76' fill='none' stroke='%23fff2b0' stroke-width='1.8'/%3E%3C/svg%3E") center / 100% 100%; filter: drop-shadow(0 0 5px #ff9a00); }
+.fxbit.slot { border: 3px dashed #ff4d68; border-radius: 8px; box-shadow: 0 0 12px #b30027, inset 0 0 12px #b30027; }
+.fxbit.tether { background: repeating-linear-gradient(90deg, #d9f36a 0 9px, #6f9a1c 9px 13px); box-shadow: 0 0 8px #b6e34a; }
+.fxbit.chain { background: repeating-radial-gradient(ellipse 7px 4px at 6px 4px, #0000 0 45%, #d8b6ff 55% 80%, #0000 90%); background-size: 12px 9px; filter: drop-shadow(0 0 5px #a45cff); }
+.fxbit.link { border-radius: 6px; background: linear-gradient(#fff0b0, #e0a400, #fff0b0); box-shadow: 0 0 14px #ffc933; }
+.fxbit.portal { border-radius: 50%; background: radial-gradient(#05060a 25%, var(--tint) 60%, #0000 72%); box-shadow: 0 0 18px var(--tint); }
+.fxbit.mist { border-radius: 50%; background: radial-gradient(#e4ddffdd, #9d8cc800 70%); }
+
+/* Motion "Minimal" or "Off": the looks stay, nothing moves. */
+body.pt-motion-minimal .kwfx *, body.pt-motion-off .kwfx *,
+body.pt-motion-minimal .kwfx *::before, body.pt-motion-off .kwfx *::before,
+body.pt-motion-minimal .kwfx *::after, body.pt-motion-off .kwfx *::after,
+body.pt-motion-minimal .card.has-fx-flying, body.pt-motion-off .card.has-fx-flying { animation: none !important; }
