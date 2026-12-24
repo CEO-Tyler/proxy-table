@@ -29,12 +29,15 @@ export interface Line {
   fly(shot: Shot, k: number): void;
   /** `k` 0 to 1: it has landed on `b`. */
   hit(shot: Shot, k: number): void;
+  /** How long the flight and the landing last, in milliseconds. */
+  flyMs?: number;
+  hitMs?: number;
 }
 
 const FLY = 420;
 const HIT = 700;
 
-export function line({ id, name, rarity, blurb, aim, fly, hit }: Line): AimCosmetic {
+export function line({ id, name, rarity, blurb, aim, fly, hit, flyMs = FLY, hitMs = HIT }: Line): AimCosmetic {
   return {
     kind: 'aim',
     id: `aim-${id}`,
@@ -53,7 +56,7 @@ export function line({ id, name, rarity, blurb, aim, fly, hit }: Line): AimCosme
         draw(c, t) {
           if (released && since === null) since = t;
           const gone = since === null ? 0 : t - since;
-          if (gone >= FLY + HIT) return false;
+          if (gone >= flyMs + hitMs) return false;
           const a = from();
           const b = to();
           const len = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
@@ -76,9 +79,9 @@ export function line({ id, name, rarity, blurb, aim, fly, hit }: Line): AimCosme
           c.lineCap = 'round';
           c.lineJoin = 'round';
           if (since === null) aim(shot);
-          else if (gone < FLY) fly(shot, gone / FLY);
+          else if (gone < flyMs) fly(shot, gone / flyMs);
           else {
-            const k = (gone - FLY) / HIT;
+            const k = (gone - flyMs) / hitMs;
             c.globalAlpha = Math.min(1, (1 - k) * 2);
             hit(shot, k);
           }
