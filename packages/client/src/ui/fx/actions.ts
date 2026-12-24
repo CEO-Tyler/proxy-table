@@ -1,138 +1,12 @@
 // The action and impact effects. Each takes elements on screen; nothing here knows the game rules.
 // Cards move with `translate` and `scale`, which leave a tapped card's rotation alone.
-import { fxSound, type FxSound } from './sfx.js';
 import { terrainOf, tintOf } from './idle.js';
-
-export interface Stage {
-  /** 0 to 1; 0 is silent. */
-  volume: number;
-}
-
-export const stage: Stage = { volume: 0.7 };
-const sound = (s: FxSound): void => fxSound(s, stage.volume);
-
-interface Point {
-  x: number;
-  y: number;
-}
-
-const centre = (el: Element): Point & { w: number; h: number } => {
-  const r = el.getBoundingClientRect();
-  return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
-};
-const delta = (from: Element, to: Element, share: number): Point => {
-  const a = centre(from);
-  const b = centre(to);
-  return { x: (b.x - a.x) * share, y: (b.y - a.y) * share };
-};
-const px = (p: Point): string => `${p.x}px ${p.y}px`;
-
-export const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
-
-function run(el: Element, frames: Keyframe[], options: KeyframeAnimationOptions): Promise<void> {
-  const animation = el.animate(frames, options);
-  // A page in the background never finishes an animation: do not wait on it for ever.
-  const length = Number(options.duration ?? 0) + Number(options.delay ?? 0);
-  return Promise.race([animation.finished.then(() => undefined, () => undefined), wait(length + 120)]);
-}
-
-function layer(): HTMLElement {
-  let el = document.querySelector<HTMLElement>('body > .fxlayer');
-  if (!el) {
-    el = document.createElement('div');
-    el.className = 'fxlayer';
-    document.body.append(el);
-  }
-  return el;
-}
-
-/** One throwaway piece in the overlay, centred on a point. */
-function bit(className: string, at: Point, w: number, h = w, color?: string): HTMLElement {
-  const el = document.createElement('span');
-  el.className = 'fxbit ' + className;
-  Object.assign(el.style, { left: `${at.x - w / 2}px`, top: `${at.y - h / 2}px`, width: `${w}px`, height: `${h}px` });
-  if (color) el.style.setProperty('--tint', color);
-  layer().append(el);
-  return el;
-}
-
-async function fly(el: HTMLElement, frames: Keyframe[], options: KeyframeAnimationOptions): Promise<void> {
-  await run(el, frames, { fill: 'both', ...options });
-  el.remove();
-}
-
-/** A burst of particles thrown out from a point. */
-export function burst(at: Point, color: string, count = 14, reach = 70, size = 9): void {
-  for (let i = 0; i < count; i++) {
-    const angle = (i / count) * Math.PI * 2 + (i % 3) * 0.4;
-    const far = reach * (0.55 + ((i * 7) % 10) / 20);
-    void fly(bit('dot', at, size, size, color), [
-      { translate: '0 0', opacity: 1, scale: 1 },
-      { translate: `${Math.cos(angle) * far}px ${Math.sin(angle) * far}px`, opacity: 0, scale: 0.2 },
-    ], { duration: 520, easing: 'cubic-bezier(.2,.7,.4,1)' });
-  }
-}
-
-export function ring(at: Point, color: string, size: number, ms = 520): Promise<void> {
-  return fly(bit('ring', at, size, size, color), [{ scale: 0.2, opacity: 1 }, { scale: 1.6, opacity: 0 }], { duration: ms, easing: 'ease-out' });
-}
-
-export function shake(el: Element, strength = 8, ms = 360): Promise<void> {
-  return run(el, [0, -1, 1, -0.7, 0.7, -0.3, 0].map((f) => ({ translate: `${f * strength}px 0` })), { duration: ms });
-}
-
-export function screenShake(): void {
-  void shake(document.querySelector('main') ?? document.body, 14, 450);
-}
-
-function flashOn(el: Element, color: string, ms = 500): void {
-  const c = centre(el);
-  void fly(bit('wash', c, c.w, c.h, color), [{ opacity: 0.85 }, { opacity: 0 }], { duration: ms, easing: 'ease-out' });
-}
-
-interface LungeOptions {
-  ms?: number;
-  share?: number;
-  /** Lift above the straight line, in pixels. */
-  arc?: number;
-  /** Left behind along the way: an afterimage of this color. */
-  trail?: string;
-  /** Stay upright instead of leaning into the attack. */
-  upright?: boolean;
-  onHit?: () => void;
-}
-
-/** A card darts at a target and returns. */
-export async function lunge(card: HTMLElement, target: Element, o: LungeOptions = {}): Promise<void> {
-  const ms = o.ms ?? 460;
-  const hit = delta(card, target, o.share ?? 0.7);
-  const mid = { x: hit.x * 0.5, y: hit.y * 0.5 - (o.arc ?? 0) };
-  // A tapped card is already turned by the table's own style; this only adds a lean.
-  const lean = o.upright ? '0deg' : '6deg';
-  if (o.trail) {
-    const from = centre(card);
-    for (let i = 1; i <= 5; i++) {
-      const at = { x: from.x + (hit.x * i) / 6, y: from.y + (hit.y * i) / 6 - (o.arc ?? 0) * Math.sin((i / 6) * Math.PI) };
-      void fly(bit('ghost', at, from.w * 0.9, from.h * 0.9, o.trail), [{ opacity: 0 }, { opacity: 0.55, offset: 0.2 }, { opacity: 0 }], { duration: 380, delay: (ms * 0.45 * i) / 6 });
-    }
-  }
-  card.classList.add('fx-moving');
-  setTimeout(() => o.onHit?.(), ms * 0.55);
-  await run(card, [
-    { translate: '0 0', rotate: '0deg', scale: 1 },
-    { translate: px(mid), scale: 1.12, offset: 0.3 },
-    { translate: px(hit), rotate: lean, scale: 1.08, offset: 0.55 },
-    { translate: '0 0', rotate: '0deg', scale: 1 },
-  ], { duration: ms, easing: 'cubic-bezier(.45,.05,.35,1)' });
-  card.classList.remove('fx-moving');
-}
-
-/** A slash mark across a target. */
-function slash(target: Element, color: string, weight: number): void {
-  const c = centre(target);
-  const el = bit('slash', c, c.w * 1.3, weight, color);
-  void fly(el, [{ scale: '0 1', opacity: 1, rotate: '-35deg' }, { scale: '1 1', opacity: 1, rotate: '-35deg', offset: 0.4 }, { scale: '1.15 0.3', opacity: 0, rotate: '-35deg' }], { duration: 420, easing: 'ease-out' });
-}
+import { bit, burst, centre, delta, flashOn, fly, lunge, px, ring, run, screenShake, shake, slash, sound, wait, type Point } from './kit.js';
+export { burst, lunge, ring, screenShake, shake, stage, wait, type Stage } from './kit.js';
+export { bounce, flying } from './looks/flying.js';
+export { hasteAttack, hasteEnter } from './looks/haste.js';
+export { menace } from './looks/menace.js';
+export { reach } from './looks/reach.js';
 
 // ---- impacts --------------------------------------------------------------------------------
 
@@ -182,40 +56,6 @@ export async function flash(card: HTMLElement): Promise<void> {
   }
   void ring({ x: c.x, y: c.y + c.h * 0.4 }, '#8fd8ff', c.w * 1.8, 650);
   await run(card, [{ scale: '0.1 1.6', filter: 'brightness(4)', opacity: 0 }, { scale: '1.15 0.95', filter: 'brightness(2)', opacity: 1, offset: 0.55 }, { scale: 1, filter: 'none' }], { duration: 420, easing: 'ease-out' });
-}
-
-export async function flying(source: HTMLElement, target: Element, groundBlocker?: HTMLElement): Promise<void> {
-  if (groundBlocker) {
-    // The flyer passes overhead while the blocker leaps, meets the air and falls back.
-    void wait(200).then(() => bounce(groundBlocker, source));
-  }
-  await lunge(source, target, { ms: 850, arc: 150, share: 0.85 });
-}
-
-export async function bounce(blocker: HTMLElement, flyer: Element): Promise<void> {
-  const up = delta(blocker, flyer, 0.35);
-  const c = centre(blocker);
-  await run(blocker, [{ translate: '0 0' }, { translate: px(up) }], { duration: 220, easing: 'ease-out', fill: 'forwards' });
-  sound('clank');
-  void ring({ x: c.x + up.x, y: c.y + up.y - c.h / 2 }, '#bfe6ff', c.w * 1.3, 400);
-  await run(blocker, [{ translate: px(up) }, { translate: '0 0', offset: 0.6 }, { translate: '0 -10px', offset: 0.8 }, { translate: '0 0' }], { duration: 420, easing: 'ease-in' });
-  for (const a of blocker.getAnimations()) if (a.effect?.getTiming().fill === 'forwards') a.cancel();
-}
-
-export async function hasteEnter(card: HTMLElement): Promise<void> {
-  const c = centre(card);
-  const sick = bit('sickness', c, c.w, c.h);
-  for (let i = 0; i < 7; i++) {
-    void fly(bit('speed', { x: c.x - c.w, y: c.y - c.h / 2 + (i * c.h) / 6 }, c.w * 0.9, 4, '#ff8a2a'), [{ translate: '0 0', opacity: 0 }, { opacity: 1, offset: 0.3 }, { translate: `${c.w * 1.2}px 0`, opacity: 0 }], { duration: 360, delay: i * 30 });
-  }
-  void run(card, [{ translate: `${-c.w * 0.8}px 0`, opacity: 0.2 }, { translate: '0 0', opacity: 1 }], { duration: 300, easing: 'ease-out' });
-  await wait(280);
-  burst(c, '#ff6a1f', 18, 75, 8);
-  await fly(sick, [{ clipPath: 'inset(0 0 0 0)', filter: 'none' }, { clipPath: 'inset(0 0 100% 0)', filter: 'sepia(1) saturate(6) hue-rotate(-30deg)' }], { duration: 420 });
-}
-
-export function hasteAttack(card: HTMLElement, target: Element): Promise<void> {
-  return lunge(card, target, { ms: 520, trail: '#ff7a1f' });
 }
 
 export async function hexproof(card: HTMLElement, from: Element): Promise<void> {
@@ -270,43 +110,6 @@ export async function lifelink(damaged: Element, life: HTMLElement): Promise<voi
   await Promise.all(flights);
   void ring(to, '#8dff9a', to.h * 2);
   await run(life, [{ scale: 1, color: 'inherit' }, { scale: 1.6, color: '#8dff9a', textShadow: '0 0 14px #ffd86b', offset: 0.35 }, { scale: 1 }], { duration: 520 });
-}
-
-export async function menace(source: HTMLElement, blockers: HTMLElement[] = []): Promise<void> {
-  const c = centre(source);
-  // The slots sit toward the middle of the table, where the blockers come from.
-  const dir = c.y > window.innerHeight / 2 ? -1 : 1;
-  const slots = [-0.6, 0.6].map((dx) => bit('slot', { x: c.x + dx * c.w, y: c.y + dir * c.h * 1.05 }, c.w * 0.9, c.h * 0.9));
-  for (const slot of slots) void run(slot, [{ opacity: 0, scale: 0.7 }, { opacity: 1, scale: 1 }], { duration: 220, fill: 'forwards' });
-  await wait(450);
-  if (blockers.length === 1) {
-    const one = blockers[0]!;
-    const b = centre(one);
-    void ring(b, '#ff2e4d', b.w * 1.5, 450);
-    flashOn(one, '#ff2e4d', 450);
-    await shake(one, 9, 500);
-    await ring(b, '#ff2e4d', b.w * 1.5, 450);
-  }
-  await wait(250);
-  await Promise.all(slots.map((s) => fly(s, [{ opacity: 1 }, { opacity: 0 }], { duration: 250 })));
-}
-
-export async function reach(reacher: HTMLElement, flyer: HTMLElement): Promise<void> {
-  const a = centre(reacher);
-  const tethers = [-0.3, 0, 0.3].map((dx) => {
-    const b = centre(flyer);
-    const from = { x: a.x + dx * a.w, y: a.y - a.h / 2 };
-    const length = Math.hypot(b.x - from.x, b.y - from.y);
-    const line = bit('tether', { x: from.x + length / 2, y: from.y }, length, 4);
-    line.style.transformOrigin = '0 50%';
-    line.style.transform = `rotate(${Math.atan2(b.y - from.y, b.x - from.x)}rad)`;
-    return line;
-  });
-  await Promise.all(tethers.map((t) => run(t, [{ clipPath: 'inset(-8px 100% -8px 0)' }, { clipPath: 'inset(-8px 0 -8px 0)' }], { duration: 220, fill: 'forwards' })));
-  sound('snap');
-  for (const t of tethers) void fly(t, [{ opacity: 1 }, { opacity: 0 }], { duration: 420, delay: 150 });
-  const down = delta(flyer, reacher, 0.55);
-  await run(flyer, [{ translate: '0 0' }, { translate: px(down), offset: 0.45 }, { translate: px(down), offset: 0.7 }, { translate: '0 0' }], { duration: 800, easing: 'ease-in-out' });
 }
 
 export async function trample(source: HTMLElement, blocker: HTMLElement | null, player: HTMLElement): Promise<void> {

@@ -5,6 +5,7 @@ import type { Ui } from '../uiTypes.js';
 import { arrive, decorate, printedKeywords } from './director.js';
 import { mergeKeywords, type FxCard } from './spec.js';
 import './fx.css';
+import './looks/all.css';
 
 const NONE: FxCard = { ids: [], protection: [], land: null };
 

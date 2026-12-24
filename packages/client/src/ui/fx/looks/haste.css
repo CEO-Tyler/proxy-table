@@ -1,0 +1,5 @@
+/* Haste: an ember-lit ready border. */
+.fx-haste { box-shadow: 0 0 0 2px #ff7a1f, 0 0 12px 2px #ff4d0099; animation: fx-glow 0.9s ease-in-out infinite; }
+.fx-haste .p { bottom: 0; left: calc(12% + var(--i) * 25%); width: 5px; height: 5px; border-radius: 50%; background: #ffb347; box-shadow: 0 0 6px #ff5a00; animation: fx-rise 1.3s calc(var(--i) * -0.33s) ease-out infinite; }
+@keyframes fx-rise { from { opacity: 1; translate: 0 0; } to { opacity: 0; translate: 6px -34px; scale: 0.3; } }
+

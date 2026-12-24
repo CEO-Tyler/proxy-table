@@ -3,6 +3,7 @@ import * as act from './actions.js';
 import { decorate } from './idle.js';
 import { FX, FX_IDS, type FxCard, type FxId } from './spec.js';
 import './fx.css';
+import './looks/all.css';
 import './gallery.css';
 
 function el(tag: string, className: string, text?: string): HTMLElement {

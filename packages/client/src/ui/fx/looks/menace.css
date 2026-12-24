@@ -1,0 +1,8 @@
+/* Menace: shadow wisps and two eyes. */
+.fx-menace { box-shadow: 0 0 12px 3px #5a0f3acc, inset 0 0 16px #2b0626; }
+.fx-menace .p { top: 30%; left: calc(30% + var(--i) * 30%); width: 10%; height: 4%; border-radius: 50%; background: #ff3b52; box-shadow: 0 0 8px 2px #d10030; rotate: 18deg; animation: fx-pulse 2s ease-in-out infinite; }
+.fx-menace .p:last-child { rotate: -18deg; }
+.fx-menace::before, .fx-menace::after { content: ''; position: absolute; width: 34%; height: 26%; top: -8%; left: -8%; border-radius: 50%; background: radial-gradient(#6a1b5ecc, #6a1b5e00 70%); animation: fx-wisp 2.6s ease-in-out infinite; }
+.fx-menace::after { left: auto; right: -8%; top: auto; bottom: -8%; animation-delay: -1.3s; }
+@keyframes fx-wisp { 50% { translate: 0 -8px; scale: 1.35; opacity: 0.5; } }
+

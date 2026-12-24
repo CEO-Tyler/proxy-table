@@ -1,0 +1,9 @@
+/* Flying: wings, a hover and a deep shadow. */
+.card.has-fx-flying { animation: fx-hover 2.8s ease-in-out infinite; box-shadow: 0 20px 18px -6px #000c; }
+@keyframes fx-hover { 0%, 100% { translate: 0 -5px; } 50% { translate: 0 -10px; } }
+.fx-flying .p { top: 12%; width: 34%; height: 52%; right: 96%; background: linear-gradient(225deg, #ffffffee, #7fd0ff88 55%, #7fd0ff00); clip-path: polygon(100% 20%, 0 0, 25% 25%, 5% 38%, 36% 48%, 20% 66%, 55% 66%, 48% 92%, 100% 70%); transform-origin: 100% 45%; animation: fx-flap 1.7s ease-in-out infinite; }
+.fx-flying .p:last-child { right: auto; left: 96%; scale: -1 1; transform-origin: 100% 45%; }
+@keyframes fx-flap { 50% { rotate: 11deg; filter: brightness(1.3); } }
+.fx-flying .p:last-child { animation-name: fx-flap-right; }
+@keyframes fx-flap-right { 50% { rotate: -11deg; filter: brightness(1.3); } }
+

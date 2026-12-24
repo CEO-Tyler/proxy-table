@@ -1,6 +1,13 @@
 // The resting look of each keyword, as layers inside the card's element. All movement is in fx.css,
 // which stops it when the Motion setting is Minimal or Off.
+import * as flyingLook from './looks/flying.js';
+import * as hasteLook from './looks/haste.js';
+import * as menaceLook from './looks/menace.js';
+import * as reachLook from './looks/reach.js';
 import { FX, type FxCard, type FxId } from './spec.js';
+
+/** The looks drawn by their own markup. */
+const DRAWN: Partial<Record<FxId, { markup: string; behind: boolean }>> = { flying: flyingLook, haste: hasteLook, menace: menaceLook, reach: reachLook };
 
 /** More than this many animated looks on one card hides the art; the rest show as icons only. */
 export const MAX_LOOKS = 2;
@@ -37,6 +44,8 @@ export function decorate(card: HTMLElement, fx: FxCard, colors: readonly string[
   const key = fx.ids.join(' ') + '|' + fx.protection.join(' ') + '|' + (fx.land ?? '') + '|' + colors.join('');
   if (card.dataset.fx === key || (card.dataset.fx === undefined && fx.ids.length === 0)) return;
   card.querySelector(':scope > .kwfx')?.remove();
+  card.querySelector(':scope > .kwfx.behind')?.remove();
+  card.querySelector(':scope > .kwfx')?.remove();
   card.querySelector(':scope > .kwicons')?.remove();
   for (const id of card.className.split(' ')) if (id.startsWith('has-fx-')) card.classList.remove(id);
   if (fx.ids.length === 0) {
@@ -45,6 +54,7 @@ export function decorate(card: HTMLElement, fx: FxCard, colors: readonly string[
   }
   card.dataset.fx = key;
   const box = span('kwfx');
+  const back = span('kwfx behind');
   const icons = span('kwicons');
   // Flash has no resting look.
   const looks = fx.ids.filter((id) => id !== 'flash');
@@ -58,7 +68,9 @@ export function decorate(card: HTMLElement, fx: FxCard, colors: readonly string[
     if (id === 'protection') layer.style.setProperty?.('--tint', tintOf(fx.protection[0]));
     if (id === 'intimidate') layer.style.setProperty?.('--tint', tintOf(colors[0]));
     if (id === 'landwalk') layer.style.setProperty?.('--tint', terrainOf(fx.land));
-    box.append(layer);
+    const drawn = DRAWN[id];
+    if (drawn?.markup) layer.innerHTML = drawn.markup;
+    (drawn?.behind ? back : box).append(layer);
     card.classList.add('has-fx-' + id);
   }
   for (const id of fx.ids) {
@@ -67,5 +79,5 @@ export function decorate(card: HTMLElement, fx: FxCard, colors: readonly string[
     icon.title = FX[id].name;
     icons.append(icon);
   }
-  card.append(box, icons);
+  card.append(back, box, icons);
 }
