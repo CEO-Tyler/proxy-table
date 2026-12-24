@@ -45,10 +45,11 @@
 .st-emote { width: 66%; aspect-ratio: 1; }
 .st-back { width: 56%; aspect-ratio: 5 / 7; border-radius: 10px; background-size: 100% 100%; box-shadow: 0 8px 22px #000a; }
 .st-sound { font-size: 72px; }
-.st-mock { width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: space-between; padding: 8px; font-family: var(--pt-font); color: var(--pt-text); text-align: left; }
+.st-mock { width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: space-between; padding: 8px; font-family: var(--pt-font); color: var(--pt-text); text-align: left; position: relative; }
+.st-mock > :not(.pts) { position: relative; }
 .st-mock-bar { background: var(--pt-surface); border: 1px solid var(--pt-border); border-radius: var(--pt-radius); padding: 4px 8px; font-weight: 700; }
 .st-mock-cards { display: flex; gap: 6px; justify-content: center; }
-.st-mock-card { width: 26%; aspect-ratio: 5 / 7; border-radius: var(--pt-radius-sm); background: var(--pt-surface-3); border: 2px solid var(--pt-accent-2); }
+.st-mock-card { width: 17%; aspect-ratio: 5 / 7; border-radius: var(--pt-radius-sm); background: var(--pt-surface-3); border: 2px solid var(--pt-accent-2); }
 .st-mock-buttons { display: flex; gap: 6px; }
 .st-mock-button { flex: 1; text-align: center; padding: 5px; border-radius: var(--pt-radius-sm); background: var(--pt-surface-2); border: 1px solid var(--pt-border); font-size: 11px; }
 .st-mock-button.primary { background: var(--pt-accent); color: var(--pt-accent-ink); font-weight: 700; }

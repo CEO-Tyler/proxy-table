@@ -1,10 +1,12 @@
-// The UI themes: each rewrites the app's colours and paints a backdrop, from crayon scribbles to a
-// moving scene. All are dark, because parts of the app assume light text.
-import { panelTexture, textureOf, type Emblem, type Material } from '../store/content/themeSkin.js';
+// The UI themes. Each is one of forty places (worlds/places.ts), drawn in the style its rarity earns,
+// from crayon on sugar paper to a painting that moves, with the colours the whole app takes from it.
+// All are dark, because parts of the app assume light text.
 import type { Rarity } from '../cosmetics/types.js';
-import { R } from './icon.js';
 import { QUALITY } from './names.js';
 import { SLOTS_OF_ONE_TYPE, type SetTheme, type Slot } from './spec.js';
+import { H, W } from './worlds/kit.js';
+import { PLACES } from './worlds/places.js';
+import { draw, mix, motes, pieces, Scene, type Piece, type Style } from './worlds/scene.js';
 
 export interface Theme {
   id: string;
@@ -12,126 +14,145 @@ export interface Theme {
   rarity: Rarity;
   blurb: string;
   flavour: SetTheme;
+  /** 0 common .. 5 super epic legendary: how finely it is drawn, and how the app is dressed. */
+  tier: number;
   tokens: Record<string, string>;
-  /** A CSS background painted behind the whole app. */
-  backdrop: string;
+  /** Which of the theme's ten places, and the hour. */
+  place: number;
+  when: number;
 }
 
-const hsl = (h: number, s: number, l: number): string => `hsl(${h} ${s}% ${l}%)`;
-
-/** Hue of the surfaces, saturation, and the two accents; ten a theme. */
-type Paint = readonly [number, number, string, string];
-const PAINTS: Record<SetTheme, readonly Paint[]> = {
-  hoops: [[26, 45, '#ff8a2a', '#f5d27a'], [213, 60, '#3fa9ff', '#ff6a3d'], [270, 50, '#ffc93c', '#b77bff'], [355, 35, '#ff3b47', '#ffffff'], [145, 45, '#3ddc84', '#e8d9a0'], [232, 30, '#8f9bff', '#56d4ff'], [42, 40, '#ffd35a', '#fff0b8'], [220, 8, '#f5f5f5', '#ffb020'], [320, 45, '#ff66c4', '#56d4ff'], [190, 50, '#2ee6d6', '#ffd23f']],
-  scrolls: [[30, 30, '#d8b45a', '#8fc0e8'], [215, 30, '#e8c15a', '#c8102e'], [200, 50, '#7ad0ff', '#e8f4ff'], [20, 35, '#ffb04a', '#8fc77a'], [35, 45, '#c9a227', '#7a9a8a'], [205, 40, '#a8e0ff', '#a86cff'], [100, 25, '#a5d65a', '#ffd45e'], [180, 45, '#5ee7d0', '#c9a227'], [340, 30, '#ff6a5a', '#ffd27a'], [260, 35, '#c8b0ff', '#ffd23f']],
-  usa: [[220, 55, '#ff4a5a', '#ffffff'], [240, 35, '#ffd23f', '#ff7a2a'], [18, 45, '#ff8a4a', '#8fd0ff'], [8, 30, '#f2d9a8', '#4a9dff'], [205, 45, '#a8e8ff', '#ffffff'], [130, 30, '#8fe06a', '#ffcf3d'], [222, 40, '#e8c15a', '#c41e32'], [285, 40, '#c07bff', '#3ddc84'], [330, 40, '#ff3db8', '#ffd23f'], [225, 30, '#f4f6ff', '#e3233b']],
-  magic: [[215, 35, '#8fd0ff', '#f8e7a0'], [285, 40, '#c07bff', '#4fd66a'], [205, 60, '#3fa9ff', '#7affe0'], [8, 45, '#ff5a3a', '#ffb04a'], [125, 35, '#4fd66a', '#c8f08a'], [45, 30, '#f8e7a0', '#ffffff'], [160, 20, '#a8ff6a', '#d8d0c0'], [175, 45, '#2ee6d6', '#ff8a4a'], [255, 45, '#ff6ad0', '#ffd35a'], [250, 50, '#9d8bff', '#5ee7ff']],
-};
-const LOOKS: Record<SetTheme, { materials: readonly Material[]; emblems: readonly Emblem[]; font: string }> = {
-  hoops: { materials: ['planks', 'leather', 'mesh', 'asphalt', 'stripes'], emblems: ['ball', 'crown', 'flame', 'star', 'ball'], font: "'Bahnschrift', 'Arial Narrow', system-ui, sans-serif" },
-  scrolls: { materials: ['stone', 'knotwork', 'scales', 'ice', 'parchment'], emblems: ['dragon', 'helm', 'peak', 'moon', 'gear'], font: "Georgia, 'Times New Roman', serif" },
-  usa: { materials: ['stripes', 'stars', 'planks', 'metal', 'parchment'], emblems: ['eagle', 'bell', 'star', 'peak', 'flame'], font: "'Bahnschrift', 'Arial Narrow', system-ui, sans-serif" },
-  magic: { materials: ['arcane', 'parchment', 'waves', 'leaves', 'circuit'], emblems: ['crystal', 'skull', 'moon', 'leaf', 'flame'], font: "Georgia, 'Times New Roman', serif" },
-};
-/** Little shapes in a -10..10 box that each theme scatters about. */
-const SHAPES: Record<SetTheme, readonly string[]> = {
-  hoops: ['M-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M-9 0H9M0 -9V9', 'M-8 -10H8L5 8H-5zM-5 8V10H5V8'],
-  scrolls: ['M0 -10L4 -2L10 0L3 2L0 10L-3 2L-10 0L-4 -2z', 'M-8 6C-8 -10 8 -10 8 6L3 2H-3zM-8 -2L-10 -10M8 -2L10 -10'],
-  usa: ['M0 -10L2.9 -3.2L10 -3L4.4 2L6.2 9L0 5L-6.2 9L-4.4 2L-10 -3L-2.9 -3.2z', 'M-6 -8H6L8 6H-8zM0 6V10'],
-  magic: ['M0 -10L7 0L0 10L-7 0z', 'M-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M0 -9L8 5H-8z'],
+const NAMES: Record<SetTheme, readonly string[]> = {
+  hoops: ['Blacktop', 'Locker Room', 'Hardwood', 'Rucker Park', 'Courtside', 'Jumbotron', 'Draft Night', 'Buzzer Beater', 'Parquet', 'Finals'],
+  scrolls: ['Whiterun', 'Solitude', 'Windhelm', 'Riften', 'Markarth', 'Winterhold', 'Riverwood', 'Blackreach', 'Vivec', 'Sovngarde'],
+  usa: ['Texas', 'New York', 'Grand Canyon', 'Route 66', 'Alaska', 'Yellowstone', 'Philadelphia', 'New Orleans', 'Vegas', 'Capitol Hill'],
+  magic: ['Academy', 'Swamp', 'Island', 'Mountain', 'Forest', 'Plains', 'Phyrexia', 'Zendikar', 'Ravnica', 'The Void'],
 };
 
-const url = (w: number, h: number, body: string): string => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice">${body}</svg>`)}")`;
-const soft = (color: string, percent: number): string => `color-mix(in srgb, ${color} ${percent}%, transparent)`;
-
-/** The scattered shapes, placed the same way every time for one seed. */
-function scatter(shape: string, count: number, w: number, h: number, seed: number, style: string, size: number): string {
-  return Array.from({ length: count }, (_, i) => `<path d="${shape}" transform="translate(${Math.round(R(seed + i) * w)} ${Math.round(R(seed + i + 90) * h)}) rotate(${Math.round(R(seed + i + 180) * 360)}) scale(${(size * (0.6 + R(seed + i + 270))).toFixed(2)})" ${style}/>`).join('');
-}
-
-function backdrop(slot: Slot, i: number, accent: string, second: string): string {
-  const theme = slot.theme.id;
-  const shapes = SHAPES[theme];
-  const shape = shapes[i % 2]!;
-  const other = shapes[(i + 1) % 2]!;
-  const look = LOOKS[theme];
-  const style = { material: look.materials[i % 5]!, emblem: look.emblems[(i + slot.tier) % 5]! };
-  const seed = i * 23 + slot.tier * 57 + theme.length;
-  const stroke = (color: string, width: number, opacity: number): string => `fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" opacity="${opacity}"`;
-  switch (slot.tier) {
-    case 0: {
-      const wobble = `<filter id="w"><feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="2" seed="${seed % 40}" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="14"/></filter>`;
-      const scribbles = Array.from({ length: 7 }, (_, n) => `M${20 + ((n * 97 + seed) % 300)} ${30 + ((n * 61 + seed) % 260)}q20 -26 34 0t34 0t30 -6`).join('');
-      return url(380, 340, `${wobble}<g filter="url(#w)">${scatter(shape, 6, 380, 340, seed, stroke(accent, 1.6, 0.55), 2.4)}${scatter(other, 4, 380, 340, seed + 7, stroke(second, 1.6, 0.5), 2)}<path d="${scribbles}" ${stroke(second, 4, 0.25)}/></g>`);
-    }
-    case 1: {
-      const rules = Array.from({ length: 12 }, (_, n) => `M0 ${n * 30 + 15}H360`).join('');
-      return `${url(360, 360, `${scatter(shape, 7, 360, 360, seed, stroke('#cfe0ff', 1, 0.4), 1.8)}${scatter(other, 5, 360, 360, seed + 3, stroke(accent, 0.8, 0.5), 1.4)}<path d="${rules}" ${stroke('#6a8ac8', 1, 0.3)}/><path d="M34 0V360" ${stroke('#e2707a', 1.4, 0.35)}/>`)}`;
-    }
-    case 2:
-      return `${textureOf(style, accent, second)}, radial-gradient(ellipse at 15% 0%, ${soft(accent, 24)}, transparent 55%), radial-gradient(ellipse at 90% 100%, ${soft(second, 22)}, transparent 55%)`;
-    case 3: {
-      const px = 8;
-      const blocks = Array.from({ length: 90 }, (_, n) => `<rect x="${Math.floor(R(seed + n) * 50) * px}" y="${Math.floor(R(seed + n + 99) * 34) * px}" width="${px}" height="${px}" fill="${n % 3 ? accent : second}" opacity="${n % 5 ? 0.35 : 0.8}"/>`).join('');
-      const hills = Array.from({ length: 50 }, (_, n) => `<rect x="${n * px}" y="${270 - Math.floor(R(seed + n + 5) * 9) * px}" width="${px}" height="200" fill="${accent}" opacity="0.14"/>`).join('');
-      return `${url(400, 340, `<g shape-rendering="crispEdges">${blocks}${hills}</g>`)}, repeating-linear-gradient(0deg, ${soft(accent, 6)} 0 2px, transparent 2px 6px), linear-gradient(${soft(second, 18)}, transparent 70%)`;
-    }
-    case 4:
-      return `${textureOf(style, accent, second)}, repeating-conic-gradient(from ${i * 11}deg at 50% -12%, ${soft(accent, 13)} 0deg 5deg, transparent 5deg 15deg), radial-gradient(ellipse at 12% 8%, ${soft(accent, 40)}, transparent 45%), radial-gradient(ellipse at 90% 92%, ${soft(second, 40)}, transparent 48%), radial-gradient(ellipse at 50% 45%, transparent 50%, rgb(0 0 0 / 55%))`;
-    default: {
-      // Moving: turning rays, a pulsing horizon, shapes and sparks rising.
-      const rays = Array.from({ length: 18 }, (_, n) => `<path d="M800 120L760 1300L840 1300z" fill="${n % 2 ? accent : second}" opacity="0.1" transform="rotate(${n * 20} 800 120)"/>`).join('');
-      const turning = `<g>${rays}<animateTransform attributeName="transform" type="rotate" from="0 800 120" to="360 800 120" dur="80s" repeatCount="indefinite"/></g>`;
-      const rising = Array.from({ length: 34 }, (_, n) => {
-        const x = Math.round(R(seed + n) * 1600);
-        const time = (9 + R(seed + n + 40) * 14).toFixed(1);
-        return `<g transform="translate(${x} 1000)"><path d="${n % 2 ? shape : other}" fill="${n % 3 ? accent : second}" opacity="0.55" transform="scale(${(0.6 + R(seed + n + 70) * 2.2).toFixed(2)})"/><animateTransform attributeName="transform" type="translate" from="${x} 960" to="${x + Math.round((R(seed + n + 9) - 0.5) * 240)} -60" dur="${time}s" begin="-${(R(seed + n + 11) * 20).toFixed(1)}s" repeatCount="indefinite"/></g>`;
-      }).join('');
-      const land = Array.from({ length: 26 }, (_, n) => {
-        const h = 60 + R(seed + n + 30) * 190;
-        const x = n * 64;
-        return theme === 'scrolls' ? `M${x - 60} 900L${x + 32} ${900 - h}L${x + 124} 900z` : theme === 'magic' ? `M${x} 900L${x + 16} ${900 - h}L${x + 30} ${860 - h}L${x + 44} ${900 - h}L${x + 60} 900z` : `M${x} 900V${900 - h}H${x + 52}V900z`;
-      }).join('');
-      const horizon = `<radialGradient id="h" cx="50%" cy="100%" r="65%"><stop offset="0" stop-color="${accent}" stop-opacity="0.75"/><stop offset="1" stop-color="${accent}" stop-opacity="0"/></radialGradient><rect width="1600" height="900" fill="url(#h)"><animate attributeName="opacity" values="0.55;1;0.55" dur="5s" repeatCount="indefinite"/></rect>`;
-      return `${url(1600, 900, `${turning}${horizon}<path d="${land}" fill="#000000" opacity="0.62"/><path d="${land}" fill="none" stroke="${second}" stroke-width="2" opacity="0.5"/>${rising}`).replace('")', '")')} center / cover no-repeat, ${textureOf(style, accent, second)}, radial-gradient(ellipse at 50% 0%, ${soft(second, 36)}, transparent 55%)`;
-    }
-  }
-}
+/** The five places a theme shows off at the top tier; the other five are its legendaries. */
+const FLAGSHIPS: Record<SetTheme, readonly number[]> = { hoops: [9, 0, 5, 2, 7], scrolls: [0, 9, 5, 7, 2], usa: [9, 1, 2, 8, 4], magic: [9, 0, 3, 7, 2] };
 
 const ADJECTIVES: readonly (readonly string[])[] = [['Crayon', 'Scribbled', 'Finger-Painted'], ['Notebook', 'Sketched'], ['Studio'], ['Arcade'], ['Golden'], ['Living']];
+const HOURS = ['', ' by Night', ' at Dawn'];
+
+/** The place and hour a slot gets. */
+function where(slot: Slot): [number, number] {
+  const flagships = FLAGSHIPS[slot.theme.id];
+  if (slot.tier === 5) return [flagships[slot.n % 5]!, 0];
+  if (slot.tier === 4) return [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter((i) => !flagships.includes(i))[slot.n % 5]!, 0];
+  // Commons and uncommons go round the ten again at other hours.
+  if (slot.tier < 2) return [(slot.n + slot.tier * 5) % 10, Math.floor(slot.n / 10)];
+  return [slot.n % 10, 0];
+}
+
+const skies = new Map<string, Scene['sky']>();
+function skyOf(theme: SetTheme, place: number, when: number): Scene['sky'] {
+  const key = `${theme}${place}.${when}`;
+  let sky = skies.get(key);
+  if (!sky) {
+    const scene = new Scene(W, H);
+    PLACES[theme][place]!.build(scene, when);
+    skies.set(key, (sky = scene.sky));
+  }
+  return sky;
+}
+
+const FONTS: Record<SetTheme, string> = {
+  hoops: "'Bahnschrift', 'Arial Narrow', system-ui, sans-serif",
+  scrolls: "'Palatino Linotype', 'Book Antiqua', Georgia, serif",
+  usa: "'Franklin Gothic Medium', 'Bahnschrift', system-ui, sans-serif",
+  magic: "Cambria, Georgia, 'Times New Roman', serif",
+};
+const fontOf = (theme: SetTheme, tier: number): string =>
+  tier === 0 ? "'Comic Sans MS', 'Comic Neue', cursive"
+  : tier === 1 ? "'Segoe Print', 'Ink Free', cursive"
+  : tier === 3 ? "'Cascadia Mono', Consolas, 'Courier New', monospace"
+  : tier === 2 ? "'Segoe UI', system-ui, sans-serif"
+  : FONTS[theme];
+
+/** Small repeating marks for the panels: paper, ruled lines, weave, pixels, brushed metal, glass. */
+const tile = (w: number, h: number, body: string): string => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">${body}</svg>`)}")`;
+const textureOf = (tier: number, accent: string): string =>
+  [
+    tile(60, 40, `<path d="M4 20q10 -14 18 0t18 0t18 -4" fill="none" stroke="${accent}" stroke-width="3" opacity="0.12" stroke-linecap="round"/>`),
+    tile(22, 22, `<path d="M0 21.5H22M21.5 0V22" stroke="#8fb4ff" opacity="0.14"/>`),
+    tile(14, 14, `<path d="M0 14L14 0" stroke="${accent}" opacity="0.08"/>`),
+    tile(8, 8, `<path fill="${accent}" opacity="0.1" d="M0 0h4v4H0zM4 4h4v4H4z"/>`),
+    'linear-gradient(115deg, rgb(255 255 255 / 9%) 0%, transparent 28%, rgb(255 255 255 / 4%) 52%, transparent 74%, rgb(0 0 0 / 22%) 100%)',
+    'linear-gradient(115deg, rgb(255 255 255 / 12%) 0%, transparent 30%, rgb(255 255 255 / 5%) 60%, transparent 100%)',
+  ][tier]!;
+
+/** Dark ink on a light accent, white on a deep one. */
+function inkOn(color: string): string {
+  const v = parseInt(color.slice(1), 16);
+  return 0.299 * (v >> 16) + 0.587 * ((v >> 8) & 255) + 0.114 * (v & 255) > 135 ? '#15100a' : '#ffffff';
+}
+
+function tokensOf(slot: Slot, place: number, when: number): Record<string, string> {
+  const { accent, second } = PLACES[slot.theme.id][place]!;
+  const [top, middle] = skyOf(slot.theme.id, place, when);
+  const base = (share: number): string => mix(mix(middle, accent, 0.08), '#090a12', share);
+  const text = mix('#f7f8fc', accent, 0.05);
+  const radius = [6, 4, 10, 0, 9, 14][slot.tier]!;
+  // The last two digits of a colour are how solid it is, so the scene shows through the panels.
+  return {
+    '--pt-bg': mix(top, '#06070c', 0.55),
+    '--pt-felt': `${base(0.55)}5c`,
+    '--pt-surface': `${base(0.7)}d6`,
+    '--pt-surface-2': `${base(0.56)}e0`,
+    '--pt-surface-3': `${base(0.38)}ee`,
+    '--pt-border': mix(accent, base(0.6), 0.62),
+    '--pt-text': text,
+    '--pt-text-dim': mix(text, middle, 0.3),
+    '--pt-accent': accent,
+    '--pt-accent-2': second,
+    '--pt-accent-ink': inkOn(accent),
+    '--pt-radius': `${radius}px`,
+    '--pt-radius-sm': `${Math.round(radius * 0.6)}px`,
+    '--pt-font': fontOf(slot.theme.id, slot.tier),
+    '--pt-texture': textureOf(slot.tier, accent),
+  };
+}
 
 export const THEMES: readonly Theme[] = SLOTS_OF_ONE_TYPE.map((slot) => {
-  const i = slot.n % 10;
-  const [h, s, accent, second] = PAINTS[slot.theme.id][(i + slot.tier * 3 + Math.floor(slot.n / 10)) % 10]!;
-  const look = LOOKS[slot.theme.id];
+  const [place, when] = where(slot);
   const words = ADJECTIVES[slot.tier]!;
-  const l = 7;
-  const radius = [16, 4, 8, 0, 10, 14][slot.tier]!;
-  const style = { material: look.materials[i % 5]!, emblem: look.emblems[i % 5]! };
-  const font = slot.tier === 0 ? "'Comic Sans MS', 'Comic Neue', cursive" : slot.tier === 1 ? "'Segoe Print', 'Comic Sans MS', cursive" : slot.tier === 3 ? "'Cascadia Code', Consolas, monospace" : look.font;
   return {
     id: `theme-${slot.theme.id}-${slot.tier}-${slot.n}`,
-    name: `${words[Math.floor(slot.n / 10) % words.length]} ${slot.theme.places[i]}`,
+    name: `${words[slot.n % words.length]!} ${NAMES[slot.theme.id][place]!}${HOURS[when]}`,
     rarity: slot.rarity,
     blurb: QUALITY[slot.tier]!,
     flavour: slot.theme.id,
-    backdrop: backdrop(slot, slot.n, accent, second),
-    tokens: {
-      '--pt-bg': hsl(h, s, l),
-      '--pt-felt': hsl(h, s, l + 3),
-      '--pt-surface': hsl(h, s, l + 6),
-      '--pt-surface-2': hsl(h, s, l + 11),
-      '--pt-surface-3': hsl(h, s, l + 16),
-      '--pt-border': slot.tier >= 4 ? soft(accent, 55) : hsl(h, s, l + 24),
-      '--pt-text': hsl(h, Math.min(s, 40), 94),
-      '--pt-text-dim': hsl(h, Math.min(s, 28), 70),
-      '--pt-accent': accent,
-      '--pt-accent-2': second,
-      '--pt-accent-ink': hsl(h, s, 6),
-      '--pt-radius': `${radius}px`,
-      '--pt-radius-sm': `${Math.round(radius * 0.65)}px`,
-      '--pt-font': font,
-      '--pt-texture': panelTexture(style, accent, second),
-    },
+    tier: slot.tier,
+    place,
+    when,
+    tokens: tokensOf(slot, place, when),
   };
+});
+
+const dataUrl = (svg: string): string => `data:image/svg+xml,${encodeURIComponent(svg)}`;
+
+function sceneOf(theme: Theme): Scene {
+  const scene = new Scene(W, H);
+  PLACES[theme.flavour][theme.place]!.build(scene, theme.when);
+  return scene;
+}
+
+/** Drawn when first asked for (there are too many to draw beforehand), then kept. */
+function once<T>(make: (theme: Theme) => T): (theme: Theme) => T {
+  const made = new Map<string, T>();
+  return (theme) => {
+    if (!made.has(theme.id)) made.set(theme.id, make(theme));
+    return made.get(theme.id)!;
+  };
+}
+
+/** The theme's picture, standing still. */
+export const themePicture = once((theme) => dataUrl(draw(sceneOf(theme), theme.tier as Style, theme.place * 17 + theme.when + 3)));
+
+/** The top tier's picture in moving pieces, or nothing for the themes that stand still. */
+export const themePieces = once((theme): (Omit<Piece, 'svg'> & { src: string })[] | undefined => {
+  if (theme.tier < 5) return undefined;
+  const scene = sceneOf(theme);
+  return [...pieces(scene), motes(scene)].map(({ svg, ...rest }) => ({ ...rest, src: dataUrl(svg) }));
 });

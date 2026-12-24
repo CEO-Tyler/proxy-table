@@ -7,6 +7,7 @@ import { BACKS } from './content/backs.js';
 import { EMOTES } from './content/emotes.js';
 import { SOUNDS } from './content/sounds.js';
 import { THEMES } from './content/themes.js';
+import { mountScene } from './themeStage.js';
 import type { StoreItem } from './types.js';
 
 export interface Preview {
@@ -174,10 +175,10 @@ export function preview(item: StoreItem, width = 190, height = 210): Preview {
     const theme = THEMES.find((t) => t.id === item.id)!;
     const mock = node('st-mock');
     for (const [key, value] of Object.entries(theme.tokens)) mock.style.setProperty(key, value);
-    mock.style.background = `${theme.backdrop}, var(--pt-bg)`;
+    mountScene(mock, theme);
     const bar = node('st-mock-bar', theme.name);
-    bar.style.backgroundImage = `linear-gradient(180deg, color-mix(in srgb, var(--pt-accent) 18%, transparent), transparent), var(--pt-texture)`;
-    bar.style.borderBottom = '2px solid var(--pt-accent)';
+    bar.style.backgroundImage = 'var(--pt-texture)';
+    bar.style.borderTop = '3px solid var(--pt-accent)';
     const cards = node('st-mock-cards');
     cards.append(node('st-mock-card'), node('st-mock-card'), node('st-mock-card'));
     const buttons = node('st-mock-buttons');
