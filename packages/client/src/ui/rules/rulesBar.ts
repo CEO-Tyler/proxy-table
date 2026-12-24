@@ -5,6 +5,7 @@
 // is greyed out, so a click is never lost to a redraw.
 import { STEPS } from '@proxytable/rules';
 import type { Step } from '@proxytable/rules';
+import { askConfirm } from '../confirm.js';
 import { h, setChildren, setText } from '../dom.js';
 import { openMenu } from '../menus.js';
 import { openSettings } from '../settingsDialog.js';
@@ -126,7 +127,9 @@ export class RulesBar {
         hint: 'Leave this game (you lose)',
         disabled: cannotConcede,
         action: () => {
-          if (window.confirm('Concede this game? You lose and the others play on.')) void rules.act({ t: 'concede' });
+          askConfirm('Concede this game? You lose and the others play on.', 'Concede', () => {
+            if (rules.view?.result === null) void rules.act({ t: 'concede' });
+          });
         },
       },
     ]);

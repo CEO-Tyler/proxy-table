@@ -154,6 +154,16 @@ describe('the rules table', () => {
     expect(t.sent.at(-1)).toEqual({ t: 'die', sides: 20 });
     t.root.button('More ▾').click();
     t.menuItem('Concede').click();
+    const asked = (): FakeElement => body().find('confirm box', (el) => el.className === 'pt-confirm-backdrop');
+    expect(t.sent).toHaveLength(1); // only the die: nothing before the answer
+    asked().button('Cancel').click();
+    expect(t.sent).toHaveLength(1);
+    t.root.button('More ▾').click();
+    t.menuItem('Concede').click();
+    // The table's keys are off while the question is open: Space must not pass priority behind it.
+    fireOnDocument('keydown', { key: ' ', target: asElement(new FakeElement('div')), preventDefault() {} });
+    expect(t.sent).toHaveLength(1);
+    asked().button('Concede').click();
     expect(t.sent.at(-1)).toEqual({ t: 'rules', action: { t: 'concede' }, v: 5 });
     const gone = open(seatView({ ...playable, players: [rulesPlayer(0, { stops: STOPS, status: 'left' }), rulesPlayer(1)] }));
     gone.root.button('More ▾').click();

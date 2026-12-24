@@ -3,6 +3,7 @@
 // They float without a backdrop so cards can still be dragged from them onto the table.
 import { LIMITS, type CardView, type ClientMsg, type PublicZone, type Zone } from '@proxytable/shared';
 import type { CardIndex, IndexCard } from '../data/cardIndex.js';
+import { isConfirmOpen } from './confirm.js';
 import { h, setChildren, setText } from './dom.js';
 import { isMenuOpen } from './menus.js';
 import { isSettingsOpen } from './settingsDialog.js';
@@ -132,8 +133,8 @@ export class Overlays {
   /** Escape closes the top-most panel: the token picker, then a pile viewer, then the look panel. */
   private readonly onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
-    // A menu or the Settings window closes itself on Escape; one key press closes one thing.
-    if (isMenuOpen() || isSettingsOpen()) return;
+    // A menu, the Settings window or a question closes itself on Escape; one key press closes one thing.
+    if (isMenuOpen() || isSettingsOpen() || isConfirmOpen()) return;
     if (this.tokensOpen) this.tokensOpen = false;
     else if (this.pile) this.pile = null;
     else if (!this.lookEl.hidden) return this.closeLook();

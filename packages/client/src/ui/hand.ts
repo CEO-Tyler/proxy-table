@@ -1,6 +1,7 @@
 // The viewer's hand: a fanned row of cards glowing by castability, with mulligan and draw controls.
 // Each card sits in a slot that narrows as the hand grows, so the row never gets wider or taller
 // than its strip. The bar is built once and updated in place, so a click is never lost to a redraw.
+import { askConfirm } from './confirm.js';
 import { h, setChildren, setText } from './dom.js';
 import type { Ui } from './uiTypes.js';
 import { viewerOf } from './viewModel.js';
@@ -33,7 +34,7 @@ export class Hand {
       type: 'button',
       title: 'London mulligan: shuffle your hand away, draw 7, then put one card per mulligan on the bottom',
       onclick: () => {
-        if (window.confirm('Mulligan: shuffle your hand into your library and draw 7?')) this.ui().send({ t: 'mulligan' });
+        askConfirm('Mulligan: shuffle your hand into your library and draw 7?', 'Mulligan', () => this.ui().send({ t: 'mulligan' }));
       },
     });
     this.reveal = h(

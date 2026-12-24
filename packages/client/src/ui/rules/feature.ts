@@ -8,6 +8,7 @@ import { cardInfo, pileOf } from '../cards.js';
 import { cardSize } from '../cardSize.js';
 import { h } from '../dom.js';
 import { buildPreview, placePreview, previewSize } from '../hoverZoom.js';
+import { isConfirmOpen } from '../confirm.js';
 import { isMenuOpen, openMenu } from '../menus.js';
 import { isSettingsOpen } from '../settingsDialog.js';
 import { registerTableFeature, type TableParts } from '../tableFeatures.js';
@@ -225,8 +226,8 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
   const onKey = (e: KeyboardEvent): void => {
     const s = shortcutFor(e);
     if (!s) return;
-    // A menu, the fix window and Settings take their own keys (Escape closes them).
-    if (isMenuOpen() || isFixPanelOpen() || isSettingsOpen()) return;
+    // A menu, the fix window, Settings and a yes/no question take their own keys (Escape closes them).
+    if (isMenuOpen() || isFixPanelOpen() || isSettingsOpen() || isConfirmOpen()) return;
     if (isShortcutSheetOpen()) {
       if (s.do === 'back' || s.do === 'help') {
         closeShortcutSheet();
