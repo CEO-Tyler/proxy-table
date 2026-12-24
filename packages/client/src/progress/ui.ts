@@ -1,0 +1,273 @@
+// The pieces of the progress screens: XP bar, level-up party, receipt, drafts, chests and the board.
+import '../store/store.css';
+import './progress.css';
+import { TIERS, tierOf } from '../cosmetics/rarity.js';
+import { playSound } from '../store/audio.js';
+import { drawChest } from '../store/chests/art.js';
+import { openOverlay } from '../store/chests/opening.js';
+import { CHESTS, type Chest } from '../store/chests/types.js';
+import { templateOf, textOf } from './challenges.js';
+import { costOf, dividers, dividerStep } from './levels.js';
+import { BOARD_LEVEL, onProgress, pickDraft, progress, refreshChallenge, refreshesLeft, takeChest, type LevelUp, type Receipt } from './state.js';
+
+export const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
+  const el = document.createElement(tag);
+  el.className = className;
+  if (text) el.textContent = text;
+  return el;
+};
+export const button = (className: string, text: string, onClick: () => void): HTMLButtonElement => {
+  const el = make('button', className, text);
+  el.type = 'button';
+  el.addEventListener('click', onClick);
+  return el;
+};
+const n = (x: number): string => x.toLocaleString('en-US');
+const chestOf = (id: string): Chest => CHESTS.find((c) => c.id === id)!;
+
+/** Level, counter and bar. It keeps itself up to date while it is on the page. */
+export function xpBar(): HTMLElement {
+  const root = make('div', 'pg-xp');
+  const level = make('div', 'pg-level');
+  const track = make('div', 'pg-track');
+  const fill = make('div', 'pg-fill');
+  const marks = make('div', 'pg-marks');
+  const counter = make('div', 'pg-counter');
+  const note = make('div', 'pg-note');
+  track.append(fill, marks, counter);
+  const right = make('div', 'pg-xp-right');
+  right.append(track, note);
+  root.append(level, right);
+
+  let shown = progress().level;
+  const draw = (): void => {
+    const p = progress();
+    const needed = costOf(p.level + 1);
+    level.replaceChildren(make('small', '', 'LEVEL'), make('b', '', n(p.level)));
+    counter.textContent = `${n(p.xp)} / ${n(needed)} XP`;
+    note.textContent = `${n(needed - p.xp)} to level ${n(p.level + 1)} · a mark every ${n(dividerStep(needed))} XP${p.streak > 1 ? ` · ${p.streak} win streak: ${p.streak}x XP` : ''}`;
+    marks.replaceChildren(
+      ...dividers(needed).map((at) => {
+        const mark = make('i');
+        mark.style.left = `${at * 100}%`;
+        return mark;
+      }),
+    );
+    if (p.level !== shown) {
+      // Start the new level's bar from empty rather than sliding back down.
+      fill.style.transition = 'none';
+      fill.style.width = '0%';
+      void fill.offsetWidth;
+      fill.style.transition = '';
+      shown = p.level;
+      level.classList.remove('pop');
+      void level.offsetWidth;
+      level.classList.add('pop');
+    }
+    fill.style.width = `${(p.xp / needed) * 100}%`;
+    track.classList.remove('bump');
+    void track.offsetWidth;
+    track.classList.add('bump');
+  };
+  draw();
+  const off = onProgress(() => {
+    if (!root.isConnected && root.dataset.seen) return off();
+    if (root.isConnected) root.dataset.seen = '1';
+    draw();
+  });
+  return root;
+}
+
+/** Confetti, two air horns and a jingle. */
+export function celebrate(level: number): void {
+  playSound('sound-airhorn');
+  setTimeout(() => playSound('sound-airhorn'), 420);
+  setTimeout(() => playSound('sound-level-up'), 950);
+  const root = make('div', 'pg-party');
+  root.append(make('div', 'pg-banner', `LEVEL ${n(level)}!`));
+  const canvas = make('canvas');
+  root.append(canvas);
+  document.body.append(root);
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return void setTimeout(() => root.remove(), 2500);
+  const width = (canvas.width = window.innerWidth);
+  const height = (canvas.height = window.innerHeight);
+  const ctx = canvas.getContext('2d')!;
+  const colors = ['#ff4fc3', '#4dfff0', '#ffd23f', '#5fd07a', '#4a9dff', '#ff5136', '#b45cff'];
+  // Two cannons, one in each bottom corner, and some falling from above.
+  const bits = Array.from({ length: 320 }, (_, i) => {
+    const side = i % 3;
+    const angle = -Math.PI / 2 + (side === 0 ? 0.5 : -0.5) + (Math.random() - 0.5) * 0.9;
+    const speed = height * (0.9 + Math.random() * 0.9);
+    return side === 2
+      ? { x: Math.random() * width, y: -Math.random() * height * 0.5, vx: (Math.random() - 0.5) * 80, vy: 120 + Math.random() * 160, spin: Math.random() * 9, color: colors[i % 7]!, size: 6 + Math.random() * 8 }
+      : { x: side === 0 ? 0 : width, y: height, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, spin: Math.random() * 9, color: colors[i % 7]!, size: 6 + Math.random() * 8 };
+  });
+  let last = performance.now();
+  const start = last;
+  const tick = (now: number): void => {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    ctx.clearRect(0, 0, width, height);
+    for (const b of bits) {
+      b.vy += 700 * dt;
+      b.vx *= 1 - 0.9 * dt;
+      b.vy *= 1 - 0.9 * dt;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.spin += 7 * dt;
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(b.spin);
+      ctx.fillStyle = b.color;
+      ctx.fillRect(-b.size / 2, -b.size / 4, b.size, (b.size / 2) * Math.abs(Math.cos(b.spin * 1.7)) + 1);
+      ctx.restore();
+    }
+    if (now - start < 3600) requestAnimationFrame(tick);
+    else root.remove();
+  };
+  requestAnimationFrame(tick);
+}
+
+/** One party for however many levels were gained. */
+export function celebrateAll(levels: readonly LevelUp[]): void {
+  if (levels.length) celebrate(levels[levels.length - 1]!.level);
+}
+
+function chestPicture(chest: Chest, width = 150, height = 150): HTMLCanvasElement {
+  const canvas = make('canvas', 'pg-chest');
+  const scale = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${height}px`;
+  const ctx = canvas.getContext('2d')!;
+  let t = 0;
+  let last = performance.now();
+  let seen = false;
+  const tick = (now: number): void => {
+    if (canvas.isConnected) seen = true;
+    else if (seen) return;
+    t += Math.min(50, now - last);
+    last = now;
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    drawChest(ctx, chest, { x: 0, y: 0, width, height }, { t, charge: 0, open: 0 });
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return canvas;
+}
+
+const tierColor = (chest: Chest): string => TIERS[tierOf(chest.tier)]!.color;
+
+/** Waiting drafts and waiting chests. */
+export function rewards(): HTMLElement {
+  const root = make('section', 'pg-card');
+  const draw = (): void => {
+    const p = progress();
+    root.replaceChildren(make('h2', '', 'Your chests'));
+    const pick = p.drafts[0];
+    if (pick) {
+      root.append(make('p', 'pg-dim', `Pick 1 of 3${p.drafts.length > 1 ? ` · ${p.drafts.length} drafts waiting` : ''}`));
+      const row = make('div', 'pg-row');
+      row.append(
+        ...pick.map((id) => {
+          const chest = chestOf(id);
+          const choice = button('pg-pick', '', () => pickDraft(0, id));
+          choice.style.setProperty('--tier', tierColor(chest));
+          choice.append(chestPicture(chest, 180, 180), make('b', '', chest.name), make('small', '', 'Take this one'));
+          return choice;
+        }),
+      );
+      root.append(row);
+    }
+    if (p.chests.length) {
+      root.append(make('p', 'pg-dim', 'Ready to open'));
+      const row = make('div', 'pg-row');
+      row.append(
+        ...p.chests.map((id) => {
+          const chest = chestOf(id);
+          const tile = button('pg-pick', '', () => {
+            const box = tile.getBoundingClientRect();
+            if (takeChest(id)) openOverlay(chest, { x: box.left, y: box.top, width: box.width, height: box.width }, () => {}, { once: true });
+          });
+          tile.style.setProperty('--tier', tierColor(chest));
+          tile.append(chestPicture(chest), make('b', '', chest.name), make('small', '', 'Open'));
+          return tile;
+        }),
+      );
+      root.append(row);
+    }
+    if (!pick && !p.chests.length) root.append(make('p', 'pg-dim', p.level < 1 ? 'Finish a game to earn your Store Key and first chest.' : 'None waiting. Every other level brings a pick of three.'));
+  };
+  draw();
+  const off = onProgress(() => (root.isConnected ? draw() : off()));
+  return root;
+}
+
+export function challengeBoard(): HTMLElement {
+  const root = make('section', 'pg-card');
+  const draw = (): void => {
+    const p = progress();
+    const { left, resetsAt } = refreshesLeft();
+    const head = make('div', 'pg-head');
+    head.append(make('h2', '', 'Challenge board'));
+    if (p.level < BOARD_LEVEL) {
+      root.replaceChildren(head, make('p', 'pg-dim', `🔒 Unlocks at level ${BOARD_LEVEL}.`));
+      return;
+    }
+    const hours = resetsAt ? Math.max(1, Math.ceil((resetsAt - Date.now()) / 3_600_000)) : 0;
+    head.append(make('span', 'pg-dim', `${left} of 3 refreshes${resetsAt ? ` · reset in ${hours} h` : ''}`));
+    const list = make('div', 'pg-board');
+    list.append(
+      ...p.board.map((c) => {
+        const t = templateOf(c)!;
+        const card = make('div', `pg-challenge ${t.xp > 2000 ? 'brutal' : t.xp > 800 ? 'hard' : t.xp > 250 ? 'mid' : 'quick'}`);
+        const bar = make('div', 'pg-mini');
+        const fill = make('i');
+        fill.style.width = `${(c.progress / t.target) * 100}%`;
+        bar.append(fill);
+        const swap = button('st-btn', '⟳', () => refreshChallenge(c.key));
+        swap.title = 'Swap for another';
+        swap.disabled = left <= 0;
+        const foot = make('div', 'pg-head');
+        foot.append(make('span', 'pg-dim', `${n(c.progress)} / ${n(t.target)}`), make('b', 'pg-gain', `+${n(t.xp)} XP`), swap);
+        card.append(make('span', 'pg-text', textOf(c)), bar, foot);
+        return card;
+      }),
+    );
+    root.replaceChildren(head, make('p', 'pg-dim', p.deck ? `Dealt for your deck: ${p.deck.name}` : 'Pick a deck to get challenges about its cards.'), list);
+  };
+  draw();
+  const off = onProgress(() => (root.isConnected ? draw() : off()));
+  return root;
+}
+
+/** The post-game tally, over everything until closed. */
+export function showReceipt(r: Receipt): void {
+  const root = make('div', 'pg-over');
+  const sheet = make('div', 'pg-receipt');
+  const line = (label: string, value: string, className = ''): HTMLElement => {
+    const row = make('div', `pg-line ${className}`);
+    row.append(make('span', '', label), make('b', '', value));
+    return row;
+  };
+  sheet.append(make('h2', '', r.draw ? 'Draw' : r.won ? 'Victory!' : 'Defeat'), xpBar(), make('h3', '', `Match score ${r.score} / 98`));
+  for (const f of r.factors) sheet.append(line(`${f.label} (${n(f.count)})`, `+${f.points}`, f.points ? '' : 'none'));
+  sheet.append(make('h3', '', 'Experience'));
+  sheet.append(line(r.won ? 'Win' : 'Played it out (10 to 49, by match score)', `${r.baseXp} XP`));
+  if (r.multiplier > 1) sheet.append(line(`${r.streak} wins in a row`, `× ${r.multiplier}`, 'hot'), line('Match XP', `${n(r.matchXp)} XP`));
+  for (const c of r.challenges) sheet.append(line(`Challenge: ${c.text}`, `+${n(c.xp)} XP`, 'hot'));
+  if (r.welcomeXp) sheet.append(line('First game bonus', `+${n(r.welcomeXp)} XP`, 'hot'));
+  sheet.append(line('Total XP', `${n(r.totalXp)} XP`, 'total'));
+  sheet.append(line(r.won ? 'Pizza Rolls (winner)' : 'Pizza Rolls (1 + match score)', `+${r.rolls} 🍕`, 'total'));
+  for (const up of r.levels) {
+    if (up.storeKey) sheet.append(line('Level 1: Store Key unlocked, plus a Rare Chest', '🔑', 'hot'));
+    else sheet.append(line(`Level ${up.level}${up.draft ? ': pick 1 of 3 chests' : ''}`, '⬆', 'hot'));
+  }
+  if (r.levels.some((l) => l.draft || l.chest)) sheet.append(make('p', 'pg-dim', 'Your chests are waiting under XP & Challenges on the main screen.'));
+  sheet.append(button('st-btn primary', 'Continue', () => root.remove()));
+  root.append(sheet);
+  document.body.append(root);
+  celebrateAll(r.levels);
+}

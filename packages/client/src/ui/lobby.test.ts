@@ -220,6 +220,13 @@ describe('the home screen', () => {
     other.button('Store').click();
     expect(opened).toBe(1);
   });
+
+  it('locks the Store button until the Store Key is earned', () => {
+    const other = new FakeElement('div');
+    const progression = { storeLocked: () => true, card: () => asElement(new FakeElement('section')), paid: () => {} };
+    enterLobby({ root: asElement(other), index, overrides: new Overrides(null), onStore: () => {}, progression });
+    expect(other.button('🔒 Store').disabled).toBe(true);
+  });
 });
 
 describe('creating a room', () => {

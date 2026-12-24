@@ -82,7 +82,7 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', tex
 const soundOf = (item: StoreItem): string | null => (item.category === 'sound' ? item.id : item.category === 'emote' ? (EMOTES.find((e) => e.id === item.id)?.sound ?? null) : null);
 
 /** Opens `chest` over the whole window. `from` is where it sat on the table. */
-export function openOverlay(chest: Chest, from: Box, onClosed: () => void): Opening {
+export function openOverlay(chest: Chest, from: Box, onClosed: () => void, { once = false } = {}): Opening {
   const rank = Math.max(0, CHEST_TIERS.findIndex((t) => t.id === chest.tier));
   const chestColor = TIERS[tierOf(chest.tier)]!.color;
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -264,10 +264,12 @@ export function openOverlay(chest: Chest, from: Box, onClosed: () => void): Open
       actions.append(b);
       return b;
     };
-    button('st-btn primary', 'Open another', () => {
-      begin(FLY);
-      root.focus();
-    });
+    // An earned chest opens once; the sandbox ones go on for ever.
+    if (!once)
+      button('st-btn primary', 'Open another', () => {
+        begin(FLY);
+        root.focus();
+      });
     equip = button('st-btn', isEquipped(item.id) ? 'Take off' : 'Equip', () => toggle(item.id));
     const sound = soundOf(item);
     if (sound) {

@@ -6,6 +6,9 @@ import { connect } from '../net/connection.js';
 import { firstAnswering } from '../net/findHost.js';
 import { isDesktopApp, serverChoice, socketUrl } from '../net/serverAddress.js';
 import { createRoomClient, type RoomClient } from '../net/roomClient.js';
+import { profileOf } from '../progress/deck.js';
+import { setDeck, type Receipt } from '../progress/state.js';
+import { MatchTracker } from '../progress/tracker.js';
 import { openRoomFeed, type RoomFeed } from '../net/roomFeed.js';
 import type { OverrideFile } from '@proxytable/rules';
 import { deckCardData } from '../net/rulesCards.js';
@@ -37,6 +40,8 @@ export interface LobbyServices {
    */
   onDeckEditor?: () => void;
   onStore?: () => void;
+  /** Progression, when the app has it: the store's lock, the XP card, and where a finished game's tally goes. */
+  progression?: { storeLocked(): boolean; card(): HTMLElement; paid(receipt: Receipt): void };
   /** Whether this is the desktop app, which must ask where the game server is. Default: found out from the page. */
   desktop?: boolean;
   /** The desktop app: the group's game servers, in the order to try them (each as an address a player could type). */
@@ -55,7 +60,7 @@ export interface Lobby {
 /** How a room is entered. */
 type Entry = { how: 'create'; mode: RoomSummary['mode']; roomName: string } | { how: 'join'; room: string; roomName: string } | { how: 'watch'; room: string; roomName: string };
 
-export function enterLobby({ root, index, overrides, onDeckEditor, onStore, desktop = isDesktopApp(), hosts, homeExtra }: LobbyServices): Lobby {
+export function enterLobby({ root, index, overrides, onDeckEditor, onStore, progression, desktop = isDesktopApp(), hosts, homeExtra }: LobbyServices): Lobby {
   const seats = createSeatStore();
   const preferences = browserStrings('localStorage');
   const prefer = (key: string, value: string): void => {
@@ -154,6 +159,7 @@ export function enterLobby({ root, index, overrides, onDeckEditor, onStore, desk
       onWatch: (room) => void enter({ how: 'watch', room: room.id, roomName: room.name }, ''),
       onDeckEditor,
       onStore,
+      ...(progression ? { storeLocked: progression.storeLocked(), progress: progression.card() } : {}),
       error,
       ...(server.asks ? { server: serverCard() } : {}),
     });
@@ -249,6 +255,7 @@ export function enterLobby({ root, index, overrides, onDeckEditor, onStore, desk
       onStart: () => client?.send({ t: 'start' }),
       onDeck: (selection) => {
         deck = selection;
+        noteDeck();
         if (client && client.room !== '') remember(client.room);
         client?.setDeck(deckChoice(selection.summary, selection.commanders));
       },
@@ -349,9 +356,26 @@ export function enterLobby({ root, index, overrides, onDeckEditor, onStore, desk
       { cardData: (d) => deckCardData(d, index).cards },
     );
     client.onChange(render);
+    follow(client);
     client.onError((text) => (atTable ? tableNotice(text, root) : waiting?.showError(text)));
     showWaitingRoom(enteringText);
     render();
+  }
+
+  /** The challenge board is dealt from whatever deck is equipped. */
+  function noteDeck(): void {
+    if (progression && deck) setDeck(profileOf(deck.summary.name, deck.summary.cards, index));
+  }
+
+  /** Counts this player's part in a rules game, and pays it out. */
+  function follow(room: RoomClient): void {
+    if (!progression) return;
+    noteDeck();
+    const tracker = new MatchTracker(() => room.room, (receipt) => progression.paid(receipt));
+    room.onRules((m) => {
+      if (m.t === 'rulesEvents') tracker.events(m.events);
+      else if ((m.t === 'rulesView' || m.t === 'rulesRefused') && m.view) tracker.view(m.view);
+    });
   }
 
   /** Forgets the connection and the room to return to. In a game the seat key stays; a lobby seat is given up. */

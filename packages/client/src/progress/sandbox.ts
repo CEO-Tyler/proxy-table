@@ -1,0 +1,126 @@
+// The testing screen: hand out XP, fake games, and look at every part of the progression.
+// Only the standalone page loads this; the app has no button to it.
+import { openStore } from '../store/store.js';
+import { coins, onWallet } from '../store/wallet.js';
+import { TEMPLATES, textOf, type DeckProfile } from './challenges.js';
+import { costOf, dividers, dividerStep } from './levels.js';
+import { finishGame, grantXp, hasStoreKey, onProgress, progress, resetProgress, setDeck, type LevelUp } from './state.js';
+import { noStats, type MatchStats } from './stats.js';
+import { button, celebrate, celebrateAll, challengeBoard, make, rewards, showReceipt, xpBar } from './ui.js';
+
+const SAMPLE_DECKS: readonly DeckProfile[] = [
+  { name: 'Red-Green Stompers', cards: ['Llanowar Elves', 'Lightning Bolt', 'Questing Beast', 'Cultivate', 'Sol Ring', 'Wildwood Tracker'], colors: ['R', 'G', 'C'], types: { creature: 30, instant: 8, sorcery: 8, artifact: 6, enchantment: 3, planeswalker: 1 } },
+  { name: 'Blue-Black Control', cards: ['Counterspell', 'Doom Blade', 'Mulldrifter', 'Damnation', 'Arcane Signet', 'Baleful Strix'], colors: ['U', 'B', 'C'], types: { creature: 16, instant: 18, sorcery: 9, artifact: 8, enchantment: 4, planeswalker: 3 } },
+  { name: 'Mono-White Soldiers', cards: ['Raise the Alarm', 'Swords to Plowshares', 'Field Marshal', 'Glorious Anthem'], colors: ['W'], types: { creature: 34, instant: 8, sorcery: 4, artifact: 3, enchantment: 6 } },
+];
+
+/** A game somewhere between a quick loss and a long brawl, scaled by `strength` (0..1). */
+function fakeGame(strength: number, deck: DeckProfile | null): MatchStats {
+  const s = noStats();
+  const roll = (top: number): number => Math.round(Math.random() * 0.4 * top + 0.6 * strength * top);
+  Object.assign(s, { draws: roll(16), hits: roll(12), damage: roll(45), exiled: roll(4), graveyard: roll(14), recurred: roll(3), lands: roll(8), turns: 4 + roll(9) });
+  for (const type of ['creature', 'instant', 'sorcery', 'artifact', 'enchantment', 'planeswalker'] as const) s[type] = roll(type === 'creature' ? 8 : type === 'planeswalker' ? 1 : 3);
+  s.spells = s.creature + s.instant + s.sorcery + s.artifact + s.enchantment + s.planeswalker;
+  for (const color of deck?.colors ?? ['C' as const]) s.mana[color] = roll(18);
+  for (const card of deck?.cards ?? []) if (Math.random() < 0.5) s.played[card] = 1 + Math.round(Math.random() * 2);
+  return s;
+}
+
+export function openSandbox(root: HTMLElement): void {
+  const page = make('div', 'pg-page');
+  const status = make('p', 'pg-dim');
+  const menu = make('section', 'pg-card');
+  const controls = make('section', 'pg-card');
+
+  const amount = make('input');
+  amount.type = 'number';
+  amount.value = '250';
+  amount.min = '1';
+  const strength = make('input');
+  strength.type = 'range';
+  strength.min = '0';
+  strength.max = '100';
+  strength.value = '50';
+
+  const party = (levels: LevelUp[]): void => celebrateAll(levels);
+  const game = (won: boolean, draw = false): void => showReceipt(finishGame(fakeGame(Number(strength.value) / 100, progress().deck), { won, draw }));
+  const row = (...parts: (Node | string)[]): HTMLElement => {
+    const el = make('div', 'pg-controls');
+    el.append(...parts);
+    return el;
+  };
+  const decks = make('select', 'st-select');
+  decks.append(new Option('No deck', ''), ...SAMPLE_DECKS.map((d, i) => new Option(d.name, String(i))));
+  decks.value = String(SAMPLE_DECKS.findIndex((d) => d.name === progress().deck?.name));
+  if (decks.selectedIndex < 0) decks.value = '';
+  decks.addEventListener('change', () => {
+    if (decks.value) setDeck(SAMPLE_DECKS[Number(decks.value)]!);
+  });
+
+  const preview = make('div');
+  const dividerDemo = make('div');
+  function showDividers(level: number): void {
+    const needed = costOf(level + 1);
+    const track = make('div', 'pg-track');
+    const marks = make('div', 'pg-marks');
+    marks.append(...dividers(needed).map((at) => Object.assign(make('i'), { style: `left:${at * 100}%` })));
+    track.append(marks, make('div', 'pg-counter', `Level ${level} → ${level + 1}: ${needed.toLocaleString('en-US')} XP, a mark every ${dividerStep(needed).toLocaleString('en-US')}`));
+    dividerDemo.append(track);
+  }
+  for (const level of [1, 3, 6, 15, 30, 80]) showDividers(level);
+
+  controls.append(
+    make('h2', '', 'Testing tools'),
+    row('XP', amount, button('st-btn primary', 'Grant XP', () => party(grantXp(Number(amount.value)))), button('st-btn', 'Jump one level', () => party(grantXp(costOf(progress().level + 1) - progress().xp))), button('st-btn', 'Jump ten levels', () => {
+      const ups: LevelUp[] = [];
+      for (let i = 0; i < 10; i++) ups.push(...grantXp(costOf(progress().level + 1) - progress().xp));
+      party(ups);
+    })),
+    row('How well the game went', strength, button('st-btn primary', 'Win a game', () => game(true)), button('st-btn', 'Lose a game', () => game(false)), button('st-btn', 'Draw', () => game(false, true)), button('st-btn', 'Win 5 in a row', () => {
+      for (let i = 0; i < 4; i++) finishGame(fakeGame(Number(strength.value) / 100, progress().deck), { won: true });
+      game(true);
+    })),
+    row('Deck for challenges', decks, button('st-btn', 'Test confetti and horns', () => celebrate(progress().level || 1)), button('st-btn', 'Reset progress', () => resetProgress())),
+    status,
+    make('h2', '', 'XP bar dividers'),
+    dividerDemo,
+    make('h2', '', 'Challenge catalogue'),
+    row(
+      button('st-btn', 'Show 20 random templates', () => {
+        const list = make('ul');
+        for (let i = 0; i < 20; i++) {
+          const t = TEMPLATES[Math.floor(Math.random() * TEMPLATES.length)]!;
+          list.append(make('li', '', `${textOf({ key: '', template: t.id, card: progress().deck?.cards[0] ?? '<a card in your deck>', progress: 0 })} · +${t.xp.toLocaleString('en-US')} XP`));
+        }
+        preview.replaceChildren(list);
+      }),
+      `${TEMPLATES.length.toLocaleString('en-US')} templates`,
+    ),
+    preview,
+  );
+
+  function drawMenu(): void {
+    const locked = !hasStoreKey();
+    const store = button('st-btn primary', locked ? '🔒 Store (reach level 1)' : '🔑 Store', () => {
+      page.hidden = true;
+      const layer = make('div', 'store-layer');
+      document.body.append(layer);
+      openStore(layer, {
+        onClose: () => {
+          layer.remove();
+          page.hidden = false;
+        },
+      });
+    });
+    store.disabled = locked;
+    menu.replaceChildren(make('h2', '', 'Main menu preview'), row(store, `${coins().toLocaleString('en-US')} Pizza Rolls`));
+    const p = progress();
+    status.textContent = `Games ${p.games} · streak ${p.streak} · drafts waiting ${p.drafts.length} · chests waiting ${p.chests.length}`;
+  }
+  drawMenu();
+  onProgress(drawMenu);
+  onWallet(drawMenu);
+
+  page.append(make('h1', '', 'XP testing screen'), xpBar(), menu, controls, rewards(), challengeBoard());
+  root.append(page);
+}
