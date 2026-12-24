@@ -1,26 +1,58 @@
-# The desktop app (packages/desktop): a Windows build to try on every change, and a release when a
-# tag is pushed.
+# The desktop app (packages/desktop).
 #
-# To release (ask first, see docs/DESKTOP.md): set the version in the top package.json
-# (npm version <v> --no-git-tag-version), push, then push a tag "desktop-v<that version>" (git tag desktop-v0.1.0 && git push origin desktop-v0.1.0).
-# Installed apps find the new version through the "latest" release's latest.json.
+#   A push to any branch but main: a Windows build to try, kept a week under the run's "Artifacts".
+#   A push to main (a merged pull request): a release, when the version in the top package.json has
+#   not been released yet. Installed copies then offer it on their next start. With the version
+#   unchanged, main gets a build to try, like any other branch, and a warning on the run.
 #
-# The release job needs two repository secrets (Settings > Secrets and variables > Actions):
-#   TAURI_SIGNING_PRIVATE_KEY           the updater's private key; apps only install updates signed with it
-#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  its password ('' when it has none)
+# So a release is made by raising the version in the pull request (npm version <v>
+# --no-git-tag-version) and merging it. Ask before doing either: see docs/DESKTOP.md.
+#
+# The release job needs the repository secret TAURI_SIGNING_PRIVATE_KEY (Settings > Secrets and
+# variables > Actions): the updater's private key; apps only install updates signed with it.
 name: desktop
 
 on:
   workflow_dispatch:
   push:
-    tags: ['desktop-v*']
-    branches: [main, feature/desktop-app]
+    branches: ['**']
     paths: ['packages/desktop/**', 'packages/client/**', 'packages/server/**', 'packages/shared/**', 'packages/rules/**', 'scripts/build-server.mjs', '.github/workflows/desktop.yml', 'package.json', 'package-lock.json']
 
+# A newer push to a branch replaces the build of the one before it. A release is never cut short.
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
+  # Decides which of the two this run is.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          release=false
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            if gh release view "desktop-v$version" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              echo "::warning::Proxy Table $version is already released, so this push to main makes no release. Raise the version in package.json to release."
+            else
+              release=true
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Proxy Table $version: release=$release"
+
   # Compiles the app and keeps the bare exe for a week, so a change can be tried before it is released.
   build:
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    needs: plan
+    if: ${{ needs.plan.outputs.release != 'true' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -46,9 +78,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Builds the installer, signs the update and publishes both as a GitHub release.
+  # Builds the installer, signs the update and publishes both as a GitHub release, tagged desktop-v<version>.
   release:
-    if: ${{ startsWith(github.ref, 'refs/tags/desktop-v') }}
+    needs: plan
+    if: ${{ needs.plan.outputs.release == 'true' }}
     runs-on: windows-latest
     permissions:
       contents: write
@@ -72,7 +105,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: packages/desktop
-          tagName: ${{ github.ref_name }}
+          tagName: desktop-v${{ needs.plan.outputs.version }}
           releaseName: 'Proxy Table __VERSION__'
           releaseBody: 'Download the setup exe below and run it. Windows will warn that it is unsigned: choose "More info", then "Run anyway". An installed copy offers this update by itself.'
           releaseDraft: false

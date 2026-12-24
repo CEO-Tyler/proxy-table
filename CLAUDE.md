@@ -13,8 +13,8 @@ are in `docs/DESKTOP.md`.
 - `COCKATRICE_DIR=<folder> npm test` also runs the tests that read a real Cockatrice folder.
 - `npm run server` and `npm run client`; open the Vite address with `?fixtures` or `?demo`.
   For automated checks start the server with `HOST=127.0.0.1`.
-- The desktop app is compiled by the `desktop` GitHub workflow on every push that touches it; the
-  bare exe is under the run's "Artifacts". See `docs/DESKTOP.md` before changing anything under
+- The desktop app is compiled by the `desktop` GitHub workflow on every push to a branch that
+  touches it; the bare exe is under the run's "Artifacts". See `docs/DESKTOP.md` before changing anything under
   `packages/desktop` or `packages/client/src/desktop`.
 
 ## Rules
@@ -34,9 +34,10 @@ are in `docs/DESKTOP.md`.
   over hardened.
 - The client must work over plain `http://`: no secure-context-only browser APIs.
 - Treat any Cockatrice folder as read-only.
-- Never make a desktop release (a `desktop-v*` tag) without asking first: it goes to every installed
-  copy. Releases follow a batch of tried changes, not each change. Never push to `main` directly;
-  changes reach it through a pull request.
+- A merge to `main` with a new version in the top `package.json` releases the desktop app to every
+  installed copy. So never raise that version, and never merge to `main`, without asking first.
+  Releases follow a batch of tried changes, not each change. Never push to `main` directly; changes
+  reach it through a pull request.
 - The updater's private signing key is never committed, printed or logged.
 - What the desktop window may ask its shell for is listed in
   `packages/desktop/src-tauri/capabilities/default.json`: add the narrowest permission that works.

@@ -172,8 +172,8 @@ to try a change and how to release are in `docs/DESKTOP.md`; read it first.
 - `packages/client/src/net/findHost.ts` and the server card in `ui/lobby.ts`: which host is used.
 - `packages/client/src/data/shrinkImage.ts`: large card pictures are shown as screen-size copies
   (in the browser version too).
-- `.github/workflows/desktop.yml`: a Windows build of every change; a release on a
-  `desktop-v<version>` tag. Ask before releasing.
+- `.github/workflows/desktop.yml`: a Windows build of every push to a branch; a release when a
+  new version reaches `main`. Ask before raising the version or merging.
 - `tools/drive-manifest/Code.gs`: the script the card folder's owner deploys so the app can list it.
 - Tried by hand on Windows: install, update from 0.1.0 to 0.1.1, card sync, migration, choosing a
   folder. Not built yet: hosting a game from the app.
