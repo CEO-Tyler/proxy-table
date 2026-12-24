@@ -1,0 +1,27 @@
+/* The five moods move; the characters do not need their own. */
+.emote { width: 100%; height: 100%; overflow: visible; }
+.emote g { transform-box: fill-box; transform-origin: center; }
+.emote-laugh .e-all { animation: e-bounce 0.42s ease-in-out infinite; }
+.emote-laugh .e-drop { animation: e-fling 0.6s ease-out infinite; }
+.emote-cry .e-all { animation: e-sob 1.1s ease-in-out infinite; }
+.emote-cry .e-stream { animation: e-flow 0.5s linear infinite; }
+.emote-rage .e-all { animation: e-shake 0.16s linear infinite; }
+.emote-rage .e-puff { animation: e-puff 0.6s ease-out infinite; }
+.emote-smug .e-all { animation: e-nod 1.8s ease-in-out infinite; }
+.emote-smug .e-shades { animation: e-drop-in 1.8s ease-out infinite; }
+.emote-smug .e-glint { animation: e-twinkle 1.8s ease-in-out infinite; }
+.emote-shock .e-all { animation: e-jolt 1.4s ease-out infinite; }
+.emote-shock .e-pop { animation: e-pop 1.4s ease-out infinite; }
+.emote-shock .e-bang { animation: e-twinkle 0.7s ease-in-out infinite; }
+@keyframes e-bounce { 50% { translate: 0 -7px; scale: 1.04 0.96; } }
+@keyframes e-fling { to { translate: 0 12px; scale: 1.5; opacity: 0; } }
+@keyframes e-sob { 30% { translate: 0 4px; scale: 1.04 0.95; } 60% { translate: 0 -2px; } }
+@keyframes e-flow { 50% { scale: 1.25 1.06; opacity: 0.65; } }
+@keyframes e-shake { 25% { translate: -3px 0; } 75% { translate: 3px 0; } }
+@keyframes e-puff { to { scale: 1.6; opacity: 0; } }
+@keyframes e-nod { 50% { rotate: -7deg; } }
+@keyframes e-drop-in { 0% { translate: 0 -34px; opacity: 0; } 25%, 100% { translate: 0 0; opacity: 1; } }
+@keyframes e-twinkle { 0%, 100% { scale: 0.4; opacity: 0.3; } 50% { scale: 1.2; opacity: 1; } }
+@keyframes e-jolt { 0%, 100% { translate: 0 0; } 10% { translate: 0 -12px; } 25% { translate: 0 0; } }
+@keyframes e-pop { 10% { scale: 1.5; } 30%, 100% { scale: 1; } }
+body.pt-motion-off .emote *, body.pt-motion-minimal .emote * { animation: none !important; }
