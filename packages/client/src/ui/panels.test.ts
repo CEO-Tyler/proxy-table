@@ -89,9 +89,19 @@ describe('dragging a card onto the library', () => {
     expect(sent.at(-1)).toEqual({ t: 'move', iid: card.iid, to: 'library', index: -1 });
   });
 
-  it('does nothing for a Shift-click that never moved, and leaves a plain drag to the browser', () => {
+  it('puts the card on top when Shift is not held, without the browser\'s own drag and drop', () => {
+    const { sent, card } = drag(false, 90);
+    expect(sent.at(-1)).toEqual({ t: 'move', iid: card.iid, to: 'library', index: 0 });
+  });
+
+  it('goes by Shift at the release, not at the press', () => {
+    expect(drag(false, 90, true).sent.at(-1)).toMatchObject({ to: 'library', index: -1 });
+    expect(drag(true, 90, false).sent.at(-1)).toMatchObject({ to: 'library', index: 0 });
+  });
+
+  it('does nothing for a press that never moved', () => {
     expect(drag(true, 11).sent).toEqual([]);
-    expect(drag(false, 90).sent).toEqual([]);
+    expect(drag(false, 11).sent).toEqual([]);
   });
 });
 

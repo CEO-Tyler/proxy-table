@@ -277,18 +277,18 @@ export class CardElements {
       el.classList.add('dragging');
     });
     el.addEventListener('dragend', () => el.classList.remove('dragging'));
-    el.addEventListener('mousedown', (e) => this.shiftDrag(el, e));
+    el.addEventListener('mousedown', (e) => this.handDrag(el, e));
   }
 
   /**
-   * Chromium never starts a native drag when Shift is already down at the mouse press (it extends
-   * the text selection instead), and Shift is how a card is put on the bottom of the library. So a
-   * press with Shift held is followed by hand: a copy of the card trails the pointer and the card
-   * is dropped on whatever drop target the pointer is released over, as a native drag would be.
+   * Every mouse drag of a card is followed by hand: a copy of the card trails the pointer and the
+   * card is dropped on whatever drop target the pointer is released over. The browser's own drag and
+   * drop is not relied on. Chromium never starts one with Shift down (and Shift is how a card is put
+   * on the bottom of the library), and it can end one at once when the card changes as it starts.
    */
-  private shiftDrag(el: HTMLElement, down: MouseEvent): void {
+  private handDrag(el: HTMLElement, down: MouseEvent): void {
     const m = this.meta.get(el);
-    if (!down.shiftKey || down.button !== 0 || !m?.mine) return;
+    if (down.button !== 0 || !m?.mine) return;
     down.preventDefault();
     let ghost: HTMLElement | null = null;
     let over: HTMLElement | null = null;
