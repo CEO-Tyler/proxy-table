@@ -27,22 +27,38 @@ interface Card {
   ground: string;
   aim: string;
   art: string | null;
+  /** The picture is the whole printed card, so nothing is drawn over it. */
+  full: boolean;
+  /** Power and toughness; null for a card that cannot fight. */
+  pt: [number, number] | null;
+  noBlock: boolean;
 }
 
-const make = (id: string, name: string, seat: 0 | 1, hue: number, keywords: FxId[] = [], frame = '', ground = '', aim = ''): Card => ({ id, name, seat, hue, keywords: new Set(keywords), frame, ground, aim, art: null });
+// Pictures from playground-art/ (not committed). Without them the cards are drawn with plain faces.
+const ART = import.meta.glob('../../playground-art/*', { eager: true, query: '?inline', import: 'default' }) as Record<string, string>;
+const artOf = (slug: string): string | null => Object.entries(ART).find(([file]) => file.includes(`/${slug}.`))?.[1] ?? null;
 
+function make(slug: string, name: string, seat: 0 | 1, hue: number, pt: [number, number] | null, keywords: FxId[], frame: number, ground: number, aim: number): Card {
+  const art = artOf(slug);
+  return { id: slug, name, seat, hue, pt, keywords: new Set(keywords), frame: FRAMES[frame]?.id ?? '', ground: GROUND[ground]?.id ?? '', aim: AIM[aim]?.id ?? '', art, full: !!art, noBlock: slug === 'troll' };
+}
+
+// Keywords and power/toughness as printed. -1 means no cosmetic of that sort.
 const START = (): Card[] => [
-  make('a', 'Seraph Captain', 0, 42, ['flying', 'vigilance'], FRAMES[0]!.id, GROUND[3]!.id, AIM[0]!.id),
-  make('b', 'Turbo Hedgebeast', 0, 215, ['haste', 'trample'], FRAMES[2]!.id, GROUND[0]!.id, AIM[2]!.id),
-  make('c', 'Maw of the Deep', 0, 345, ['menace', 'siphon'], FRAMES[4]!.id, GROUND[4]!.id, AIM[4]!.id),
-  make('d', 'Harpoon Warden', 0, 130, ['reach', 'indestructible'], FRAMES[1]!.id, GROUND[1]!.id, AIM[1]!.id),
-  make('x', 'Rival Knight', 1, 260, ['firstStrike', 'lifelink'], '', GROUND[2]!.id, AIM[3]!.id),
-  make('y', 'Rival Wall', 1, 200, ['defender', 'hexproof'], FRAMES[3]!.id),
-  make('z', 'Rival Recruit', 1, 20),
+  make('andrew-glass', 'Andrew Glass, All for Show', 0, 8, [3, 2], ['haste'], 3, 2, 2),
+  make('chet-holmgren', 'Chet Holmgren', 0, 205, [3, 1], ['reach'], 1, 1, 1),
+  make('joe-biden', 'Joe Biden, Scranton Fast-Break', 0, 25, [2, 4], ['haste', 'vigilance'], 0, 3, 0),
+  make('alex-jones', 'Alex Jones, InfoWars Paint Enforcer', 0, 110, [4, 4], ['trample', 'haste'], 4, 4, 4),
+  make('chicago', 'Chicago', 0, 30, null, [], 2, 0, -1),
+  make('clutch-performance', 'Clutch Performance', 0, 215, null, [], 0, 3, 3),
+  make('isaiah-hartenstein', 'Isaiah Hartenstein', 1, 140, [3, 5], [], 2, 0, 1),
+  make('alfonzo-mckinnie', 'Alfonzo McKinnie', 1, 45, [2, 1], [], 1, 2, 0),
+  make('troll', 'Troll', 1, 210, [1, 1], [], -1, 4, -1),
+  make('emphatic-rejection', 'Emphatic Rejection', 1, 100, null, [], 3, 1, 4),
 ];
 
 let cards = START();
-let selected = 'a';
+let selected = 'andrew-glass';
 /** What the next click on the table picks a target for. */
 let aiming: 'attack' | 'spell' | null = null;
 let busy = false;
@@ -78,7 +94,14 @@ const side = (label: string, seat: 0 | 1): HTMLElement => {
   return box;
 };
 table.append(side('Opponent', 1), hint, side('You', 0));
-app.append(under, table, over, panel);
+const peek = el('img', 'peek');
+peek.alt = '';
+app.append(under, table, over, panel, peek);
+let peeking = 0;
+function hidePeek(): void {
+  clearTimeout(peeking);
+  peek.classList.remove('on');
+}
 
 // ---- the cards --------------------------------------------------------------------------------
 
@@ -114,15 +137,35 @@ function draw(c: Card): void {
     node.dataset.iid = c.id;
     const face = el('div', 'face');
     node.append(face);
-    node.addEventListener('click', () => void clicked(c.id));
+    node.addEventListener('click', () => {
+      hidePeek();
+      void clicked(c.id);
+    });
+    node.addEventListener('mouseenter', () => {
+      peeking = window.setTimeout(() => {
+        const art = card(c.id).art;
+        if (!art || busy || aiming) return;
+        peek.src = art;
+        const r = node.getBoundingClientRect();
+        peek.classList.toggle('right', r.x < table.clientWidth / 2);
+        peek.classList.add('on');
+      }, 450);
+    });
+    node.addEventListener('mouseleave', hidePeek);
     rows[c.seat]!.append(node);
     s = { el: node, face, frame: null };
     shown.set(c.id, s);
   }
   s.face.style.setProperty('--hue', String(c.hue));
-  const art = el('div', 'art');
-  if (c.art) art.style.backgroundImage = `url("${c.art}")`;
-  s.face.replaceChildren(el('b', 'title', c.name), art, el('div', 'line', [...fxOf(c).ids].map((id) => FX[id].name).join(', ') || 'Creature'), el('b', 'pt', '3/3'));
+  if (c.full && c.art) {
+    const whole = el('div', 'whole');
+    whole.style.backgroundImage = `url("${c.art}")`;
+    s.face.replaceChildren(whole);
+  } else {
+    const art = el('div', 'art');
+    if (c.art) art.style.backgroundImage = `url("${c.art}")`;
+    s.face.replaceChildren(el('b', 'title', c.name), art, el('div', 'line', fxOf(c).ids.map((id) => FX[id].name).join(', ')), el('b', 'pt', c.pt?.join('/') ?? ''));
+  }
   s.el.classList.toggle('selected', c.id === selected);
   decorate(s.el, fxOf(c), ['R']);
   if ((s.frame?.id ?? '') !== c.frame) {
@@ -176,14 +219,16 @@ async function loose(attacker: Card, target: Element): Promise<void> {
 const board: Board = {
   get(id): Known | undefined {
     const c = cards.find((x) => x.id === id);
-    return c && { fx: fxOf(c), colors: ['R'], controller: c.seat, toughness: 3, damage: 0 };
+    return c && { fx: fxOf(c), colors: ['R'], controller: c.seat, toughness: c.pt?.[1] ?? 0, damage: 0 };
   },
-  creatures: (seat) => cards.filter((c) => c.seat === seat).map((c) => c.id),
+  creatures: (seat) => cards.filter((c) => c.seat === seat && c.pt).map((c) => c.id),
   attackers: () => cards.filter((c) => c.seat === 0 && c.keywords.has('banding')).map((c) => c.id),
 };
 
 async function fight(attacker: Card, blocker: Card | null): Promise<void> {
+  if (!attacker.pt) return;
   const a = cardEl(attacker.id);
+  const power = attacker.pt[0];
   const defender = (1 - attacker.seat) as 0 | 1;
   const face = lifeEls[defender]!;
   if (attacker.keywords.has('defender')) return act.defenderClank(a);
@@ -199,13 +244,14 @@ async function fight(attacker: Card, blocker: Card | null): Promise<void> {
     block = null;
   }
   if (block && attacker.keywords.has('menace')) await act.menace(a, [cardEl(block.id)]);
-  const hit = (src: string, to: object) => ({ k: 'damage', src, to, n: 3, combat: true, commander: null });
+  const hit = (src: string, to: object, n = power) => ({ k: 'damage', src, to, n, combat: true, commander: null });
+  const excess = Math.max(0, power - (block?.pt?.[1] ?? 0));
   const events: { k: string; [key: string]: unknown }[] = [];
   if (block) {
     events.push({ k: 'block', obj: block.id, attacker: attacker.id }, hit(attacker.id, { obj: block.id }));
     if (attacker.keywords.has('doubleStrike')) events.push(hit(attacker.id, { obj: block.id }));
-    if (attacker.keywords.has('trample')) events.push(hit(attacker.id, { player: defender }));
-    events.push(hit(block.id, { obj: attacker.id }));
+    if (attacker.keywords.has('trample') && excess) events.push(hit(attacker.id, { player: defender }, excess));
+    events.push(hit(block.id, { obj: attacker.id }, block.pt![0]));
   } else {
     events.push(hit(attacker.id, { player: defender }));
     if (attacker.keywords.has('doubleStrike')) events.push(hit(attacker.id, { player: defender }));
@@ -214,8 +260,9 @@ async function fight(attacker: Card, blocker: Card | null): Promise<void> {
   const struck = plan(events, board, newMemory()).some((s) => (s.fx === 'strike' && s.src === attacker.id) || s.fx === 'trample');
   if (!struck && !moves) await act.lunge(a, block ? cardEl(block.id) : face);
   await run(events);
-  if (!block || attacker.keywords.has('trample')) setLife(defender, life[defender] - 3);
-  if (attacker.keywords.has('lifelink')) setLife(attacker.seat, life[attacker.seat] + 3);
+  const through = !block ? power * (attacker.keywords.has('doubleStrike') ? 2 : 1) : attacker.keywords.has('trample') ? excess : 0;
+  if (through) setLife(defender, life[defender] - through);
+  if (attacker.keywords.has('lifelink')) setLife(attacker.seat, life[attacker.seat] + power);
 }
 
 async function spell(caster: Card, target: Card): Promise<void> {
@@ -253,7 +300,12 @@ async function clicked(id: string): Promise<void> {
     const kind = aiming;
     stopAiming();
     if (kind === 'spell') return during(() => spell(me, target));
-    if (target.seat !== me.seat) return during(() => fight(me, target));
+    if (target.seat !== me.seat) {
+      if (target.pt && !target.noBlock) return during(() => fight(me, target));
+      stopAiming();
+      hint.textContent = `${target.name} can't block. Press Attack again and pick another.`;
+      return;
+    }
   }
   stopAiming();
   selected = id;
@@ -278,6 +330,13 @@ lifeEls.forEach((node, seat) => node.addEventListener('click', () => {
   stopAiming();
   void during(() => fight(me, null));
 }));
+addEventListener('resize', () => {
+  for (const s of shown.values()) {
+    s.el.querySelectorAll(':scope > .framecanvas').forEach((n) => n.remove());
+    s.frame = null;
+  }
+  for (const c of cards) draw(c);
+});
 addEventListener('keydown', (e) => e.key === 'Escape' && stopAiming());
 addEventListener('pointermove', (e) => Object.assign(pointer, { x: e.clientX, y: e.clientY }));
 
@@ -327,16 +386,26 @@ function renderPanel(): void {
   file.addEventListener('change', () => {
     const chosen = file.files?.[0];
     if (!chosen) return;
-    c.art = URL.createObjectURL(chosen);
-    draw(c);
+    const url = URL.createObjectURL(chosen);
+    const probe = new Image();
+    probe.onload = () => {
+      // A picture shaped like a card is taken to be the whole card.
+      const shape = probe.height / probe.width;
+      c.art = url;
+      c.full = shape > 1.3 && shape < 1.45;
+      draw(c);
+    };
+    probe.src = url;
   });
   const art = el('label', 'pick');
   art.append(el('span', '', 'Card art (stays on this computer)'), file);
 
+  const attack = button('⚔ Attack', () => startAiming('attack'), 'go');
+  attack.disabled = !c.pt;
   const actions = el('div', 'actions');
   actions.append(
     button('▶ Play card', () => play(c.id), 'go'),
-    button('⚔ Attack', () => startAiming('attack'), 'go'),
+    attack,
     button('✦ Cast at', () => startAiming('spell')),
     button('🎲 Surprise me', () => {
       surprise(c);
@@ -389,7 +458,7 @@ function render(): void {
 
 function reset(): void {
   cards = START();
-  selected = 'a';
+  selected = 'andrew-glass';
   for (const s of shown.values()) s.el.remove();
   shown.clear();
   setLife(0, 40);
