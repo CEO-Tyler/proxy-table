@@ -74,8 +74,9 @@ describe('levels', () => {
 });
 
 describe('challenges', () => {
-  it('has about a thousand, worth up to 5,000 XP, each with words', () => {
-    expect(TEMPLATES.length).toBeGreaterThanOrEqual(1000);
+  it('has over eleven thousand, worth up to 5,000 XP, each with words', () => {
+    expect(TEMPLATES.length).toBeGreaterThanOrEqual(11_353);
+    expect(BOARD_SIZE).toBe(3);
     expect(new Set(TEMPLATES.map((t) => t.id)).size).toBe(TEMPLATES.length);
     expect(Math.max(...TEMPLATES.map((t) => t.xp))).toBe(5000);
     expect(Math.min(...TEMPLATES.map((t) => t.xp))).toBeGreaterThanOrEqual(50);
@@ -87,7 +88,7 @@ describe('challenges', () => {
     for (let i = 0; i < 500; i++) {
       const c = deal(i % BOARD_SIZE, [], DECK, random);
       expect(fits(templateOf(c)!, DECK)).toBe(true);
-      expect(templateOf(c)!.metric).not.toBe('mana-U');
+      expect([templateOf(c)!.metric, templateOf(c)!.also?.metric]).not.toContain('mana-U');
     }
   });
 
@@ -110,6 +111,15 @@ describe('challenges', () => {
     expect(advance(advance(total, stats, false).challenge, stats, false).challenge.progress).toBe(30);
     const single: Challenge = { key: 'b', template: TEMPLATES.find((t) => t.metric === 'damage' && t.shape === 'single' && t.target > 30)!.id, progress: 0 };
     expect(advance(advance(single, stats, false).challenge, stats, false).challenge.progress).toBe(15);
+  });
+
+  it('wants both halves of a two-part challenge in the same game', () => {
+    const t = TEMPLATES.find((x) => x.also?.metric === 'draws' && x.metric === 'damage' && x.shape === 'single')!;
+    const c: Challenge = { key: 'p', template: t.id, progress: 0 };
+    const half = advance(c, Object.assign(noStats(), { damage: 999 }), false);
+    expect(half.done).toBe(false);
+    expect(advance(half.challenge, Object.assign(noStats(), { draws: 999 }), false).done).toBe(false);
+    expect(advance(c, Object.assign(noStats(), { damage: 999, draws: 999 }), false).done).toBe(true);
   });
 
   it('has three refreshes per twelve hours', () => {

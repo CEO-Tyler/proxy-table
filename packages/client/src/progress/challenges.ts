@@ -23,6 +23,8 @@ export interface Template {
   metric: string;
   shape: Shape;
   target: number;
+  /** A second thing to do in the same game. */
+  also?: { metric: string; target: number };
   xp: number;
 }
 
@@ -32,6 +34,8 @@ export interface Challenge {
   /** For `card` challenges: the card from the deck. */
   card?: string;
   progress: number;
+  /** The second count of a two-part challenge. */
+  progress2?: number;
 }
 
 export const MAX_XP = 5000;
@@ -72,9 +76,12 @@ function ladder(from: number, to: number, n: number): number[] {
 
 function build(): Template[] {
   const out: Template[] = [];
-  const add = (metric: string, shape: Shape, target: number, xp: number): void => {
-    const id = `${metric}-${shape}-${target}`;
-    if (!out.some((t) => t.id === id)) out.push({ id, metric, shape, target, xp: tidy(xp) });
+  const ids = new Set<string>();
+  const add = (metric: string, shape: Shape, target: number, xp: number, also?: Template['also']): void => {
+    const id = `${metric}-${shape}-${target}${also ? `+${also.metric}-${also.target}` : ''}`;
+    if (ids.has(id)) return;
+    ids.add(id);
+    out.push(also ? { id, metric, shape, target, also, xp: tidy(xp) } : { id, metric, shape, target, xp: tidy(xp) });
   };
   for (const [metric, { typical }] of Object.entries(METRICS)) {
     for (const n of ladder(Math.max(1, typical * 0.4), Math.max(6, typical * 3.5), 24)) add(metric, 'single', n, 70 * (n / typical) ** 2.4);
@@ -90,7 +97,32 @@ function build(): Template[] {
   for (let n = 4; n <= 14; n++) add('fast', 'win', n, 5200 - (n - 4) * 470);
   for (let n = 20; n <= 90; n += 5) add('score', 'single', n, 60 + 2400 * (n / 90) ** 3);
   for (let n = 1; n <= 30; n++) add('wins', 'total', n, 180 * n);
+
+  // Two things in the same game: every sensible pair, five sizes of each.
+  const names = Object.keys(METRICS);
+  const sizes = (metric: string): number[] => {
+    let last = 0;
+    return [0.4, 0.7, 1, 1.5, 2.2].map((k) => (last = Math.max(last + 1, Math.round(METRICS[metric]!.typical * k))));
+  };
+  for (const [i, a] of names.entries()) {
+    for (const b of names.slice(i + 1)) {
+      if (overlaps(a, b)) continue;
+      for (const x of sizes(a)) {
+        for (const y of sizes(b)) {
+          const effort = (x / METRICS[a]!.typical) ** 2.4 + (y / METRICS[b]!.typical) ** 2.4;
+          add(a, 'single', x, 90 * effort, { metric: b, target: y });
+          add(a, 'win', x, 150 + 140 * effort, { metric: b, target: y });
+        }
+      }
+    }
+  }
   return out;
+}
+
+/** Pairs where one count is already part of the other. */
+function overlaps(a: string, b: string): boolean {
+  const within = (whole: string, part: string): boolean => (whole === 'mana' && part.startsWith('mana-')) || (whole === 'spells' && (KINDS as readonly string[]).includes(part));
+  return within(a, b) || within(b, a);
 }
 
 export const TEMPLATES: readonly Template[] = build();
@@ -100,6 +132,7 @@ export const templateOf = (c: Challenge): Template | undefined => BY_ID.get(c.te
 export function textOf(c: Challenge): string {
   const t = templateOf(c);
   if (!t) return 'Unknown challenge';
+  if (t.also) return `${phrase(t.metric, t.target)} and ${phrase(t.also.metric, t.also.target).toLowerCase()} ${t.shape === 'win' ? 'in a game you win' : 'in one game'}`;
   const n = t.target.toLocaleString('en-US');
   const where = t.shape === 'single' ? ' in one game' : t.shape === 'win' ? ' in a game you win' : '';
   const times = t.target === 1 ? 'time' : 'times';
@@ -108,17 +141,24 @@ export function textOf(c: Challenge): string {
   if (t.metric === 'fast') return `Win a game by turn ${n}`;
   if (t.metric === 'score') return `Reach a match score of ${n} in one game`;
   if (t.metric === 'wins') return `Win ${n} ${t.target === 1 ? 'game' : 'games'}`;
-  const m = METRICS[t.metric]!;
-  const unit = t.target === 1 ? m.one : m.many;
-  if (t.metric === 'hits') return `Deal damage ${n} ${times}${where}`;
-  if (t.metric === 'exiled') return `Have ${n} of your ${unit} exiled${where}`;
-  if (t.metric === 'graveyard') return `Send ${n} ${unit} to your graveyard${where}`;
-  if (t.metric === 'recurred') return `Bring ${n} ${unit} back from your graveyard${where}`;
-  return `${m.verb} ${n} ${unit}${where}`;
+  return `${phrase(t.metric, t.target)}${where}`;
+}
+
+/** "Draw 8 cards". */
+function phrase(metric: string, target: number): string {
+  const n = target.toLocaleString('en-US');
+  const m = METRICS[metric]!;
+  const unit = target === 1 ? m.one : m.many;
+  if (metric === 'hits') return `Deal damage ${n} ${target === 1 ? 'time' : 'times'}`;
+  if (metric === 'exiled') return `Have ${n} of your cards exiled`;
+  if (metric === 'graveyard') return `Send ${n} ${unit} to your graveyard`;
+  if (metric === 'recurred') return `Bring ${n} ${unit} back from your graveyard`;
+  return `${m.verb} ${n} ${unit}`;
 }
 
 /** Whether this deck can do it at all. */
 export function fits(t: Template, deck: DeckProfile | null): boolean {
+  if (t.also) return fits({ ...t, metric: t.metric, also: undefined } as Template, deck) && fits({ ...t, metric: t.also.metric, target: t.also.target, also: undefined } as Template, deck);
   if (t.metric === 'card') return !!deck && deck.cards.length > 0;
   if (t.metric.startsWith('mana-')) return !!deck && deck.colors.includes(t.metric.slice(5) as Mana);
   if ((KINDS as readonly string[]).includes(t.metric)) {
@@ -128,18 +168,24 @@ export function fits(t: Template, deck: DeckProfile | null): boolean {
   return true;
 }
 
-export const BOARD_SIZE = 6;
-/** The XP band each slot on the board is dealt from: two quick, two middling, one hard, one brutal. */
-const BANDS: readonly (readonly [number, number])[] = [[50, 250], [50, 250], [275, 800], [275, 800], [825, 2000], [2025, MAX_XP]];
+export const BOARD_SIZE = 3;
+/** The XP band each slot on the board is dealt from: one quick, one middling, one hard. */
+const BANDS: readonly (readonly [number, number])[] = [[50, 350], [375, 1400], [1425, MAX_XP]];
+const metricsOf = (t: Template | undefined): string[] => (t ? [t.metric, ...(t.also ? [t.also.metric] : [])] : []);
 
 /** A new challenge for `slot`, unlike the ones already on the board. */
 export function deal(slot: number, board: readonly Challenge[], deck: DeckProfile | null, random: () => number = Math.random): Challenge {
   const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!;
-  const taken = new Set(board.map((c) => templateOf(c)?.metric));
+  // Nothing on the board asks for the same thing twice.
+  const taken = new Set(board.flatMap((c) => metricsOf(templateOf(c))));
   const [low, high] = BANDS[slot % BANDS.length]!;
-  const fitting = TEMPLATES.filter((t) => fits(t, deck) && !taken.has(t.metric));
+  const fitting = TEMPLATES.filter((t) => fits(t, deck) && !metricsOf(t).some((m) => taken.has(m)));
   const banded = fitting.filter((t) => t.xp >= low && t.xp <= high);
-  const from = banded.length ? banded : fitting;
+  const wide = banded.length ? banded : fitting;
+  // Half single goals and half two-part ones, though the pairs far outnumber the rest.
+  const paired = random() < 0.5;
+  const kind = wide.filter((t) => !!t.also === paired);
+  const from = kind.length ? kind : wide;
   // A metric first, so the ones with long ladders do not crowd out the rest.
   const metric = pick([...new Set(from.map((t) => t.metric))]);
   const t = pick(from.filter((x) => x.metric === metric));
@@ -148,7 +194,7 @@ export function deal(slot: number, board: readonly Challenge[], deck: DeckProfil
   return card === undefined ? challenge : { ...challenge, card };
 }
 
-function valueOf(c: Challenge, t: Template, s: MatchStats): number {
+function valueOf(c: Challenge, t: { metric: string }, s: MatchStats): number {
   if (t.metric === 'card') return s.played[c.card ?? ''] ?? 0;
   if (t.metric === 'mana') return manaTotal(s);
   if (t.metric.startsWith('mana-')) return s.mana[t.metric.slice(5) as Mana] ?? 0;
@@ -163,6 +209,14 @@ export function advance(c: Challenge, s: MatchStats, won: boolean): { challenge:
   if (!t) return { challenge: c, done: false };
   let progress = c.progress;
   let done = false;
+  if (t.also) {
+    if (t.shape === 'win' && !won) return { challenge: c, done: false };
+    const first = Math.min(valueOf(c, t, s), t.target);
+    const second = Math.min(valueOf(c, t.also, s), t.also.target);
+    // Both in one game; what is shown is the closest any one game has come.
+    const better = first / t.target + second / t.also.target > c.progress / t.target + (c.progress2 ?? 0) / t.also.target;
+    return { challenge: better ? { ...c, progress: first, progress2: second } : c, done: first >= t.target && second >= t.also.target };
+  }
   if (t.metric === 'lean' || t.metric === 'fast') {
     done = won && (t.metric === 'lean' ? s.spells <= t.target : s.turns > 0 && s.turns <= t.target);
     if (done) progress = t.target;

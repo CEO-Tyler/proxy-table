@@ -3,7 +3,7 @@
 import { CHEST_THEMES, CHEST_TIERS, CHESTS, type ChestTheme, type ChestTier } from '../store/chests/types.js';
 import { getPref, onPref, setPref } from '../prefs.js';
 import { earn } from '../store/wallet.js';
-import { BOARD_SIZE, advance, deal, templateOf, textOf, type Challenge, type DeckProfile } from './challenges.js';
+import { BOARD_SIZE, advance, deal, fits, templateOf, textOf, type Challenge, type DeckProfile } from './challenges.js';
 import { costOf } from './levels.js';
 import { baseXpFor, factorsOf, rollsFor, scoreOf, type Factor, type MatchStats } from './stats.js';
 
@@ -30,7 +30,9 @@ export interface Progress {
 const fresh = (): Progress => ({ level: 0, xp: 0, streak: 0, games: 0, chests: [], drafts: [], board: [], refresh: { left: REFRESHES, since: null }, deck: null });
 
 export function progress(): Progress {
-  return { ...fresh(), ...getPref<Partial<Progress>>(KEY, {}) };
+  const saved = { ...fresh(), ...getPref<Partial<Progress>>(KEY, {}) };
+  // Boards saved when there were more slots.
+  return { ...saved, board: saved.board.slice(0, BOARD_SIZE) };
 }
 const save = (p: Progress): void => setPref(KEY, p);
 export const onProgress = (fn: () => void): (() => void) => onPref(KEY, fn);
@@ -194,7 +196,7 @@ export function setDeck(deck: DeckProfile, random: () => number = Math.random): 
   p.deck = deck;
   p.board.forEach((c, slot) => {
     const t = templateOf(c);
-    const stale = !t || (t.metric === 'card' && !deck.cards.includes(c.card!)) || (t.metric.startsWith('mana-') && !deck.colors.includes(t.metric.slice(5) as never)) || (t.metric in deck.types === false && ['creature', 'instant', 'sorcery', 'artifact', 'enchantment', 'planeswalker'].includes(t.metric));
+    const stale = !t || !fits(t, deck) || (t.metric === 'card' && !deck.cards.includes(c.card!));
     if (stale) p.board[slot] = deal(slot, p.board, deck, random);
   });
   fillBoard(p, random);

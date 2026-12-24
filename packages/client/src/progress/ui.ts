@@ -160,6 +160,20 @@ function chestPicture(chest: Chest, width = 150, height = 150): HTMLCanvasElemen
 
 const tierColor = (chest: Chest): string => TIERS[tierOf(chest.tier)]!.color;
 
+/** The opening only moves when it is told to: this keeps telling it until it is closed. */
+function openEarned(chest: Chest, from: { x: number; y: number; width: number; height: number }): void {
+  let open = true;
+  const opening = openOverlay(chest, from, () => (open = false), { once: true });
+  let last = performance.now();
+  const tick = (now: number): void => {
+    if (!open) return;
+    opening.frame(now, Math.min(50, now - last));
+    last = now;
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
 /** Waiting drafts and waiting chests. */
 export function rewards(): HTMLElement {
   const root = make('section', 'pg-card');
@@ -189,7 +203,7 @@ export function rewards(): HTMLElement {
           const chest = chestOf(id);
           const tile = button('pg-pick', '', () => {
             const box = tile.getBoundingClientRect();
-            if (takeChest(id)) openOverlay(chest, { x: box.left, y: box.top, width: box.width, height: box.width }, () => {}, { once: true });
+            if (takeChest(id)) openEarned(chest, { x: box.left, y: box.top, width: box.width, height: box.width });
           });
           tile.style.setProperty('--tier', tierColor(chest));
           tile.append(chestPicture(chest), make('b', '', chest.name), make('small', '', 'Open'));
@@ -225,13 +239,14 @@ export function challengeBoard(): HTMLElement {
         const card = make('div', `pg-challenge ${t.xp > 2000 ? 'brutal' : t.xp > 800 ? 'hard' : t.xp > 250 ? 'mid' : 'quick'}`);
         const bar = make('div', 'pg-mini');
         const fill = make('i');
-        fill.style.width = `${(c.progress / t.target) * 100}%`;
+        const share = t.also ? (c.progress / t.target + (c.progress2 ?? 0) / t.also.target) / 2 : c.progress / t.target;
+        fill.style.width = `${share * 100}%`;
         bar.append(fill);
         const swap = button('st-btn', '⟳', () => refreshChallenge(c.key));
         swap.title = 'Swap for another';
         swap.disabled = left <= 0;
         const foot = make('div', 'pg-head');
-        foot.append(make('span', 'pg-dim', `${n(c.progress)} / ${n(t.target)}`), make('b', 'pg-gain', `+${n(t.xp)} XP`), swap);
+        foot.append(make('span', 'pg-dim', t.also ? `${n(c.progress)} / ${n(t.target)} · ${n(c.progress2 ?? 0)} / ${n(t.also.target)}` : `${n(c.progress)} / ${n(t.target)}`), make('b', 'pg-gain', `+${n(t.xp)} XP`), swap);
         card.append(make('span', 'pg-text', textOf(c)), bar, foot);
         return card;
       }),
