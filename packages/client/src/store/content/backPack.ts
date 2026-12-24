@@ -3,23 +3,9 @@
 import { svgMotif, type Motif } from '../../cosmetics/packs/motifs.js';
 import { PACKS, type Flavour } from '../../cosmetics/packs/themes.js';
 import { spread, type Rarity } from '../../cosmetics/rarity.js';
+import { border, circle, each, grain, group, linear, medallion, metal, path, plaque, poly, radial, rect, rivet, shade, star, svg, text as label, vignette, type Style } from './backArt.js';
 import { PATTERNS, type CardBack } from './backKit.js';
-
-const circle = (x: number, y: number, r: number, fill: string, extra = ''): string => `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" ${extra}/>`;
-const rect = (x: number, y: number, w: number, h: number, fill: string, extra = ''): string => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" ${extra}/>`;
-const poly = (points: string, fill: string, extra = ''): string => `<polygon points="${points}" fill="${fill}" ${extra}/>`;
-const path = (d: string, stroke: string, width: number, fill = 'none'): string => `<path d="${d}" fill="${fill}" stroke="${stroke}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`;
-const label = (value: string, x: number, y: number, size: number, fill: string, extra = ''): string => `<text x="${x}" y="${y}" font-family="Georgia, serif" font-weight="bold" font-size="${size}" text-anchor="middle" fill="${fill}" ${extra}>${value}</text>`;
-const star = (x: number, y: number, r: number, fill: string, points = 5, inner = 0.42): string =>
-  poly(
-    Array.from({ length: points * 2 }, (_, i) => {
-      const a = (i * Math.PI) / points - Math.PI / 2;
-      const d = i % 2 ? r * inner : r;
-      return `${(x + Math.cos(a) * d).toFixed(1)},${(y + Math.sin(a) * d).toFixed(1)}`;
-    }).join(' '),
-    fill,
-  );
-const each = (n: number, make: (i: number) => string): string => Array.from({ length: n }, (_, i) => make(i)).join('');
+import { CRESTS } from './backCrests.js';
 
 interface Drawn {
   name: string;
@@ -29,9 +15,18 @@ interface Drawn {
   body: string;
 }
 
-const banner = (text: string, fill: string, ink: string): string => rect(14, 240, 172, 26, ink, 'opacity="0.86" rx="6"') + label(text, 100, 258, text.length > 14 ? 12 : 15, fill === '#ffffff' ? fill : '#fff6e0');
-const frame = (color: string): string => rect(7, 7, 186, 266, 'none', `stroke="${color}" stroke-width="4" rx="10"`);
-const art = (name: string, blurb: string, edge: string, body: string, caption = name.toUpperCase(), ink = '#101018'): Drawn => ({ name, blurb, edge, body: body + banner(caption, edge, ink) + frame(edge) });
+/** Waves in cloth, so a flag reads as something sewn and hung. */
+const folds = (): string =>
+  `<defs>${linear('fold', 0, 0, 200, 60, [[0, '#000000', 0.34], [0.14, '#ffffff', 0.2], [0.3, '#000000', 0.22], [0.48, '#ffffff', 0.16], [0.66, '#000000', 0.26], [0.84, '#ffffff', 0.14], [1, '#000000', 0.34]])}</defs>` +
+  rect(0, 0, 200, 280, 'url(#fold)') + grain('cloth');
+
+/** A finished card: the art, its material, the theme's border and a name plate. */
+const art = (name: string, blurb: string, edge: string, body: string, caption = name.toUpperCase(), ink = '#101018', style: Style = 'liberty', surface = folds()): Drawn => ({
+  name,
+  blurb,
+  edge,
+  body: body + surface + vignette(0.55) + border(style, style === 'liberty' ? '#e8bc58' : edge, '#ffffff', 4) + plaque(caption, style === 'liberty' ? '#e8bc58' : edge, ink),
+});
 
 // ---- state flags, simplified -----------------------------------------------------------------
 const flags: Drawn[] = [
@@ -55,8 +50,25 @@ const flags: Drawn[] = [
 ];
 
 // ---- state outlines, rough -------------------------------------------------------------------
-const outline = (name: string, blurb: string, ground: string, fill: string, edge: string, points: string, mark: [number, number]): Drawn =>
-  art(name, blurb, edge, rect(0, 0, 200, 280, ground) + PATTERNS.grid('#ffffff14') + poly(points, fill, `stroke="${edge}" stroke-width="3" stroke-linejoin="round"`) + star(mark[0], mark[1], 9, edge), name.replace(' Outline', '').toUpperCase());
+const outline = (name: string, blurb: string, ground: string, fill: string, edge: string, points: string, mark: [number, number]): Drawn => {
+  const at = points.split(' ').map((p) => p.split(',').map(Number) as [number, number]);
+  const lines = each(9, (i) => path(`M-10 ${30 + i * 28} C40 ${8 + i * 31} 90 ${58 + i * 24} 140 ${26 + i * 29} S200 ${44 + i * 27} 214 ${30 + i * 28}`, '#ffffff', 0.7, 'none', 'opacity="0.2"'));
+  const rose = group('translate(166 204)', circle(0, 0, 16, 'none', `stroke="${edge}" stroke-width="0.8"`) + star(0, 0, 19, edge, 4, 0.2) + group('rotate(45)', star(0, 0, 12, shade(edge, -0.3), 4, 0.22)) + label('N', 0, -20, 8, edge));
+  return art(
+    name,
+    blurb,
+    edge,
+    `<defs>${radial('land', 90, 110, 130, [[0, shade(fill, 0.4)], [0.55, fill], [1, shade(fill, -0.55)]])}</defs>` + rect(0, 0, 200, 280, ground) + PATTERNS.grid('#ffffff14') + lines +
+      group('translate(5 8)', poly(points, '#000000', 'opacity="0.55"')) + poly(points, 'url(#land)', `stroke="${edge}" stroke-width="3.4" stroke-linejoin="round"`) + poly(points, 'none', 'stroke="#000000" stroke-width="0.9" stroke-linejoin="round"') +
+      at.map(([x, y], i) => (i % 2 ? '' : circle(x, y, 1.6, edge))).join('') +
+      group(`translate(${mark[0]} ${mark[1]})`, circle(0, 0, 14, 'none', `stroke="${edge}" stroke-width="1" stroke-dasharray="2 2"`) + star(0, 0, 10, edge, 5, 0.42, 'stroke="#000000" stroke-width="1"')) + rose +
+      label(name.replace(' Outline', '').toUpperCase(), 100, 36, 17, edge, 'letter-spacing="3" stroke="#000000" stroke-width="3" paint-order="stroke"'),
+    'STATE SURVEY',
+    ground,
+    'liberty',
+    grain('parchment', 11),
+  );
+};
 
 const outlines: Drawn[] = [
   outline('Texas Outline', 'Drawn from the Red River to the Rio Grande.', '#2a1408', '#bf0a30', '#ffd9a0', '70,50 104,50 104,96 132,104 160,106 172,118 176,150 162,170 138,186 126,200 128,226 110,220 92,190 76,178 66,190 52,176 30,152 20,134 70,134', [118, 158]),
@@ -79,19 +91,59 @@ const marks: Drawn[] = [
 
 // ---- the northern province -------------------------------------------------------------------
 const HOLDS: [string, number, number][] = [['Solitude', 62, 62], ['Winterhold', 140, 54], ['Windhelm', 154, 98], ['Dawnstar', 104, 62], ['Markarth', 38, 140], ['Whiterun', 100, 134], ['Morthal', 72, 96], ['Riften', 160, 190], ['Falkreath', 70, 184]];
-const provinceMap = (name: string, blurb: string, paper: string, ink: string, sea: string, edge: string): Drawn =>
-  art(
+const provinceMap = (name: string, blurb: string, paper: string, ink: string, sea: string, edge: string): Drawn => {
+  const coast = 'M22 62 Q30 44 44 46 Q52 30 70 40 Q88 24 104 40 Q120 30 130 44 Q158 30 178 58 Q170 74 186 86 Q192 108 176 130 Q196 158 178 174 Q188 200 170 208 Q150 232 124 214 Q100 224 82 212 Q56 232 36 204 Q18 196 26 176 Q10 162 22 140 Q8 118 20 104 Q10 82 22 62Z';
+  const mountain = (x: number, y: number, s: number): string =>
+    poly([x - s, y + s * 0.7, x, y - s, x + s, y + s * 0.7], paper, `stroke="${ink}" stroke-width="1"`) + poly([x, y - s, x + s, y + s * 0.7, x + s * 0.2, y + s * 0.7, x + s * 0.1, y], ink, 'opacity="0.55"') + path(`M${x - s * 0.34} ${y - s * 0.3} l${s * 0.2} ${s * 0.2} l${s * 0.16} ${-s * 0.2} l${s * 0.18} ${s * 0.16}`, ink, 0.7);
+  const tree = (x: number, y: number): string => poly([x - 3, y + 3, x, y - 5, x + 3, y + 3], ink, 'opacity="0.7"') + path(`M${x} ${y + 3} v2.4`, ink, 0.9);
+  const ranges: [number, number, number][] = [[40, 96, 8], [50, 104, 6], [34, 112, 7], [44, 120, 9], [118, 80, 7], [130, 90, 9], [142, 80, 6], [172, 120, 8], [166, 134, 6], [96, 188, 8], [110, 182, 10], [124, 192, 7], [56, 156, 6], [82, 168, 7]];
+  const woods: [number, number][] = [[56, 182], [64, 188], [50, 190], [60, 196], [72, 194], [148, 170], [156, 176], [142, 178], [150, 184], [86, 80], [94, 86], [78, 84], [132, 154], [140, 160]];
+  return art(
     name,
     blurb,
     edge,
-    rect(0, 0, 200, 280, sea) +
-      path('M20 60 Q44 30 70 40 Q96 26 120 42 Q160 30 178 60 Q192 100 176 130 Q190 172 172 206 Q132 228 100 210 Q62 228 36 204 Q14 170 22 140 Q8 96 20 60z', ink, 3, paper) +
-      each(16, (i) => { const x = 36 + ((i * 47) % 128); const y = 76 + ((i * 71) % 122); return path(`M${x - 8} ${y + 5} L${x} ${y - 7} L${x + 8} ${y + 5} M${x - 2} ${y - 3} L${x + 3} ${y + 5}`, ink, 1.6); }) +
-      path('M100 134 Q120 150 130 176 T160 190 M100 134 Q80 118 72 96 T62 62 M100 134 Q130 120 154 98 M100 134 Q66 146 38 140', ink, 1) +
-      HOLDS.map(([hold, x, y]) => circle(x, y, 3.6, ink) + label(hold, x, y + 13, 8.5, ink)).join('') +
-      star(182, 224, 11, edge, 4, 0.3),
-    'THE NORTHERN HOLDS',
+    rect(0, 0, 200, 280, sea) + each(34, (i) => path(`M${(i * 47) % 196} ${(i * 83) % 226 + 14} q4 -3 8 0 t8 0`, paper, 0.7, 'none', 'opacity="0.45"')) +
+      path(coast, '#000000', 7, 'none', 'opacity="0.35"') + path(coast, ink, 2.2, paper) + path(coast, ink, 0.6, 'none', 'transform="translate(100 130) scale(1.045) translate(-100 -130)" opacity="0.6"') +
+      path('M112 186 Q108 160 100 140 Q88 124 92 104 Q96 84 84 66 Q76 52 80 40 M100 140 Q122 128 134 112 Q150 104 186 94 M134 156 Q150 168 160 190 Q166 202 178 206', sea, 2.6) +
+      ranges.map(([x, y, s]) => mountain(x, y, s)).join('') + woods.map(([x, y]) => tree(x, y)).join('') +
+      path('M100 134 L62 66 M100 134 L140 58 M100 134 L154 100 M100 134 L38 140 M100 134 L70 184 M100 134 L160 190 M62 66 L104 62 L140 58 L154 98 M38 140 L72 96', ink, 0.8, 'none', 'stroke-dasharray="3 2.4" opacity="0.8"') +
+      HOLDS.map(([hold, x, y]) => (hold === 'Whiterun' ? star(x, y, 7, ink, 8, 0.5) : rect(x - 3, y - 3, 6, 6, ink) + poly([x - 4.4, y - 3, x, y - 8.4, x + 4.4, y - 3], ink)) + label(hold, x, y + 13.5, 8.6, ink, `stroke="${paper}" stroke-width="2.6" paint-order="stroke"`)).join('') +
+      group('translate(172 222)', circle(0, 0, 14, paper, `stroke="${ink}" stroke-width="1"`) + star(0, 0, 17, ink, 4, 0.2) + group('rotate(45)', star(0, 0, 11, ink, 4, 0.22)) + label('N', 0, -19, 8, paper)) +
+      path('M30 222 q6 -12 12 0 t12 0 t10 -4 q4 -7 9 -3 q-2 5 -7 4', ink, 2.6) + circle(71, 214, 0.9, paper) +
+      rect(44, 23, 112, 18, paper, `stroke="${ink}" stroke-width="1.4" rx="3"`) + label('SKYRIM', 100, 36.5, 13, ink, 'letter-spacing="5"'),
+    'THE NINE HOLDS',
+    sea,
+    'nordic',
+    grain('parchment', 5),
   );
+};
+
+/** The whole empire: an original chart of its nine provinces. */
+const empireMap = (): Drawn => {
+  const lands: [string, string, string, number, number][] = [
+    ['High Rock', 'M18 62 L52 48 L66 66 L58 92 L30 96 L14 82Z', '#c8b078', 40, 76], ['Skyrim', 'M52 48 L96 40 L136 52 L130 90 L96 96 L58 92 L66 66Z', '#a8b8b0', 96, 72],
+    ['Morrowind', 'M136 52 L170 44 L188 76 L182 132 L156 140 L138 118 L130 90Z', '#b89870', 160, 94], ['Hammerfell', 'M14 82 L30 96 L58 92 L62 130 L44 156 L20 146 L10 112Z', '#d8b878', 37, 120],
+    ['Cyrodiil', 'M58 92 L96 96 L130 90 L138 118 L128 160 L94 172 L62 160 L62 130Z', '#c8a868', 98, 132], ['Valenwood', 'M44 156 L62 130 L62 160 L94 172 L84 208 L54 206 L36 184Z', '#98b070', 62, 188],
+    ['Elsweyr', 'M94 172 L128 160 L142 188 L122 214 L84 208Z', '#d8c088', 112, 190], ['Black Marsh', 'M138 118 L156 140 L182 132 L186 180 L160 214 L142 188 L128 160Z', '#8aa080', 160, 170],
+    ['Summerset', 'M14 186 L30 180 L38 200 L28 220 L12 208Z', '#d8d0a0', 27, 226],
+  ];
+  return art(
+    'Map of the Empire',
+    'Nine provinces and a great many opinions.',
+    '#e8c890',
+    rect(0, 0, 200, 280, '#3f5f6a') + each(40, (i) => path(`M${(i * 53) % 194} ${(i * 89) % 232 + 12} q4 -3 8 0 t8 0`, '#e8d8b0', 0.7, 'none', 'opacity="0.4"')) +
+      lands.map(([, d, fill]) => path(d, '#000000', 5, 'none', 'opacity="0.3"') + path(d, '#3a2408', 1.4, fill)).join('') +
+      lands.map(([land, , , x, y]) => label(land, x, y, land.length > 9 ? 7 : 8, '#2a1804', 'stroke="#f4e8c0" stroke-width="2" paint-order="stroke"')).join('') +
+      path('M96 100 Q104 118 98 138 Q92 154 100 170', '#3f5f6a', 2) + circle(98, 112, 5, '#3f5f6a') + star(98, 112, 4, '#f4e8c0', 8, 0.4) +
+      [[84, 56], [92, 60], [104, 54], [112, 62], [70, 74], [150, 72], [44, 66], [78, 148]].map(([x, y]) => poly([x! - 4, y! + 9, x!, y! + 1, x! + 4, y! + 9], '#5a4420', 'opacity="0.6"')).join('') +
+      group('translate(170 232)', star(0, 0, 18, '#e8d8b0', 4, 0.2) + group('rotate(45)', star(0, 0, 11, '#c8a868', 4, 0.22))) +
+      rect(52, 23, 96, 18, '#e8d8b0', 'stroke="#3a2408" stroke-width="1.4" rx="3"') + label('TAMRIEL', 100, 36.5, 12, '#2a1804', 'letter-spacing="4"'),
+    'THE EMPIRE',
+    '#3a2408',
+    'nordic',
+    grain('parchment', 8),
+  );
+};
 
 const maps: Drawn[] = [
   provinceMap('Map of the North', 'Nine holds, one very long walk.', '#e8d8b0', '#4a3418', '#6a8a9a', '#e8c890'),
@@ -100,15 +152,27 @@ const maps: Drawn[] = [
 ];
 
 // ---- jerseys ---------------------------------------------------------------------------------
-const jersey = (name: string, number: number, body: string, trim: string, ground: string, team: string): Drawn =>
-  art(
+const jersey = (name: string, number: number, body: string, trim: string, ground: string, team: string): Drawn => {
+  const shirt = 'M58 48 L80 46 Q84 66 100 66 Q116 66 120 46 L142 48 Q138 92 162 108 L156 222 Q100 234 44 222 L38 108 Q62 92 58 48Z';
+  const court = poly([0, 226, 200, 226, 236, 280, -36, 280], '#b8742e') + each(13, (i) => path(`M${i * 17 - 2} 226 L${i * 24 - 46} 280`, '#5a2f0c', 0.8)) + path('M0 232 H200 M62 232 L48 280 M138 232 L152 280', '#ffffff', 1.6) + `<ellipse cx="100" cy="252" rx="34" ry="13" fill="none" stroke="#ffffff" stroke-width="1.4"/>`;
+  const lamps = each(4, (i) => { const x = 28 + i * 48; return poly([x - 4, 8, x + 4, 8, x + 34, 196, x - 34, 196], '#ffffff', 'opacity="0.05"') + circle(x, 10, 9, '#ffffff', 'opacity="0.18"') + circle(x, 10, 3.6, '#ffffff'); });
+  return art(
     name,
     `Number ${number}, hung where it belongs.`,
     trim,
-    rect(0, 0, 200, 280, ground) + PATTERNS.court('#ffffff12') +
-      poly('56,44 80,44 100,66 120,44 144,44 140,100 164,116 156,224 44,224 36,116 60,100', body, `stroke="${trim}" stroke-width="6" stroke-linejoin="round"`) +
-      label(team, 100, 106, 16, trim) + label(String(number), 100, 184, 64, '#ffffff', `stroke="${trim}" stroke-width="2"`),
+    `<defs>${radial('cloth', 90, 100, 120, [[0, shade(body, 0.28)], [0.6, body], [1, shade(body, -0.45)]])}<pattern id="mesh" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="0.9" fill="#000000" opacity="0.32"/></pattern></defs>` +
+      rect(0, 0, 200, 280, ground) + each(90, (i) => circle((i * 37) % 200, 120 + ((i * 53) % 104), 2.2, i % 3 ? '#ffffff' : trim, 'opacity="0.13"')) + lamps + court +
+      path('M100 20 V34 M70 42 L100 30 L130 42', '#c9d3e2', 3) + group('translate(5 7)', path(shirt, 'none', 0, '#000000', 'opacity="0.5"')) +
+      path(shirt, '#000000', 9, 'url(#cloth)') + path(shirt, trim, 6) + path(shirt, 'url(#mesh)', 0, 'url(#mesh)') + path(shirt, body, 1.6) +
+      path('M62 56 Q66 94 46 112 M138 56 Q134 94 154 112 M50 210 Q100 222 150 210', trim, 3) + path('M66 130 Q74 170 68 214 M134 130 Q126 170 132 214', '#000000', 5, 'none', 'opacity="0.14"') +
+      label(team, 100, 102, 17, trim, 'stroke="#000000" stroke-width="3" paint-order="stroke" letter-spacing="1.5"') +
+      label(String(number), 103, 190, 72, '#000000', 'opacity="0.45"') + label(String(number), 100, 186, 72, '#ffffff', `stroke="${trim}" stroke-width="4" paint-order="stroke"`),
+    'IN THE RAFTERS',
+    ground,
+    'court',
+    grain('cloth', 2),
   );
+};
 
 const jerseys: Drawn[] = [
   jersey('Retired 23', 23, '#c8102e', '#ffffff', '#1a0a0c', 'GOAT'),
@@ -142,16 +206,28 @@ const LOOKS: Record<'magic' | 'scrolls' | 'hoops' | 'usa', Look[]> = {
   ],
 };
 
-const sigil = (flavour: keyof typeof LOOKS, [name, pattern, motif, at]: Look): Drawn => {
+const sigil = (flavour: keyof typeof LOOKS, [name, pattern, motif, at]: Look, tier = 4): Drawn => {
   const [bright, second, dark] = PACKS[flavour].inks[at]!;
+  const style: Style = flavour === 'magic' ? 'arcane' : flavour === 'scrolls' ? 'nordic' : flavour === 'hoops' ? 'court' : 'liberty';
+  const surface = flavour === 'scrolls' ? 'stone' : flavour === 'hoops' ? 'leather' : flavour === 'usa' ? 'cloth' : 'velvet';
+  const ground = `<defs>${radial('bg', 100, 130, 190, [[0, shade(dark, 0.16)], [0.7, dark], [1, shade(dark, -0.6)]])}</defs>` + rect(0, 0, 200, 280, 'url(#bg)');
+  const crest = CRESTS[name];
+  const emblem = `<defs>${metal('em', bright, 40)}${metal('em2', second, 40)}</defs>` + svgMotif(motif, 0, 0, 40, 'url(#em)', 'url(#em2)');
+  // A northern crest sits on a shield of forged plates that fills the card.
+  const centre = crest
+    ? path('M100 36 L164 64 L172 148 Q160 208 100 244 Q40 208 28 148 L36 64Z', '#000000', 7, shade(dark, -0.35)) + path('M100 36 L164 64 L172 148 Q160 208 100 244 Q40 208 28 148 L36 64Z', shade(bright, -0.4), 2.4) +
+      path('M100 46 L156 70 L162 146 Q150 198 100 232 Q50 198 38 146 L44 70Z', second, 0.9, 'none', 'opacity="0.7"') + [[100, 41], [161, 68], [39, 68], [166, 146], [34, 146], [136, 216], [64, 216]].map(([x, y]) => rivet(x!, y!, 2.8, bright)).join('') +
+      group('translate(100 138) scale(0.92)', crest(bright, second))
+    : medallion(style, emblem, dark, bright, second, tier);
+  const texts = style === 'court' ? PATTERNS.court(bright) : PATTERNS[pattern](bright);
   return {
     name,
-    blurb: `${name} on a ${pattern === 'court' ? 'hardwood' : 'patterned'} field.`,
+    blurb: crest ? `${name}, forged for the northern holds.` : `${name} on ${surface}.`,
     edge: bright,
     body:
-      rect(0, 0, 200, 280, dark) + `<g opacity="0.3">${PATTERNS[pattern](bright)}</g>` + frame(bright) + rect(16, 16, 168, 248, 'none', `stroke="${second}" stroke-width="1.5" rx="6"`) +
-      `<ellipse cx="100" cy="140" rx="62" ry="70" fill="${dark}" opacity="0.92" stroke="${bright}" stroke-width="2.5"/>` + svgMotif(motif, 100, 140, 46, bright, second) +
-      [[100, 42], [100, 238]].map(([x, y]) => svgMotif(motif, x!, y!, 13, second, bright)).join(''),
+      ground + group('translate(0 0)', texts, `opacity="${style === 'court' ? 0.16 : 0.12}"`) + grain(surface, 3 + at) + vignette(0.7) + centre + border(style, bright, second, tier) +
+      (crest ? '' : [[100, 40], [100, 232]].map(([x, y]) => circle(x!, y!, 13, shade(dark, -0.3), `stroke="${bright}" stroke-width="1.6"`) + svgMotif(motif, x!, y!, 9, second, bright)).join('')) +
+      (crest ? plaque(name.toUpperCase(), bright, shade(dark, -0.3)) : ''),
   };
 };
 
@@ -159,7 +235,7 @@ const of = (flavour: Flavour, list: Drawn[]) => list.map((drawn) => ({ ...drawn,
 
 const CAST: (Drawn & { flavour?: Flavour })[] = [
   ...of('magic', LOOKS.magic.map((l) => sigil('magic', l))),
-  ...of('scrolls', [...maps, ...LOOKS.scrolls.map((l) => sigil('scrolls', l))]),
+  ...of('scrolls', [...maps, empireMap(), ...LOOKS.scrolls.filter((l) => l[0] !== 'Ancient Wyrm').map((l) => sigil('scrolls', l))]),
   ...of('hoops', [...jerseys, ...LOOKS.hoops.map((l) => sigil('hoops', l))]),
   ...of('usa', [...flags, ...outlines, ...marks, ...LOOKS.usa.map((l) => sigil('usa', l))]),
 ];
@@ -175,6 +251,6 @@ export const PACK_BACKS: readonly CardBack[] = CAST.map((drawn, i) => {
     rarity,
     blurb: drawn.blurb,
     edge: drawn.edge,
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 280" preserveAspectRatio="none">${drawn.body}</svg>`,
+    svg: svg(drawn.body),
   };
 });

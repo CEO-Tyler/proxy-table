@@ -1,6 +1,7 @@
 // The card backs: a pattern, a frame and an emblem, drawn as SVG.
 import { retier } from '../../cosmetics/rarity.js';
 import type { Rarity } from '../types.js';
+import { border, grain, medallion, metal, radial, rect, shade, svg, vignette, type Style, type Texture } from './backArt.js';
 import { PATTERNS, type CardBack } from './backKit.js';
 import { PACK_BACKS } from './backPack.js';
 
@@ -55,15 +56,20 @@ const EMBLEMS = {
   mark: (a, b) => circle(0, 0, 44, b, `stroke="${a}" stroke-width="6"`) + `<text y="16" font-family="Arial Black, sans-serif" font-size="46" text-anchor="middle" fill="${a}">PT</text>`,
 } satisfies Record<string, Emblem>;
 
+/** Which of the first backs are about the game on the hardwood; they are bound like a ball. */
+const HARDWOOD = new Set<keyof typeof PATTERNS>(['court']);
+const BALL_EMBLEMS = new Set<keyof typeof EMBLEMS>(['ball', 'hoop', 'trophy']);
+const PRICE_TIER: Record<string, number> = { common: 2, rare: 4, epic: 6, legendary: 8 };
+
 function back(name: string, rarity: Rarity, blurb: string, pattern: keyof typeof PATTERNS, emblem: keyof typeof EMBLEMS, ground: string, ink: string, bright: string): CardBack {
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">` +
-    `<rect width="${W}" height="${H}" fill="${ground}"/><g opacity="0.55">${PATTERNS[pattern](ink)}</g>` +
-    `<rect x="9" y="9" width="182" height="262" rx="9" fill="none" stroke="${bright}" stroke-width="3"/>` +
-    `<rect x="15" y="15" width="170" height="250" rx="6" fill="none" stroke="${bright}" stroke-width="1" opacity="0.6"/>` +
-    `<ellipse cx="100" cy="140" rx="66" ry="72" fill="${ground}" opacity="0.88" stroke="${bright}" stroke-width="2"/>` +
-    `<g transform="translate(100 140)">${EMBLEMS[emblem](bright, ground)}</g></svg>`;
-  return { id: `back-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, name, rarity, blurb, edge: bright, svg };
+  const style: Style = HARDWOOD.has(pattern) || BALL_EMBLEMS.has(emblem) ? 'court' : 'arcane';
+  const surface: Texture = style === 'court' ? 'leather' : pattern === 'waves' || pattern === 'rings' ? 'velvet' : pattern === 'checks' || pattern === 'grid' ? 'steel' : 'cloth';
+  const tier = PRICE_TIER[rarity] ?? 3;
+  const body =
+    `<defs>${radial('bg', 100, 130, 190, [[0, shade(ground, 0.18)], [0.7, ground], [1, shade(ground, -0.6)]])}${metal('em', bright, 46)}</defs>` +
+    rect(0, 0, W, H, 'url(#bg)') + `<g opacity="0.3">${PATTERNS[pattern](ink)}</g>` + grain(surface) + vignette(0.7) +
+    medallion(style, EMBLEMS[emblem]('url(#em)', shade(ground, -0.3)), ground, bright, ink, tier) + border(style, bright, ink, tier);
+  return { id: `back-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, name, rarity, blurb, edge: bright, svg: svg(body) };
 }
 
 const BASE: readonly CardBack[] = [
