@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { coins, resetWallet } from '../store/wallet.js';
 import { CHESTS } from '../store/chests/types.js';
 import { MatchTracker } from './tracker.js';
-import { BOARD_SIZE, TEMPLATES, advance, deal, fits, templateOf, textOf, type Challenge, type DeckProfile } from './challenges.js';
+import { BOARD_SIZE, capFor, TEMPLATES, advance, deal, fits, templateOf, textOf, type Challenge, type DeckProfile } from './challenges.js';
 import { costOf, dividerStep, dividers } from './levels.js';
 import { REFRESH_WINDOW_MS, draft, type Receipt, finishGame, grantXp, hasStoreKey, progress, refreshChallenge, refreshesLeft, resetProgress, setDeck } from './state.js';
-import { baseXpFor, noStats, rollsFor, scoreOf, type MatchStats } from './stats.js';
+import { baseXpFor, noStats, placementOf, rollsFor, scoreOf, type MatchStats } from './stats.js';
 
 const DECK: DeckProfile = { name: 'Test', cards: ['Llanowar Elves', 'Shock'], colors: ['R', 'G'], types: { creature: 20, instant: 6 } };
 const huge = (): MatchStats => Object.assign(noStats(), { draws: 999, hits: 999, damage: 999, exiled: 999, graveyard: 999, recurred: 999, spells: 999, lands: 999 });
@@ -17,17 +17,34 @@ beforeEach(() => {
 });
 
 describe('payouts', () => {
-  it('pays winners 100 and losers 1 to 99, never 100', () => {
-    expect(rollsFor(true, noStats())).toBe(100);
-    expect(rollsFor(false, noStats())).toBe(1);
-    expect(rollsFor(false, huge())).toBe(99);
-    expect(scoreOf(huge())).toBe(98);
+  const duel = (place: number) => ({ players: 2, place });
+  const pod = (place: number) => ({ players: 4, place });
+
+  it('has no ceiling on the match score', () => {
+    expect(scoreOf(huge())).toBeGreaterThan(5000);
   });
 
-  it('gives 50 XP for a win and 10 to 49 for a loss', () => {
-    expect(baseXpFor(true, noStats())).toBe(50);
-    expect(baseXpFor(false, noStats())).toBe(10);
-    expect(baseXpFor(false, huge())).toBe(49);
+  it('pays a quick duel 100 rolls and 50 XP for the win, 10 and 10 for the loss', () => {
+    expect([rollsFor(noStats(), duel(1)), baseXpFor(noStats(), duel(1))]).toEqual([100, 50]);
+    expect([rollsFor(noStats(), duel(2)), baseXpFor(noStats(), duel(2))]).toEqual([10, 10]);
+  });
+
+  it('pays every place at a four-player table more than the one below it', () => {
+    const paid = [1, 2, 3, 4].map((place) => baseXpFor(noStats(), pod(place)));
+    expect(paid).toEqual([100, 73, 47, 20]);
+    expect(rollsFor(noStats(), pod(1))).toBeGreaterThan(rollsFor(noStats(), duel(1)));
+  });
+
+  it('pays a longer game more, counting rounds rather than turns', () => {
+    const long = (turns: number) => Object.assign(noStats(), { turns });
+    expect(placementOf(long(20), duel(1))).toMatchObject({ rounds: 10, length: 2, xp: 100, rolls: 200 });
+    expect(placementOf(long(40), pod(1))).toMatchObject({ rounds: 10, xp: 200, rolls: 400 });
+  });
+
+  it('adds the match score on top', () => {
+    const stats = Object.assign(noStats(), { damage: 400 });
+    expect(rollsFor(stats, duel(1))).toBe(300);
+    expect(baseXpFor(stats, duel(2))).toBe(210);
   });
 });
 
@@ -41,14 +58,14 @@ describe('levels', () => {
     for (let level = 1; level < 200; level++) expect(dividers(costOf(level)).length).toBeLessThanOrEqual(30);
   });
 
-  it('takes the first game to level 1 whether won or lost, with the key and a rare chest', () => {
+  it('takes the first game to level 1 whether won or lost, with the key and a first chest', () => {
     expect(hasStoreKey()).toBe(false);
     const receipt = finishGame(noStats(), { won: false }, seeded());
     expect(progress().level).toBe(1);
     expect(hasStoreKey()).toBe(true);
-    expect(receipt.levels[0]).toMatchObject({ level: 1, storeKey: true, chest: 'chest-universal-rare' });
+    expect(receipt.levels[0]).toMatchObject({ level: 1, storeKey: true, chest: 'chest-universal' });
     expect(receipt.totalXp).toBe(50);
-    expect(coins()).toBe(1);
+    expect(coins()).toBe(10);
   });
 
   it('offers three different chests on every even level', () => {
@@ -74,11 +91,11 @@ describe('levels', () => {
 });
 
 describe('challenges', () => {
-  it('has over eleven thousand, worth up to 5,000 XP, each with words', () => {
-    expect(TEMPLATES.length).toBeGreaterThanOrEqual(11_353);
+  it('has over twenty-two thousand, worth up to 1,000,000 XP, each with words', () => {
+    expect(TEMPLATES.length).toBeGreaterThanOrEqual(22_303);
     expect(BOARD_SIZE).toBe(3);
     expect(new Set(TEMPLATES.map((t) => t.id)).size).toBe(TEMPLATES.length);
-    expect(Math.max(...TEMPLATES.map((t) => t.xp))).toBe(5000);
+    expect(Math.max(...TEMPLATES.map((t) => t.xp))).toBe(1_000_000);
     expect(Math.min(...TEMPLATES.map((t) => t.xp))).toBeGreaterThanOrEqual(50);
     for (const t of TEMPLATES) expect(textOf({ key: '', template: t.id, card: 'X', progress: 0 })).not.toMatch(/undefined|Unknown/);
   });
@@ -122,6 +139,28 @@ describe('challenges', () => {
     expect(advance(c, Object.assign(noStats(), { damage: 999, draws: 999 }), false).done).toBe(true);
   });
 
+  it('adds a two-part haul up over games', () => {
+    const t = TEMPLATES.find((x) => x.also?.metric === 'draws' && x.metric === 'damage' && x.shape === 'total')!;
+    const c: Challenge = { key: 'h', template: t.id, progress: 0 };
+    const one = advance(c, Object.assign(noStats(), { damage: 999_999 }), false);
+    expect(one.done).toBe(false);
+    expect(advance(one.challenge, Object.assign(noStats(), { draws: 999_999 }), false).done).toBe(true);
+  });
+
+  it('keeps rewards within the level\'s cap, and harder as levels climb', () => {
+    expect([1, 10, 11, 20, 21, 500].map(capFor)).toEqual([1000, 1000, 2000, 2000, 3000, 50_000]);
+    expect(capFor(1_000_000)).toBe(1_000_000);
+    for (const level of [2, 3, 15, 95]) {
+      for (let i = 0; i < 40; i++) {
+        const board: Challenge[] = [];
+        for (let slot = 0; slot < BOARD_SIZE; slot++) board.push(deal(slot, board, null, Math.random, level));
+        const xp = board.map((c) => templateOf(c)!.xp);
+        expect(Math.max(...xp)).toBeLessThanOrEqual(capFor(level));
+        expect(xp[2]).toBeGreaterThanOrEqual(capFor(level) * 0.6);
+      }
+    }
+  });
+
   it('has three refreshes per twelve hours', () => {
     grantXp(150, seeded());
     const swap = (at: number) => refreshChallenge(progress().board[0]!.key, at, seeded(9));
@@ -145,6 +184,17 @@ describe('counting a match', () => {
     tracker.view(over);
     expect(paid).toHaveLength(1);
     expect(paid[0]!.factors.map((f) => f.count)).toEqual([0, 1, 4, 1, 0, 0, 0, 0]);
-    expect(coins()).toBe(100);
+    expect(paid[0]!.placement).toMatchObject({ place: 1, players: 2, rounds: 1 });
+    expect(coins()).toBe(paid[0]!.rolls);
+  });
+
+  it('places a loser behind everybody who lasted longer', () => {
+    const paid: Receipt[] = [];
+    const tracker = new MatchTracker(() => 'POD', (r) => paid.push(r));
+    const four = [{}, {}, {}, {}];
+    tracker.view(view({ players: four }));
+    tracker.events([{ e: { k: 'lost', seat: 2 } } as never, { e: { k: 'left', seat: 3 } } as never, { e: { k: 'lost', seat: 0 } } as never]);
+    tracker.view(view({ players: four, result: { winners: [1], draw: false } }));
+    expect(paid[0]!.placement).toMatchObject({ place: 2, players: 4 });
   });
 });

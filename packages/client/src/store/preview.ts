@@ -1,8 +1,5 @@
 // A live picture of any item, for the store's tiles and its big preview.
-import { AIM } from '../cosmetics/aim/index.js';
-import { AURAS } from '../cosmetics/auras/index.js';
-import { FRAMES } from '../cosmetics/frames/index.js';
-import { GROUND } from '../cosmetics/ground/index.js';
+import { ATTACKS as AIM, AURAS, BORDERS as FRAMES, ENTRANCES as GROUND } from '../set/index.js';
 import type { AimEffect, FrameEffect, GroundEffect, Rect } from '../cosmetics/types.js';
 import { backUrl } from './apply.js';
 import { previewCard } from './card.js';

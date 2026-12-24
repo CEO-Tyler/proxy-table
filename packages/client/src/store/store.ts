@@ -1,12 +1,12 @@
 // The store: browse by kind, try an item, buy it with Pizza Rolls or win it from a chest, equip it.
 import './store.css';
 import './content/emotes.css';
-import { TIERS } from '../cosmetics/rarity.js';
+import { STORE_TIERS as TIERS } from './rarities.js';
 import { playSound } from './audio.js';
 import { clearPreviewCard, onPreviewCard, previewCard, usePreviewCard } from './card.js';
 import { chestsView } from './chests/view.js';
 import { matches } from './search.js';
-import { CATEGORIES, CURRENCY, ITEMS, PRICE } from './catalog.js';
+import { CATEGORIES, CURRENCY, ITEMS, PRICE, itemById } from './catalog.js';
 import { EMOTES } from './content/emotes.js';
 import { preview, type Preview } from './preview.js';
 import type { Category, Rarity, StoreItem } from './types.js';
@@ -26,7 +26,7 @@ const button = (className: string, text: string, onClick: () => void): HTMLButto
 };
 
 const tier = (rarity: Rarity) => TIERS.find((t) => t.id === rarity)!;
-const THEMES = [['all', 'All themes'], ['magic', 'Magic'], ['scrolls', 'Elder Scrolls'], ['hoops', 'Basketball'], ['usa', 'America'], ['original', 'Original']] as const;
+const THEMES = [['all', 'All themes'], ['magic', 'Magic'], ['scrolls', 'Elder Scrolls'], ['hoops', 'Basketball'], ['usa', 'America']] as const;
 const price = (item: StoreItem): string => {
   const amount = PRICE[item.rarity];
   return amount === null ? 'Chest only' : `${amount.toLocaleString('en-US')} ${CURRENCY}`;
@@ -205,7 +205,7 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
     tiles.clear();
     const query = queries[category] ?? '';
     const items = ITEMS.filter(
-      (i) => i.category === category && (rarity === 'all' || i.rarity === rarity) && (theme === 'all' || (i.flavour ?? 'original') === theme) && (show === 'all' || owns(i.id) === (show === 'owned')) && matches(i, query),
+      (i) => i.category === category && (rarity === 'all' || i.rarity === rarity) && (theme === 'all' || i.flavour === theme) && (show === 'all' || owns(i.id) === (show === 'owned')) && matches(i, query),
     );
     grid.replaceChildren(
       ...items.map((item) => {
@@ -230,7 +230,7 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
 
   function refreshTiles(): void {
     for (const tile of grid.querySelectorAll<HTMLElement>('.st-tile')) {
-      const item = ITEMS.find((i) => i.id === tile.dataset.item)!;
+      const item = itemById(tile.dataset.item!)!;
       tile.querySelector('em')!.textContent = state(item);
       tile.classList.toggle('equipped', isEquipped(item.id));
     }

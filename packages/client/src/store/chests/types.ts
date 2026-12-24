@@ -9,7 +9,6 @@ export const CHEST_THEMES: readonly { id: ChestTheme; label: string; name: strin
   { id: 'scrolls', label: 'Elder Scrolls', name: 'Dragonborn' },
   { id: 'hoops', label: 'Basketball', name: 'Courtside' },
   { id: 'usa', label: 'America', name: 'Liberty' },
-  { id: 'original', label: 'Original', name: 'Tinker' },
   { id: 'universal', label: 'Universal', name: 'Omni' },
 ];
 
@@ -30,9 +29,8 @@ export interface Chest {
   name: string;
 }
 
-export const CHESTS: readonly Chest[] = CHEST_THEMES.flatMap((theme) =>
-  CHEST_TIERS.map((tier) => ({ id: `chest-${theme.id}-${tier.id}`, theme: theme.id, tier: tier.id, name: `${tier.label} ${theme.name} Chest` })),
-);
+/** One chest a theme, and one holding everything. The tier only picks how the chest is painted. */
+export const CHESTS: readonly Chest[] = CHEST_THEMES.map((theme) => ({ id: `chest-${theme.id}`, theme: theme.id, tier: 'legendary', name: `${theme.name} Chest` }));
 
 /** What came out. `duplicate` when it was owned already. */
 export interface Pull {

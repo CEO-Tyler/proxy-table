@@ -236,7 +236,7 @@ export function challengeBoard(): HTMLElement {
     list.append(
       ...p.board.map((c) => {
         const t = templateOf(c)!;
-        const card = make('div', `pg-challenge ${t.xp > 2000 ? 'brutal' : t.xp > 800 ? 'hard' : t.xp > 250 ? 'mid' : 'quick'}`);
+        const card = make('div', `pg-challenge ${t.xp > 100_000 ? 'brutal' : t.xp > 25_000 ? 'hard' : t.xp > 1000 ? 'mid' : 'quick'}`);
         const bar = make('div', 'pg-mini');
         const fill = make('i');
         const share = t.also ? (c.progress / t.target + (c.progress2 ?? 0) / t.also.target) / 2 : c.progress / t.target;
@@ -259,6 +259,8 @@ export function challengeBoard(): HTMLElement {
 }
 
 /** The post-game tally, over everything until closed. */
+const ordinal = (place: number): string => `${place}${['th', 'st', 'nd', 'rd'][place % 100 > 10 && place % 100 < 14 ? 0 : place % 10] ?? 'th'}`;
+
 export function showReceipt(r: Receipt): void {
   const root = make('div', 'pg-over');
   const sheet = make('div', 'pg-receipt');
@@ -267,16 +269,21 @@ export function showReceipt(r: Receipt): void {
     row.append(make('span', '', label), make('b', '', value));
     return row;
   };
-  sheet.append(make('h2', '', r.draw ? 'Draw' : r.won ? 'Victory!' : 'Defeat'), xpBar(), make('h3', '', `Match score ${r.score} / 98`));
+  sheet.append(make('h2', '', r.draw ? 'Draw' : r.won ? 'Victory!' : 'Defeat'), xpBar(), make('h3', '', `Match score ${n(r.score)}`));
   for (const f of r.factors) sheet.append(line(`${f.label} (${n(f.count)})`, `+${f.points}`, f.points ? '' : 'none'));
   sheet.append(make('h3', '', 'Experience'));
-  sheet.append(line(r.won ? 'Win' : 'Played it out (10 to 49, by match score)', `${r.baseXp} XP`));
+  const p = r.placement;
+  const finish = r.draw ? 'Draw' : `Finished ${ordinal(p.place)}`;
+  sheet.append(line(`${finish} of ${p.players} · table ×${p.table} · ${p.rounds} rounds ×${p.length.toFixed(1)}`, `${n(p.xp)} XP`), line('Match score', `+${n(r.score)} XP`));
   if (r.multiplier > 1) sheet.append(line(`${r.streak} wins in a row`, `× ${r.multiplier}`, 'hot'), line('Match XP', `${n(r.matchXp)} XP`));
   for (const c of r.challenges) sheet.append(line(`Challenge: ${c.text}`, `+${n(c.xp)} XP`, 'hot'));
   if (r.welcomeXp) sheet.append(line('First game bonus', `+${n(r.welcomeXp)} XP`, 'hot'));
   sheet.append(line('Total XP', `${n(r.totalXp)} XP`, 'total'));
-  sheet.append(line(r.won ? 'Pizza Rolls (winner)' : 'Pizza Rolls (1 + match score)', `+${r.rolls} 🍕`, 'total'));
-  for (const up of r.levels) {
+  sheet.append(line(`Pizza Rolls (${n(p.rolls)} for placing + ${n(r.score)} score)`, `+${n(r.rolls)} 🍕`, 'total'));
+  // A huge challenge can be worth a hundred levels: sum them up instead of listing each.
+  const many = r.levels.length > 6;
+  if (many) sheet.append(line(`${n(r.levels.length)} levels, up to level ${n(r.levels[r.levels.length - 1]!.level)}`, '⬆', 'hot'), line(`${n(r.levels.filter((l) => l.draft).length)} new chest picks`, '🎁', 'hot'));
+  for (const up of many ? r.levels.filter((l) => l.storeKey) : r.levels) {
     if (up.storeKey) sheet.append(line('Level 1: Store Key unlocked, plus a Rare Chest', '🔑', 'hot'));
     else sheet.append(line(`Level ${up.level}${up.draft ? ': pick 1 of 3 chests' : ''}`, '⬆', 'hot'));
   }

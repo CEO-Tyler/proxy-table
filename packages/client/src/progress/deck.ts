@@ -1,12 +1,15 @@
 // Boils the equipped deck down to what the challenge board deals from.
 import type { CardRef } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
+
+/** All that is read from a card. */
+type Lookup = { get(name: string): Pick<NonNullable<ReturnType<CardIndex['byName']['get']>>, 'colorIdentity' | 'typeLine'> | undefined };
 import type { CardKind, DeckProfile } from './challenges.js';
 import { MANA, type Mana } from './stats.js';
 
 const KINDS: readonly CardKind[] = ['creature', 'instant', 'sorcery', 'artifact', 'enchantment', 'planeswalker'];
 
-export function profileOf(name: string, cards: readonly CardRef[], index: CardIndex): DeckProfile {
+export function profileOf(name: string, cards: readonly CardRef[], index: { byName: Lookup }): DeckProfile {
   const names = new Set<string>();
   const colors = new Set<Mana>();
   const types: DeckProfile['types'] = {};

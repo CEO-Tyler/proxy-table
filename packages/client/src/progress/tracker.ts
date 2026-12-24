@@ -12,13 +12,15 @@ interface Kept {
   /** Damage by the thing that dealt it; whose it was is settled at the end. */
   hits: [string, number][];
   owners: Record<string, number>;
+  /** Seats that are out of the game, first out first: it settles who came where. */
+  out: number[];
   /** The game was seen being played: a finished one met for the first time pays nothing. */
   live: boolean;
   paid: boolean;
 }
 
 const KEY = 'progress.match';
-const blank = (room: string): Kept => ({ room, stats: noStats(), hits: [], owners: {}, live: false, paid: false });
+const blank = (room: string): Kept => ({ room, stats: noStats(), hits: [], owners: {}, out: [], live: false, paid: false });
 
 export class MatchTracker {
   private kept: Kept;
@@ -57,6 +59,10 @@ export class MatchTracker {
           this.started = true;
           stats.turns = Math.max(stats.turns, e.turn);
           break;
+        case 'lost':
+        case 'left':
+          if (!this.kept.out.includes(e.seat)) this.kept.out.push(e.seat);
+          break;
         case 'draw':
           // The opening hand is dealt before the first step, and is nobody's doing.
           if (this.started && mine(e.seat)) stats.draws += e.n;
@@ -93,6 +99,17 @@ export class MatchTracker {
     this.save();
   }
 
+  /** 1 for a winner. Otherwise one behind everybody who lasted longer. */
+  private place(view: SeatView, won: boolean): number {
+    if (won) return 1;
+    const seats = view.players.length;
+    const out = this.kept.out.indexOf(view.viewer!);
+    if (out >= 0) return Math.max(2, seats - out);
+    // Still standing at the end without winning: a draw shares the places left.
+    const standing = seats - this.kept.out.length;
+    return view.result!.draw ? (1 + standing) / 2 : Math.max(2, view.result!.winners.length + 1);
+  }
+
   view(view: SeatView): void {
     this.sync();
     this.seat = view.viewer;
@@ -120,6 +137,7 @@ export class MatchTracker {
       stats.damage += n;
     }
     this.save();
-    this.paid(finishGame(stats, { won: view.result.winners.includes(view.viewer), draw: view.result.draw }));
+    const won = view.result.winners.includes(view.viewer);
+    this.paid(finishGame(stats, { won, draw: view.result.draw, players: view.players.length, place: this.place(view, won) }));
   }
 }

@@ -8,7 +8,7 @@ const KEY = 'store';
 /** How many of a kind can be equipped at once. */
 export const SLOTS: Record<Category, number> = { border: 1, aura: 1, play: 1, attack: 1, theme: 1, back: 1, emote: 8, sound: 8 };
 /** Everyone owns these from the start. */
-export const STARTERS: readonly string[] = ['emote-buckets-benny', 'emote-brick-city', 'emote-good-game-gigi', 'emote-goblin-guide-gus', 'sound-buzzer', 'sound-swish'];
+export const STARTERS: readonly string[] = ['emote-hoops-2-0', 'emote-scrolls-2-0', 'emote-usa-2-0', 'emote-magic-2-0', 'sound-buzzer', 'sound-swish'];
 
 interface Saved {
   coins: number;

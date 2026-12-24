@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { TIERS } from '../cosmetics/rarity.js';
 import { CATEGORIES, ITEMS } from './catalog.js';
+import { DROPS } from './chests/loot.js';
+import { STORE_TIERS } from './rarities.js';
 import { matches } from './search.js';
 
 describe('store search', () => {
   it('finds by name, theme and rarity, needing every word', () => {
-    const item = ITEMS.find((i) => i.name === 'Texas Flag')!;
+    const item = ITEMS.find((i) => i.name === 'Studio Texas')!;
     expect(matches(item, 'texas')).toBe(true);
-    expect(matches(item, 'FLAG america')).toBe(true);
+    expect(matches(item, 'STUDIO america')).toBe(true);
     expect(matches(item, 'texas skyrim')).toBe(false);
     expect(matches(item, '   ')).toBe(true);
   });
@@ -20,9 +21,11 @@ describe('store search', () => {
     }
   });
 
-  it('has items of all nine tiers, the drop rates adding to a hundred', () => {
-    expect(TIERS).toHaveLength(9);
-    expect(TIERS.reduce((sum, t) => sum + t.drop, 0)).toBe(100);
-    for (const t of TIERS) expect(ITEMS.some((i) => i.rarity === t.id), t.id).toBe(true);
+  it('has items of exactly the six rarities, the drop rates adding to a hundred', () => {
+    expect(STORE_TIERS).toHaveLength(6);
+    expect(DROPS.reduce((sum, d) => sum + d.chance, 0)).toBe(100);
+    for (const t of STORE_TIERS) expect(ITEMS.some((i) => i.rarity === t.id), t.id).toBe(true);
+    const known = new Set<string>(STORE_TIERS.map((t) => t.id));
+    expect(ITEMS.filter((i) => !known.has(i.rarity))).toEqual([]);
   });
 });
