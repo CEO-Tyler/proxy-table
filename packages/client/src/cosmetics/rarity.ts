@@ -1,21 +1,7 @@
-// The nine tiers, lowest first. `price` is what the store asks in Pizza Rolls; null is never sold
-// (those come out of chests only, at the odds in store/chests/loot.ts). `drop` is per cent and adds
-// up to 100.
-export const TIERS = [
-  { id: 'generic', label: 'Generic', price: 500, drop: 30, color: '#8b93a7' },
-  { id: 'common', label: 'Common', price: 1250, drop: 24, color: '#c9d1e0' },
-  { id: 'uncommon', label: 'Uncommon', price: 2000, drop: 18, color: '#5fd07a' },
-  { id: 'rare', label: 'Rare', price: null, drop: 12, color: '#4a9dff' },
-  { id: 'epic', label: 'Epic', price: null, drop: 7, color: '#b45cff' },
-  { id: 'super-epic', label: 'Super Epic', price: null, drop: 4.5, color: '#ff4fc3' },
-  { id: 'legendary', label: 'Legendary', price: null, drop: 2.5, color: '#ffae22' },
-  { id: 'super-legendary', label: 'Super Legendary', price: null, drop: 1.5, color: '#ff5136' },
-  { id: 'super-epic-legendary', label: 'Super Epic Legendary', price: null, drop: 0.5, color: '#4dfff0' },
-] as const;
+// The nine tiers live in shared/src/progress/catalog.ts, which the server reads too.
+import { TIERS, type Rarity } from '@proxytable/shared';
 
-export type Rarity = (typeof TIERS)[number]['id'];
-
-export const tierOf = (rarity: Rarity): number => TIERS.findIndex((t) => t.id === rarity);
+export { TIERS, tierOf, type Rarity } from '@proxytable/shared';
 
 /** Where each of the old four tiers goes: its items alternate between two of the nine. */
 const SPLIT: Record<string, readonly [Rarity, Rarity]> = {

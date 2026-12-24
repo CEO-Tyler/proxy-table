@@ -7,6 +7,7 @@ import type { AnyServerMsg, RoomMode, RoomSummary } from '@proxytable/shared';
 import { RULES_LIMITS } from '@proxytable/shared';
 import { realTimers, type TimerId, type Timers } from './clock.js';
 import type { Game } from './game.js';
+import type { GameResult } from './game/rulesApi.js';
 import { LobbyGrace } from './lobbyGrace.js';
 import { PlaymatBudget, RoomPlaymats } from './playmats.js';
 import { RulesClock } from './rulesClock.js';
@@ -48,6 +49,8 @@ export class Room {
   label: string | null = null;
   /** Called after every change to the room (the registry sets it): the room list may differ now. */
   onChange: () => void = () => {};
+  /** The last finished game, for seats that come back. Seats never move once a game has started. */
+  private result: GameResult | null = null;
 
   constructor(
     readonly code: string,
@@ -204,6 +207,20 @@ export class Room {
     }
     this.syncRulesClock();
     this.onChange();
+    const result = this.game.takeResult();
+    // A game needs two players to count for anyone.
+    if (result && result.seats.length >= 2) {
+      this.result = result;
+      for (const [seat, peer] of this.peers) this.sendResult(seat, peer);
+    }
+  }
+
+  /** Tells the seat's connection what that seat, and no other, did in the finished game. */
+  sendResult(seat: number, peer: Peer): void {
+    const own = this.result?.seats.find((s) => s.seat === seat);
+    if (!own) return;
+    const { stats, won, draw, deck } = own;
+    peer.send({ t: 'gameResult', gameId: this.result!.gameId, stats, won, draw, deck });
   }
 
   /**

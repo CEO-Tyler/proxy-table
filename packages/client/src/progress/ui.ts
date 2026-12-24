@@ -6,9 +6,9 @@ import { playSound } from '../store/audio.js';
 import { drawChest } from '../store/chests/art.js';
 import { openOverlay } from '../store/chests/opening.js';
 import { CHESTS, type Chest } from '../store/chests/types.js';
-import { templateOf, textOf } from './challenges.js';
-import { costOf, dividers, dividerStep } from './levels.js';
-import { BOARD_LEVEL, onProgress, pickDraft, progress, refreshChallenge, refreshesLeft, takeChest, type LevelUp, type Receipt } from './state.js';
+import { BOARD_LEVEL, costOf, dividers, dividerStep, refreshesLeft, templateOf, textOf, type LevelUp, type Receipt } from '@proxytable/shared';
+import { isDesktopApp } from '../net/serverAddress.js';
+import { act, onProfile, parseBackup, profile, profileState, replaceProfile } from './profile.js';
 
 export const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
   const el = document.createElement(tag);
@@ -39,9 +39,9 @@ export function xpBar(): HTMLElement {
   right.append(track, note);
   root.append(level, right);
 
-  let shown = progress().level;
+  let shown = profile().level;
   const draw = (): void => {
-    const p = progress();
+    const p = profile();
     const needed = costOf(p.level + 1);
     level.replaceChildren(make('small', '', 'LEVEL'), make('b', '', n(p.level)));
     counter.textContent = `${n(p.xp)} / ${n(needed)} XP`;
@@ -70,7 +70,7 @@ export function xpBar(): HTMLElement {
     track.classList.add('bump');
   };
   draw();
-  const off = onProgress(() => {
+  const off = onProfile(() => {
     if (!root.isConnected && root.dataset.seen) return off();
     if (root.isConnected) root.dataset.seen = '1';
     draw();
@@ -178,7 +178,7 @@ function openEarned(chest: Chest, from: { x: number; y: number; width: number; h
 export function rewards(): HTMLElement {
   const root = make('section', 'pg-card');
   const draw = (): void => {
-    const p = progress();
+    const p = profile();
     root.replaceChildren(make('h2', '', 'Your chests'));
     const pick = p.drafts[0];
     if (pick) {
@@ -187,7 +187,7 @@ export function rewards(): HTMLElement {
       row.append(
         ...pick.map((id) => {
           const chest = chestOf(id);
-          const choice = button('pg-pick', '', () => pickDraft(0, id));
+          const choice = button('pg-pick', '', () => void act({ k: 'pickDraft', index: 0, chest: id }));
           choice.style.setProperty('--tier', tierColor(chest));
           choice.append(chestPicture(chest, 180, 180), make('b', '', chest.name), make('small', '', 'Take this one'));
           return choice;
@@ -203,7 +203,7 @@ export function rewards(): HTMLElement {
           const chest = chestOf(id);
           const tile = button('pg-pick', '', () => {
             const box = tile.getBoundingClientRect();
-            if (takeChest(id)) openEarned(chest, { x: box.left, y: box.top, width: box.width, height: box.width });
+            openEarned(chest, { x: box.left, y: box.top, width: box.width, height: box.width });
           });
           tile.style.setProperty('--tier', tierColor(chest));
           tile.append(chestPicture(chest), make('b', '', chest.name), make('small', '', 'Open'));
@@ -215,15 +215,15 @@ export function rewards(): HTMLElement {
     if (!pick && !p.chests.length) root.append(make('p', 'pg-dim', p.level < 1 ? 'Finish a game to earn your Store Key and first chest.' : 'None waiting. Every other level brings a pick of three.'));
   };
   draw();
-  const off = onProgress(() => (root.isConnected ? draw() : off()));
+  const off = onProfile(() => (root.isConnected ? draw() : off()));
   return root;
 }
 
 export function challengeBoard(): HTMLElement {
   const root = make('section', 'pg-card');
   const draw = (): void => {
-    const p = progress();
-    const { left, resetsAt } = refreshesLeft();
+    const p = profile();
+    const { left, resetsAt } = refreshesLeft(p);
     const head = make('div', 'pg-head');
     head.append(make('h2', '', 'Challenge board'));
     if (p.level < BOARD_LEVEL) {
@@ -242,7 +242,7 @@ export function challengeBoard(): HTMLElement {
         const share = t.also ? (c.progress / t.target + (c.progress2 ?? 0) / t.also.target) / 2 : c.progress / t.target;
         fill.style.width = `${share * 100}%`;
         bar.append(fill);
-        const swap = button('st-btn', '⟳', () => refreshChallenge(c.key));
+        const swap = button('st-btn', '⟳', () => void act({ k: 'refresh', key: c.key }));
         swap.title = 'Swap for another';
         swap.disabled = left <= 0;
         const foot = make('div', 'pg-head');
@@ -254,7 +254,63 @@ export function challengeBoard(): HTMLElement {
     root.replaceChildren(head, make('p', 'pg-dim', p.deck ? `Dealt for your deck: ${p.deck.name}` : 'Pick a deck to get challenges about its cards.'), list);
   };
   draw();
-  const off = onProgress(() => (root.isConnected ? draw() : off()));
+  const off = onProfile(() => (root.isConnected ? draw() : off()));
+  return root;
+}
+
+/** Hands the player a copy of their profile as a file. False when they cancelled. */
+async function keepCopy(text: string, name: string): Promise<boolean> {
+  if (isDesktopApp()) return (await import('../desktop/profileFile.js')).saveBackup(text, name);
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const link = make('a');
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return true;
+}
+
+/** Saving a copy of the profile, and putting one back. */
+export function backupCard(): HTMLElement {
+  const root = make('section', 'pg-card');
+  const message = make('p', 'pg-dim');
+  const say = (): void => void (message.textContent = profileState().problem ?? '');
+  const picker = make('input');
+  picker.type = 'file';
+  picker.accept = '.json,application/json';
+  picker.hidden = true;
+  picker.addEventListener('change', () => {
+    const file = picker.files?.[0];
+    picker.value = '';
+    if (!file) return;
+    void file.text().then(
+      (text) => {
+        const next = parseBackup(text);
+        if (!next) return void (message.textContent = 'That file is not a profile backup. Nothing was changed.');
+        if (!window.confirm(`Replace your profile with this backup (level ${n(next.level)}, ${n(next.rolls)} Pizza Rolls)? What you have now is lost unless you back it up first.`)) return;
+        replaceProfile(next);
+        message.textContent = 'Backup restored.';
+      },
+      () => void (message.textContent = 'That file could not be read. Nothing was changed.'),
+    );
+  });
+  const row = make('div', 'pg-controls');
+  row.append(
+    button('st-btn', 'Back up my profile', () => {
+      const name = `proxy-table-profile-${new Date().toISOString().slice(0, 10)}.json`;
+      void keepCopy(JSON.stringify(profile(), null, 2), name).then(
+        (kept) => kept && (message.textContent = 'Backup saved.'),
+        () => (message.textContent = 'The backup could not be saved.'),
+      );
+    }),
+    button('st-btn', 'Restore a backup', () => picker.click()),
+    picker,
+  );
+  say();
+  const off = onProfile(() => (root.isConnected ? say() : off()));
+  root.append(make('h2', '', 'Your profile'), make('p', 'pg-dim', 'It is kept on this computer only. A backup carries it to another one.'), row, message);
   return root;
 }
 

@@ -1,8 +1,9 @@
+import type { Category } from '@proxytable/shared';
 import type { Rarity } from '../cosmetics/types.js';
 
 export type { Rarity };
 
-export type Category = 'border' | 'aura' | 'play' | 'attack' | 'emote' | 'theme' | 'back' | 'sound';
+export type { Category } from '@proxytable/shared';
 
 export interface StoreItem {
   /** Unique across the whole store; saved as owned. */

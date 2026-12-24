@@ -3,8 +3,9 @@ import '../store.css';
 import '../content/emotes.css';
 import './chests.css';
 import { TIERS, tierOf, type Rarity } from '../../cosmetics/rarity.js';
+import { onProfile, profileState } from '../../progress/profile.js';
 import { drawChest } from './art.js';
-import { odds } from './loot.js';
+import { odds, openChest } from './loot.js';
 import { openOverlay, type Opening } from './opening.js';
 import { CHESTS, CHEST_THEMES, type Chest, type ChestTheme } from './types.js';
 
@@ -50,12 +51,15 @@ export function chestsView(): { element: HTMLElement; frame(now: number, dt: num
 
   function open(tile: Tile): void {
     if (opening) return;
+    const { test, profile } = profileState();
+    // Off the testing screen only an earned chest opens.
+    if (!test && !profile.chests.includes(tile.chest.id)) return;
     const r = tile.canvas.getBoundingClientRect();
     tile.canvas.style.visibility = 'hidden';
     opening = openOverlay(tile.chest, { x: r.left, y: r.top, width: r.width, height: r.height }, () => {
       opening = null;
       tile.canvas.style.visibility = '';
-    });
+    }, test ? { draw: async (chest) => openChest(chest) } : { once: true });
   }
 
   function tileOf(chest: Chest): HTMLElement {
@@ -106,7 +110,21 @@ export function chestsView(): { element: HTMLElement; frame(now: number, dt: num
     bar.append(chip);
     return { id: theme.id, chip };
   });
-  bar.append(make('span', 'chv-note', 'Test table: opening is free, and what comes out is yours.'));
+  const note = make('span', 'chv-note');
+  bar.append(note);
+  /** How many of each chest are waiting; the testing screen's are free. */
+  function count(): void {
+    const { test, profile } = profileState();
+    note.textContent = test ? 'Test table: opening is free, and what comes out is yours.' : 'Open the chests you have earned. The rest show what they could hold.';
+    for (const [button, { chest }] of tiles) {
+      const held = profile.chests.filter((id) => id === chest.id).length;
+      const name = button.querySelector('b')!;
+      name.textContent = !test && held ? `${chest.name} ×${held}` : chest.name;
+      (button as HTMLElement).style.opacity = test || held ? '' : '0.55';
+    }
+  }
+  count();
+  const off = onProfile(count);
   function filter(): void {
     for (const { id, chip } of chips) {
       chip.classList.toggle('on', id === chosen);
@@ -138,6 +156,7 @@ export function chestsView(): { element: HTMLElement; frame(now: number, dt: num
   }
 
   function close(): void {
+    off();
     opening?.close();
     watcher.disconnect();
     seen.clear();

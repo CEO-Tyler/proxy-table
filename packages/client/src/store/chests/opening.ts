@@ -7,7 +7,8 @@ import { preview, type Preview } from '../preview.js';
 import type { Category, StoreItem } from '../types.js';
 import { isEquipped, onWallet, toggle } from '../wallet.js';
 import { drawChest } from './art.js';
-import { openChest } from './loot.js';
+import { act } from '../../progress/profile.js';
+import { itemById } from '../catalog.js';
 import { CHEST_TIERS, type Box, type Chest, type Pull } from './types.js';
 
 export interface Opening {
@@ -81,8 +82,14 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', tex
 
 const soundOf = (item: StoreItem): string | null => (item.category === 'sound' ? item.id : item.category === 'emote' ? (EMOTES.find((e) => e.id === item.id)?.sound ?? null) : null);
 
+/** Opens a chest the player holds: it is taken from their profile, which says what was in it. */
+async function held(chest: Chest): Promise<Pull | null> {
+  const { pull } = await act({ k: 'openChest', chest: chest.id });
+  return pull ? { item: itemById(pull.item)!, duplicate: pull.duplicate } : null;
+}
+
 /** Opens `chest` over the whole window. `from` is where it sat on the table. */
-export function openOverlay(chest: Chest, from: Box, onClosed: () => void, { once = false } = {}): Opening {
+export function openOverlay(chest: Chest, from: Box, onClosed: () => void, { once = false, draw = held }: { once?: boolean; draw?: (chest: Chest) => Promise<Pull | null> } = {}): Opening {
   const rank = Math.max(0, CHEST_TIERS.findIndex((t) => t.id === chest.tier));
   const chestColor = TIERS[tierOf(chest.tier)]!.color;
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -126,6 +133,8 @@ export function openOverlay(chest: Chest, from: Box, onClosed: () => void, { onc
 
   // One opening. Everything here is reset by begin().
   let pull: Pull;
+  /** False until the pull is known; nothing moves before. */
+  let ready = false;
   let color = chestColor;
   let pulled = 0;
   /** Milliseconds into this opening. */
@@ -151,7 +160,17 @@ export function openOverlay(chest: Chest, from: Box, onClosed: () => void, { onc
   let closed = false;
 
   function begin(start: number): void {
-    pull = openChest(chest);
+    ready = false;
+    void draw(chest).then((next) => {
+      if (closed) return;
+      if (!next) return close();
+      pull = next;
+      reset(start);
+      ready = true;
+    });
+  }
+
+  function reset(start: number): void {
     pulled = tierOf(pull.item.rarity);
     color = TIERS[pulled]!.color;
     t = start;
@@ -181,7 +200,7 @@ export function openOverlay(chest: Chest, from: Box, onClosed: () => void, { onc
   }
 
   function skip(): void {
-    if (shown) return;
+    if (shown || !ready) return;
     skipped = true;
     // What has not sounded yet is dropped; the sting plays at once.
     cues = [];
@@ -413,7 +432,7 @@ export function openOverlay(chest: Chest, from: Box, onClosed: () => void, { onc
   }
 
   function frame(now: number, dt: number): void {
-    if (closed) return;
+    if (closed || !ready) return;
     resize();
     if (!width) return;
     t += dt;

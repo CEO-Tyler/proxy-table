@@ -6,9 +6,8 @@ import { connect } from '../net/connection.js';
 import { firstAnswering } from '../net/findHost.js';
 import { isDesktopApp, serverChoice, socketUrl } from '../net/serverAddress.js';
 import { createRoomClient, type RoomClient } from '../net/roomClient.js';
-import { profileOf } from '../progress/deck.js';
-import { setDeck, type Receipt } from '../progress/state.js';
-import { MatchTracker } from '../progress/tracker.js';
+import { profileOf, type DeckProfile } from '@proxytable/shared';
+import type { GameResultMsg } from '../progress/profile.js';
 import { openRoomFeed, type RoomFeed } from '../net/roomFeed.js';
 import type { OverrideFile } from '@proxytable/rules';
 import { deckCardData } from '../net/rulesCards.js';
@@ -40,8 +39,8 @@ export interface LobbyServices {
    */
   onDeckEditor?: () => void;
   onStore?: () => void;
-  /** Progression, when the app has it: the store's lock, the XP card, and where a finished game's tally goes. */
-  progression?: { storeLocked(): boolean; card(): HTMLElement; paid(receipt: Receipt): void };
+  /** Progression, when the app has it: the store's lock, the XP card, the deck in use and where a finished game is paid. */
+  progression?: { storeLocked(): boolean; card(): HTMLElement; deck(deck: DeckProfile): void; paid(result: GameResultMsg): void; onChange(fn: () => void): void };
   /** Whether this is the desktop app, which must ask where the game server is. Default: found out from the page. */
   desktop?: boolean;
   /** The desktop app: the group's game servers, in the order to try them (each as an address a player could type). */
@@ -105,6 +104,8 @@ export function enterLobby({ root, index, overrides, onDeckEditor, onStore, prog
     });
   }
 
+  /** Whether the store was locked when the home screen was last drawn. */
+  let locked = progression?.storeLocked();
   let client: RoomClient | null = null;
   let waiting: WaitingRoom | null = null;
   let atTable = false;
@@ -168,6 +169,7 @@ export function enterLobby({ root, index, overrides, onDeckEditor, onStore, prog
     if (server.asks && search === 'not yet') lookForHost();
     // The desktop app before a server has answered: no list yet.
     const url = activeUrl();
+    locked = progression?.storeLocked();
     if (url === null) return;
     const rooms = openRoomFeed(url);
     feed = rooms;
@@ -353,10 +355,10 @@ export function enterLobby({ root, index, overrides, onDeckEditor, onStore, prog
       connect(url, entry.how === 'create' ? '' : entry.room, name, { seats, ...how }),
       deck ? deckChoice(deck.summary, deck.commanders) : null,
       seats,
-      { cardData: (d) => deckCardData(d, index).cards },
+      { cardData: (d) => deckCardData(d, index).cards, onGameResult: (result) => progression?.paid(result) },
     );
     client.onChange(render);
-    follow(client);
+    noteDeck();
     client.onError((text) => (atTable ? tableNotice(text, root) : waiting?.showError(text)));
     showWaitingRoom(enteringText);
     render();
@@ -364,18 +366,7 @@ export function enterLobby({ root, index, overrides, onDeckEditor, onStore, prog
 
   /** The challenge board is dealt from whatever deck is equipped. */
   function noteDeck(): void {
-    if (progression && deck) setDeck(profileOf(deck.summary.name, deck.summary.cards, index));
-  }
-
-  /** Counts this player's part in a rules game, and pays it out. */
-  function follow(room: RoomClient): void {
-    if (!progression) return;
-    noteDeck();
-    const tracker = new MatchTracker(() => room.room, (receipt) => progression.paid(receipt));
-    room.onRules((m) => {
-      if (m.t === 'rulesEvents') tracker.events(m.events);
-      else if ((m.t === 'rulesView' || m.t === 'rulesRefused') && m.view) tracker.view(m.view);
-    });
+    if (progression && deck) progression.deck(profileOf(deck.summary.name, deck.summary.cards, index));
   }
 
   /** Forgets the connection and the room to return to. In a game the seat key stays; a lobby seat is given up. */
@@ -401,6 +392,11 @@ export function enterLobby({ root, index, overrides, onDeckEditor, onStore, prog
     const selection = session.deckFile ? await selectDeck(index, session.deckFile, session.commanders).catch(() => null) : null;
     await enter({ how: 'join', room: session.room, roomName: 'your room' }, session.name, selection);
   }
+
+  // The store's button unlocks as soon as the profile says so.
+  progression?.onChange(() => {
+    if (home && progression.storeLocked() !== locked) showHome(homeError);
+  });
 
   const session = seats.session();
   if (session && seats.seatKey(session.room) !== undefined) {

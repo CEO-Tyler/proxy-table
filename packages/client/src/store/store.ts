@@ -1,8 +1,10 @@
+import { CATEGORY_IDS } from '@proxytable/shared';
 // The store: browse by kind, try an item, buy it with Pizza Rolls or win it from a chest, equip it.
 import './store.css';
 import './content/emotes.css';
 import { TIERS } from '../cosmetics/rarity.js';
 import { playSound } from './audio.js';
+import { profileState } from '../progress/profile.js';
 import { clearPreviewCard, onPreviewCard, previewCard, usePreviewCard } from './card.js';
 import { chestsView } from './chests/view.js';
 import { matches } from './search.js';
@@ -36,15 +38,18 @@ const soundOf = (item: StoreItem): string | null => (item.category === 'sound' ?
 export interface StoreOptions {
   /** Shows a Back button that calls this. */
   onClose?: () => void;
+  /** Which items are listed to begin with; 'owned' is the player's inventory. */
+  show?: 'all' | 'owned';
 }
 
 const ITEMS_BY_ID = new Map(ITEMS.map((i) => [i.id, i]));
 
 /** Fills `root` with the store. Returns a function that stops it. */
-export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): () => void {
-  let category: Category = 'border';
+export function openStore(root: HTMLElement, { onClose, show: initial = 'all' }: StoreOptions = {}): () => void {
+  // The inventory opens on the first kind the player has something of.
+  let category: Category = (initial === 'owned' && CATEGORY_IDS.find((c) => ITEMS.some((i) => i.category === c && owns(i.id)))) || 'border';
   let rarity: Rarity | 'all' = 'all';
-  let show: 'all' | 'owned' | 'locked' = 'all';
+  let show: 'all' | 'owned' | 'locked' = initial;
   let chosen: StoreItem | null = null;
   let theme: (typeof THEMES)[number][0] = 'all';
   /** What is typed in each tab's search box. */
@@ -123,9 +128,9 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
   function renderHead(): void {
     balance.replaceChildren(
       make('b', '', `${coins().toLocaleString('en-US')} ${CURRENCY}`),
-      button('st-btn', `+5,000 test ${CURRENCY}`, () => earn(5000)),
-      button('st-btn', 'Unlock everything', () => unlockAll()),
-      button('st-btn', 'Reset', () => resetWallet()),
+      ...(profileState().test
+        ? [button('st-btn', `+5,000 test ${CURRENCY}`, () => earn(5000)), button('st-btn', 'Unlock everything', () => unlockAll()), button('st-btn', 'Reset', () => resetWallet())]
+        : [make('span', 'st-message', profileState().problem ?? '')]),
     );
   }
 
@@ -255,7 +260,7 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
       : amount === null
         ? button('st-btn primary', 'Chest only · Go to Chests', openChests)
         : button('st-btn primary', `Buy for ${price(item)}`, () => {
-            if (buy(item.id) === 'bought') playSound('sound-coin');
+            void buy(item.id).then((bought) => bought === 'bought' && playSound('sound-coin'));
           });
     if (!owns(item.id) && amount !== null && coins() < amount) action.disabled = true;
     const actions = make('div', 'st-actions');

@@ -48,3 +48,4 @@ export { APP_VERSION, compareVersions, outdatedText, versionFromProtocols, versi
 export { colorIdentityOf } from './colorIdentity.js';
 export type { Playmat, PlaymatFit, PlaymatPreset } from './playmat.js';
 export { isPlaymatImage, parsePlaymat, PLAYMAT_LIMITS, PLAYMAT_PRESETS } from './playmat.js';
+export * from './progress/index.js';

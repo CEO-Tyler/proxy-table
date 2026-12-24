@@ -1,3 +1,5 @@
+import type { DeckProfile } from './progress/challenges.js';
+import type { MatchStats } from './progress/stats.js';
 // Wire protocol between the Proxy Table client and server. Types and constants only, so it is
 // safe to import in the browser as well as in Node.
 
@@ -238,7 +240,21 @@ export interface PlayerView {
  * connected seat gets the `log` / `error` messages queued for it, then a `state` holding its own
  * view. `view.log` already contains every `log` line, so `log` messages are for notifications only.
  */
+/**
+ * What one seat did in a finished rules game, sent to that seat only. The player's own app turns it
+ * into XP and Pizza Rolls, once per gameId: it may arrive again after a reconnect.
+ */
+export interface GameResultMsg {
+  t: 'gameResult';
+  gameId: string;
+  stats: MatchStats;
+  won: boolean;
+  draw: boolean;
+  deck: DeckProfile | null;
+}
+
 export type ServerMsg =
+  | GameResultMsg
   | { t: 'state'; view: PlayerView }
   | { t: 'log'; text: string }
   | { t: 'error'; text: string; /** 'outdated': the client is older than the server and must update. */ code?: 'outdated' }

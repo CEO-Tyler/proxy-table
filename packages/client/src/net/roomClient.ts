@@ -1,6 +1,7 @@
 // One player's time in a room, without any drawing: the latest view, server errors, and making sure
 // the seat has the chosen deck. The deck travels as card names, set codes and collector numbers
 // only, and only while the game has not started, so rejoining can never disturb a game.
+import type { GameResultMsg } from '../progress/profile.js';
 import type { CardRef, PlayerView, RulesCard, RulesServerMsg, ServerMsg } from '@proxytable/shared';
 import type { SeatView } from '@proxytable/rules';
 import { chunkCards } from './rulesCards.js';
@@ -33,6 +34,8 @@ export interface RulesRoomState {
 export interface RoomClientOptions {
   /** The rules data of a deck's cards, for a rules room (net/rulesCards.ts deckCardData). */
   cardData?: (deck: DeckChoice) => RulesCard[];
+  /** What this seat did in a finished rules game. May arrive again after a reconnect. */
+  onGameResult?: (result: GameResultMsg) => void;
 }
 
 /** What the server says about the room itself (its `room` message). */
@@ -156,7 +159,8 @@ export function createRoomClient(
         notice = 'Your old seat in this room was gone (the seat was given up, or the host restarted), so you have been seated as a new player.';
         changed();
       }
-    } else if (message.t === 'error') failed(message.text);
+    } else if (message.t === 'gameResult') options.onGameResult?.(message);
+    else if (message.t === 'error') failed(message.text);
     else if (message.t === 'room') {
       info = { id: message.id, name: message.name, mode: message.mode, spectators: message.spectators };
       changed();

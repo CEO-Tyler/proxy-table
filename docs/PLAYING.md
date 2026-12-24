@@ -286,6 +286,24 @@ If something goes wrong:
 - A room that everyone has left before the start disappears from the list at once.
 - To play another game, everyone leaves and someone creates a new room.
 
+## Your profile: level, Pizza Rolls and chests
+
+Your level, XP, win streak, Pizza Rolls, challenges, chests and everything you have bought are your
+**profile**. It is saved on your own computer. There is nothing to sign in to: open the app and it is
+there. The main screen shows your level and Pizza Rolls, and you can use the Store, your
+**Inventory** and your chests whether or not anybody is hosting.
+
+- **Only games played with rules count,** with at least two players.
+- **Stay until the game ends.** If you close the app or leave before it is over and do not come back,
+  that game does not count for you.
+- **Back it up now and then:** **XP & Challenges** > **Back up my profile**. If your computer dies, or
+  you move to a new one, use **Restore a backup** there.
+- **Uninstalling:** if you tick "delete application data", your profile is deleted too. Back it up
+  first.
+- If you play in a web browser instead of the app, the profile is kept in that browser, separately for
+  each web address. Clearing the browser's data erases it.
+- Progress from before this was added is not carried over.
+
 ## Playing
 
 - **Start:** 7 cards each, a random first player, and the starting life chosen in the waiting room.

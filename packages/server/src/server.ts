@@ -443,6 +443,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     room.game.takeAllMessages(joined.seat);
     conn.send({ t: 'seat', seatKey: joined.seatKey, seat: joined.seat, room: room.code });
     room.sendState(joined.seat, conn);
+    // A player who was away when the game ended, or has come back since, is told again.
+    room.sendResult(joined.seat, conn);
     room.broadcast(conn);
   }
 

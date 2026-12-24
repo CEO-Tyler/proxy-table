@@ -1,12 +1,16 @@
 // Boils the equipped deck down to what the challenge board deals from.
-import type { CardRef } from '@proxytable/shared';
-import type { CardIndex } from '../data/cardIndex.js';
+import type { CardRef } from '../protocol.js';
 import type { CardKind, DeckProfile } from './challenges.js';
 import { MANA, type Mana } from './stats.js';
 
+/** The part of a card index used here: the client's whole one, or the server's card data of a seat. */
+export interface DeckCards {
+  byName: { get(name: string): { colorIdentity: readonly string[]; typeLine: string } | undefined };
+}
+
 const KINDS: readonly CardKind[] = ['creature', 'instant', 'sorcery', 'artifact', 'enchantment', 'planeswalker'];
 
-export function profileOf(name: string, cards: readonly CardRef[], index: CardIndex): DeckProfile {
+export function profileOf(name: string, cards: readonly CardRef[], index: DeckCards): DeckProfile {
   const names = new Set<string>();
   const colors = new Set<Mana>();
   const types: DeckProfile['types'] = {};

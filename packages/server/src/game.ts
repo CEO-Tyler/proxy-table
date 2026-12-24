@@ -8,7 +8,7 @@ import { libraryHandlers } from './game/library.js';
 import { lobbyHandlers } from './game/lobby.js';
 import { moveHandlers } from './game/moves.js';
 import { disconnect, error, join, log, name, removeSeat, takeMessages, type JoinResult } from './game/seats.js';
-import type { RulesHostFactory, RulesWaiting } from './game/rulesApi.js';
+import type { RulesHostFactory, GameResult, RulesWaiting } from './game/rulesApi.js';
 import { randomInt, Refused, type GameState, type Handler } from './game/state.js';
 import { turnHandlers } from './game/turns.js';
 import { FINAL, undoHandlers } from './game/undo.js';
@@ -71,7 +71,7 @@ const ANYTIME: Record<AnytimeMsg, Handler> = {
 };
 
 /** The manual protocol's server messages (protocol.ts ServerMsg). */
-const MANUAL_MESSAGES: Record<ServerMsg['t'], true> = { state: true, log: true, error: true, seat: true, cue: true, playmat: true, roomList: true, room: true };
+const MANUAL_MESSAGES: Record<ServerMsg['t'], true> = { state: true, log: true, error: true, seat: true, cue: true, playmat: true, roomList: true, room: true, gameResult: true };
 
 /** Messages refused until the game has started. */
 const IN_GAME: Record<InGameMsg, Handler> = {
@@ -286,6 +286,11 @@ export class Game {
     } catch {
       return false;
     }
+  }
+
+  /** A rules room's finished game, once. */
+  takeResult(): GameResult | null {
+    return this.g.rules?.takeResult() ?? null;
   }
 
   /** The room is closing: a rules room drops its card data, library and game. */

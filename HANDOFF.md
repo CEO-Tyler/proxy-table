@@ -174,6 +174,10 @@ to try a change and how to release are in `docs/DESKTOP.md`; read it first.
   (in the browser version too).
 - `.github/workflows/desktop.yml`: a Windows build of every change; a release on a
   `desktop-v<version>` tag. Ask before releasing.
+- Player profiles are local to each player: `client/src/progress/profile.ts` (desktop file:
+  `client/src/desktop/profileFile.ts`). The server stores nothing about players; after a rules game
+  it sends each seat its own `gameResult`. Reward rules are in `shared/src/progress`; after changing
+  the store's items, run `node scripts/build-items.mjs`.
 - `tools/drive-manifest/Code.gs`: the script the card folder's owner deploys so the app can list it.
 - Tried by hand on Windows: install, update from 0.1.0 to 0.1.1, card sync, migration, choosing a
   folder. Not built yet: hosting a game from the app.
