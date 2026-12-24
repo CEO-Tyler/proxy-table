@@ -1,6 +1,7 @@
 // Cards in a rules game: what the engine says about each one (P/T, damage, combat, attachments,
 // summoning sickness) as badges, the glow for what can be played or picked, a click that does the
 // card's action, and the right-click menu with its actions and fixes (for any card, anyone's).
+import { fxMenace, fxRefused } from '../fx/live.js';
 import type { CardView, Zone } from '@proxytable/shared';
 import { chosenWords } from '@proxytable/rules';
 import type { Action, ActionHint, ObjectView } from '@proxytable/rules';
@@ -151,7 +152,9 @@ export function rulesTitle(rules: RulesController, card: CardView): string | nul
 export function rulesClick(ui: Ui, card: CardView, e: { clientX: number; clientY: number; shiftKey?: boolean }, el: Element): boolean {
   const rules = ui.rules;
   if (!rules) return false;
+  fxRefused(rules, card, el as HTMLElement);
   if (rules.pickObject(card.iid)) {
+    fxMenace(rules);
     ui.rerender();
     return true;
   }

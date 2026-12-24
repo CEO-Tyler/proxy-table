@@ -5,6 +5,7 @@
 import './rules.css';
 import type { StackItemView } from '@proxytable/rules';
 import { cardInfo, pileOf } from '../cards.js';
+import { liveEffects } from '../fx/live.js';
 import { cardSize } from '../cardSize.js';
 import { h } from '../dom.js';
 import { buildPreview, placePreview, previewSize } from '../hoverZoom.js';
@@ -89,6 +90,7 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
 
   const offChange = rules.onChange(() => ui.rerender());
   rules.onSound = (slots) => audio().play(slots as SlotId[]);
+  rules.onEvents = liveEffects(rules);
 
   // ---- where things are on the table ----
   /** The element that stands for each object on the table: its own card, or the face of the pile it is in. */
@@ -410,6 +412,7 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
     destroy(): void {
       offChange();
       rules.onSound = null;
+      rules.onEvents = null;
       setStopsTarget(null);
       clearTimeout(noticeTimer);
       clearTimeout(nagTimer);

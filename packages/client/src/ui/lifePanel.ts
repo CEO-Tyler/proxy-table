@@ -63,6 +63,7 @@ export class LifePanel {
     if (!me) return setChildren(this.element, [this.none]);
     setText(this.avatar, initialOf(me.name));
     this.avatar.dataset.seat = String(me.seat % 6);
+    this.life.dataset.lifeSeat = String(me.seat);
     setText(this.name, me.name);
     setText(this.seat, `Seat ${me.seat + 1}`);
     // Someone watching a rules game sees a player's seat from below: it is that player's turn, not theirs.

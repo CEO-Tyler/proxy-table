@@ -358,6 +358,7 @@ export class OpponentArea {
     this.element.classList.toggle('active', active);
     this.element.classList.toggle('offline', !p.connected);
     this.element.dataset.seat = String(p.seat);
+    this.life.dataset.lifeSeat = String(p.seat);
 
     setText(this.avatar, initialOf(p.name));
     this.avatar.dataset.seat = String(p.seat % 6);

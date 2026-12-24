@@ -3,6 +3,7 @@
 import type { CardView, Zone } from '@proxytable/shared';
 import { cardArt, cardBack } from './cardFace.js';
 import { motionLevel } from './motion.js';
+import { showKeywords } from './fx/card.js';
 import { h, setChildren } from './dom.js';
 import { counterRow, openMenu, type MenuEntry } from './menus.js';
 import { rulesBadges, rulesCardMenu, rulesClasses, rulesClick, rulesTitle } from './rules/cardRules.js';
@@ -157,6 +158,7 @@ export class CardElements {
     const artKey = hidden ? `back:${card.ref ? refKey(card.ref) : ''}` : `face:${refKey(card.ref!)}`;
 
     let entry = this.entries.get(key);
+    let arrived = false;
     if (!entry || entry.artKey !== artKey) {
       const art = hidden ? cardBack() : cardArt(card.ref!, lookup(ui.index, card), ui.images);
       if (entry) {
@@ -166,6 +168,7 @@ export class CardElements {
       } else {
         const badges = h('div.badges');
         const el = h('div.card', null, art, badges);
+        arrived = this.drawn && zone === 'battlefield';
         if (this.drawn && (zone === 'battlefield' || zone === 'hand')) {
           el.classList.add('pt-enter');
           setTimeout(() => el.classList.remove('pt-enter'), ENTER_MS);
@@ -211,6 +214,7 @@ export class CardElements {
       el.title = rulesTitle(ui.rules, card) ?? el.title;
     }
     setChildren(entry.badges, badges);
+    showKeywords(ui, el, card, zone, arrived);
     return el;
   }
 

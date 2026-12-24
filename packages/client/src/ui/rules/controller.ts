@@ -191,6 +191,8 @@ export class RulesController {
   notice: string | null = null;
   /** Called with sounds the table should play for events (slot ids of audio/slots.ts). */
   onSound: ((slots: string[]) => void) | null = null;
+  /** The table shows what happened: every batch of events, for the keyword effects. */
+  onEvents: ((events: GameEvent[]) => void) | null = null;
 
   constructor(
     private readonly link: RulesLink,
@@ -527,6 +529,7 @@ export class RulesController {
   }
 
   private events(events: GameEvent[]): void {
+    this.onEvents?.(events);
     const until = this.now() + FLASH_MS;
     for (const [id, t] of this.flashObjs) if (t <= this.now()) this.flashObjs.delete(id);
     for (const e of events) {
