@@ -19,7 +19,7 @@ export interface RulesWaiting {
 export interface GameResult {
   /** Made up for this game, so that a player's app never counts it twice. */
   gameId: string;
-  seats: { seat: number; stats: MatchStats; won: boolean; draw: boolean; deck: DeckProfile | null }[];
+  seats: { seat: number; stats: MatchStats; won: boolean; draw: boolean; players: number; place: number; deck: DeckProfile | null }[];
 }
 
 /**

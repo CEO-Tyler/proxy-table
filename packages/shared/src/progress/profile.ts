@@ -1,9 +1,9 @@
 // The whole of what is saved for one player, and everything a player may ask to have done to it.
 // Pure: the player's own app keeps the profile and applies these to it.
-import { CARD_KINDS, CATEGORY_IDS, CHESTS, SLOTS, STARTERS, TIERS, WHEEL_KINDS, isCardKind, isWheelKind, itemEntry, rollChest, type LookKind, type Category, type Look, type WheelKind } from './catalog.js';
+import { CARD_KINDS, CATEGORY_IDS, CHESTS, chestId, SLOTS, STARTERS, TIERS, WHEEL_KINDS, isCardKind, isWheelKind, itemEntry, rollChest, type LookKind, type Category, type Look, type WheelKind } from './catalog.js';
 import { templateOf, type Challenge, type DeckProfile } from './challenges.js';
 import { BOARD_SIZE } from './challenges.js';
-import { REFRESHES, freshProgress, pickDraft, refreshChallenge, takeChest, type Progress } from './state.js';
+import { REFRESHES, capBoard, freshProgress, pickDraft, refreshChallenge, takeChest, type Progress } from './state.js';
 
 export interface Profile extends Progress {
   /** Pizza Rolls. */
@@ -141,7 +141,7 @@ function setLook(p: Profile, card: string, look: Look): void {
 const record = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0);
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
-const chestIds = (v: unknown): string[] => strings(v).filter((id) => CHESTS.some((c) => c.id === id));
+const chestIds = (v: unknown): string[] => strings(v).flatMap((id) => chestId(id) ?? []);
 
 function challengeOf(v: unknown): Challenge[] {
   const c = record(v);
@@ -168,7 +168,10 @@ export function normalizeProfile(raw: unknown): Profile {
     const worn = record(r.equipped)[category];
     if (worn === undefined || isCardKind(category)) continue;
     const holes = isWheelKind(category);
-    equipped[category] = strings(worn).filter((id) => (holes && id === '') || itemEntry(id)?.category === category).slice(-SLOTS[category]);
+    const saved = strings(worn);
+    const known = saved.filter((id) => (holes && id === '') || itemEntry(id)?.category === category).slice(-SLOTS[category]);
+    // A wheel whose every item has since left the store gets the starters back.
+    equipped[category] = holes && saved.some(Boolean) && !known.some(Boolean) ? [...(fresh.equipped[category] ?? [])] : known;
   }
   const refresh = record(r.refresh);
   const out: Profile = {
@@ -200,6 +203,7 @@ export function normalizeProfile(raw: unknown): Profile {
       if (typeof id === 'string') wear(out, card, kind, id);
     }
   }
+  capBoard(out);
   return out;
 }
 

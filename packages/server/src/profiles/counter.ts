@@ -9,9 +9,11 @@ export interface Count {
   hits: [string, number][];
   owners: Record<string, number>;
   started: boolean;
+  /** Seats that are out of the game, first out first: it settles who came where. */
+  out: number[];
 }
 
-export const newCount = (): Count => ({ stats: noStats(), hits: [], owners: {}, started: false });
+export const newCount = (): Count => ({ stats: noStats(), hits: [], owners: {}, started: false, out: [] });
 
 /** `byHand`: these come from a correction with the fix tool, which is not play. */
 export function countEvents(count: Count, seat: number, events: readonly GameEvent[], byHand = false): void {
@@ -20,6 +22,10 @@ export function countEvents(count: Count, seat: number, events: readonly GameEve
   for (const { e } of events) {
     if (byHand && e.k !== 'step' && e.k !== 'zone') continue;
     switch (e.k) {
+      case 'lost':
+      case 'left':
+        if (!count.out.includes(e.seat)) count.out.push(e.seat);
+        break;
       case 'step':
         count.started = true;
         stats.turns = Math.max(stats.turns, e.turn);
@@ -69,6 +75,15 @@ export function countEvents(count: Count, seat: number, events: readonly GameEve
 export function countView(count: Count, view: SeatView): void {
   for (const o of view.battlefield) count.owners[o.id] = o.controller;
   for (const s of view.stack) count.owners[s.id] = s.controller;
+}
+
+/** 1 for a winner. Otherwise one behind everybody who lasted longer. */
+export function placeOf(count: Count, seat: number, players: number, over: { winners: readonly number[]; draw: boolean }): number {
+  if (over.winners.includes(seat)) return 1;
+  const out = count.out.indexOf(seat);
+  if (out >= 0) return Math.max(2, players - out);
+  // Still standing at the end without winning: a draw shares the places left.
+  return over.draw ? (1 + players - count.out.length) / 2 : Math.max(2, over.winners.length + 1);
 }
 
 /** The seat's game, once it is over. */

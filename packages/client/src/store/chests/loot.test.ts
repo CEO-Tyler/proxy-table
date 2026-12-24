@@ -1,68 +1,55 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { tierOf } from '../../cosmetics/rarity.js';
+import { RARITIES, THEMES } from '../../set/spec.js';
 import { CATEGORIES, ITEMS } from '../catalog.js';
 import { grant, owns, resetWallet } from '../wallet.js';
-import { odds, openChest, poolOf, roll } from './loot.js';
-import { CHESTS, CHEST_THEMES, CHEST_TIERS } from './types.js';
+import { DROPS, openChest, poolOf, roll } from './loot.js';
+import { CHESTS } from './types.js';
 
 beforeEach(() => resetWallet());
-
-/** Chests with nothing in them; there should be none. */
-const EMPTY: string[] = [];
-const stocked = CHESTS.filter((c) => !EMPTY.includes(`${c.theme} ${c.tier}`));
 
 /** Repeatable numbers in [0, 1). */
 const seeded = (seed = 1) => () => (seed = (seed * 48271) % 2147483647) / 2147483647;
 
-describe('chest odds', () => {
-  it('start at the chest tier, fall strictly going up and add to 100', () => {
-    CHEST_TIERS.forEach((tier, floor) => {
-      const table = odds(tier.id);
-      expect(table.map((o) => o.rarity)).toEqual(CHEST_TIERS.slice(floor).map((t) => t.id));
-      expect(table.reduce((sum, o) => sum + o.chance, 0)).toBeCloseTo(100);
-      for (let i = 1; i < table.length; i++) expect(table[i]!.chance).toBeLessThan(table[i - 1]!.chance);
-    });
-    expect(odds('super-epic-legendary')).toEqual([{ rarity: 'super-epic-legendary', chance: 100 }]);
+describe('drop rates', () => {
+  it('cover the six rarities, fall strictly and add to 100', () => {
+    expect(DROPS.map((d) => d.rarity)).toEqual([...RARITIES]);
+    expect(DROPS.reduce((sum, d) => sum + d.chance, 0)).toBe(100);
+    for (let i = 1; i < DROPS.length; i++) expect(DROPS[i]!.chance).toBeLessThan(DROPS[i - 1]!.chance);
   });
 });
 
 describe('chest contents', () => {
-  it('holds nothing at or below uncommon', () => {
-    for (const theme of CHEST_THEMES) {
-      for (const rarity of ['generic', 'common', 'uncommon'] as const) expect(poolOf(theme.id, rarity)).toEqual([]);
-    }
+  it('is one chest a theme and one for everything', () => {
+    expect(CHESTS.map((c) => c.theme).sort()).toEqual([...THEMES.map((t) => t.id), 'universal'].sort());
   });
 
-  it('has something for every theme at every chest tier, with no holes', () => {
-    const empty = CHESTS.filter((c) => !poolOf(c.theme, c.tier).length).map((c) => `${c.theme} ${c.tier}`);
-    expect(empty).toEqual(EMPTY);
+  it('has something for every chest at every rarity', () => {
+    for (const chest of CHESTS) for (const rarity of RARITIES) expect(poolOf(chest.theme, rarity).length, `${chest.id} ${rarity}`).toBeGreaterThan(0);
   });
 
-  it('gives only its theme, its tier or better, from all the categories', () => {
+  it('gives only its theme, from all the categories', () => {
     const random = seeded();
     const seen = new Set<string>();
-    for (const chest of stocked) {
-      for (let n = 0; n < 100; n++) {
+    for (const chest of CHESTS) {
+      for (let n = 0; n < 200; n++) {
         const item = roll(chest, random);
         seen.add(item.category);
-        expect(tierOf(item.rarity)).toBeGreaterThanOrEqual(tierOf(chest.tier));
-        if (chest.theme !== 'universal') expect(item.flavour ?? 'original').toBe(chest.theme);
+        if (chest.theme !== 'universal') expect(item.flavour).toBe(chest.theme);
       }
     }
     expect(seen.size).toBe(CATEGORIES.length);
   });
 
   it('copes with the ends of the random range', () => {
-    for (const chest of stocked) {
-      expect(roll(chest, () => 0).rarity).toBe(chest.tier);
-      const top = [...CHEST_TIERS].reverse().find((t) => poolOf(chest.theme, t.id).length)!;
-      expect(roll(chest, () => 0.9999999).rarity).toBe(top.id);
+    for (const chest of CHESTS) {
+      expect(roll(chest, () => 0).rarity).toBe('common');
+      expect(roll(chest, () => 0.9999999).rarity).toBe('super-epic-legendary');
     }
   });
 });
 
 describe('opening', () => {
-  const chest = CHESTS.find((c) => c.theme === 'magic' && c.tier === 'super-epic-legendary')!;
+  const chest = CHESTS.find((c) => c.theme === 'magic')!;
 
   it('grants what it rolls', () => {
     const pull = openChest(chest, seeded());
@@ -70,14 +57,14 @@ describe('opening', () => {
     expect(owns(pull.item.id)).toBe(true);
   });
 
-  it('gives an unowned item while the category has one, then another copy of a card item', () => {
-    const first = roll(chest, () => 0);
-    const items = poolOf(chest.theme, chest.tier).filter((i) => i.category === first.category);
+  it('gives an unowned item while the category has one, then a duplicate', () => {
+    const top = () => 0.9999999;
+    const first = roll(chest, top);
+    const items = poolOf(chest.theme, first.rarity).filter((i) => i.category === first.category);
     for (const item of items.slice(0, -1)) grant(item.id);
-    const last = openChest(chest, () => 0);
+    const last = openChest(chest, top);
     expect(last).toEqual({ item: items[items.length - 1], duplicate: false });
-    // At this draw the category is borders, where a repeat counts.
-    expect(openChest(chest, () => 0).duplicate).toBe(false);
+    expect(openChest(chest, top).duplicate).toBe(true);
   });
 
   it('keeps within the catalog', () => {

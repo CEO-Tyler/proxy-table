@@ -47,10 +47,10 @@ describe('game results', () => {
 
     expect(results(ann)).toHaveLength(1);
     expect(results(bob)).toHaveLength(1);
-    expect(results(ann)[0]).toMatchObject({ won: true, draw: false, deck: { name: 'S0K000' } });
-    expect(results(bob)[0]).toMatchObject({ won: false, draw: false, deck: { name: 'S1K000' } });
+    expect(results(ann)[0]).toMatchObject({ won: true, draw: false, players: 2, place: 1, deck: { name: 'S0K000' } });
+    expect(results(bob)[0]).toMatchObject({ won: false, draw: false, players: 2, place: 2, deck: { name: 'S1K000' } });
     expect(results(ann)[0]!.gameId).toBe(results(bob)[0]!.gameId);
-    expect(Object.keys(results(ann)[0]!).sort()).toEqual(['deck', 'draw', 'gameId', 'stats', 't', 'won']);
+    expect(Object.keys(results(ann)[0]!).sort()).toEqual(['deck', 'draw', 'gameId', 'place', 'players', 'stats', 't', 'won']);
     // Commanders are public in the game itself; the result frames carry nothing of the other seat.
     const sent = (c: TestClient) => c.frames.filter((f) => f.includes('"gameResult"')).join();
     expect(sent(ann)).not.toContain('S1');

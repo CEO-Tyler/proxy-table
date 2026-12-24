@@ -1,0 +1,20 @@
+html, body, #app { height: auto; overflow: auto; }
+.sm-page { max-width: 1000px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; align-items: center; gap: 12px; color: var(--pt-text); text-align: center; }
+.sm-page h2 { margin: 28px 0 4px; }
+.sm-note { color: var(--pt-text-dim); margin: 0; }
+.sm-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; }
+.sm-item { margin: 0; width: 300px; border-radius: 16px; background: #0b0f1a; border: 1px solid color-mix(in srgb, var(--tier) 60%, transparent); padding-bottom: 12px; }
+.sm-item h3 { margin: 4px 0; }
+.sm-item p { margin: 0 10px; font-size: 12px; color: var(--pt-text-dim); }
+.sm-tier { color: var(--tier); text-transform: uppercase; letter-spacing: 0.1em; font-size: 12px; }
+.sm-stage { position: relative; }
+.sm-stage canvas { position: absolute; left: 0; top: 0; }
+.cr-reel { position: relative; width: 100%; height: 190px; overflow: hidden; border-radius: 12px; background: linear-gradient(#070a12, #141b2c); border: 1px solid #2c3650; }
+.cr-strip { display: flex; will-change: transform; padding-top: 12px; }
+.cr-tile { flex: 0 0 132px; box-sizing: border-box; height: 164px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 4px 4px 6px; border-left: 3px solid #070a12; border-right: 3px solid #070a12; border-bottom: 6px solid var(--tier); background: linear-gradient(transparent 40%, color-mix(in srgb, var(--tier) 40%, transparent)); }
+.cr-tile canvas { width: 108px; height: 130px; }
+.cr-tile b { font-size: 10px; white-space: nowrap; max-width: 122px; overflow: hidden; text-overflow: ellipsis; }
+.cr-tile.won { background: color-mix(in srgb, var(--tier) 55%, transparent); box-shadow: inset 0 0 26px var(--tier); }
+.cr-marker { position: absolute; top: 0; bottom: 0; left: 50%; width: 3px; margin-left: -1.5px; background: #ffd23f; box-shadow: 0 0 12px #ffd23f; }
+.cr-result { font-size: 20px; font-weight: 800; margin: 4px 0; min-height: 1.4em; }
+.cr-open { font-size: 16px; padding: 10px 28px; }

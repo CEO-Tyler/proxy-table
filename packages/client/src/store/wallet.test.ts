@@ -9,12 +9,12 @@ beforeEach(() => resetWallet());
 describe('the catalog', () => {
   it('has the numbers asked for, each with its own id', () => {
     const count = (category: string) => ITEMS.filter((i) => i.category === category).length;
-    expect(count('border')).toBe(350);
-    expect(count('play') + count('attack')).toBe(550);
-    expect(count('emote')).toBe(50);
-    expect(count('theme')).toBe(150);
+    expect(count('border')).toBe(280);
+    expect(count('play') + count('attack')).toBe(560);
+    expect(count('emote')).toBe(280);
+    expect(count('theme')).toBe(280);
     expect(count('back')).toBe(150);
-    expect(count('aura')).toBe(175);
+    expect(count('aura')).toBe(280);
     expect(count('sound')).toBe(230);
     expect(new Set(ITEMS.map((i) => i.id)).size).toBe(ITEMS.length);
     expect(CATEGORIES.map((c) => c.id).every((c) => count(c) > 0)).toBe(true);
@@ -37,7 +37,7 @@ describe('the catalog', () => {
 
 describe('the wallet', () => {
   it('will not sell what cannot be paid for, and charges once', async () => {
-    const item = ITEMS.find((i) => i.category === 'border' && i.rarity === 'generic')!;
+    const item = ITEMS.find((i) => i.category === 'border' && i.rarity === 'common')!;
     expect(await buy(item.id)).toBe('short');
     earn(PRICE[item.rarity]! + 5);
     expect(await buy(item.id)).toBe('bought');
@@ -47,9 +47,9 @@ describe('the wallet', () => {
   });
 
   it('sells only up to uncommon, at the asked prices', async () => {
-    expect([PRICE.generic, PRICE.common, PRICE.uncommon]).toEqual([500, 1250, 2000]);
+    expect([PRICE.common, PRICE.uncommon]).toEqual([1250, 2000]);
     earn(1_000_000);
-    for (const rarity of ['rare', 'epic', 'super-epic', 'legendary', 'super-legendary', 'super-epic-legendary'] as const) {
+    for (const rarity of ['rare', 'epic', 'legendary', 'super-epic-legendary'] as const) {
       const item = ITEMS.find((i) => i.rarity === rarity && !STARTERS.includes(i.id))!;
       expect(PRICE[rarity]).toBeNull();
       expect(await buy(item.id)).toBe('chest-only');

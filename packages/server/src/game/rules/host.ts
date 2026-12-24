@@ -31,7 +31,7 @@ import {
   type Seat,
   type SeatView,
 } from '@proxytable/rules';
-import { countEvents, countView, finalStats, newCount, type Count } from '../../profiles/counter.js';
+import { countEvents, countView, finalStats, newCount, placeOf, type Count } from '../../profiles/counter.js';
 import * as v from '../../validate.js';
 import { libraryOf } from '../lobby.js';
 import type { GameResult, RulesHost, RulesWaiting } from '../rulesApi.js';
@@ -451,6 +451,8 @@ export class RulesRoom implements RulesHost {
         stats: finalStats(count, seat, view.turn.number),
         won: over.winners.includes(seat),
         draw: over.draw,
+        players: game.counts.length,
+        place: placeOf(count, seat, game.counts.length, over),
         deck: this.deckProfile(seat),
       })),
     };

@@ -38,8 +38,16 @@ export interface Challenge {
   progress2?: number;
 }
 
-export const MAX_XP = 5000;
-const tidy = (xp: number): number => Math.min(MAX_XP, Math.max(50, Math.round(xp / 25) * 25));
+export const MAX_XP = 1_000_000;
+/** The effort that is worth the most there is. */
+const TOP_EFFORT = 26_000;
+const CURVE = Math.log(MAX_XP / 50) / Math.log(TOP_EFFORT / 50);
+/** Effort to XP: the easiest stay at 50, and it climbs ever faster to the cap. */
+function tidy(effort: number): number {
+  const xp = 50 * (Math.max(50, effort) / 50) ** CURVE;
+  const step = xp < 10_000 ? 25 : 500;
+  return Math.min(MAX_XP, Math.round(xp / step) * step);
+}
 
 /** Metric: its words, and what an ordinary game gives. */
 const METRICS: Record<string, { one: string; many: string; verb: string; typical: number }> = {
@@ -116,6 +124,20 @@ function build(): Template[] {
       }
     }
   }
+
+  // Two things over many games: the long hauls.
+  const haul = (metric: string): number[] => {
+    let last = 0;
+    return [3, 6, 12, 25, 50, 100, 200].map((k) => (last = Math.max(last + 1, Math.round(METRICS[metric]!.typical * k))));
+  };
+  for (const [i, a] of names.entries()) {
+    for (const b of names.slice(i + 1)) {
+      if (overlaps(a, b)) continue;
+      for (const x of haul(a)) {
+        for (const y of haul(b)) add(a, 'total', x, 66 * (x / METRICS[a]!.typical + y / METRICS[b]!.typical), { metric: b, target: y });
+      }
+    }
+  }
   return out;
 }
 
@@ -132,7 +154,7 @@ export const templateOf = (c: Challenge): Template | undefined => BY_ID.get(c.te
 export function textOf(c: Challenge): string {
   const t = templateOf(c);
   if (!t) return 'Unknown challenge';
-  if (t.also) return `${phrase(t.metric, t.target)} and ${phrase(t.also.metric, t.also.target).toLowerCase()} ${t.shape === 'win' ? 'in a game you win' : 'in one game'}`;
+  if (t.also) return `${phrase(t.metric, t.target)} and ${phrase(t.also.metric, t.also.target).toLowerCase()} ${t.shape === 'win' ? 'in a game you win' : t.shape === 'total' ? 'across your games' : 'in one game'}`;
   const n = t.target.toLocaleString('en-US');
   const where = t.shape === 'single' ? ' in one game' : t.shape === 'win' ? ' in a game you win' : '';
   const times = t.target === 1 ? 'time' : 'times';
@@ -169,17 +191,21 @@ export function fits(t: Template, deck: DeckProfile | null): boolean {
 }
 
 export const BOARD_SIZE = 3;
-/** The XP band each slot on the board is dealt from: one quick, one middling, one hard. */
-const BANDS: readonly (readonly [number, number])[] = [[50, 350], [375, 1400], [1425, MAX_XP]];
+/** The most a challenge dealt at this level is worth: 1,000 up to level 10, another 1,000 for every ten levels after. */
+export const capFor = (level: number): number => Math.min(MAX_XP, Math.max(1, Math.ceil(level / 10)) * 1000);
+/** The share of that cap each slot on the board is dealt from: one quick, one middling, one hard. */
+const BANDS: readonly (readonly [number, number])[] = [[0, 0.25], [0.25, 0.6], [0.6, 1]];
 const metricsOf = (t: Template | undefined): string[] => (t ? [t.metric, ...(t.also ? [t.also.metric] : [])] : []);
 
 /** A new challenge for `slot`, unlike the ones already on the board. */
-export function deal(slot: number, board: readonly Challenge[], deck: DeckProfile | null, random: () => number = Math.random): Challenge {
+export function deal(slot: number, board: readonly Challenge[], deck: DeckProfile | null, random: () => number = Math.random, level = 1): Challenge {
   const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!;
   // Nothing on the board asks for the same thing twice.
   const taken = new Set(board.flatMap((c) => metricsOf(templateOf(c))));
-  const [low, high] = BANDS[slot % BANDS.length]!;
-  const fitting = TEMPLATES.filter((t) => fits(t, deck) && !metricsOf(t).some((m) => taken.has(m)));
+  const cap = capFor(level);
+  const [low, high] = BANDS[slot % BANDS.length]!.map((share) => share * cap) as [number, number];
+  // Nothing above the cap is ever in the pool.
+  const fitting = TEMPLATES.filter((t) => t.xp <= cap && fits(t, deck) && !metricsOf(t).some((m) => taken.has(m)));
   const banded = fitting.filter((t) => t.xp >= low && t.xp <= high);
   const wide = banded.length ? banded : fitting;
   // Half single goals and half two-part ones, though the pairs far outnumber the rest.
@@ -209,6 +235,11 @@ export function advance(c: Challenge, s: MatchStats, won: boolean): { challenge:
   if (!t) return { challenge: c, done: false };
   let progress = c.progress;
   let done = false;
+  if (t.also && t.shape === 'total') {
+    const first = Math.min(c.progress + valueOf(c, t, s), t.target);
+    const second = Math.min((c.progress2 ?? 0) + valueOf(c, t.also, s), t.also.target);
+    return { challenge: { ...c, progress: first, progress2: second }, done: first >= t.target && second >= t.also.target };
+  }
   if (t.also) {
     if (t.shape === 'win' && !won) return { challenge: c, done: false };
     const first = Math.min(valueOf(c, t, s), t.target);

@@ -48,23 +48,8 @@ to the server with junk `looks`.
 - `npm test`, `npm run typecheck`, then try it at the Vite address with `?fixtures`.
 - `docs/PLAYING.md` gets a short section for players.
 
-## Merging card_animations&effects (after this work is committed)
+## Merged card_animations&effects (a54b2fc), 2026-12-24
 
-Notes from the session working on that branch (a54b2fc), 2026-12-24. Its trial merge of a snapshot
-of this work conflicted in 13 files. Merge it into `inventory`; never edit its worktree.
-
-Conflicts: client `progress/sandbox.ts`, `progress/tracker.ts` (deleted here, changed there),
-`store/catalog.ts`, `store/chests/{loot.ts, loot.test.ts, opening.ts, types.ts, view.ts}`,
-`store/wallet.ts`, `store/wallet.test.ts`; shared `progress/{deck.ts, state.ts, progress.test.ts}`.
-
-Git will not flag these:
-- The cosmetics are a new set in `client/src/set/`; most old border, aura and theme ids are gone.
-  Regenerate `shared/src/progress/items.ts` with `scripts/build-items.mjs`, or `normalizeProfile`
-  drops the new items. Recheck `cosmetics/worn.ts` and the Cosmetics tab against the new painters.
-- Their store has six rarities and five chests (`chest-{theme}`); shared `progress/catalog.ts` still
-  has nine and 36. Unknown chest ids are dropped by `normalizeProfile`.
-- Placement rewards were computed in `tracker.ts`. The server counts matches here
-  (`server/src/profiles/counter.ts`), so `GameResultMsg` needs the players and place, or placement
-  pay is lost.
-- Match score is no longer capped. Keep their UI themes (`store/themeStage.ts`, `store/apply.ts`,
-  `set/worlds/`).
+Their cosmetics set, five chests, six rarities, drop rates and placement pay are in, on top of the
+shared profile rules. The server now counts who finished where. Wheels stay at six positions (the
+inventory design), not their eight. Items that left the store are no longer shown in old profiles.

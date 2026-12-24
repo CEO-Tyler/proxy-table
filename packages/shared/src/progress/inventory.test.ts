@@ -3,7 +3,7 @@ import { ITEM_ENTRIES, STARTERS } from './catalog.js';
 import { buyItem, copiesOf, freshProfile, grantItem, lookOf, normalizeProfile, setSlot, toggleItem, usersOf, wear } from './profile.js';
 
 const of = (category: string, rarity?: string) => ITEM_ENTRIES.filter((i) => i.category === category && (!rarity || i.rarity === rarity)).map((i) => i.id);
-const [border, border2] = of('border', 'generic') as [string, string];
+const [border, border2] = of('border', 'common') as [string, string];
 const emotes = of('emote').filter((id) => !STARTERS.includes(id));
 
 describe('copies', () => {

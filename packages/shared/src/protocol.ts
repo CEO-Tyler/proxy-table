@@ -255,6 +255,9 @@ export interface GameResultMsg {
   stats: MatchStats;
   won: boolean;
   draw: boolean;
+  /** How many played, and where this seat finished (1 won). */
+  players: number;
+  place: number;
   deck: DeckProfile | null;
 }
 

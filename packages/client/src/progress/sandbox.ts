@@ -3,11 +3,12 @@
 import { TEMPLATES, costOf, dividers, dividerStep, finishGame, grantXp, hasStoreKey, noStats, setDeck, textOf, type DeckProfile, type LevelUp, type MatchStats } from '@proxytable/shared';
 import { openStore } from '../store/store.js';
 import { coins, onWallet } from '../store/wallet.js';
+import { deckTester } from './deckTester.js';
 import { changeLocal, onProfile, profile as progress, resetLocal } from './profile.js';
 import { button, celebrate, celebrateAll, challengeBoard, make, rewards, showReceipt, xpBar } from './ui.js';
 
 const xp = (amount: number): LevelUp[] => changeLocal((p) => grantXp(p, amount));
-const finish = (stats: MatchStats, result: { won: boolean; draw?: boolean }) => changeLocal((p) => finishGame(p, stats, result));
+const finish = (stats: MatchStats, result: { won: boolean; draw?: boolean; players?: number; place?: number }) => changeLocal((p) => finishGame(p, stats, result));
 const deckTo = (deck: DeckProfile): void => changeLocal((p) => setDeck(p, deck));
 
 const SAMPLE_DECKS: readonly DeckProfile[] = [
@@ -44,8 +45,18 @@ export function openSandbox(root: HTMLElement): void {
   strength.max = '100';
   strength.value = '50';
 
+  const players = make('select', 'st-select');
+  players.append(...[2, 3, 4, 5, 6].map((n) => new Option(`${n} players`, String(n))));
+  const place = make('select', 'st-select');
+  const places = (): void => {
+    place.replaceChildren(...Array.from({ length: Number(players.value) - 1 }, (_, i) => new Option(`Losses finish ${['2nd', '3rd', '4th', '5th', '6th'][i]}`, String(i + 2))));
+  };
+  places();
+  players.addEventListener('change', places);
+  const table = (): { players: number; place: number } => ({ players: Number(players.value), place: Number(place.value) });
+
   const party = (levels: LevelUp[]): void => celebrateAll(levels);
-  const game = (won: boolean, draw = false): void => showReceipt(finish(fakeGame(Number(strength.value) / 100, progress().deck), { won, draw }));
+  const game = (won: boolean, draw = false): void => showReceipt(finish(fakeGame(Number(strength.value) / 100, progress().deck), { won, draw, ...table() }));
   const row = (...parts: (Node | string)[]): HTMLElement => {
     const el = make('div', 'pg-controls');
     el.append(...parts);
@@ -53,10 +64,19 @@ export function openSandbox(root: HTMLElement): void {
   };
   const decks = make('select', 'st-select');
   decks.append(new Option('No deck', ''), ...SAMPLE_DECKS.map((d, i) => new Option(d.name, String(i))));
-  decks.value = String(SAMPLE_DECKS.findIndex((d) => d.name === progress().deck?.name));
-  if (decks.selectedIndex < 0) decks.value = '';
+  // A deck of the tester's own stays listed by its name.
+  const showDeck = (): void => {
+    const deck = progress().deck;
+    const sample = SAMPLE_DECKS.findIndex((d) => d.name === deck?.name);
+    decks.querySelector('[value="own"]')?.remove();
+    if (deck && sample < 0) decks.append(new Option(deck.name, 'own'));
+    decks.value = !deck ? '' : sample < 0 ? 'own' : String(sample);
+  };
+  showDeck();
+  onProfile(showDeck);
   decks.addEventListener('change', () => {
-    if (decks.value) deckTo(SAMPLE_DECKS[Number(decks.value)]!);
+    const sample = SAMPLE_DECKS[Number(decks.value || -1)];
+    if (sample) deckTo(sample);
   });
 
   const preview = make('div');
@@ -79,9 +99,10 @@ export function openSandbox(root: HTMLElement): void {
       party(ups);
     })),
     row('How well the game went', strength, button('st-btn primary', 'Win a game', () => game(true)), button('st-btn', 'Lose a game', () => game(false)), button('st-btn', 'Draw', () => game(false, true)), button('st-btn', 'Win 5 in a row', () => {
-      for (let i = 0; i < 4; i++) finish(fakeGame(Number(strength.value) / 100, progress().deck), { won: true });
+      for (let i = 0; i < 4; i++) finish(fakeGame(Number(strength.value) / 100, progress().deck), { won: true, ...table() });
       game(true);
     })),
+    row('Table', players, place),
     row('Deck for challenges', decks, button('st-btn', 'Test confetti and horns', () => celebrate(progress().level || 1)), button('st-btn', 'Reset progress', () => resetLocal())),
     status,
     make('h2', '', 'XP bar dividers'),
@@ -123,6 +144,6 @@ export function openSandbox(root: HTMLElement): void {
   onProfile(drawMenu);
   onWallet(drawMenu);
 
-  page.append(make('h1', '', 'XP testing screen'), xpBar(), menu, controls, rewards(), challengeBoard());
+  page.append(make('h1', '', 'XP testing screen'), xpBar(), menu, controls, deckTester(), rewards(), challengeBoard());
   root.append(page);
 }

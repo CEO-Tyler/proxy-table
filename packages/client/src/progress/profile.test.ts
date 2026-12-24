@@ -16,8 +16,8 @@ function disk(text: string | null = null) {
   return { file, backing };
 }
 
-const result = (gameId: string): GameResultMsg => ({ t: 'gameResult', gameId, stats: noStats(), won: true, draw: false, deck: null });
-const cheap = ITEMS.find((i) => i.category === 'border' && i.rarity === 'generic')!;
+const result = (gameId: string): GameResultMsg => ({ t: 'gameResult', gameId, stats: noStats(), won: true, draw: false, players: 2, place: 1, deck: null });
+const cheap = ITEMS.find((i) => i.category === 'border' && i.rarity === 'common')!;
 
 beforeEach(() => resetLocal());
 afterEach(() => closeProfile());

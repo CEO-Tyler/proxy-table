@@ -4,10 +4,7 @@
 import { getPref, onPref, setPref } from '../prefs.js';
 import { motionLevel } from '../ui/motion.js';
 import type { Look } from '@proxytable/shared';
-import { AIM } from './aim/index.js';
-import { AURAS } from './auras/index.js';
-import { FRAMES } from './frames/index.js';
-import { GROUND } from './ground/index.js';
+import { ATTACKS as AIM, AURAS, BORDERS as FRAMES, ENTRANCES as GROUND } from '../set/index.js';
 import { FRAME_BLEED, type FrameEffect, type Rect } from './types.js';
 import './worn.css';
 

@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CHESTS } from './catalog.js';
-import { BOARD_SIZE, TEMPLATES, advance, deal, fits, templateOf, textOf, type Challenge, type DeckProfile } from './challenges.js';
+import { BOARD_SIZE, capFor, TEMPLATES, advance, deal, fits, templateOf, textOf, type Challenge, type DeckProfile } from './challenges.js';
 import { costOf, dividerStep, dividers } from './levels.js';
 import { applyAction, freshProfile, normalizeProfile, type Profile, type ProfileAction } from './profile.js';
 import { REFRESH_WINDOW_MS, draft, finishGame, grantXp, hasStoreKey, refreshChallenge, refreshesLeft, setDeck } from './state.js';
-import { baseXpFor, noStats, rollsFor, scoreOf, type MatchStats } from './stats.js';
+import { baseXpFor, noStats, placementOf, rollsFor, scoreOf, type MatchStats } from './stats.js';
 
 const DECK: DeckProfile = { name: 'Test', cards: ['Llanowar Elves', 'Shock'], colors: ['R', 'G'], types: { creature: 20, instant: 6 } };
 const huge = (): MatchStats => Object.assign(noStats(), { draws: 999, hits: 999, damage: 999, exiled: 999, graveyard: 999, recurred: 999, spells: 999, lands: 999 });
@@ -16,17 +16,34 @@ beforeEach(() => {
 });
 
 describe('payouts', () => {
-  it('pays winners 100 and losers 1 to 99, never 100', () => {
-    expect(rollsFor(true, noStats())).toBe(100);
-    expect(rollsFor(false, noStats())).toBe(1);
-    expect(rollsFor(false, huge())).toBe(99);
-    expect(scoreOf(huge())).toBe(98);
+  const duel = (place: number) => ({ players: 2, place });
+  const pod = (place: number) => ({ players: 4, place });
+
+  it('has no ceiling on the match score', () => {
+    expect(scoreOf(huge())).toBeGreaterThan(5000);
   });
 
-  it('gives 50 XP for a win and 10 to 49 for a loss', () => {
-    expect(baseXpFor(true, noStats())).toBe(50);
-    expect(baseXpFor(false, noStats())).toBe(10);
-    expect(baseXpFor(false, huge())).toBe(49);
+  it('pays a quick duel 100 rolls and 50 XP for the win, 10 and 10 for the loss', () => {
+    expect([rollsFor(noStats(), duel(1)), baseXpFor(noStats(), duel(1))]).toEqual([100, 50]);
+    expect([rollsFor(noStats(), duel(2)), baseXpFor(noStats(), duel(2))]).toEqual([10, 10]);
+  });
+
+  it('pays every place at a four-player table more than the one below it', () => {
+    const paid = [1, 2, 3, 4].map((place) => baseXpFor(noStats(), pod(place)));
+    expect(paid).toEqual([100, 73, 47, 20]);
+    expect(rollsFor(noStats(), pod(1))).toBeGreaterThan(rollsFor(noStats(), duel(1)));
+  });
+
+  it('pays a longer game more, counting rounds rather than turns', () => {
+    const long = (turns: number) => Object.assign(noStats(), { turns });
+    expect(placementOf(long(20), duel(1))).toMatchObject({ rounds: 10, length: 2, xp: 100, rolls: 200 });
+    expect(placementOf(long(40), pod(1))).toMatchObject({ rounds: 10, xp: 200, rolls: 400 });
+  });
+
+  it('adds the match score on top', () => {
+    const stats = Object.assign(noStats(), { damage: 400 });
+    expect(rollsFor(stats, duel(1))).toBe(300);
+    expect(baseXpFor(stats, duel(2))).toBe(210);
   });
 });
 
@@ -40,14 +57,14 @@ describe('levels', () => {
     for (let level = 1; level < 200; level++) expect(dividers(costOf(level)).length).toBeLessThanOrEqual(30);
   });
 
-  it('takes the first game to level 1 whether won or lost, with the key and a rare chest', () => {
+  it('takes the first game to level 1 whether won or lost, with the key and a first chest', () => {
     expect(hasStoreKey(p)).toBe(false);
     const receipt = finishGame(p, noStats(), { won: false }, seeded());
     expect(p.level).toBe(1);
     expect(hasStoreKey(p)).toBe(true);
-    expect(receipt.levels[0]).toMatchObject({ level: 1, storeKey: true, chest: 'chest-universal-rare' });
+    expect(receipt.levels[0]).toMatchObject({ level: 1, storeKey: true, chest: 'chest-universal' });
     expect(receipt.totalXp).toBe(50);
-    expect(p.rolls).toBe(1);
+    expect(p.rolls).toBe(10);
   });
 
   it('offers three different chests on every even level', () => {
@@ -73,11 +90,11 @@ describe('levels', () => {
 });
 
 describe('challenges', () => {
-  it('has over eleven thousand, worth up to 5,000 XP, each with words', () => {
-    expect(TEMPLATES.length).toBeGreaterThanOrEqual(11_353);
+  it('has over twenty-two thousand, worth up to 1,000,000 XP, each with words', () => {
+    expect(TEMPLATES.length).toBeGreaterThanOrEqual(22_303);
     expect(BOARD_SIZE).toBe(3);
     expect(new Set(TEMPLATES.map((t) => t.id)).size).toBe(TEMPLATES.length);
-    expect(Math.max(...TEMPLATES.map((t) => t.xp))).toBe(5000);
+    expect(Math.max(...TEMPLATES.map((t) => t.xp))).toBe(1_000_000);
     expect(Math.min(...TEMPLATES.map((t) => t.xp))).toBeGreaterThanOrEqual(50);
     for (const t of TEMPLATES) expect(textOf({ key: '', template: t.id, card: 'X', progress: 0 })).not.toMatch(/undefined|Unknown/);
   });
@@ -121,6 +138,28 @@ describe('challenges', () => {
     expect(advance(c, Object.assign(noStats(), { damage: 999, draws: 999 }), false).done).toBe(true);
   });
 
+  it('adds a two-part haul up over games', () => {
+    const t = TEMPLATES.find((x) => x.also?.metric === 'draws' && x.metric === 'damage' && x.shape === 'total')!;
+    const c: Challenge = { key: 'h', template: t.id, progress: 0 };
+    const one = advance(c, Object.assign(noStats(), { damage: 999_999 }), false);
+    expect(one.done).toBe(false);
+    expect(advance(one.challenge, Object.assign(noStats(), { draws: 999_999 }), false).done).toBe(true);
+  });
+
+  it('keeps rewards within the level\'s cap, and harder as levels climb', () => {
+    expect([1, 10, 11, 20, 21, 500].map(capFor)).toEqual([1000, 1000, 2000, 2000, 3000, 50_000]);
+    expect(capFor(1_000_000)).toBe(1_000_000);
+    for (const level of [2, 3, 15, 95]) {
+      for (let i = 0; i < 40; i++) {
+        const board: Challenge[] = [];
+        for (let slot = 0; slot < BOARD_SIZE; slot++) board.push(deal(slot, board, null, Math.random, level));
+        const xp = board.map((c) => templateOf(c)!.xp);
+        expect(Math.max(...xp)).toBeLessThanOrEqual(capFor(level));
+        expect(xp[2]).toBeGreaterThanOrEqual(capFor(level) * 0.6);
+      }
+    }
+  });
+
   it('has three refreshes per twelve hours', () => {
     grantXp(p, 150, seeded());
     const swap = (at: number) => refreshChallenge(p, p.board[0]!.key, at, seeded(9));
@@ -134,7 +173,7 @@ describe('what a player may ask', () => {
   const act = (action: ProfileAction) => applyAction(p, action, 1000, seeded());
 
   it('opens only a chest that is held, once', () => {
-    const chest = 'chest-universal-rare';
+    const chest = 'chest-universal';
     expect(act({ k: 'openChest', chest }).ok).toBe(false);
     p.chests.push(chest);
     const result = act({ k: 'openChest', chest });
@@ -148,7 +187,7 @@ describe('what a player may ask', () => {
     expect(act({ k: 'buy', item: 'no-such-thing' }).ok).toBe(false);
     expect(act({ k: 'equip', item: 'no-such-thing' }).ok).toBe(false);
     expect(act({ k: 'refresh', key: 'none' }).ok).toBe(false);
-    expect(act({ k: 'pickDraft', index: 0, chest: 'chest-magic-rare' }).ok).toBe(false);
+    expect(act({ k: 'pickDraft', index: 0, chest: 'chest-magic' }).ok).toBe(false);
     expect(p).toEqual(freshProfile());
   });
 });
@@ -160,9 +199,19 @@ describe('a stored profile', () => {
     expect(normalizeProfile(JSON.parse(JSON.stringify(p)))).toEqual(p);
   });
 
+  it('turns a chest saved with a tier into its theme’s chest', () => {
+    const old = normalizeProfile({ chests: ['chest-hoops-epic', 'chest-original-rare'], drafts: [['chest-usa-legendary']] });
+    expect(old.chests).toEqual(['chest-hoops', 'chest-universal']);
+    expect(old.drafts).toEqual([['chest-usa']]);
+  });
+
+  it('gives the starters back to a wheel whose items have all left the store', () => {
+    expect(normalizeProfile({ equipped: { emote: ['gone-1', 'gone-2'], sound: [] } }).equipped).toEqual({ emote: freshProfile().equipped.emote, sound: [] });
+  });
+
   it('repairs only what a hand edit broke', () => {
-    const bad = normalizeProfile({ level: 4, rolls: 'lots', chests: ['chest-magic-rare', 'junk'], board: [{ key: 'a', template: 'gone', progress: 1 }], owned: 7 });
-    expect(bad).toMatchObject({ level: 4, rolls: 0, chests: ['chest-magic-rare'], board: [], owned: [] });
+    const bad = normalizeProfile({ level: 4, rolls: 'lots', chests: ['chest-magic', 'junk'], board: [{ key: 'a', template: 'gone', progress: 1 }], owned: 7 });
+    expect(bad).toMatchObject({ level: 4, rolls: 0, chests: ['chest-magic'], board: [], owned: [] });
     expect(normalizeProfile(null)).toEqual(freshProfile());
   });
 });

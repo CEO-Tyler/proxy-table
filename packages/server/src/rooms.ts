@@ -219,8 +219,8 @@ export class Room {
   sendResult(seat: number, peer: Peer): void {
     const own = this.result?.seats.find((s) => s.seat === seat);
     if (!own) return;
-    const { stats, won, draw, deck } = own;
-    peer.send({ t: 'gameResult', gameId: this.result!.gameId, stats, won, draw, deck });
+    const { stats, won, draw, players, place, deck } = own;
+    peer.send({ t: 'gameResult', gameId: this.result!.gameId, stats, won, draw, players, place, deck });
   }
 
   /**

@@ -36,7 +36,7 @@ export type WheelKind = (typeof WHEEL_KINDS)[number];
 export const isCardKind = (c: Category): c is LookKind => (CARD_KINDS as readonly string[]).includes(c);
 export const isWheelKind = (c: Category): c is WheelKind => (WHEEL_KINDS as readonly string[]).includes(c);
 /** Everyone owns these from the start. */
-export const STARTERS: readonly string[] = ['emote-buckets-benny', 'emote-brick-city', 'emote-good-game-gigi', 'emote-goblin-guide-gus', 'sound-buzzer', 'sound-swish'];
+export const STARTERS: readonly string[] = ['emote-hoops-2-0', 'emote-scrolls-2-0', 'emote-usa-2-0', 'emote-magic-2-0', 'sound-buzzer', 'sound-swish'];
 
 export interface ItemEntry {
   id: string;
@@ -57,6 +57,7 @@ export const ITEM_ENTRIES: readonly ItemEntry[] = CATEGORY_IDS.flatMap((category
 const BY_ID = new Map(ITEM_ENTRIES.map((i) => [i.id, i]));
 export const itemEntry = (id: string): ItemEntry | undefined => BY_ID.get(id);
 
+// 'original' has no chest any more; its painting is still in the art.
 export type ChestTheme = 'magic' | 'scrolls' | 'hoops' | 'usa' | 'original' | 'universal';
 export type ChestTier = Extract<Rarity, 'rare' | 'epic' | 'super-epic' | 'legendary' | 'super-legendary' | 'super-epic-legendary'>;
 
@@ -65,7 +66,6 @@ export const CHEST_THEMES: readonly { id: ChestTheme; label: string; name: strin
   { id: 'scrolls', label: 'Elder Scrolls', name: 'Dragonborn' },
   { id: 'hoops', label: 'Basketball', name: 'Courtside' },
   { id: 'usa', label: 'America', name: 'Liberty' },
-  { id: 'original', label: 'Original', name: 'Tinker' },
   { id: 'universal', label: 'Universal', name: 'Omni' },
 ];
 
@@ -86,36 +86,40 @@ export interface Chest {
   name: string;
 }
 
-export const CHESTS: readonly Chest[] = CHEST_THEMES.flatMap((theme) =>
-  CHEST_TIERS.map((tier) => ({ id: `chest-${theme.id}-${tier.id}`, theme: theme.id, tier: tier.id, name: `${tier.label} ${theme.name} Chest` })),
-);
+/** One chest a theme, and one holding everything. The tier only picks how the chest is painted. */
+export const CHESTS: readonly Chest[] = CHEST_THEMES.map((theme) => ({ id: `chest-${theme.id}`, theme: theme.id, tier: 'legendary', name: `${theme.name} Chest` }));
 
-/** From the chest's own tier upward, cut off at the top tier and shared out to 100%. */
-const WEIGHTS = [100, 28, 8.5, 2.6, 0.8, 0.2];
-
-/** Per cent, lowest rarity first; adds up to 100. */
-export function odds(tier: ChestTier): readonly { rarity: Rarity; chance: number }[] {
-  const tiers = CHEST_TIERS.slice(CHEST_TIERS.findIndex((t) => t.id === tier));
-  const total = tiers.reduce((sum, _, i) => sum + WEIGHTS[i]!, 0);
-  return tiers.map((t, i) => ({ rarity: t.id, chance: (WEIGHTS[i]! / total) * 100 }));
+/** A chest saved when every theme had six tiers becomes its theme's chest; anything else is not one. */
+export function chestId(id: string): string | null {
+  if (CHESTS.some((c) => c.id === id)) return id;
+  const old = /^chest-([a-z]+)-(rare|epic|super-epic|legendary|super-legendary|super-epic-legendary)$/.exec(id);
+  if (!old) return null;
+  return CHESTS.find((c) => c.theme === old[1])?.id ?? 'chest-universal';
 }
 
-/** Everything a chest of this theme can give at this rarity. Nothing at or below uncommon. */
+/** What a chest gives, in per cent. Placeholder drop rates: this is the one place to change them. */
+export const DROPS: readonly { rarity: Rarity; chance: number }[] = [
+  { rarity: 'common', chance: 50 },
+  { rarity: 'uncommon', chance: 25 },
+  { rarity: 'rare', chance: 13 },
+  { rarity: 'epic', chance: 7 },
+  { rarity: 'legendary', chance: 4 },
+  { rarity: 'super-epic-legendary', chance: 1 },
+];
+
+/** Everything a chest of this theme can give at this rarity. */
 export function entriesOf(theme: ChestTheme, rarity: Rarity): readonly ItemEntry[] {
-  if (tierOf(rarity) <= tierOf('uncommon')) return [];
-  return ITEM_ENTRIES.filter((i) => i.rarity === rarity && (theme === 'universal' || (i.flavour ?? 'original') === theme));
+  return ITEM_ENTRIES.filter((i) => i.rarity === rarity && (theme === 'universal' || i.flavour === theme));
 }
 
 const oneOf = <T>(list: readonly T[], random: () => number): T => list[Math.min(list.length - 1, Math.floor(random() * list.length))]!;
 
 /** Draws the rarity by its odds, then a category, then an item: a new one if that category has any. */
 export function rollChest(chest: Chest, owns: (id: string) => boolean, random: () => number = Math.random): ItemEntry {
-  const table = odds(chest.tier)
-    .map((o) => ({ ...o, pool: entriesOf(chest.theme, o.rarity) }))
-    .filter((o) => o.pool.length);
-  if (!table.length) throw new Error(`${chest.name} has nothing in it`);
-  let left = random() * table.reduce((sum, o) => sum + o.chance, 0);
-  const { pool } = table.find((o) => (left -= o.chance) < 0) ?? table[table.length - 1]!;
+  let left = random() * 100;
+  const { rarity } = DROPS.find((o) => (left -= o.chance) < 0) ?? DROPS[0]!;
+  const pool = entriesOf(chest.theme, rarity);
+  if (!pool.length) throw new Error(`${chest.name} has nothing ${rarity} in it`);
   const category = oneOf(CATEGORY_IDS.filter((c) => pool.some((i) => i.category === c)), random);
   const items = pool.filter((i) => i.category === category);
   const unowned = items.filter((i) => !owns(i.id));

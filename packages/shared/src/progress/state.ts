@@ -1,9 +1,9 @@
 // The player's progress: level, streak, chests waiting, the challenge board. Pure: every function
 // changes the profile it is given. The player's own app keeps the profile.
-import { CHESTS, CHEST_THEMES, CHEST_TIERS, type ChestTheme, type ChestTier } from './catalog.js';
-import { BOARD_SIZE, advance, deal, fits, templateOf, textOf, type Challenge, type DeckProfile } from './challenges.js';
+import { CHESTS, CHEST_THEMES, type ChestTheme } from './catalog.js';
+import { BOARD_SIZE, advance, capFor, deal, fits, templateOf, textOf, type Challenge, type DeckProfile } from './challenges.js';
 import { costOf } from './levels.js';
-import { baseXpFor, factorsOf, rollsFor, scoreOf, type Factor, type MatchStats } from './stats.js';
+import { baseXpFor, factorsOf, placementOf, rollsFor, scoreOf, type Factor, type MatchStats, type Placement } from './stats.js';
 
 export const BOARD_LEVEL = 2;
 export const REFRESHES = 3;
@@ -25,26 +25,27 @@ export interface Progress {
 }
 
 export const freshProgress = (): Progress => ({ level: 0, xp: 0, streak: 0, games: 0, chests: [], drafts: [], board: [], refresh: { left: REFRESHES, since: null }, deck: null });
+/** Swaps out challenges dealt before rewards were tiered by level. */
+export function capBoard(p: Progress, random: () => number = Math.random): void {
+  const cap = capFor(p.level);
+  p.board.forEach((c, slot) => {
+    if ((templateOf(c)?.xp ?? 0) > cap) p.board[slot] = deal(slot, p.board, p.deck, random, p.level);
+  });
+}
 /** The store opens at level 1. */
 export const hasStoreKey = (p: Progress): boolean => p.level >= 1;
 
-const FIRST_CHEST = 'chest-universal-rare';
-/** How often each chest tier turns up in a draft. */
-const DRAFT_WEIGHTS: Record<ChestTier, number> = { rare: 100, epic: 40, 'super-epic': 16, legendary: 7, 'super-legendary': 2.5, 'super-epic-legendary': 0.8 };
+const FIRST_CHEST = 'chest-universal';
 const DRAFT_THEMES: readonly ChestTheme[] = CHEST_THEMES.map((t) => t.id).filter((t) => t !== 'universal');
 
+/** Three different themes to choose between; what is inside is down to the spin. */
 export function draft(random: () => number = Math.random): string[] {
-  const out: string[] = [];
-  const total = CHEST_TIERS.reduce((n, t) => n + DRAFT_WEIGHTS[t.id], 0);
-  while (out.length < 3) {
-    let at = random() * total;
-    const tier = (CHEST_TIERS.find((t) => (at -= DRAFT_WEIGHTS[t.id]) < 0) ?? CHEST_TIERS[0]!).id;
-    const theme = DRAFT_THEMES[Math.floor(random() * DRAFT_THEMES.length)]!;
-    const id = `chest-${theme}-${tier}`;
-    if (!out.includes(id) && CHESTS.some((c) => c.id === id)) out.push(id);
-  }
-  return out;
+  const left = [...DRAFT_THEMES];
+  return Array.from({ length: 3 }, () => `chest-${left.splice(Math.floor(random() * left.length), 1)[0]}`);
 }
+
+/** A chest saved when every theme had six tiers. */
+const chestId = (id: string): string => (CHESTS.some((c) => c.id === id) ? id : (CHESTS.find((c) => id.startsWith(`${c.id}-`))?.id ?? FIRST_CHEST));
 
 /** One level reached, and what came with it. */
 export interface LevelUp {
@@ -57,7 +58,7 @@ export interface LevelUp {
 function fillBoard(p: Progress, random: () => number): void {
   if (p.level < BOARD_LEVEL) return;
   p.board = p.board.filter((c) => templateOf(c));
-  while (p.board.length < BOARD_SIZE) p.board.push(deal(p.board.length, p.board, p.deck, random));
+  while (p.board.length < BOARD_SIZE) p.board.push(deal(p.board.length, p.board, p.deck, random, p.level));
 }
 
 function addXp(p: Progress, amount: number, random: () => number): LevelUp[] {
@@ -93,6 +94,7 @@ export interface Receipt {
   factors: Factor[];
   score: number;
   rolls: number;
+  placement: Placement;
   baseXp: number;
   streak: number;
   multiplier: number;
@@ -105,14 +107,15 @@ export interface Receipt {
 }
 
 /** Pays out a finished game: rolls, XP, streak, challenges and any levels. */
-export function finishGame(p: Progress & { rolls: number }, stats: MatchStats, result: { won: boolean; draw?: boolean }, random: () => number = Math.random): Receipt {
+export function finishGame(p: Progress & { rolls: number }, stats: MatchStats, result: { won: boolean; draw?: boolean; players?: number; place?: number }, random: () => number = Math.random): Receipt {
   const won = result.won && !result.draw;
   p.streak = won ? p.streak + 1 : 0;
   p.games += 1;
   const multiplier = Math.max(1, p.streak);
-  const baseXp = baseXpFor(won, stats);
+  const at = { players: result.players ?? 2, place: won ? 1 : (result.place ?? result.players ?? 2) };
+  const baseXp = baseXpFor(stats, at);
   const matchXp = baseXp * multiplier;
-  const rolls = rollsFor(won, stats);
+  const rolls = rollsFor(stats, at);
 
   // Challenges move on first: replacements must not be credited with this same game.
   const done: { text: string; xp: number }[] = [];
@@ -125,13 +128,13 @@ export function finishGame(p: Progress & { rolls: number }, stats: MatchStats, r
     }
     return next.challenge;
   });
-  for (const slot of finished) p.board[slot] = deal(slot, p.board, p.deck, random);
+  for (const slot of finished) p.board[slot] = deal(slot, p.board, p.deck, random, p.level);
 
   const earned = matchXp + done.reduce((n, c) => n + c.xp, 0);
   const welcomeXp = p.level === 0 ? Math.max(0, costOf(1) - p.xp - earned) : 0;
   const levels = addXp(p, earned + welcomeXp, random);
   p.rolls += rolls;
-  return { won, draw: !!result.draw, factors: factorsOf(stats), score: scoreOf(stats), rolls, baseXp, streak: p.streak, multiplier, matchXp, challenges: done, welcomeXp, totalXp: earned + welcomeXp, levels };
+  return { won, draw: !!result.draw, factors: factorsOf(stats), score: scoreOf(stats), rolls, placement: placementOf(stats, at), baseXp, streak: p.streak, multiplier, matchXp, challenges: done, welcomeXp, totalXp: earned + welcomeXp, levels };
 }
 
 /** Takes draft `index` and keeps one of its chests. */
@@ -161,7 +164,7 @@ export function refreshChallenge(p: Progress, key: string, now = Date.now(), ran
   const { left, resetsAt } = refreshesLeft(p, now);
   const slot = p.board.findIndex((c) => c.key === key);
   if (slot < 0 || left <= 0) return false;
-  p.board[slot] = deal(slot, p.board, p.deck, random);
+  p.board[slot] = deal(slot, p.board, p.deck, random, p.level);
   p.refresh = { left: left - 1, since: resetsAt === null ? now : resetsAt - REFRESH_WINDOW_MS };
   return true;
 }
@@ -173,7 +176,7 @@ export function setDeck(p: Progress, deck: DeckProfile, random: () => number = M
   p.board.forEach((c, slot) => {
     const t = templateOf(c);
     const stale = !t || !fits(t, deck) || (t.metric === 'card' && !deck.cards.includes(c.card!));
-    if (stale) p.board[slot] = deal(slot, p.board, deck, random);
+    if (stale) p.board[slot] = deal(slot, p.board, deck, random, p.level);
   });
   fillBoard(p, random);
 }
