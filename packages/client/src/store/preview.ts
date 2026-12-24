@@ -179,6 +179,8 @@ export function preview(item: StoreItem, width = 190, height = 210): Preview {
     for (const [key, value] of Object.entries(theme.tokens)) mock.style.setProperty(key, value);
     mock.style.background = `${theme.backdrop}, var(--pt-bg)`;
     const bar = node('st-mock-bar', theme.name);
+    bar.style.backgroundImage = `linear-gradient(180deg, color-mix(in srgb, var(--pt-accent) 18%, transparent), transparent), var(--pt-texture)`;
+    bar.style.borderBottom = '2px solid var(--pt-accent)';
     const cards = node('st-mock-cards');
     cards.append(node('st-mock-card'), node('st-mock-card'), node('st-mock-card'));
     const buttons = node('st-mock-buttons');

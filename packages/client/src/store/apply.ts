@@ -1,5 +1,6 @@
 // Puts the equipped theme and card back on the app.
 import { BACKS } from './content/backs.js';
+import { SKIN_CSS } from './content/themeSkin.js';
 import { THEMES } from './content/themes.js';
 import { equipped, onWallet } from './wallet.js';
 
@@ -11,7 +12,8 @@ export function cosmeticCss(themeId: string | undefined, backId: string | undefi
   if (theme) {
     const tokens = Object.entries(theme.tokens).map(([k, v]) => `${k}:${v};`).join('');
     css += `:root:root{${tokens}}body,.store-layer{background:${theme.backdrop},var(--pt-bg);background-attachment:fixed;}`;
-    css += `.btn.accent:hover:not(:disabled),.mini.accent:hover:not(:disabled){filter:brightness(1.12);background:var(--pt-accent);border-color:var(--pt-accent);}`;
+    css += `.btn.accent:hover:not(:disabled),.mini.accent:hover:not(:disabled){filter:brightness(1.12);background-color:var(--pt-accent);border-color:var(--pt-accent);}`;
+    css += SKIN_CSS;
   }
   const back = BACKS.find((b) => b.id === backId);
   if (back) css += `.card-back{background:${backUrl(back.svg)} center/100% 100%;border-color:${back.edge};}.card-back>span{display:none;}`;

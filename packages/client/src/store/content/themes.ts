@@ -2,6 +2,7 @@
 // parts of the app assume light text.
 import { retier, spread } from '../../cosmetics/rarity.js';
 import type { Rarity } from '../types.js';
+import { panelTexture, styleOf, textureOf } from './themeSkin.js';
 
 export interface Theme {
   id: string;
@@ -9,7 +10,7 @@ export interface Theme {
   rarity: Rarity;
   blurb: string;
   tokens: Record<string, string>;
-  /** A CSS background painted behind the whole app. */
+  /** A CSS background painted behind the whole app: emblem, material, then light. */
   backdrop: string;
 }
 
@@ -64,12 +65,15 @@ interface Spec {
 
 function theme(name: string, rarity: Rarity, blurb: string, spec: Spec): Theme {
   const { h, s, l = 7, accent, second, back, font = 'plain', radius = 8 } = spec;
+  const style = styleOf(name);
+  // A third colour from the other side of the wheel deepens the wash.
+  const shade = `radial-gradient(ellipse at 100% 0%, hsl(${(h + 45) % 360} ${Math.min(90, s + 25)}% 34% / 30%), transparent 52%), radial-gradient(ellipse at 0% 100%, hsl(${(h + 320) % 360} ${Math.min(90, s + 20)}% 30% / 28%), transparent 55%), radial-gradient(ellipse at 50% 45%, transparent 55%, rgb(0 0 0 / 45%))`;
   return {
     id: `theme-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
     name,
     rarity,
     blurb,
-    backdrop: backdrop(back, accent, second),
+    backdrop: `${textureOf(style, accent, second)}, ${backdrop(back, accent, second)}, ${shade}`,
     tokens: {
       '--pt-bg': hsl(h, s, l),
       '--pt-felt': hsl(h, s, l + 3),
@@ -85,6 +89,7 @@ function theme(name: string, rarity: Rarity, blurb: string, spec: Spec): Theme {
       '--pt-radius': `${radius}px`,
       '--pt-radius-sm': `${Math.round(radius * 0.65)}px`,
       '--pt-font': FONTS[font],
+      '--pt-texture': panelTexture(style, accent, second),
     },
   };
 }
