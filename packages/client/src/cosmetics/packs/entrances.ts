@@ -4,8 +4,9 @@ import { out, part, pop, splash, type Splash } from '../ground/kit.js';
 import type { GroundCosmetic } from '../types.js';
 import { TAU } from '../frames/common.js';
 import { rgb } from './borders.js';
+import { cinema, lookOf, SCENES } from '../ground/cinema.js';
 import { paintMotif } from './motifs.js';
-import { seeds, type Seed } from './themes.js';
+import { seeds, slugOf, WAYS, type Flavour, type Seed } from './themes.js';
 
 /** `k` runs 0 to 1 over the step's own life. */
 type Step = (fx: Splash, seed: Seed, k: number, rand: readonly number[]) => void;
@@ -185,7 +186,21 @@ export const STEPS: readonly Step[] = [
 
 const BLURB = ['A quick', 'A neat', 'A snappy', 'A striking', 'A heavy', 'A huge', 'A legendary', 'A screen-shaking', 'The most absurd'];
 
+const staged: Record<Flavour, number> = { magic: 0, scrolls: 0, hoops: 0, usa: 0 };
+
+/** Epic and up are staged shots from ground/cinema.ts, in the colours of a name's first word. */
+function showpiece({ flavour, rarity, tier }: Seed): GroundCosmetic {
+  const nth = staged[flavour]++;
+  const scenes = SCENES[flavour];
+  const scene = scenes[nth % scenes.length]!;
+  const ways = WAYS[flavour];
+  const [word, a, b, d] = ways[(Math.floor(nth / scenes.length) + (nth % scenes.length) * 3 + 9) % ways.length]!;
+  const name = `${word} ${scene.name}`;
+  return cinema(slugOf(name), name, rarity, scene.blurb, scene, lookOf(a, b, d, tier));
+}
+
 export const PACK_ENTRANCES: readonly GroundCosmetic[] = seeds(200, 2, ['Arrival', 'Entrance', 'Descent', 'Landing', 'Summons']).map((seed) => {
+  if (seed.tier >= 4) return showpiece(seed);
   const { tier, ink, n, name, rarity, slug } = seed;
   const random = rng(n * 419 + 5);
   const rand = Array.from({ length: 120 }, () => random());
