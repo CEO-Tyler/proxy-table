@@ -10,14 +10,14 @@ const card = (width: number) => ({ x: 200, y: 200, width, height: width * 1.4 })
 const DT = 16;
 
 describe('the set of cosmetics', () => {
-  it('has five of each kind, each with its own id and name', () => {
-    for (const [prefix, list] of [['ground-', GROUND], ['aim-', AIM], ['frame-', FRAMES]] as const) {
-      expect(list).toHaveLength(5);
+  it('has the full store set, each with its own id and name', () => {
+    for (const [prefix, list, size] of [['ground-', GROUND, 25], ['aim-', AIM, 25], ['frame-', FRAMES, 50]] as const) {
+      expect(list).toHaveLength(size);
       expect(list.every((c: Cosmetic) => c.id.startsWith(prefix) && c.name !== '' && c.blurb !== '')).toBe(true);
     }
     const all = [...GROUND, ...AIM, ...FRAMES];
-    expect(new Set(all.map((c) => c.id)).size).toBe(15);
-    expect(new Set(all.map((c) => c.name)).size).toBe(15);
+    expect(new Set(all.map((c) => c.id)).size).toBe(100);
+    expect(new Set(all.map((c) => c.name)).size).toBe(100);
   });
 
   it.each(GROUND)('$id draws, stays finite and ends by itself', (item) => {

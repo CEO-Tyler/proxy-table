@@ -1,8 +1,13 @@
 import type { FrameCosmetic } from '../types.js';
+import { ARCADE } from './arcade.js';
+import { CRAFT } from './craft.js';
 import { gilded } from './gilded.js';
 import { hellfire } from './hellfire.js';
+import { NATURE } from './nature.js';
 import { prism } from './prism.js';
 import { rime } from './rime.js';
+import { SPORT } from './sport.js';
+import { STRANGE } from './strange.js';
 import { voidGaze } from './void.js';
 
-export const FRAMES: readonly FrameCosmetic[] = [gilded, rime, prism, hellfire, voidGaze];
+export const FRAMES: readonly FrameCosmetic[] = [gilded, rime, prism, hellfire, voidGaze, ...SPORT, ...ARCADE, ...NATURE, ...CRAFT, ...STRANGE];
