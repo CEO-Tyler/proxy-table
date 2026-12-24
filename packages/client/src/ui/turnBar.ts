@@ -3,6 +3,7 @@
 // undo). Built once; a state update only changes text and what is greyed out,
 // so a click is never lost to a redraw. Handlers read the view of the moment they are clicked.
 import { PHASES, type PlayerView } from '@proxytable/shared';
+import { askConfirm } from './confirm.js';
 import { h, setChildren, setText } from './dom.js';
 import type { Ui } from './uiTypes.js';
 import { nextPhase, PHASE_LABEL, playerName } from './viewModel.js';
@@ -111,8 +112,13 @@ export class TurnBar {
   private passTurn(): void {
     const { view } = this.ui();
     if (!view.turn || !mayPass(view)) return;
-    const name = playerName(view, view.turn.activeSeat);
-    if (view.turn.activeSeat !== view.seat && !window.confirm(`Pass the turn for ${name}?`)) return;
-    this.ui().send({ t: 'passTurn' });
+    const { activeSeat, number } = view.turn;
+    const pass = (): void => this.ui().send({ t: 'passTurn' });
+    if (activeSeat === view.seat) return pass();
+    askConfirm(`Pass the turn for ${playerName(view, activeSeat)}?`, 'Pass turn', () => {
+      // The game went on while the question was open: only the turn that was asked about is passed.
+      const now = this.ui().view;
+      if (now.turn?.activeSeat === activeSeat && now.turn.number === number && mayPass(now)) pass();
+    });
   }
 }

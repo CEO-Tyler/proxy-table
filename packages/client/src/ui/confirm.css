@@ -1,0 +1,5 @@
+/* The yes/no question, over everything else on the page. */
+.pt-confirm-backdrop { position: fixed; inset: 0; z-index: 210; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 55%); }
+.pt-confirm { width: min(420px, 100%); padding: 16px; background: var(--pt-surface); border: 1px solid var(--pt-border); border-radius: var(--pt-radius); box-shadow: var(--pt-shadow); }
+.pt-confirm-text { margin: 0 0 14px; }
+.pt-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }

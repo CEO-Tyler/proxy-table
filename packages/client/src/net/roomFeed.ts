@@ -4,6 +4,7 @@
 // (and at once when the computer wakes up), and until it is back the last list is kept, marked as
 // not live. Joining a room uses its own socket (connection.ts), so this one is simply closed then.
 import type { RoomSummary } from '@proxytable/shared';
+import { versionProtocol } from '@proxytable/shared';
 import { browserWake, retryDelayMs, type SocketLike } from './connection.js';
 
 export interface RoomFeed {
@@ -28,7 +29,7 @@ export interface RoomFeedDeps {
 }
 
 export function openRoomFeed(url: string, deps: RoomFeedDeps = {}): RoomFeed {
-  const createSocket = deps.createSocket ?? ((to: string) => new WebSocket(to) as unknown as SocketLike);
+  const createSocket = deps.createSocket ?? ((to: string) => new WebSocket(to, versionProtocol()) as unknown as SocketLike);
   const listeners = new Set<() => void>();
   let rooms: readonly RoomSummary[] | null = null;
   let clockOffsetMs = 0;

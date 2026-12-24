@@ -62,4 +62,13 @@ const result = spawnSync(process.execPath, ['--build-sea', config], { cwd: root,
 if (result.status !== 0 || !existsSync(exe)) fail('node --build-sea failed (see above).');
 
 copyFileSync(path.join(root, 'docs', 'PLAYING.md'), path.join(release, 'PLAYING.md'));
+
+// --sidecar: also put it where the desktop app takes the server it ships with ("Host a game"),
+// under the name Tauri expects for a 64-bit Windows program.
+if (process.argv.includes('--sidecar')) {
+  const binaries = path.join(root, 'packages', 'desktop', 'src-tauri', 'binaries');
+  mkdirSync(binaries, { recursive: true });
+  copyFileSync(exe, path.join(binaries, 'proxy-table-server-x86_64-pc-windows-msvc.exe'));
+  console.log('package: copied for the desktop app (packages/desktop/src-tauri/binaries).');
+}
 console.log(`package: ${path.relative(root, exe)} is ready (${(statSync(exe).size / 1024 / 1024).toFixed(1)} MB, ${Object.keys(assets).length} web files inside), with PLAYING.md next to it.`);

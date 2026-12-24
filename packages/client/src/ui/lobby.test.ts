@@ -102,6 +102,78 @@ async function reconnect(key: string): Promise<void> {
   socket().receive({ t: 'state', view: lobbyView() });
 }
 
+describe('the desktop app, which nobody serves', () => {
+  const desktopLobby = (saved?: string, hosts: string[] = []) => {
+    FakeWebSocket.all = [];
+    const kept = new Map<string, string>(saved ? [['proxytable:server', saved]] : []);
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
+    vi.stubGlobal('location', { protocol: 'http:', host: 'tauri.localhost', origin: 'http://tauri.localhost', hostname: 'tauri.localhost', search: '' });
+    root = new FakeElement('div');
+    lobby = enterLobby({ root: asElement(root), index, overrides: new Overrides(null), desktop: true, hosts: () => hosts });
+    return kept;
+  };
+  const serverBox = () => root.find('server box', (el) => el.id === 'ptl-server');
+  const submit = () => root.find('server form', (el) => el.className.includes('ptl-server-card')).dispatch('submit', { preventDefault: () => {} });
+
+  it('asks where the game server is before opening any connection, and remembers the answer', () => {
+    const kept = desktopLobby();
+    expect(text()).toContain('Game server');
+    expect(FakeWebSocket.all).toHaveLength(0);
+    serverBox().value = 'not an address';
+    submit();
+    expect(text()).toContain('That does not look like an address');
+    expect(FakeWebSocket.all).toHaveLength(0);
+    serverBox().value = 'host.example.ts.net';
+    submit();
+    expect(socket().url).toBe('wss://host.example.ts.net/ws');
+    expect(kept.get('proxytable:server')).toBe('host.example.ts.net');
+  });
+
+  const answer = (ws: FakeWebSocket): void => {
+    ws.onopen?.();
+    ws.receive({ t: 'roomList', rooms: [], now: 0 });
+  };
+
+  it('uses the first of the group\'s hosts that answers, whichever answers soonest', async () => {
+    desktopLobby(undefined, ['one.example.ts.net', 'two.example.ts.net', 'three.example.ts.net']);
+    expect(text()).toContain('Looking for a host');
+    const [one, two, three] = FakeWebSocket.all;
+    expect([one!.url, two!.url, three!.url]).toEqual(['wss://one.example.ts.net/ws', 'wss://two.example.ts.net/ws', 'wss://three.example.ts.net/ws']);
+    answer(three!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(text()).toContain('Looking for a host');
+    one!.onclose?.({ code: 1006 });
+    answer(two!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(text()).toContain('Playing on two.example.ts.net.');
+    // The room list is then that server's, on a connection of its own.
+    expect(socket().url).toBe('wss://two.example.ts.net/ws');
+    expect(FakeWebSocket.all).toHaveLength(4);
+  });
+
+  it('says so when no host is online, and "Look again" cannot be pressed over and over', async () => {
+    desktopLobby(undefined, ['one.example.ts.net']);
+    await vi.advanceTimersByTimeAsync(4000); // nothing answered in time
+    expect(text()).toContain('No host is online right now.');
+    expect(FakeWebSocket.all).toHaveLength(1);
+    expect(root.button('Look again').disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    root.button('Look again').click();
+    expect(text()).toContain('Looking for a host');
+    expect(FakeWebSocket.all).toHaveLength(2);
+    expect(root.button('Look again').disabled).toBe(true);
+    answer(socket());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(text()).toContain('Playing on one.example.ts.net.');
+  });
+
+  it('goes straight to the remembered server next time, and a browser is never asked', () => {
+    desktopLobby('192.168.1.20:8787');
+    expect(socket().url).toBe('ws://192.168.1.20:8787/ws');
+    expect(serverBox().value).toBe('192.168.1.20:8787');
+  });
+});
+
 describe('the home screen', () => {
   it('starts on the room list, asking the server for the rooms; there is no room code anywhere', () => {
     expect(text()).toContain('Your name');
@@ -138,6 +210,22 @@ describe('the home screen', () => {
     withEditor.showHome();
     expect(other.button('Create room')).toBeDefined();
     expect(other.button('Deck editor')).toBeDefined();
+  });
+
+  it('has a Store button only when the app gives it a store to open', () => {
+    expect(root.elements().some((el) => el.textContent === 'Store')).toBe(false);
+    const other = new FakeElement('div');
+    let opened = 0;
+    enterLobby({ root: asElement(other), index, overrides: new Overrides(null), onStore: () => (opened += 1) });
+    other.button('Store').click();
+    expect(opened).toBe(1);
+  });
+
+  it('locks the Store button until the Store Key is earned', () => {
+    const other = new FakeElement('div');
+    const progression = { storeLocked: () => true, card: () => asElement(new FakeElement('section')), deck: () => {}, paid: () => {}, onChange: () => {} };
+    enterLobby({ root: asElement(other), index, overrides: new Overrides(null), onStore: () => {}, progression });
+    expect(other.button('🔒 Store').disabled).toBe(true);
   });
 });
 
@@ -307,7 +395,15 @@ describe('in a room', () => {
     const game = makeView({ players: [playerSummary(0, {}, { name: 'Ann' }), playerSummary(1, {}, { name: 'Bea' })] });
     ws.receive({ t: 'state', view: game });
     expect(root.find('title', (el) => el.className === 'room-title').textContent).toBe("Ann's room");
-    root.button('Leave').click(); // window.confirm says yes
+    root.button('Leave').click();
+    const asked = (): FakeElement => (document.body as unknown as FakeElement).find('confirm box', (el) => el.className === 'pt-confirm-backdrop');
+    expect(asked().textContent).toContain('Your seat is kept');
+    asked().button('Cancel').click();
+    expect(ws.closed).toBe(false);
+    expect(root.button('Leave')).toBeDefined(); // still at the table
+    root.button('Leave').click();
+    expect(ws.closed).toBe(false); // nothing happens before the answer
+    asked().button('Leave').click();
     expect(ws.sent.some((m) => m.t === 'leave')).toBe(false); // in a game the seat is not given up
     const started: RoomSummary = { ...ROOM, name: "Ann's room", host: 'Ann', seats: [{ name: 'Ann', connected: false }, { name: 'Bea', connected: true }], started: true, turn: 3 };
     listRooms([started, { ...ROOM, id: 'ZXCV', started: true, turn: 1 }]);
@@ -339,6 +435,7 @@ describe('in a room', () => {
     expect(ws.sent).toHaveLength(sent);
     expect(text()).toContain('You are watching this game. Only the players can change the table.');
     root.button('Leave').click();
+    (document.body as unknown as FakeElement).find('confirm box', (el) => el.className === 'pt-confirm-backdrop').button('Stop watching').click();
     expect(root.button('Create room')).toBeDefined();
   });
 });

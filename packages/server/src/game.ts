@@ -8,7 +8,7 @@ import { libraryHandlers } from './game/library.js';
 import { lobbyHandlers } from './game/lobby.js';
 import { moveHandlers } from './game/moves.js';
 import { disconnect, error, join, log, name, removeSeat, takeMessages, type JoinResult } from './game/seats.js';
-import type { RulesHostFactory, RulesWaiting } from './game/rulesApi.js';
+import type { RulesHostFactory, GameResult, RulesWaiting } from './game/rulesApi.js';
 import { randomInt, Refused, type GameState, type Handler } from './game/state.js';
 import { turnHandlers } from './game/turns.js';
 import { FINAL, undoHandlers } from './game/undo.js';
@@ -36,7 +36,7 @@ export interface GameOptions {
 /** Messages a seat may send in the lobby as well as in the game. */
 type AnytimeMsg = 'chat' | 'die' | 'undo' | 'join' | 'deck' | 'start' | 'settings';
 /** Answered by the transport (server.ts); one that reaches the game is an unknown message. */
-type TransportMsg = 'leave' | 'playmat' | 'create' | 'rooms';
+type TransportMsg = 'leave' | 'playmat' | 'back' | 'create' | 'rooms';
 /** Rules rooms only; routed to the room's RulesHost. */
 type RulesMsg = 'rulesCards' | 'rulesOverrides' | 'rules' | 'rulesActFor';
 type InGameMsg = Exclude<AnyClientMsg['t'], AnytimeMsg | TransportMsg | RulesMsg>;
@@ -71,7 +71,7 @@ const ANYTIME: Record<AnytimeMsg, Handler> = {
 };
 
 /** The manual protocol's server messages (protocol.ts ServerMsg). */
-const MANUAL_MESSAGES: Record<ServerMsg['t'], true> = { state: true, log: true, error: true, seat: true, cue: true, playmat: true, roomList: true, room: true };
+const MANUAL_MESSAGES: Record<ServerMsg['t'], true> = { state: true, log: true, error: true, seat: true, cue: true, playmat: true, seatBack: true, roomList: true, room: true, gameResult: true };
 
 /** Messages refused until the game has started. */
 const IN_GAME: Record<InGameMsg, Handler> = {
@@ -286,6 +286,11 @@ export class Game {
     } catch {
       return false;
     }
+  }
+
+  /** A rules room's finished game, once. */
+  takeResult(): GameResult | null {
+    return this.g.rules?.takeResult() ?? null;
   }
 
   /** The room is closing: a rules room drops its card data, library and game. */

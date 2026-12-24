@@ -1,3 +1,6 @@
+import type { Look } from './progress/catalog.js';
+import type { DeckProfile } from './progress/challenges.js';
+import type { MatchStats } from './progress/stats.js';
 // Wire protocol between the Proxy Table client and server. Types and constants only, so it is
 // safe to import in the browser as well as in Node.
 
@@ -60,7 +63,8 @@ export type ClientMsg =
    * as long as this connection is in no room. A connection that asked is not closed for not joining.
    */
   | { t: 'rooms' }
-  | { t: 'deck'; cards: CardRef[]; commanders: CardRef[] }
+  /** `looks`: what cards of this deck wear, by name (see view.ts in the server for who is told). */
+  | { t: 'deck'; cards: CardRef[]; commanders: CardRef[]; looks?: Record<string, Look> }
   | { t: 'start' }
   /**
    * Change the room's settings, before the start only; anything left out stays as it is. Until
@@ -112,13 +116,16 @@ export type ClientMsg =
   | { t: 'chat'; text: string }
   | { t: 'die'; sides: number }
   /** Announce an attack on another player (active player only). Changes no game state. */
-  | { t: 'attack'; seat: number }
+  /** `iid`: the card of yours whose attack effect to play. */
+  | { t: 'attack'; seat: number; iid?: string }
   /**
    * Your playmat (see playmat.ts), sent after every join and on every change; it is not part of the
    * game. `mat` left out keeps what the server has, null removes it. `hideOthers` false asks for the
    * other players' mats: the server sends them all, then every change.
    */
-  | { t: 'playmat'; mat?: Playmat | null; hideOthers: boolean };
+  | { t: 'playmat'; mat?: Playmat | null; hideOthers: boolean }
+  /** Your equipped card back, an item id or null; sent after every join and on change, like the playmat. */
+  | { t: 'back'; id: string | null };
 
 export interface GameSettings {
   startingLife: number;
@@ -171,6 +178,8 @@ export const LIMITS = {
 } as const;
 
 export interface CardView {
+  /** The border, aura, entrance and attack it wears, when the viewer is told. */
+  look?: Look;
   iid: string;
   /** null when the card is face-down and the viewer is not its owner. */
   ref: CardRef | null;
@@ -238,10 +247,27 @@ export interface PlayerView {
  * connected seat gets the `log` / `error` messages queued for it, then a `state` holding its own
  * view. `view.log` already contains every `log` line, so `log` messages are for notifications only.
  */
+/**
+ * What one seat did in a finished rules game, sent to that seat only. The player's own app turns it
+ * into XP and Pizza Rolls, once per gameId: it may arrive again after a reconnect.
+ */
+export interface GameResultMsg {
+  t: 'gameResult';
+  gameId: string;
+  stats: MatchStats;
+  won: boolean;
+  draw: boolean;
+  /** How many played, and where this seat finished (1 won). */
+  players: number;
+  place: number;
+  deck: DeckProfile | null;
+}
+
 export type ServerMsg =
+  | GameResultMsg
   | { t: 'state'; view: PlayerView }
   | { t: 'log'; text: string }
-  | { t: 'error'; text: string }
+  | { t: 'error'; text: string; /** 'outdated': the client is older than the server and must update. */ code?: 'outdated' }
   /** room: the id of the room you are now seated in (absent from servers older than the room list). */
   | { t: 'seat'; seatKey: string; seat: number; room?: string }
   /**
@@ -255,7 +281,11 @@ export type ServerMsg =
    */
   | { t: 'room'; id: string; name: string; mode: 'manual' | 'rules'; spectators: number }
   /** A momentary event for sounds and effects, such as an attack declaration. */
-  | { t: 'cue'; cue: 'attack'; from: number; to: number }
+  | { t: 'cue'; cue: 'attack'; from: number; to: number; iid?: string }
+  /** A library was just shuffled (a rules room says so in its events instead). */
+  | { t: 'cue'; cue: 'shuffle'; seat: number }
+  /** A seat's card back. `removed`: the seat was freed before the start, so later seats move down one. */
+  | { t: 'seatBack'; seat: number; id: string | null; removed?: true }
   /**
    * Another seat's playmat; null: it has none now. `removed`: the seat was freed before the start,
    * so later seats' mats move down one with their players.

@@ -19,7 +19,8 @@ export interface WaitingRoomOptions {
   index: CardIndex;
   /** What is shown while the server has not answered: "Creating your room…", "Joining Ann's room…". */
   entering: string;
-  page: { origin: string; hostname: string };
+  /** Where the page came from; `app` in the desktop app, which nobody served. */
+  page: { origin: string; hostname: string; app?: boolean };
   /** The deck in force (what was last sent), shown in the picker; null when it could not be read. */
   deck: DeckSelection | null;
   onStart(): void;
@@ -169,8 +170,9 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
         kind.classList.toggle('rules', info.mode === 'rules');
         setText(watchers, watchingText(info.spectators));
         watchers.classList.toggle('some', info.spectators > 0);
-        setText(link, roomLink(page, info.id));
-        linkLine.hidden = false;
+        const to = roomLink(page, info.id);
+        setText(link, to ?? '');
+        linkLine.hidden = to === null;
       }
       const hostName = view?.players.find((p) => p.seat === 0)?.name;
       setText(hostLine, hostName === undefined ? '' : view?.seat === 0 ? 'You are the host' : `Host: ${hostName}`);

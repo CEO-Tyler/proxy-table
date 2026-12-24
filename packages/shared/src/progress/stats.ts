@@ -1,0 +1,89 @@
+// What one player did in one game, and what that is worth.
+import { FLOOR_XP, WIN_XP } from './levels.js';
+
+export const MANA = ['W', 'U', 'B', 'R', 'G', 'C'] as const;
+export type Mana = (typeof MANA)[number];
+
+export interface MatchStats {
+  draws: number;
+  /** How many times damage was dealt. */
+  hits: number;
+  damage: number;
+  exiled: number;
+  graveyard: number;
+  recurred: number;
+  spells: number;
+  lands: number;
+  turns: number;
+  creature: number;
+  instant: number;
+  sorcery: number;
+  artifact: number;
+  enchantment: number;
+  planeswalker: number;
+  mana: Record<Mana, number>;
+  /** Cards played (cast, or put down as a land), by name. */
+  played: Record<string, number>;
+}
+
+export const noStats = (): MatchStats => ({
+  draws: 0, hits: 0, damage: 0, exiled: 0, graveyard: 0, recurred: 0, spells: 0, lands: 0, turns: 0,
+  creature: 0, instant: 0, sorcery: 0, artifact: 0, enchantment: 0, planeswalker: 0,
+  mana: { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 }, played: {},
+});
+
+export const manaTotal = (s: MatchStats): number => MANA.reduce((n, c) => n + s.mana[c], 0);
+
+/** What each thing is worth towards the performance score, per unit. There is no ceiling. */
+const WEIGHTS = [
+  { key: 'draws', label: 'Cards drawn', per: 1 },
+  { key: 'hits', label: 'Times damage was dealt', per: 1.5 },
+  { key: 'damage', label: 'Total damage dealt', per: 0.5 },
+  { key: 'exiled', label: 'Cards exiled', per: 2 },
+  { key: 'graveyard', label: 'Cards sent to the graveyard', per: 0.8 },
+  { key: 'recurred', label: 'Cards brought back from the graveyard', per: 3 },
+  { key: 'spells', label: 'Spells cast', per: 1 },
+  { key: 'lands', label: 'Lands played', per: 1 },
+] as const;
+
+export interface Factor {
+  label: string;
+  count: number;
+  points: number;
+}
+
+export const factorsOf = (s: MatchStats): Factor[] => WEIGHTS.map((w) => ({ label: w.label, count: s[w.key], points: Math.floor(s[w.key] * w.per) }));
+
+export const scoreOf = (s: MatchStats): number => factorsOf(s).reduce((n, f) => n + f.points, 0);
+
+/** Where one player finished: place 1 is the winner. */
+export interface Standing {
+  players: number;
+  place: number;
+}
+
+export interface Placement extends Standing {
+  /** Turns taken by each player, roughly. */
+  rounds: number;
+  /** Bigger tables are worth more: 1 for a duel, 2 for four players. */
+  table: number;
+  /** Longer games are worth more: a tenth more for every round. */
+  length: number;
+  xp: number;
+  rolls: number;
+}
+
+/** What finishing there is worth, before the match score. The last to finish still gets something. */
+export function placementOf(s: MatchStats, { players, place }: Standing): Placement {
+  const seats = Math.max(2, players);
+  const beaten = Math.min(1, Math.max(0, (seats - place) / (seats - 1)));
+  const rounds = Math.ceil(s.turns / seats);
+  const table = seats / 2;
+  const length = 1 + rounds / 10;
+  const scaled = (floor: number, top: number): number => Math.round((floor + (top - floor) * beaten) * table * length);
+  return { players: seats, place, rounds, table, length, xp: scaled(FLOOR_XP, WIN_XP), rolls: scaled(10, 100) };
+}
+
+/** XP before the streak, and Pizza Rolls: the placement, plus a point for every point of score. */
+export const baseXpFor = (s: MatchStats, at: Standing): number => placementOf(s, at).xp + scoreOf(s);
+export const rollsFor = (s: MatchStats, at: Standing): number => placementOf(s, at).rolls + scoreOf(s);

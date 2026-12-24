@@ -1,0 +1,39 @@
+/* Each emote has one way of moving; its extras move on their own. */
+.emote { width: 100%; height: 100%; overflow: visible; }
+.emote g[class] { transform-box: fill-box; transform-origin: center; }
+.emote-bounce .e-all { animation: e-bounce 0.45s ease-in-out infinite; }
+.emote-shake .e-all { animation: e-shake 0.16s linear infinite; }
+.emote-nod .e-all { animation: e-nod 1.8s ease-in-out infinite; }
+.emote-jolt .e-all { animation: e-jolt 1.2s ease-out infinite; }
+.emote-sway .e-all { animation: e-sway 1.6s ease-in-out infinite; }
+.emote-pulse .e-all { animation: e-pulse 1.3s ease-in-out infinite; }
+.emote-float .e-all { animation: e-float 2s ease-in-out infinite; }
+.emote-hop .e-all { animation: e-hop 0.8s ease-in-out infinite; }
+.emote .e-stream { animation: e-flow 0.5s linear infinite; }
+.emote .e-drop { animation: e-fall 0.9s ease-in infinite; }
+.emote .e-puff { animation: e-puff 0.7s ease-out infinite; }
+.emote .e-float { animation: e-rise 1.4s ease-out infinite; }
+.emote .e-twinkle { animation: e-twinkle 0.8s ease-in-out infinite; }
+.emote .e-pop { animation: e-pop 1.1s ease-out infinite; }
+.emote .e-mouth { animation: e-talk 0.5s ease-in-out infinite; }
+.emote .e-prop { animation: e-wave 1s ease-in-out infinite; }
+@keyframes e-bounce { 50% { translate: 0 -8px; scale: 1.04 0.96; } }
+@keyframes e-shake { 25% { translate: -3px 0; } 75% { translate: 3px 0; } }
+@keyframes e-nod { 50% { rotate: -8deg; } }
+@keyframes e-jolt { 0%, 100% { translate: 0 0; } 10% { translate: 0 -12px; } 25% { translate: 0 0; } }
+@keyframes e-sway { 0%, 100% { rotate: -6deg; } 50% { rotate: 6deg; } }
+@keyframes e-pulse { 50% { scale: 1.09 0.93; } }
+@keyframes e-float { 50% { translate: 0 -9px; } }
+@keyframes e-hop { 30% { translate: 0 -14px; rotate: 7deg; } 60% { translate: 0 0; scale: 1.08 0.9; } }
+@keyframes e-flow { 50% { scale: 1.2 1.06; opacity: 0.65; } }
+@keyframes e-fall { to { translate: 0 16px; opacity: 0; } }
+@keyframes e-puff { to { scale: 1.6; opacity: 0; } }
+@keyframes e-rise { 0% { translate: 0 8px; opacity: 0; } 30% { opacity: 1; } 100% { translate: 0 -14px; opacity: 0; } }
+@keyframes e-twinkle { 0%, 100% { scale: 0.75; opacity: 0.55; } 50% { scale: 1.15; opacity: 1; } }
+@keyframes e-pop { 15% { scale: 1.3; } 35%, 100% { scale: 1; } }
+@keyframes e-talk { 50% { scale: 1 0.7; } }
+@keyframes e-wave { 50% { rotate: 14deg; translate: 0 -4px; } }
+body.pt-motion-off .emote *, body.pt-motion-minimal .emote * { animation: none !important; }
+/* A blink now and then. */
+.emote .e-blink { animation: e-blink 3.4s ease-in-out infinite; }
+@keyframes e-blink { 0%, 91%, 100% { scale: 1 1; } 95% { scale: 1 0.12; } }

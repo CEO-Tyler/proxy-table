@@ -1,0 +1,6 @@
+/* The shuffle: a zero-sized point the cards are centred on, over everything and clickable through. */
+.shuffle-fx { position: fixed; width: 0; height: 0; z-index: 900; pointer-events: none; }
+.shuffle-card { position: absolute; width: var(--w); height: calc(var(--w) * 1.4); left: calc(var(--w) / -2); top: calc(var(--w) * -0.7); will-change: transform; }
+.shuffle-card .card-back { border-radius: calc(var(--w) * 0.06); box-shadow: 0 4px 14px rgb(0 0 0 / 55%); }
+.shuffle-glow { position: absolute; width: calc(var(--w) * 3.4); height: calc(var(--w) * 3.4); left: calc(var(--w) * -1.7); top: calc(var(--w) * -1.7); border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--edge) 55%, transparent) 0, transparent 68%); animation: shuffle-glow 1.9s ease-out both; }
+@keyframes shuffle-glow { 0%, 100% { opacity: 0; transform: scale(0.4); } 25%, 68% { opacity: 0.6; transform: scale(1); } 80% { opacity: 1; transform: scale(1.25); } }

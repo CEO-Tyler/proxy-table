@@ -262,6 +262,7 @@ export class OwnArea {
   render(): void {
     const ui = this.ui();
     const me = viewerOf(ui.view);
+    if (me) this.element.dataset.seat = String(me.seat);
     this.element.classList.toggle('active', me !== undefined && ui.view.turn?.activeSeat === me.seat);
     if (!me) return this.panel.render(me);
     this.field.render(me.zones.battlefield);
@@ -358,6 +359,7 @@ export class OpponentArea {
     this.element.classList.toggle('active', active);
     this.element.classList.toggle('offline', !p.connected);
     this.element.dataset.seat = String(p.seat);
+    this.life.dataset.lifeSeat = String(p.seat);
 
     setText(this.avatar, initialOf(p.name));
     this.avatar.dataset.seat = String(p.seat % 6);

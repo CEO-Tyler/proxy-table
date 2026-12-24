@@ -159,6 +159,29 @@ docs/RULES-ENGINE.md; what card text still cannot say is listed in
 - `design.md`: the approved design. `docs/DECISIONS.md`: judgment calls made while building.
   `docs/superpowers/plans/`: the original plan. `START-HERE.html`: the illustrated player guide.
 
+## Desktop app (branch `feature/desktop-app`, first released 23 December 2026)
+
+One Windows app the group downloads, in place of cloning the repo: the same client in a Tauri
+window, with its own card folder kept up to date from the group's shared Google Drive folder, the
+game server found from a list in that folder, and updates from GitHub Releases. How it works, how
+to try a change and how to release are in `docs/DESKTOP.md`; read it first.
+
+- `packages/desktop/src-tauri`: the shell (plugins, permissions, the updater's public key).
+- `packages/client/src/desktop`: card sync, migration from a Cockatrice folder, the choice of card
+  folder, the hosts list, the update prompt, the start screen.
+- `packages/client/src/net/findHost.ts` and the server card in `ui/lobby.ts`: which host is used.
+- `packages/client/src/data/shrinkImage.ts`: large card pictures are shown as screen-size copies
+  (in the browser version too).
+- `.github/workflows/desktop.yml`: a Windows build of every push to a branch; a release when a
+  new version reaches `main`. Ask before raising the version or merging.
+- Player profiles are local to each player: `client/src/progress/profile.ts` (desktop file:
+  `client/src/desktop/profileFile.ts`). The server stores nothing about players; after a rules game
+  it sends each seat its own `gameResult`. Reward rules are in `shared/src/progress`; after changing
+  the store's items, run `node scripts/build-items.mjs`.
+- `tools/drive-manifest/Code.gs`: the script the card folder's owner deploys so the app can list it.
+- Tried by hand on Windows: install, update from 0.1.0 to 0.1.1, card sync, migration, choosing a
+  folder. Not built yet: hosting a game from the app.
+
 ## Working notes
 
 - Commands and the rules that must not be broken are in [CLAUDE.md](CLAUDE.md).
@@ -167,5 +190,4 @@ docs/RULES-ENGINE.md; what card text still cannot say is listed in
 - `game/golden.test.ts` compares a scripted game against a saved snapshot. If a rule change is meant
   to alter it, update the snapshot on purpose and say so in the commit.
 - Listening on the network can raise a Windows Firewall prompt; use `HOST=127.0.0.1` for checks.
-- The main line of work is `main` on GitHub. `fix/todo-round-1` holds the December 2026 fix round
-  and is waiting to be merged.
+- The main line of work is `main` on GitHub.

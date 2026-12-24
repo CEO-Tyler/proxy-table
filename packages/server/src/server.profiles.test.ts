@@ -1,0 +1,87 @@
+// What players are told of a finished rules game, over real WebSocket messages: each seat its own
+// result and nothing of anyone else's, spectators nothing, and again on coming back. Invented cards only.
+import { describe, expect, it } from 'vitest';
+import { rulesCards, rulesDeck } from './game/rules/testkit.js';
+import { seeded } from './game/testkit.js';
+import { boot, connect, type TestClient } from './testkit.js';
+import type { RunningServer } from './server.js';
+
+const fast = () => ({ rateLimit: { perSecond: 10_000, burst: 10_000 }, rng: seeded(11) });
+
+const results = (c: TestClient) => c.of('gameResult');
+
+/** A started rules game between Ann and Bob, with someone watching. */
+async function game(server: RunningServer) {
+  const ann = await connect(server);
+  await ann.create('Ann', { mode: 'rules' });
+  const bob = await connect(server);
+  await bob.join(ann.room, 'Bob');
+  const watcher = await connect(server);
+  await watcher.watch(ann.room);
+  for (const [i, c] of [ann, bob].entries()) {
+    c.send({ t: 'rulesCards', cards: rulesCards('S' + i), reset: true });
+    c.send(rulesDeck('S' + i));
+  }
+  await ann.until(() => ann.of('rulesSummary').at(-1)!.seats.filter((s) => s.hasDeck).length === 2, 'both decks');
+  ann.send({ t: 'start' });
+  await bob.until(() => bob.of('rulesView').length > 0, 'the game');
+  return { ann, bob, watcher };
+}
+
+/** The player concedes, and `to` sees the game end. */
+async function concede(c: TestClient, to: TestClient): Promise<void> {
+  c.send({ t: 'rules', action: { t: 'concede' }, v: c.of('rulesView').at(-1)!.v });
+  await to.until(() => (to.of('rulesView').at(-1)!.view as { result: unknown }).result !== null, 'the result');
+}
+
+describe('game results', () => {
+  it('tells each player exactly their own seat, once', async () => {
+    const server = await boot(fast());
+    const { ann, bob, watcher } = await game(server);
+    expect([...results(ann), ...results(bob)]).toEqual([]);
+    await concede(bob, ann);
+    for (const p of [ann, bob]) await p.until(() => results(p).length > 0, 'a result');
+    // Later traffic does not repeat it.
+    ann.send({ t: 'chat', text: 'good game' });
+    for (const c of [ann, bob, watcher]) await c.until(() => c.hasLog(/good game/) || c.frames.some((f) => f.includes('good game')), 'the chat');
+
+    expect(results(ann)).toHaveLength(1);
+    expect(results(bob)).toHaveLength(1);
+    expect(results(ann)[0]).toMatchObject({ won: true, draw: false, players: 2, place: 1, deck: { name: 'S0K000' } });
+    expect(results(bob)[0]).toMatchObject({ won: false, draw: false, players: 2, place: 2, deck: { name: 'S1K000' } });
+    expect(results(ann)[0]!.gameId).toBe(results(bob)[0]!.gameId);
+    expect(Object.keys(results(ann)[0]!).sort()).toEqual(['deck', 'draw', 'gameId', 'place', 'players', 'stats', 't', 'won']);
+    // Commanders are public in the game itself; the result frames carry nothing of the other seat.
+    const sent = (c: TestClient) => c.frames.filter((f) => f.includes('"gameResult"')).join();
+    expect(sent(ann)).not.toContain('S1');
+    expect(sent(bob)).not.toContain('S0');
+  });
+
+  it('tells spectators nothing', async () => {
+    const server = await boot(fast());
+    const { ann, watcher } = await game(server);
+    await concede(ann, watcher);
+    const late = await connect(server);
+    await late.watch(ann.room);
+    expect([...results(watcher), ...results(late)]).toEqual([]);
+  });
+
+  it('tells a player again when they take their seat back, and one who was away at the end', async () => {
+    const server = await boot(fast());
+    const { ann, bob } = await game(server);
+    bob.ws.terminate();
+    await ann.until(() => ann.view.players[1]!.connected === false, 'Bob gone');
+    ann.send({ t: 'rules', action: { t: 'concede' }, v: ann.of('rulesView').at(-1)!.v });
+    await ann.until(() => results(ann).length > 0, 'a result');
+
+    const back = await connect(server);
+    await back.join(ann.room, 'Bob', bob.seatKey);
+    await back.until(() => results(back).length > 0, 'the missed result');
+    expect(results(back)).toEqual([expect.objectContaining({ gameId: results(ann)[0]!.gameId, won: true, deck: expect.objectContaining({ name: 'S1K000' }) })]);
+
+    const again = await connect(server);
+    await again.join(ann.room, 'Ann', ann.seatKey);
+    await again.until(() => results(again).length > 0, 'the result again');
+    expect(results(again)[0]).toEqual(results(ann)[0]);
+  });
+});

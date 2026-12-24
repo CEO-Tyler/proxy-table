@@ -18,7 +18,7 @@ export interface EditorPrefs {
   groupBy: GroupBy;
   sortBy: SortKey;
   deckLayout: 'Overlap' | 'Flat';
-  infoView: 'Image' | 'Description' | 'Both';
+  infoView: 'Cosmetics' | 'Image' | 'Description' | 'Both';
   /** Widths of the middle and right columns, in pixels. */
   infoWidth: number;
   deckWidth: number;

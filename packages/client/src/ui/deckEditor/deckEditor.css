@@ -352,3 +352,14 @@
   .de-bar h1, .de-foot { display: none; }
   .de-builder { min-width: 0; }
 }
+
+/* The Cosmetics tab: room round the card for its border and aura. */
+.de-cosmetics { display: flex; flex-direction: column; gap: 8px; }
+.de-cosmetic-card { padding: 34px 40px; display: flex; justify-content: center; }
+.de-cosmetics .de-info-card { width: 100%; max-width: 240px; }
+.de-cosmetic { display: grid; grid-template-columns: 70px minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.de-cosmetic select { min-width: 0; }
+/* An aura reaches past its card. */
+.de-card.worn-card { overflow: visible; }
+.de-info .de-panel-head { flex-wrap: wrap; gap: 6px; }
+.de-info-scroll { overflow-x: hidden; }

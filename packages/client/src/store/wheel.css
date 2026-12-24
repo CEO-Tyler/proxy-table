@@ -1,0 +1,12 @@
+/* The emoji and sound wheels, during a match and on the Inventory screen. */
+.wh-overlay { position: fixed; inset: 0; z-index: 210; display: grid; place-items: center; background: rgb(4 6 10 / 45%); }
+.wh-ring { position: relative; width: 320px; height: 320px; flex: none; }
+.wh-slot { position: absolute; translate: -50% -50%; width: 86px; height: 86px; border-radius: 50%; display: grid; place-items: center; padding: 6px; background: var(--pt-surface-2); border: 2px solid var(--pt-border); color: var(--pt-text); cursor: pointer; font: inherit; }
+.wh-slot:hover, .wh-slot.on { border-color: var(--pt-accent); background: var(--pt-surface-3); }
+.wh-slot:disabled { opacity: 0.4; cursor: default; }
+.wh-face { display: grid; justify-items: center; width: 100%; overflow: hidden; }
+.wh-face svg { width: 56px; height: 56px; }
+.wh-face small { font-size: 10px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wh-icon { font-size: 26px; }
+.wh-key { position: absolute; bottom: -8px; right: 0; padding: 0 5px; border-radius: 4px; background: var(--pt-accent); color: var(--pt-accent-ink); font-size: 11px; font-weight: 800; text-transform: uppercase; }
+.wh-box { display: grid; justify-items: center; gap: 12px; padding: 14px; border-radius: 16px; background: var(--pt-surface); border: 1px solid var(--pt-border); color: var(--pt-text); }

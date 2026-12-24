@@ -1,0 +1,30 @@
+/* Reach: an anti-air sight sweeping above the card, a grappling hook ready at its side. */
+.fx-reach svg, .fxbit.reach-lock svg, .fxbit.reach-grapple svg { display: block; width: 100%; height: 100%; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.fx-reach .rim, .fxbit.reach-lock .rim, .fxbit.reach-grapple .rim { stroke: #10141d; stroke-width: 11; }
+.fx-reach .line, .fxbit.reach-lock .line { stroke: #ffc233; stroke-width: 6; }
+.fx-reach .steel, .fxbit.reach-grapple .steel { stroke: #dfe6f2; stroke-width: 6; }
+.fx-reach .rope { stroke: #c8a46a; stroke-width: 5; }
+.fx-reach .claw, .fxbit.reach-grapple .claw { fill: #dfe6f2; stroke: #10141d; stroke-width: 2.5; }
+.fx-reach .eye, .fxbit.reach-grapple .eye { stroke: #dfe6f2; stroke-width: 4; }
+.fx-reach .glass, .fxbit.reach-lock .glass { fill: #10141d55; }
+.fx-reach .pip, .fxbit.reach-lock .pip { fill: #ff3b3b; stroke: #10141d; stroke-width: 2; }
+.fx-reach .dial .line, .fxbit.reach-lock .dial .line { stroke-dasharray: 35 12.1; }
+
+/* Centred on the top edge, so at most half of it stands above the card. */
+.fx-reach .reach-sight { position: absolute; left: 30%; top: 0; width: 40%; aspect-ratio: 1; translate: 0 -50%; animation: reach-sweep 4s ease-in-out infinite; }
+.fx-reach .reach-hook { position: absolute; left: -11%; bottom: 5%; width: 30%; height: 62%; rotate: -14deg; }
+.fx-reach .dial { animation: reach-turn 8s linear infinite; }
+.fx-reach .jaws { animation: reach-jaws 4s ease-out infinite; }
+.fx-reach .jaws .line { animation: reach-locked 4s linear infinite; }
+.fx-reach .head { transform-box: fill-box; transform-origin: 50% 100%; animation: reach-cock 4s ease-in-out infinite; }
+@keyframes reach-sweep { 0%, 100% { translate: -55% -50%; } 28% { translate: 55% -50%; } 52%, 84% { translate: 0 -50%; } }
+@keyframes reach-turn { to { rotate: 360deg; } }
+@keyframes reach-jaws { 0%, 48% { scale: 1.35; opacity: 0.35; } 56%, 86% { scale: 1; opacity: 1; } 100% { scale: 1.35; opacity: 0.35; } }
+@keyframes reach-locked { 0%, 55% { stroke: #ffc233; } 56%, 62% { stroke: #ff3b3b; } 65% { stroke: #fff; } 68%, 86% { stroke: #ff3b3b; } 87%, 100% { stroke: #ffc233; } }
+@keyframes reach-cock { 0%, 55%, 70%, 100% { translate: 0 0; } 60% { translate: 0 5px; } 64% { translate: 0 -3px; } }
+
+/* The block's throwaway pieces. */
+.fxbit.reach-lock, .fxbit.reach-grapple { filter: drop-shadow(0 2px 3px #000a); }
+.fxbit.reach-lock.locked .line { stroke: #ff3b3b; }
+.fxbit.reach-cable { border-radius: 3px; border: 1px solid #10141d; box-sizing: border-box; background: repeating-linear-gradient(90deg, #dfe6f2 0 7px, #7c879b 7px 11px); }
+.fxbit.reach-impact { border-radius: 50%; background: repeating-conic-gradient(#fff 0 5deg, #0000 5deg 30deg); mask: radial-gradient(closest-side, #0000 45%, #000 55% 80%, #0000 100%); }

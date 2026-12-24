@@ -1,0 +1,10 @@
+/* What the Inventory screen adds to the store's look. */
+.inv .st-tile { cursor: default; }
+.inv .st-tile[data-item^='emote-'], .inv .st-tile[data-item^='sound-'] { cursor: pointer; }
+.inv-copy { display: flex; justify-content: space-between; align-items: center; gap: 6px; min-height: 28px; }
+.inv-copy em { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inv-copy .st-btn { flex: none; font-size: 11px; padding: 2px 8px; }
+.inv .inv-free { color: var(--pt-ok); }
+.inv-wheel { display: flex; flex-wrap: wrap; gap: 24px; align-items: center; margin-bottom: 16px; }
+.inv-side { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; max-width: 320px; }
+.inv .inv-key { width: 46px; text-align: center; text-transform: uppercase; }

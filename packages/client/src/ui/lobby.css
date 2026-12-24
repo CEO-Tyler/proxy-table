@@ -526,3 +526,17 @@ main.table.watching ~ aside.side .chat-form,
 main.table.watching ~ aside.side .turn-actions,
 main.table.watching ~ aside.side .tools { display: none; }
 main.table.watching ~ aside.side .phases { pointer-events: none; }
+
+/* The desktop app's "where is the game server" card on the home screen. */
+.ptl .ptl-server-card { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 10px 12px; margin-bottom: 16px; }
+.ptl .ptl-server-card { align-items: center; }
+.ptl .ptl-server-card .ptl-head-note, .ptl .ptl-server-card details, .ptl .ptl-server-more { grid-column: 1 / -1; margin: 0; }
+.ptl .ptl-server-more { display: grid; gap: 10px; }
+.ptl .ptl-server-status { margin: 0; }
+.ptl .ptl-host { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-top: 10px; border-top: 1px solid var(--ptl-line, rgba(128, 128, 128, 0.3)); }
+.ptl .ptl-host > p, .ptl .ptl-host > ol { flex: 1 1 100%; margin: 0; }
+.ptl .ptl-host > p.ptl-head-note:first-child { flex: 1 1 auto; }
+.ptl .ptl-host-steps { padding-left: 1.3em; }
+.ptl .ptl-host-address { flex: 1 1 100%; font: inherit; padding: 6px 8px; }
+.ptl .ptl-server-card summary { cursor: pointer; color: var(--ptl-muted, inherit); }
+.ptl .ptl-server-own { display: grid; grid-template-columns: 1fr auto; gap: 10px; margin: 8px 0; }

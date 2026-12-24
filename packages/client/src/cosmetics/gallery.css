@@ -1,0 +1,26 @@
+body { margin: 0; background: #0e1016; color: #e8e8f0; font: 15px/1.4 system-ui, sans-serif; }
+main { max-width: 1500px; margin: 0 auto; padding: 24px; }
+h1 { margin: 0 0 4px; font-size: 26px; }
+h2 { margin: 32px 0 4px; font-size: 20px; }
+p { margin: 0; color: #9a9db0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, 280px); justify-content: center; gap: 14px; margin-top: 12px; }
+.tile { margin: 0; background: #151823; border: 1px solid #272b3a; border-radius: 12px; overflow: hidden; }
+.stage { position: relative; height: 320px; background: radial-gradient(ellipse at 50% 60%, #1d2233, #10121a 75%); cursor: pointer; touch-action: manipulation; }
+.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.card { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; gap: 5%; padding: 5%; border-radius: 6%; background: #2b2d38; border: 2px solid #4a4e60; box-shadow: 0 6px 14px #0008; font-size: 11px; color: #cfd2e0; overflow: hidden; }
+.card span { background: #3a3e50; border-radius: 3px; padding: 2px 5px; white-space: nowrap; }
+.card i { flex: 1; border-radius: 3px; background: linear-gradient(160deg, #56607f, #2f3246 60%, #4b3f5c); }
+.card small { height: 26%; border-radius: 3px; background: #c9c6b8; }
+.card.target { opacity: 0.85; }
+figcaption { padding: 10px 12px; }
+figcaption b { display: flex; justify-content: space-between; gap: 8px; }
+figcaption em { font-style: normal; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+.common em { color: #b9bccb; }
+.rare em { color: #6db3ff; }
+.epic em { color: #c58bff; }
+.legendary em { color: #ffbe4d; }
+.generic em { color: #8b93a7; }
+.uncommon em { color: #5fd07a; }
+.super-epic em { color: #ff4fc3; }
+.super-legendary em { color: #ff5136; }
+.super-epic-legendary em { color: #4dfff0; }

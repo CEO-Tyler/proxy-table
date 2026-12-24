@@ -210,7 +210,7 @@ export function fakeGlobals() {
       addEventListener: () => {},
       removeEventListener: () => {},
     },
-    window: { confirm: () => true, innerWidth: 1280, innerHeight: 800 },
+    window: { innerWidth: 1280, innerHeight: 800 },
   };
 }
 

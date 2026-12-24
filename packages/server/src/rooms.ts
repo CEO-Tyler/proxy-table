@@ -7,7 +7,9 @@ import type { AnyServerMsg, RoomMode, RoomSummary } from '@proxytable/shared';
 import { RULES_LIMITS } from '@proxytable/shared';
 import { realTimers, type TimerId, type Timers } from './clock.js';
 import type { Game } from './game.js';
+import type { GameResult } from './game/rulesApi.js';
 import { LobbyGrace } from './lobbyGrace.js';
+import { RoomBacks } from './backs.js';
 import { PlaymatBudget, RoomPlaymats } from './playmats.js';
 import { RulesClock } from './rulesClock.js';
 import { closeGap } from './seatShift.js';
@@ -41,6 +43,7 @@ export class Room {
   private readonly grace: LobbyGrace;
 
   readonly playmats: RoomPlaymats;
+  readonly backs: RoomBacks;
   private readonly now: () => number;
   /** When the room was created, for the room list. */
   readonly createdAt: number;
@@ -48,6 +51,8 @@ export class Room {
   label: string | null = null;
   /** Called after every change to the room (the registry sets it): the room list may differ now. */
   onChange: () => void = () => {};
+  /** The last finished game, for seats that come back. Seats never move once a game has started. */
+  private result: GameResult | null = null;
 
   constructor(
     readonly code: string,
@@ -58,6 +63,7 @@ export class Room {
     now: () => number = Date.now,
   ) {
     this.playmats = new RoomPlaymats(playmatBudget, this.peers);
+    this.backs = new RoomBacks(this.peers, this.spectators);
     this.rulesClock = new RulesClock(timers, now, (seat, v, present) => {
       if (this.game.rulesTimeout(seat, v, present)) this.broadcast();
       else this.syncRulesClock();
@@ -139,6 +145,7 @@ export class Room {
     closeGap(this.peers, seat);
     closeGap(this.awaySince, seat);
     this.playmats.removeSeat(seat);
+    this.backs.removeSeat(seat);
     return true;
   }
 
@@ -204,6 +211,20 @@ export class Room {
     }
     this.syncRulesClock();
     this.onChange();
+    const result = this.game.takeResult();
+    // A game needs two players to count for anyone.
+    if (result && result.seats.length >= 2) {
+      this.result = result;
+      for (const [seat, peer] of this.peers) this.sendResult(seat, peer);
+    }
+  }
+
+  /** Tells the seat's connection what that seat, and no other, did in the finished game. */
+  sendResult(seat: number, peer: Peer): void {
+    const own = this.result?.seats.find((s) => s.seat === seat);
+    if (!own) return;
+    const { stats, won, draw, players, place, deck } = own;
+    peer.send({ t: 'gameResult', gameId: this.result!.gameId, stats, won, draw, players, place, deck });
   }
 
   /**

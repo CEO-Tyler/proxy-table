@@ -3,6 +3,7 @@
 // it uses the invented cards and decks instead of a Cockatrice folder; "Back" then shows the join
 // form's deck picker, to see My decks listed there.
 import './ui/styles.css';
+import { startCosmetics } from './store/apply.js';
 import { withMyDecks, type CardIndex } from './data/cardIndex.js';
 import { DeckPicker } from './ui/deckPicker.js';
 import { openDeckEditor } from './ui/deckEditor/index.js';
@@ -10,6 +11,7 @@ import { h } from './ui/dom.js';
 import { loadFromFolder } from './ui/folderScreen.js';
 
 async function start(root: HTMLElement): Promise<void> {
+  startCosmetics();
   const params = new URLSearchParams(location.search);
   let index: CardIndex;
   if (import.meta.env.DEV && params.has('fixtures')) {

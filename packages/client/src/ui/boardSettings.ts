@@ -1,5 +1,6 @@
 // Settings with no feature of their own: how much the table moves (Board) and full screen (Display
 // and Sound). Importing this keeps <body>'s motion class in step with the setting.
+import { effectsOn, setEffectsOn } from '../cosmetics/worn.js';
 import { h } from './dom.js';
 import { MOTION_HINT, MOTION_LABEL, MOTION_LEVELS, motionLevel, setMotionLevel, watchMotion } from './motion.js';
 import { registerSettingsSection } from './settingsDialog.js';
@@ -30,6 +31,18 @@ registerSettingsSection({
     group.setAttribute('aria-label', 'Animations');
     show();
     body.append(group, hint);
+  },
+});
+
+registerSettingsSection({
+  id: 'cardEffects',
+  title: 'Card effects',
+  group: 'board',
+  order: 26,
+  render(body) {
+    const input = h('input', { type: 'checkbox', checked: effectsOn() });
+    input.addEventListener('change', () => setEffectsOn(input.checked));
+    body.append(h('label', null, input, ' Show borders, auras, entrances and attacks'));
   },
 });
 

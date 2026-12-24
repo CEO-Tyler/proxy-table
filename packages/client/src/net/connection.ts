@@ -13,6 +13,7 @@
 // timer finds a long gap between ticks, when the tab comes back after a long time hidden, and when
 // the browser says it is online again. No message is added to the protocol: a reconnect is a join.
 import type { ClientMsg, RoomMode, ServerMsg } from '@proxytable/shared';
+import { versionProtocol } from '@proxytable/shared';
 import { isKnownMessageType, isRulesMessage, type ClientOut, type ServerIn } from './rulesTypes.js';
 import { createSeatStore, type SeatStore } from './seatStore.js';
 
@@ -137,7 +138,7 @@ function parseMessage(data: unknown): ServerIn | null {
 
 export function connect(url: string, initialRoom: string, name: string, deps: ConnectionDeps = {}): Connection {
   let room = initialRoom;
-  const createSocket = deps.createSocket ?? ((to: string) => new WebSocket(to) as unknown as SocketLike);
+  const createSocket = deps.createSocket ?? ((to: string) => new WebSocket(to, versionProtocol()) as unknown as SocketLike);
   const seats = deps.seats ?? createSeatStore();
   const messageListeners = new Set<(m: ServerIn) => void>();
   const spectate = deps.spectate === true;

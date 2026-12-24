@@ -12,11 +12,13 @@ import type { CardRef } from '@proxytable/shared';
 import type { IndexCard } from '../../data/cardIndex.js';
 import { h, manaCostEl, setChildren } from '../dom.js';
 import { flipRef, flipTarget, relatedTokenNames } from '../viewModel.js';
+import { onProfile } from '../../progress/profile.js';
+import { cosmeticsPanel } from './cosmeticsTab.js';
 import { cardBox, colorPips, type EditorCtx } from './kit.js';
 import { MAIN, SIDE, type ZoneRef } from './model.js';
 import { READ_TITLE, readGroup } from './rulesRead.js';
 
-const INFO_VIEWS = ['Image', 'Description', 'Both'] as const;
+const INFO_VIEWS = ['Cosmetics', 'Image', 'Description', 'Both'] as const;
 const CONF_WORDS: Record<string, string> = { understood: 'read', partial: 'partly read', none: 'by hand' };
 
 export class CardInfo {
@@ -24,12 +26,13 @@ export class CardInfo {
   private readonly tabs = h('div.de-seg', { role: 'tablist', 'aria-label': 'What the card panel shows' });
   private readonly picture = h('div.de-info-picture');
   private readonly text = h('div.de-info-text');
+  private readonly cosmetics = h('div');
   private readonly printings = h('section.de-printings', { 'aria-label': 'Printings' });
   private readonly offs: (() => void)[] = [];
 
   constructor(private readonly ctx: EditorCtx) {
-    this.element = h('section.de-info', { 'aria-label': 'Card' }, h('div.de-panel-head', null, h('h2', null, 'Card Info'), this.tabs), h('div.de-info-scroll', null, this.picture, this.text, this.printings));
-    this.offs.push(ctx.state.onShown(() => this.draw()), ctx.state.onDeck(() => this.drawPrintings()));
+    this.element = h('section.de-info', { 'aria-label': 'Card' }, h('div.de-panel-head', null, h('h2', null, 'Card Info'), this.tabs), h('div.de-info-scroll', null, this.cosmetics, this.picture, this.text, this.printings));
+    this.offs.push(ctx.state.onShown(() => this.draw()), ctx.state.onDeck(() => this.drawPrintings()), onProfile(() => this.draw()));
     this.draw();
   }
 
@@ -48,14 +51,17 @@ export class CardInfo {
         return button;
       }),
     );
-    this.picture.hidden = view === 'Description';
-    this.text.hidden = view === 'Image';
+    this.cosmetics.hidden = view !== 'Cosmetics';
+    this.picture.hidden = view === 'Description' || view === 'Cosmetics';
+    this.text.hidden = view === 'Image' || view === 'Cosmetics';
   }
 
   draw(): void {
     this.drawTabs();
     const ref = this.ctx.state.shown;
     const card = this.card();
+    const dressing = this.ctx.state.prefs.infoView === 'Cosmetics';
+    setChildren(this.cosmetics, dressing && ref ? [cosmeticsPanel(this.ctx, ref, card)] : dressing ? [h('p.de-dim', null, 'Select a card to dress it.')] : []);
     if (!ref) {
       setChildren(this.picture, []);
       setChildren(this.text, [h('p.de-dim', null, 'Select a card to see it here.')]);

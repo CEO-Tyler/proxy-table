@@ -1,6 +1,8 @@
 // One player's time in a room, without any drawing: the latest view, server errors, and making sure
 // the seat has the chosen deck. The deck travels as card names, set codes and collector numbers
 // only, and only while the game has not started, so rejoining can never disturb a game.
+import { profile, type GameResultMsg } from '../progress/profile.js';
+import { lookOf, type Look } from '@proxytable/shared';
 import type { CardRef, PlayerView, RulesCard, RulesServerMsg, ServerMsg } from '@proxytable/shared';
 import type { SeatView } from '@proxytable/rules';
 import { chunkCards } from './rulesCards.js';
@@ -8,6 +10,16 @@ import { isRulesMessage, type ClientOut, type RulesIn, type ServerIn } from './r
 import { emitServerMessage, noteSend } from './serverBus.js';
 import type { Connection, ConnectionStatus } from './connection.js';
 import type { SeatStore } from './seatStore.js';
+
+/** What the cards of this deck wear, from the player's own profile; undefined when nothing does. */
+function looksOf(deck: DeckChoice): Record<string, Look> | undefined {
+  const mine = profile();
+  const out = [...deck.cards, ...deck.commanders].flatMap((c) => {
+    const look = lookOf(mine, c.name);
+    return look ? [[c.name, look] as const] : [];
+  });
+  return out.length ? Object.fromEntries(out) : undefined;
+}
 
 /** What the `deck` message carries. */
 export interface DeckChoice {
@@ -26,6 +38,8 @@ export interface RulesRoomState {
   report: Extract<RulesServerMsg, { t: 'rulesReport' }> | null;
   /** The table as this seat may see it; null before the start. */
   view: SeatView | null;
+  /** What the cards of the view wear, by object id. */
+  looks?: Record<string, Look> | undefined;
   /** The answer to the last override file sent. */
   overridesResult: Extract<RulesServerMsg, { t: 'rulesOverridesResult' }> | null;
 }
@@ -33,6 +47,8 @@ export interface RulesRoomState {
 export interface RoomClientOptions {
   /** The rules data of a deck's cards, for a rules room (net/rulesCards.ts deckCardData). */
   cardData?: (deck: DeckChoice) => RulesCard[];
+  /** What this seat did in a finished rules game. May arrive again after a reconnect. */
+  onGameResult?: (result: GameResultMsg) => void;
 }
 
 /** What the server says about the room itself (its `room` message). */
@@ -110,7 +126,8 @@ export function createRoomClient(
       const chunks = chunkCards(options.cardData(deck));
       for (const [i, cards] of chunks.entries()) if (!conn.send(i === 0 ? { t: 'rulesCards', cards, reset: true } : { t: 'rulesCards', cards })) return;
     }
-    if (conn.send({ t: 'deck', cards: deck.cards, commanders: deck.commanders })) {
+    const looks = looksOf(deck);
+    if (conn.send({ t: 'deck', cards: deck.cards, commanders: deck.commanders, ...(looks ? { looks } : {}) })) {
       unsent = false;
       offered = true;
     }
@@ -126,6 +143,7 @@ export function createRoomClient(
         break;
       case 'rulesView':
         rules.view = message.view;
+        rules.looks = message.looks;
         break;
       case 'rulesRefused':
         // A stale action: the view in it is the table as it is now.
@@ -156,7 +174,8 @@ export function createRoomClient(
         notice = 'Your old seat in this room was gone (the seat was given up, or the host restarted), so you have been seated as a new player.';
         changed();
       }
-    } else if (message.t === 'error') failed(message.text);
+    } else if (message.t === 'gameResult') options.onGameResult?.(message);
+    else if (message.t === 'error') failed(message.text);
     else if (message.t === 'room') {
       info = { id: message.id, name: message.name, mode: message.mode, spectators: message.spectators };
       changed();

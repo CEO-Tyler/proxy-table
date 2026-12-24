@@ -46,8 +46,8 @@ describe('play over websockets', () => {
     players[1 - first]!.send({ t: 'passTurn' });
     await all((p) => p.view.turn?.number === 3, 'turn 3');
     players[first]!.send({ t: 'attack', seat: 1 - first });
-    await all((p) => p.of('cue').length > 0, 'the attack cue');
-    for (const p of players) expect(p.of('cue')).toEqual([{ t: 'cue', cue: 'attack', from: first, to: 1 - first }]);
+    await all((p) => p.of('cue').some((c) => c.cue === 'attack'), 'the attack cue');
+    for (const p of players) expect(p.of('cue').filter((c) => c.cue === 'attack')).toEqual([{ t: 'cue', cue: 'attack', from: first, to: 1 - first }]);
 
     // Bob reaches for Ann's battlefield card: refused, and only Bob hears about it.
     b.send({ t: 'move', iid: b.view.players[0]!.zones.battlefield[0]!.iid, to: 'hand' });

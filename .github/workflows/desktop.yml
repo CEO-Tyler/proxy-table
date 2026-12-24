@@ -1,0 +1,112 @@
+# The desktop app (packages/desktop).
+#
+#   A push to any branch but main: a Windows build to try, kept a week under the run's "Artifacts".
+#   A push to main (a merged pull request): a release, when the version in the top package.json has
+#   not been released yet. Installed copies then offer it on their next start. With the version
+#   unchanged, main gets a build to try, like any other branch, and a warning on the run.
+#
+# So a release is made by raising the version in the pull request (npm version <v>
+# --no-git-tag-version) and merging it. Ask before doing either: see docs/DESKTOP.md.
+#
+# The release job needs the repository secret TAURI_SIGNING_PRIVATE_KEY (Settings > Secrets and
+# variables > Actions): the updater's private key; apps only install updates signed with it.
+name: desktop
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths: ['packages/desktop/**', 'packages/client/**', 'packages/server/**', 'packages/shared/**', 'packages/rules/**', 'scripts/build-server.mjs', '.github/workflows/desktop.yml', 'package.json', 'package-lock.json']
+
+# A newer push to a branch replaces the build of the one before it. A release is never cut short.
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # Decides which of the two this run is.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          release=false
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            if gh release view "desktop-v$version" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              echo "::warning::Proxy Table $version is already released, so this push to main makes no release. Raise the version in package.json to release."
+            else
+              release=true
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Proxy Table $version: release=$release"
+
+  # Compiles the app and keeps the bare exe for a week, so a change can be tried before it is released.
+  build:
+    needs: plan
+    if: ${{ needs.plan.outputs.release != 'true' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: 'packages/desktop/src-tauri -> target'
+      - run: npm ci
+      # The game server as one exe with Node inside it, which the app ships for "Host a game".
+      - run: npm run package -- --sidecar
+      - run: npm run tauri -w @proxytable/desktop -- build --no-bundle
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ProxyTable-windows-exe
+          # The app and, for "Host a game", the server it starts: keep the two in one folder.
+          path: |
+            packages/desktop/src-tauri/target/release/proxy-table.exe
+            packages/desktop/src-tauri/target/release/proxy-table-server.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  # Builds the installer, signs the update and publishes both as a GitHub release, tagged desktop-v<version>.
+  release:
+    needs: plan
+    if: ${{ needs.plan.outputs.release == 'true' }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: 'packages/desktop/src-tauri -> target'
+      - run: npm ci
+      # The game server as one exe with Node inside it, which the app ships for "Host a game".
+      - run: npm run package -- --sidecar
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: packages/desktop
+          tagName: desktop-v${{ needs.plan.outputs.version }}
+          releaseName: 'Proxy Table __VERSION__'
+          releaseBody: 'Download the setup exe below and run it. Windows will warn that it is unsigned: choose "More info", then "Run anyway". An installed copy offers this update by itself.'
+          releaseDraft: false
+          prerelease: false

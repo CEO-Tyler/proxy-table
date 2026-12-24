@@ -286,6 +286,48 @@ If something goes wrong:
 - A room that everyone has left before the start disappears from the list at once.
 - To play another game, everyone leaves and someone creates a new room.
 
+## Your profile: level, Pizza Rolls and chests
+
+Your level, XP, win streak, Pizza Rolls, challenges, chests and everything you have bought are your
+**profile**. It is saved on your own computer. There is nothing to sign in to: open the app and it is
+there. The main screen shows your level and Pizza Rolls, and you can use the Store, your
+**Inventory** and your chests whether or not anybody is hosting.
+
+- **Only games played with rules count,** with at least two players.
+- **Stay until the game ends.** If you close the app or leave before it is over and do not come back,
+  that game does not count for you.
+- **Back it up now and then:** **XP & Challenges** > **Back up my profile**. If your computer dies, or
+  you move to a new one, use **Restore a backup** there.
+- **Uninstalling:** if you tick "delete application data", your profile is deleted too. Back it up
+  first.
+- If you play in a web browser instead of the app, the profile is kept in that browser, separately for
+  each web address. Clearing the browser's data erases it.
+- Progress from before this was added is not carried over.
+
+## Your inventory and card cosmetics
+
+**Inventory** on the main screen holds everything you have bought or won from chests. It works with
+nobody hosting.
+
+- **Borders, auras, entrances and attacks go on cards.** Open the **Deck editor**, pick a card, and
+  choose its **Cosmetics** tab. The card then wears them in every deck that uses it, including decks
+  from your Cockatrice folder. Your Cockatrice files are not changed.
+- Each one you own goes on one card. To put it on another card, the app asks and then moves it. To
+  have it on two cards, use **Buy another** in the Store, or win a second one from a chest.
+- **In a game,** you see your borders and auras in your hand and command zone. Other players see them
+  once the card is on the battlefield. Entrances play when the card arrives.
+- **Attacks** play when the card attacks in a rules game. At a free table, right-click your card on
+  the battlefield on your turn and choose **Attack (player) with this**. It only announces the
+  attack; nothing on the table changes.
+- **Emojis and sounds:** each has a wheel of up to 6. Set them up in your Inventory, where you can
+  also change the keys. In a game, **V** opens emojis and **C** opens sounds.
+- **UI themes and card backs** are equipped from the Inventory. A theme changes only your screen. A
+  card back is seen by everyone at the table: on your library, your hand and your face-down cards, and
+  it takes the stage whenever you shuffle.
+- **Everyone starts with nothing.** Buy things with Pizza Rolls or win them from chests.
+- To turn effects off: **Settings** > **Card effects**.
+- A change to a card's cosmetics during a game shows from your next game.
+
 ## Playing
 
 - **Start:** 7 cards each, a random first player, and the starting life chosen in the waiting room.

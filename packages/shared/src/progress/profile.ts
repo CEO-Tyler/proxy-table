@@ -1,0 +1,276 @@
+// The whole of what is saved for one player, and everything a player may ask to have done to it.
+// Pure: the player's own app keeps the profile and applies these to it.
+import { CARD_KINDS, CATEGORY_IDS, CHESTS, chestId, SLOTS, TIERS, WHEEL_KINDS, isCardKind, isWheelKind, itemEntry, rollChest, type LookKind, type Category, type Look, type WheelKind } from './catalog.js';
+import { templateOf, type Challenge, type DeckProfile } from './challenges.js';
+import { BOARD_SIZE } from './challenges.js';
+import { REFRESHES, capBoard, freshProgress, pickDraft, refreshChallenge, takeChest, type Progress } from './state.js';
+
+export interface Profile extends Progress {
+  /** Pizza Rolls. */
+  rolls: number;
+  owned: string[];
+  equipped: Partial<Record<Category, string[]>>;
+  /** Copies of a card item beyond the first. */
+  copies: Record<string, number>;
+  /** What each card wears, by card name: the same in every deck. */
+  worn: Record<string, Look>;
+  /** Each wheel's key, and the key of each position ('' for none). */
+  keys: Record<WheelKind, WheelKeys>;
+  /** The last games paid into this profile, so one is never paid twice. */
+  paidGames: string[];
+}
+
+export interface WheelKeys {
+  open: string;
+  slots: string[];
+}
+
+export const PAID_GAMES_KEPT = 50;
+
+const freshKeys = (): Profile['keys'] => ({
+  emote: { open: 'v', slots: Array<string>(SLOTS.emote).fill('') },
+  sound: { open: 'c', slots: Array<string>(SLOTS.sound).fill('') },
+});
+
+export const freshProfile = (): Profile => ({
+  ...freshProgress(),
+  rolls: 0,
+  owned: [],
+  equipped: {},
+  paidGames: [],
+  copies: {},
+  worn: {},
+  keys: freshKeys(),
+});
+
+export const ownsItem = (p: Profile, id: string): boolean => p.owned.includes(id);
+
+/** How many of this the player has: one for anything owned, more for repeats of a card item. */
+export const copiesOf = (p: Profile, id: string): number => (ownsItem(p, id) ? 1 + (Object.hasOwn(p.copies, id) ? p.copies[id]! : 0) : 0);
+
+const addCopy = (p: Profile, id: string): void => void (p.copies[id] = copiesOf(p, id));
+
+/** Hands over an item for nothing, as a chest does. False if there was nothing to add. */
+export function grantItem(p: Profile, id: string): boolean {
+  const item = itemEntry(id);
+  if (!item) return false;
+  if (!ownsItem(p, id)) p.owned.push(id);
+  else if (isCardKind(item.category)) addCopy(p, id);
+  else return false;
+  return true;
+}
+
+export type Bought = 'bought' | 'owned' | 'chest-only' | 'short' | 'unknown';
+
+export function buyItem(p: Profile, id: string): Bought {
+  const item = itemEntry(id);
+  if (!item) return 'unknown';
+  const owned = ownsItem(p, id);
+  if (owned && !isCardKind(item.category)) return 'owned';
+  const price = TIERS.find((t) => t.id === item.rarity)!.price;
+  if (price === null) return 'chest-only';
+  if (p.rolls < price) return 'short';
+  p.rolls -= price;
+  if (owned) addCopy(p, id);
+  else p.owned.push(id);
+  return 'bought';
+}
+
+/** Equips or takes off. A wheel takes its first empty position, and a full one drops its first. */
+export function toggleItem(p: Profile, id: string): boolean {
+  const item = itemEntry(id);
+  if (!item || isCardKind(item.category) || !ownsItem(p, id)) return false;
+  const current = p.equipped[item.category] ?? [];
+  let next: string[];
+  if (!isWheelKind(item.category)) next = current.includes(id) ? [] : [id];
+  else if (current.includes(id)) next = current.map((x) => (x === id ? '' : x));
+  else {
+    const hole = current.indexOf('');
+    if (hole >= 0) next = current.map((x, i) => (i === hole ? id : x));
+    else next = [...current, id].slice(-SLOTS[item.category]);
+  }
+  p.equipped[item.category] = next;
+  return true;
+}
+
+/** Puts an item at a wheel position (moving it if it was at another); null empties the position. */
+export function setSlot(p: Profile, kind: WheelKind, at: number, id: string | null): boolean {
+  if (!Number.isInteger(at) || at < 0 || at >= SLOTS[kind]) return false;
+  if (id !== null && (itemEntry(id)?.category !== kind || !ownsItem(p, id))) return false;
+  const next = Array.from({ length: SLOTS[kind] }, (_, i) => p.equipped[kind]?.[i] ?? '').map((x) => (x === id ? '' : x));
+  next[at] = id ?? '';
+  p.equipped[kind] = next;
+  return true;
+}
+
+export const lookOf = (p: Profile, card: string): Look | undefined => (Object.hasOwn(p.worn, card) ? p.worn[card] : undefined);
+/** The cards wearing an item. */
+export const usersOf = (p: Profile, id: string): string[] => Object.keys(p.worn).filter((card) => Object.values(p.worn[card]!).includes(id));
+
+export type Worn = { ok: true } | { ok: false; on: string[] };
+
+/**
+ * Puts an item on a card, or takes that kind off (null). With no free copy nothing changes and the
+ * cards that have them are named; asked again with one of them as `from`, the copy moves.
+ */
+export function wear(p: Profile, card: string, kind: LookKind, id: string | null, from?: string): Worn {
+  const look: Look = { ...lookOf(p, card) };
+  if (id === null) delete look[kind];
+  else {
+    if (itemEntry(id)?.category !== kind || !ownsItem(p, id)) return { ok: false, on: [] };
+    let on = usersOf(p, id).filter((c) => c !== card);
+    if (on.length >= copiesOf(p, id)) {
+      if (from === undefined || !on.includes(from)) return { ok: false, on };
+      const theirs = { ...p.worn[from]! };
+      delete theirs[kind];
+      setLook(p, from, theirs);
+    }
+    look[kind] = id;
+  }
+  setLook(p, card, look);
+  return { ok: true };
+}
+
+/** Rebuilt rather than assigned to: a card may be called anything, "__proto__" included. */
+function setLook(p: Profile, card: string, look: Look): void {
+  const entries = Object.entries(p.worn).filter(([name]) => name !== card);
+  if (Object.keys(look).length) entries.push([card, look]);
+  p.worn = Object.fromEntries(entries);
+}
+
+const record = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0);
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+const chestIds = (v: unknown): string[] => strings(v).flatMap((id) => chestId(id) ?? []);
+
+function challengeOf(v: unknown): Challenge[] {
+  const c = record(v);
+  if (typeof c.key !== 'string' || typeof c.template !== 'string') return [];
+  const out: Challenge = { key: c.key, template: c.template, progress: count(c.progress) };
+  if (typeof c.card === 'string') out.card = c.card;
+  if (c.progress2 !== undefined) out.progress2 = count(c.progress2);
+  return templateOf(out) ? [out] : [];
+}
+
+function deckOf(v: unknown): DeckProfile | null {
+  const d = record(v);
+  if (typeof d.name !== 'string') return null;
+  return { name: d.name, cards: strings(d.cards), colors: strings(d.colors) as DeckProfile['colors'], types: record(d.types) as DeckProfile['types'] };
+}
+
+/** A profile from whatever was stored: a field that is missing or wrong (hand-edited) falls back, alone. */
+export function normalizeProfile(raw: unknown): Profile {
+  const r = record(raw);
+  const fresh = freshProfile();
+  const equipped: Profile['equipped'] = {};
+  if (r.equipped === undefined) Object.assign(equipped, fresh.equipped);
+  else for (const category of CATEGORY_IDS) {
+    const worn = record(r.equipped)[category];
+    if (worn === undefined || isCardKind(category)) continue;
+    const holes = isWheelKind(category);
+    // Only what is owned stays on: nobody keeps wearing what they do not have.
+    equipped[category] = strings(worn).filter((id) => (holes && id === '') || (itemEntry(id)?.category === category && strings(r.owned).includes(id))).slice(-SLOTS[category]);
+  }
+  const refresh = record(r.refresh);
+  const out: Profile = {
+    level: count(r.level),
+    xp: count(r.xp),
+    streak: count(r.streak),
+    games: count(r.games),
+    chests: chestIds(r.chests),
+    drafts: (Array.isArray(r.drafts) ? r.drafts.map(chestIds) : []).filter((d) => d.length > 0),
+    board: (Array.isArray(r.board) ? r.board.flatMap(challengeOf) : []).slice(0, BOARD_SIZE),
+    refresh: { left: refresh.left === undefined ? REFRESHES : Math.min(REFRESHES, count(refresh.left)), since: typeof refresh.since === 'number' ? refresh.since : null },
+    deck: deckOf(r.deck),
+    rolls: count(r.rolls),
+    owned: strings(r.owned),
+    equipped,
+    paidGames: strings(r.paidGames).slice(-PAID_GAMES_KEPT),
+    copies: {},
+    worn: {},
+    keys: keysOf(r.keys),
+  };
+  for (const [id, extra] of Object.entries(record(r.copies))) {
+    const item = itemEntry(id);
+    if (item && isCardKind(item.category) && ownsItem(out, id) && count(extra) > 0) out.copies[id] = count(extra);
+  }
+  // Card by card, so that what is beyond the copies owned (a hand edit) is left off.
+  for (const [card, look] of Object.entries(record(r.worn))) {
+    for (const kind of CARD_KINDS) {
+      const id = record(look)[kind];
+      if (typeof id === 'string') wear(out, card, kind, id);
+    }
+  }
+  capBoard(out);
+  return out;
+}
+
+const keyOf = (v: unknown): string => (typeof v === 'string' && v.length === 1 ? v.toLowerCase() : '');
+
+function keysOf(raw: unknown): Profile['keys'] {
+  const out = freshKeys();
+  for (const kind of WHEEL_KINDS) {
+    const saved = record(record(raw)[kind]);
+    out[kind].open = keyOf(saved.open) || out[kind].open;
+    if (Array.isArray(saved.slots)) out[kind].slots = out[kind].slots.map((_, i) => keyOf((saved.slots as unknown[])[i]));
+  }
+  return out;
+}
+
+export type ProfileAction =
+  | { k: 'buy'; item: string }
+  | { k: 'equip'; item: string }
+  | { k: 'wear'; card: string; kind: LookKind; item: string | null; from?: string }
+  | { k: 'slot'; kind: WheelKind; at: number; item: string | null }
+  | { k: 'key'; kind: WheelKind; at: number | 'open'; key: string }
+  | { k: 'openChest'; chest: string }
+  | { k: 'pickDraft'; index: number; chest: string }
+  | { k: 'refresh'; key: string };
+
+export interface ActionResult {
+  ok: boolean;
+  /** Why not, in words for the player. */
+  reason?: string;
+  bought?: Bought;
+  /** The cards that have every copy, when one could be moved. */
+  on?: string[];
+  /** What came out of a chest. */
+  pull?: { item: string; duplicate: boolean };
+}
+
+const no = (reason: string): ActionResult => ({ ok: false, reason });
+
+export function applyAction(p: Profile, action: ProfileAction, now: number, random: () => number): ActionResult {
+  switch (action.k) {
+    case 'buy': {
+      const bought = buyItem(p, action.item);
+      if (bought === 'bought') return { ok: true, bought };
+      const why = { owned: 'You already own that.', 'chest-only': 'That one only comes out of chests.', short: 'Not enough Pizza Rolls.', unknown: 'There is no such item.' };
+      return { ok: false, bought, reason: why[bought] };
+    }
+    case 'equip':
+      return toggleItem(p, action.item) ? { ok: true } : no('You do not own that.');
+    case 'wear': {
+      const put = wear(p, action.card, action.kind, action.item, action.from);
+      return put.ok ? { ok: true } : { ok: false, on: put.on, reason: put.on.length ? 'Every copy is on another card.' : 'You do not own that.' };
+    }
+    case 'slot':
+      return setSlot(p, action.kind, action.at, action.item) ? { ok: true } : no('That cannot go there.');
+    case 'key': {
+      const keys = p.keys[action.kind];
+      if (action.at === 'open') keys.open = keyOf(action.key) || keys.open;
+      else if (action.at >= 0 && action.at < keys.slots.length) keys.slots[action.at] = keyOf(action.key);
+      return { ok: true };
+    }
+    case 'openChest': {
+      const chest = CHESTS.find((c) => c.id === action.chest);
+      if (!chest || !takeChest(p, chest.id)) return no('You do not have that chest.');
+      const item = rollChest(chest, (id) => ownsItem(p, id), random);
+      return { ok: true, pull: { item: item.id, duplicate: !grantItem(p, item.id) } };
+    }
+    case 'pickDraft':
+      return pickDraft(p, action.index, action.chest) ? { ok: true } : no('That chest is not on offer.');
+    case 'refresh':
+      return refreshChallenge(p, action.key, now, random) ? { ok: true } : no('No refresh left for that.');
+  }
+}

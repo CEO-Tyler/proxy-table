@@ -3,7 +3,7 @@ import type { CardRef, ClientMsg } from '@proxytable/shared';
 import { LIMITS } from '@proxytable/shared';
 import * as v from '../validate.js';
 import { enterHidden, forget, hide, ownCard } from './cards.js';
-import { log, name } from './seats.js';
+import { broadcastCue, log, name } from './seats.js';
 import { player, randomInt, Refused, type GameState, type Handler, type PlayerState } from './state.js';
 
 export const HAND_SIZE = 7;
@@ -45,6 +45,8 @@ export function shuffleLibrary(g: GameState, p: PlayerState): void {
     const j = randomInt(g, i + 1);
     [lib[i], lib[j]] = [lib[j]!, lib[i]!];
   }
+  // Every screen animates it; which cards went where stays here.
+  broadcastCue(g, { t: 'cue', cue: 'shuffle', seat: g.table.players.indexOf(p) });
 }
 
 export const libraryHandlers = {

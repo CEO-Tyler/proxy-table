@@ -2,8 +2,12 @@
 // state comes from the server; this only decides which screen shows the latest view.
 import { ROOM_GONE, type RoomSummary } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
-import { connect, serverUrl } from '../net/connection.js';
+import { connect } from '../net/connection.js';
+import { firstAnswering } from '../net/findHost.js';
+import { isDesktopApp, serverChoice, socketUrl } from '../net/serverAddress.js';
 import { createRoomClient, type RoomClient } from '../net/roomClient.js';
+import { profileOf, type DeckProfile } from '@proxytable/shared';
+import type { GameResultMsg } from '../progress/profile.js';
 import { openRoomFeed, type RoomFeed } from '../net/roomFeed.js';
 import type { OverrideFile } from '@proxytable/rules';
 import { deckCardData } from '../net/rulesCards.js';
@@ -11,6 +15,7 @@ import { adaptView, deckRefs, tokenEntries, withEngineCards } from './rules/adap
 import { RulesController } from './rules/controller.js';
 import { noteSend } from '../net/serverBus.js';
 import { browserStrings, createSeatStore, type SavedSession } from '../net/seatStore.js';
+import { askConfirm, closeConfirm } from './confirm.js';
 import { h } from './dom.js';
 import { brand } from './lobbyKit.js';
 import { deckChoice, roomRow, selectDeck, watchingText, type DeckSelection } from './lobbyModel.js';
@@ -34,17 +39,28 @@ export interface LobbyServices {
    * Whoever opens something over the home screen calls `showHome()` of the returned Lobby to come back.
    */
   onDeckEditor?: () => void;
+  onStore?: () => void;
+  /** Progression, when the app has it: the store's lock, the XP card, the deck in use and where a finished game is paid. */
+  progression?: { storeLocked(): boolean; card(): HTMLElement; deck(deck: DeckProfile): void; paid(result: GameResultMsg): void; onChange(fn: () => void): void };
+  /** Whether this is the desktop app, which must ask where the game server is. Default: found out from the page. */
+  desktop?: boolean;
+  /** The desktop app: the group's game servers, in the order to try them (each as an address a player could type). */
+  hosts?: () => readonly string[];
+  /** More of the desktop app's own settings for the home screen (where its cards are kept); a new one is asked for each time the screen is drawn. */
+  homeExtra?: () => HTMLElement;
 }
 
 export interface Lobby {
   /** Draws the home screen (the room list) again, for example after the deck editor closes. Does nothing while in a room. */
   showHome(): void;
+  /** The desktop app: the servers to choose from have changed (this computer started or stopped hosting), so choose again. */
+  findServer(): void;
 }
 
 /** How a room is entered. */
 type Entry = { how: 'create'; mode: RoomSummary['mode']; roomName: string } | { how: 'join'; room: string; roomName: string } | { how: 'watch'; room: string; roomName: string };
 
-export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServices): Lobby {
+export function enterLobby({ root, index, overrides, onDeckEditor, onStore, progression, desktop = isDesktopApp(), hosts, homeExtra }: LobbyServices): Lobby {
   const seats = createSeatStore();
   const preferences = browserStrings('localStorage');
   const prefer = (key: string, value: string): void => {
@@ -55,6 +71,42 @@ export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServic
     }
   };
 
+  /** Where the game server is: whoever served the page, or in the desktop app the address the player gave. */
+  const server = serverChoice(location, preferences, desktop);
+
+  // The desktop app is served by nobody: it uses the first server that answers, of the address the
+  // player typed (if any) and then the group's hosts in their listed order.
+  /** The server in use, once one has answered. */
+  let found: { label: string; url: string } | null = null;
+  let search: 'not yet' | 'looking' | 'done' = 'not yet';
+  let searchNo = 0;
+  let searchEndedAt = 0;
+  let homeError: string | undefined;
+  const candidates = (): { label: string; url: string }[] => {
+    const out: { label: string; url: string }[] = [];
+    for (const label of [server.typed, ...(hosts?.() ?? [])]) {
+      const url = socketUrl(label);
+      if (url !== null && !out.some((c) => c.url === url)) out.push({ label, url });
+    }
+    return out;
+  };
+  const activeUrl = (): string | null => (server.asks ? (found?.url ?? null) : server.url);
+  function lookForHost(): void {
+    const list = candidates();
+    const mine = ++searchNo;
+    found = null;
+    search = 'looking';
+    void firstAnswering(list.map((c) => c.url)).then((url) => {
+      if (mine !== searchNo) return;
+      found = list.find((c) => c.url === url) ?? null;
+      search = 'done';
+      searchEndedAt = Date.now();
+      if (home) showHome(homeError);
+    });
+  }
+
+  /** Whether the store was locked when the home screen was last drawn. */
+  let locked = progression?.storeLocked();
   let client: RoomClient | null = null;
   let waiting: WaitingRoom | null = null;
   let atTable = false;
@@ -93,6 +145,7 @@ export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServic
     closeHome();
     waiting = null;
     banner.hide();
+    homeError = error;
     const screen = createRoomList({
       cardsReady: index.byName.size,
       warnings: index.warnings,
@@ -107,17 +160,70 @@ export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServic
       onJoin: (room, name) => void enter({ how: 'join', room: room.id, roomName: room.name }, name),
       onWatch: (room) => void enter({ how: 'watch', room: room.id, roomName: room.name }, ''),
       onDeckEditor,
+      onStore,
+      ...(progression ? { storeLocked: progression.storeLocked(), progress: progression.card() } : {}),
       error,
+      ...(server.asks ? { server: serverCard() } : {}),
     });
     home = screen;
     root.replaceChildren(screen.element);
-    const rooms = openRoomFeed(serverUrl(location));
+    if (server.asks && search === 'not yet') lookForHost();
+    // The desktop app before a server has answered: no list yet.
+    const url = activeUrl();
+    locked = progression?.storeLocked();
+    if (url === null) return;
+    const rooms = openRoomFeed(url);
     feed = rooms;
     rooms.onChange(() => {
       screen.update(rooms);
       if (rooms.rooms !== null) followLink(rooms.rooms, screen);
     });
     screen.update(rooms);
+  }
+
+  /** How long "Look again" stays off after a look, so a host that is up is not asked over and over. */
+  const LOOK_AGAIN_MS = 10_000;
+
+  /** The desktop app's "which game server" card: which host answered, a way to look again, and an address of the player's own. */
+  function serverCard(): HTMLElement {
+    const listed = candidates().length;
+    const status =
+      search !== 'done'
+        ? 'Looking for a host…'
+        : found
+          ? `Playing on ${found.label}.`
+          : listed === 0
+            ? 'No hosts are listed yet. Ask whoever is hosting for their address and enter it below.'
+            : 'No host is online right now.';
+    const again = h('button.ptl-btn', { type: 'button', disabled: true }, 'Look again');
+    const wait = search === 'done' ? Math.max(0, searchEndedAt + LOOK_AGAIN_MS - Date.now()) : -1;
+    if (wait === 0) again.disabled = false;
+    else if (wait > 0) setTimeout(() => (again.disabled = false), wait);
+    const lookAgain = (): void => {
+      lookForHost();
+      showHome();
+    };
+    again.addEventListener('click', lookAgain);
+    const input = h('input', { id: 'ptl-server', type: 'text', value: server.typed, placeholder: 'for example  name.example.ts.net  or  192.168.1.20:8787', spellcheck: false, autocomplete: 'off' });
+    const note = h('p.ptl-head-note', null, 'An address entered here is tried before the group\'s hosts. Empty the box to go back to them.');
+    const use = (): void => {
+      if (input.value.trim() === server.typed && found !== null) return;
+      if (!server.set(input.value)) return void (note.textContent = 'That does not look like an address. Try something like  name.example.ts.net  or  192.168.1.20:8787.');
+      lookAgain();
+    };
+    return h(
+      'form.ptl-card.ptl-server-card',
+      {
+        onsubmit: (event: Event) => {
+          event.preventDefault();
+          use();
+        },
+      },
+      h('p.ptl-server-status', { role: 'status' }, h('strong', null, 'Game server'), ' ', status),
+      again,
+      h('details', { open: search === 'done' && found === null && listed === 0 }, h('summary', null, 'Use a different address'), h('div.ptl-server-own', null, input, h('button.ptl-btn', { type: 'submit' }, 'Connect')), note),
+      homeExtra?.() ?? null,
+    );
   }
 
   /** A `?room=` link: once the list is in, go straight into that room if a seat can be taken, else point at its row. */
@@ -145,13 +251,14 @@ export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServic
     waiting = createWaitingRoom({
       index,
       entering,
-      page: location,
+      page: { origin: location.origin, hostname: location.hostname, app: server.asks },
       deck,
       spectator: client?.spectator === true,
       onOverrides: (file) => void client?.send({ t: 'rulesOverrides', file: file as OverrideFile | null }),
       onStart: () => client?.send({ t: 'start' }),
       onDeck: (selection) => {
         deck = selection;
+        noteDeck();
         if (client && client.room !== '') remember(client.room);
         client?.setDeck(deckChoice(selection.summary, selection.commanders));
       },
@@ -190,7 +297,7 @@ export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServic
         rulesIndex ??= withEngineCards(index, () => game.view);
         tokenEntry ??= tokenEntries(index);
         const mine = rulesView.viewer === null ? [] : [...(deck?.summary.cards ?? [])];
-        shown = adaptView(view, rulesView, { refs: deckRefs(rulesView.viewer, mine), tax: rules.tax, commanderSeats: rules.commanderSeats, tokenEntry });
+        shown = adaptView(view, rulesView, { refs: deckRefs(rulesView.viewer, mine), tax: rules.tax, commanderSeats: rules.commanderSeats, tokenEntry, looks: client.rules.looks });
       }
       const watchingFree = client.spectator && !rules;
       const name = info?.name ?? 'Room';
@@ -213,7 +320,7 @@ export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServic
             : rules
               ? 'Leave this game? Your seat is kept: the room stays in the list, and Rejoin takes you back. While you are away the game answers for you after a while. To give up for good, use Concede.'
               : 'Leave this game? Your seat is kept: the room stays in the list, and Rejoin takes you back.';
-          if (window.confirm(why)) leave();
+          askConfirm(why, client?.spectator ? 'Stop watching' : 'Leave', leave);
         },
       });
       return;
@@ -226,6 +333,8 @@ export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServic
 
   /** Into a room: a new one, a seat in one from the list, or watching one. */
   async function enter(entry: Entry, name: string, selection?: DeckSelection | null): Promise<void> {
+    const url = activeUrl();
+    if (url === null) return showHome('There is no game server to play on yet.');
     closeHome();
     drop();
     playerName = name;
@@ -244,19 +353,26 @@ export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServic
     remembered = '';
     const how = entry.how === 'create' ? { create: { mode: entry.mode, ...(entry.roomName ? { roomName: entry.roomName } : {}) } } : entry.how === 'watch' ? { spectate: true } : {};
     client = createRoomClient(
-      connect(serverUrl(location), entry.how === 'create' ? '' : entry.room, name, { seats, ...how }),
+      connect(url, entry.how === 'create' ? '' : entry.room, name, { seats, ...how }),
       deck ? deckChoice(deck.summary, deck.commanders) : null,
       seats,
-      { cardData: (d) => deckCardData(d, index).cards },
+      { cardData: (d) => deckCardData(d, index).cards, onGameResult: (result) => progression?.paid(result) },
     );
     client.onChange(render);
+    noteDeck();
     client.onError((text) => (atTable ? tableNotice(text, root) : waiting?.showError(text)));
     showWaitingRoom(enteringText);
     render();
   }
 
+  /** The challenge board is dealt from whatever deck is equipped. */
+  function noteDeck(): void {
+    if (progression && deck) progression.deck(profileOf(deck.summary.name, deck.summary.cards, index));
+  }
+
   /** Forgets the connection and the room to return to. In a game the seat key stays; a lobby seat is given up. */
   function drop(): void {
+    closeConfirm();
     rulesGame?.destroy();
     rulesGame = null;
     rulesIndex = null;
@@ -279,6 +395,11 @@ export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServic
     await enter({ how: 'join', room: session.room, roomName: 'your room' }, session.name, selection);
   }
 
+  // The store's button unlocks as soon as the profile says so.
+  progression?.onChange(() => {
+    if (home && progression.storeLocked() !== locked) showHome(homeError);
+  });
+
   const session = seats.session();
   if (session && seats.seatKey(session.room) !== undefined) {
     linked = null;
@@ -288,6 +409,13 @@ export function enterLobby({ root, index, overrides, onDeckEditor }: LobbyServic
   return {
     showHome() {
       if (!client) showHome();
+    },
+    findServer() {
+      if (!server.asks) return;
+      // In a room the choice waits for the next time the home screen is drawn.
+      if (!home) return void (search = 'not yet');
+      lookForHost();
+      showHome(homeError);
     },
   };
 }

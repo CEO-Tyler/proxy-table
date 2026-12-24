@@ -1,7 +1,7 @@
 // What the room's Game asks of a rules-engine host (game/rules/host.ts). Kept apart from the host so
 // that game.ts, which the browser demo also runs, never imports the engine: a rules room gets its
 // host from the factory the server passes in (GameOptions.rulesHost).
-import type { RulesServerMsg } from '@proxytable/shared';
+import type { DeckProfile, MatchStats, RulesServerMsg } from '@proxytable/shared';
 import type { GameState } from './state.js';
 
 /** Who the engine waits for, for the away and turn timers (rulesClock.ts). */
@@ -13,6 +13,13 @@ export interface RulesWaiting {
   /** 0: off. */
   absentMs: number;
   turnMs: number;
+}
+
+/** A finished game, counted: what each seat did and how it came out for them. Each seat is told only its own. */
+export interface GameResult {
+  /** Made up for this game, so that a player's app never counts it twice. */
+  gameId: string;
+  seats: { seat: number; stats: MatchStats; won: boolean; draw: boolean; players: number; place: number; deck: DeckProfile | null }[];
 }
 
 /**
@@ -53,6 +60,8 @@ export interface RulesHost {
   waiting(): RulesWaiting | null;
   /** A timer fired: give the seat's default answer if the table is still at v. True when something was applied. */
   timeout(seat: number, v: number, present: boolean): boolean;
+  /** The finished game, once; null otherwise. */
+  takeResult(): GameResult | null;
   /** The room is closing: drop the cards, the library and the game. */
   close(): void;
 }

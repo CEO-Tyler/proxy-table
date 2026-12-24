@@ -41,8 +41,16 @@ export interface RoomListOptions {
   onWatch(room: RoomSummary): void;
   /** Opens the deck editor. The button is shown only when this is given. */
   onDeckEditor?: (() => void) | undefined;
+  /** Present when the app can open the store. */
+  onStore?: (() => void) | undefined;
+  /** The store is shown but not open yet (no Store Key before level 1). */
+  storeLocked?: boolean | undefined;
+  /** The player's level and XP bar, shown above the rooms. */
+  progress?: HTMLElement | undefined;
   /** Why the player is back here, such as the server's refusal. */
   error?: string | undefined;
+  /** The desktop app's "where is the game server" card, shown above the rooms. */
+  server?: HTMLElement | undefined;
 }
 
 export interface RoomListScreen {
@@ -220,6 +228,9 @@ export function createRoomList(options: RoomListOptions): RoomListScreen {
       options.onDeckEditor
         ? h('button.ptl-btn.ptl-deck-editor', { type: 'button', title: 'Build and change your decks', onclick: () => options.onDeckEditor?.() }, 'Deck editor')
         : null,
+      options.onStore
+        ? h('button.ptl-btn.ptl-store', { type: 'button', disabled: options.storeLocked === true, title: options.storeLocked ? 'Finish your first game to earn the Store Key' : 'Borders, emojis, themes and card backs', onclick: () => options.onStore?.() }, options.storeLocked ? '🔒 Store' : 'Store')
+        : null,
       settingsButton(),
     ),
     h(
@@ -234,6 +245,8 @@ export function createRoomList(options: RoomListOptions): RoomListScreen {
         nameHint,
       ),
       error,
+      ...(options.progress ? [options.progress] : []),
+      ...(options.server ? [options.server] : []),
       h(
         'section.ptl-card.ptl-rooms-card',
         null,

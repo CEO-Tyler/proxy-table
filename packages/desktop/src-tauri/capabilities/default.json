@@ -1,0 +1,69 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "What the client window may ask the shell for: check for an update, install it, restart; read and write the app's own card folder and the player's profile file under its local data folder; show the system's folder window, which also opens the folder the player picks there; show the system's save window, to write a copy of the profile where the player chooses; and download files of the shared card folder from Google Drive's download address, and from nowhere else. For hosting a game it may start the game server packed into the app, ask the Tailscale program on this computer for its state and for a funnel to that server's port, stop those, and open Tailscale's own pages in the browser.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "updater:default",
+    "process:allow-restart",
+    "fs:allow-applocaldata-read-recursive",
+    "fs:allow-applocaldata-write-recursive",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    {
+      "identifier": "http:default",
+      "allow": [
+        {
+          "url": "https://drive.usercontent.google.com/*"
+        }
+      ]
+    },
+    {
+      "identifier": "shell:allow-execute",
+      "allow": [
+        {
+          "name": "tailscale-status",
+          "cmd": "tailscale",
+          "args": [
+            "status",
+            "--json"
+          ]
+        }
+      ]
+    },
+    {
+      "identifier": "shell:allow-spawn",
+      "allow": [
+        {
+          "name": "binaries/proxy-table-server",
+          "sidecar": true
+        },
+        {
+          "name": "tailscale-funnel",
+          "cmd": "tailscale",
+          "args": [
+            "funnel",
+            {
+              "validator": "^\\d{2,5}$"
+            }
+          ]
+        }
+      ]
+    },
+    "shell:allow-kill",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://login.tailscale.com/*"
+        },
+        {
+          "url": "https://tailscale.com/*"
+        }
+      ]
+    }
+  ]
+}

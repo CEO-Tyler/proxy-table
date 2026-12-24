@@ -1,0 +1,46 @@
+/* Haste: hopping on its toes over a spin-dash wheel, speed chevrons and afterimages behind it. */
+.card.has-fx-haste { box-shadow: 0 0 0 2px #2f8bff, 0 0 0 3px #fff, 0 0 10px 3px #2f8bffaa; }
+/* Flying has its own hover, a tapped card rests, and the table's enter and leave come first. */
+.card.has-fx-haste:not(.has-fx-flying, .tapped, .pt-enter, .pt-leave) { animation: hs-toes 1.3s ease-in-out infinite; }
+@keyframes hs-toes {
+  0%, 36%, 100% { translate: 0 0; scale: 1 1; }
+  6% { translate: 0 0; scale: 1.05 0.95; }
+  15% { translate: 0 -5%; scale: 0.97 1.03; }
+  24% { translate: 0 0; scale: 1.04 0.96; }
+  30% { translate: 0 -2.5%; scale: 1 1; }
+  60% { translate: 0 0; }
+  65% { translate: -2% 0; }
+  70% { translate: 2% 0; }
+  75% { translate: -2% 0; }
+  80% { translate: 2% 0; }
+  85% { translate: 0 0; }
+}
+.fx-haste { container-type: inline-size; }
+.fx-haste span { position: absolute; display: block; }
+
+/* Afterimages: the card's trailing edge, twice. */
+.fx-haste .hs-ghost { top: 3%; bottom: 3%; left: -9%; width: 12%; border: 3cqw solid #4aa8ff; border-right: 0; border-radius: 8cqw 0 0 8cqw; opacity: 0.85; animation: hs-ghost 0.65s ease-out infinite; }
+.fx-haste .hs-ghost.hs-far { top: 8%; bottom: 8%; left: -18%; opacity: 0.45; animation-delay: -0.32s; }
+@keyframes hs-ghost { 50% { translate: -4cqw 0; opacity: 0.3; } }
+
+/* Chevrons streaming forward. */
+.fx-haste .hs-chevs { left: -22%; top: 30%; width: 52%; height: 26%; filter: drop-shadow(0 0 1px #06204f) drop-shadow(0 0 3px #2f8bff); }
+.fx-haste .hs-chev { top: 0; bottom: 0; width: 38%; background: #fff; clip-path: polygon(0 0, 52% 0, 100% 50%, 52% 100%, 0 100%, 48% 50%); animation: hs-chev 0.75s linear infinite; }
+.fx-haste .hs-chev:nth-child(1) { left: 0; background: #4aa8ff; animation-delay: -0.5s; }
+.fx-haste .hs-chev:nth-child(2) { left: 31%; background: #a9d6ff; animation-delay: -0.25s; }
+.fx-haste .hs-chev:nth-child(3) { left: 62%; }
+@keyframes hs-chev { 0%, 100% { opacity: 1; translate: 0 0; } 45% { opacity: 0.35; translate: 4cqw 0; } }
+
+/* The wheel it revs on, mostly under the bottom edge so power and toughness stay readable. */
+.fx-haste .hs-wheel { left: 25%; width: 38%; aspect-ratio: 1; bottom: -20%; }
+.fx-haste .hs-spin, .fxbit.hs-ball { border-radius: 50%; background: radial-gradient(closest-side, #fff 0 20%, #0b3f9e 22% 30%, #0000 32% 80%, #fff 82% 88%, #0b3f9e 90% 100%), conic-gradient(#fff, #2f8bff 80deg, #0b3f9e 120deg, #fff 121deg, #2f8bff 200deg, #0b3f9e 240deg, #fff 241deg, #2f8bff 320deg, #0b3f9e); }
+.fx-haste .hs-spin { inset: 0; box-shadow: 0 0 6px 1px #2f8bff; animation: hs-spin 0.45s linear infinite; }
+@keyframes hs-spin { to { rotate: 360deg; } }
+
+.fxbit.hs-ball { box-shadow: 0 0 14px 4px #4aa8ff; }
+.fxbit.hs-after { border-radius: 8px; border: 2px solid #dff0ff; background: #2f8bff66; box-shadow: 0 0 0 2px #1d63d8; }
+.fxbit.hs-skid { border-radius: 3px; background: linear-gradient(90deg, #0000, #4aa8ff 40%, #fff); }
+.fxbit.hs-ready::after { content: 'READY'; font-family: system-ui, sans-serif; display: grid; place-items: center; width: 100%; height: 100%; border-radius: 4px; border: 2px solid #fff; background: linear-gradient(#3f9bff, #0b3f9e); color: #fff; font-weight: 900; font-style: italic; letter-spacing: 0.04em; line-height: 1; box-shadow: 0 0 12px #2f8bff; }
+
+/* Motion "Minimal" or "Off": the card stays put; the layers are stopped by fx.css. */
+body.pt-motion-minimal .card.has-fx-haste, body.pt-motion-off .card.has-fx-haste { animation: none !important; }

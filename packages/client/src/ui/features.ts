@@ -2,9 +2,11 @@
 import './boardSettings.js';
 import './hoverZoom.js';
 import './opponentHand.js';
+import './cardBacks.js';
 import './layout/feature.js';
 import '../audio/register.js';
 import './attackControl.js';
+import './cardEffects.js';
 import '../playmat/index.js';
 import './rules/feature.js';
 import './attention.js';

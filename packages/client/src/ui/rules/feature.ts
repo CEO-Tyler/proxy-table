@@ -5,9 +5,11 @@
 import './rules.css';
 import type { StackItemView } from '@proxytable/rules';
 import { cardInfo, pileOf } from '../cards.js';
+import { liveEffects } from '../fx/live.js';
 import { cardSize } from '../cardSize.js';
 import { h } from '../dom.js';
 import { buildPreview, placePreview, previewSize } from '../hoverZoom.js';
+import { isConfirmOpen } from '../confirm.js';
 import { isMenuOpen, openMenu } from '../menus.js';
 import { isSettingsOpen } from '../settingsDialog.js';
 import { registerTableFeature, type TableParts } from '../tableFeatures.js';
@@ -15,6 +17,7 @@ import type { Ui } from '../uiTypes.js';
 import { flipRef, flipTarget, lookup } from '../viewModel.js';
 import { audio } from '../../audio/engine.js';
 import type { SlotId } from '../../audio/slots.js';
+import { createStriker } from '../cardEffects.js';
 import { ArrowLayer, arrowsFor, type ArrowEnd, type Box } from './arrows.js';
 import { playerMenu } from './cardRules.js';
 import { NAG_MS, type RulesController } from './controller.js';
@@ -89,6 +92,7 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
 
   const offChange = rules.onChange(() => ui.rerender());
   rules.onSound = (slots) => audio().play(slots as SlotId[]);
+  rules.onEvents = liveEffects(rules);
 
   // ---- where things are on the table ----
   /** The element that stands for each object on the table: its own card, or the face of the pile it is in. */
@@ -132,6 +136,7 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
     }
   };
 
+  const playAttacks = createStriker();
   const drawArrows = (): void => {
     const view = rules.view;
     if (!layer.element || !view) return;
@@ -143,7 +148,9 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
       const r = el.getBoundingClientRect();
       return r.width > 0 && r.height > 0 ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
     };
-    layer.draw(arrowsFor(view, rules.draft, hoverId), box, origin);
+    const arrows = arrowsFor(view, rules.draft, hoverId);
+    layer.draw(arrows, box, origin);
+    playAttacks(arrows, (id) => els.get(id), seatPlate);
   };
   /** Draws now, and again once the cards have settled (a tapped card turns over a moment). */
   const drawSoon = (): void => {
@@ -225,8 +232,8 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
   const onKey = (e: KeyboardEvent): void => {
     const s = shortcutFor(e);
     if (!s) return;
-    // A menu, the fix window and Settings take their own keys (Escape closes them).
-    if (isMenuOpen() || isFixPanelOpen() || isSettingsOpen()) return;
+    // A menu, the fix window, Settings and a yes/no question take their own keys (Escape closes them).
+    if (isMenuOpen() || isFixPanelOpen() || isSettingsOpen() || isConfirmOpen()) return;
     if (isShortcutSheetOpen()) {
       if (s.do === 'back' || s.do === 'help') {
         closeShortcutSheet();
@@ -410,6 +417,7 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
     destroy(): void {
       offChange();
       rules.onSound = null;
+      rules.onEvents = null;
       setStopsTarget(null);
       clearTimeout(noticeTimer);
       clearTimeout(nagTimer);

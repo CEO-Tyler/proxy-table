@@ -4,8 +4,8 @@
 // visibility includes the seat, with the public log lines describeEvent gives.
 //
 // Card text stays in memory here for the room's lifetime: it is never written anywhere or logged.
-import type { CardRef, RulesCard, RulesCardReport, RulesSeatSummary, RulesServerMsg } from '@proxytable/shared';
-import { LIMITS, RULES_LIMITS, RULES_PROTOCOL_VERSION } from '@proxytable/shared';
+import type { CardRef, RulesCard, RulesCardReport, RulesSeatSummary, RulesServerMsg, Look } from '@proxytable/shared';
+import { LIMITS, RULES_LIMITS, RULES_PROTOCOL_VERSION, profileOf, type DeckProfile } from '@proxytable/shared';
 import {
   apply,
   defaultAnswer,
@@ -31,9 +31,10 @@ import {
   type Seat,
   type SeatView,
 } from '@proxytable/rules';
+import { countEvents, countView, finalStats, newCount, placeOf, type Count } from '../../profiles/counter.js';
 import * as v from '../../validate.js';
 import { libraryOf } from '../lobby.js';
-import type { RulesHost, RulesWaiting } from '../rulesApi.js';
+import type { GameResult, RulesHost, RulesWaiting } from '../rulesApi.js';
 import { appendLog, log, name, send } from '../seats.js';
 import { player, Refused, type GameState } from '../state.js';
 import { cardBytes, deckReport, nameKey, readSeat, rulesCard, type SeatRead } from './cards.js';
@@ -52,7 +53,14 @@ interface Running {
   lib: CardLibrary;
   state: EngineState;
   /** The state before the last action, for its seat to undo (one step, as the manual table). */
-  undo: { seat: Seat; state: EngineState } | null;
+  undo: { seat: Seat; state: EngineState; counts: Count[] } | null;
+  id: string;
+  /** What each seat has done, to tell its player at the end. */
+  counts: Count[];
+  /** The counts as they were when the cast now being paid for began, for a cancel to put back. */
+  beforeCast?: Count[];
+  /** 'no' until the game ends; then the result waits to be taken. */
+  result: 'no' | 'waiting' | 'taken';
 }
 
 type ViewMsg = Extract<RulesServerMsg<SeatView>, { t: 'rulesView' }>;
@@ -218,7 +226,7 @@ export class RulesRoom implements RulesHost {
     g.table.started = true;
     g.table.turn = null;
     g.undoSlot = null;
-    this.game = { lib, state, undo: null };
+    this.game = { lib, state, undo: null, id: globalThis.crypto.randomUUID(), counts: g.seats.map(newCount), result: 'no' };
     this.automaticInARow = 0;
     log(g, 'The game starts with the rules engine. ' + name(g, viewFor(state, lib, null).turn.active) + ' goes first.');
     // The setup's shuffles and opening draws, once, to every seat as the first events (a reconnect does not get them again).
@@ -238,7 +246,7 @@ export class RulesRoom implements RulesHost {
     const r = apply(game.state, game.lib, seat, action, m.v);
     if (!r.ok) return refuse(r.reason, r.fix ? { fix: { t: 'fix', op: r.fix } satisfies Action } : {});
     // Leaving is for good; anything that showed a hidden card or was random is final (CR 701.24).
-    this.commit(r, r.final || action.t === 'concede' ? null : seat);
+    this.commit(r, r.final || action.t === 'concede' ? null : seat, action.t === 'fix');
     this.automaticInARow = 0;
   }
 
@@ -251,6 +259,8 @@ export class RulesRoom implements RulesHost {
     // The table goes back, but its version keeps counting up, so a click made on the undone
     // table is stale rather than applied to the one that replaces it.
     game.state = { ...game.undo.state, v: game.state.v + 1 };
+    // What was undone is not counted, or doing it again would count it twice.
+    game.counts = game.undo.counts;
     game.undo = null;
     log(this.g, name(this.g, seat) + ' undoes their last action');
     const msg: RulesServerMsg = { t: 'rulesUndone', seat, v: game.state.v };
@@ -308,15 +318,18 @@ export class RulesRoom implements RulesHost {
    * Keeps an accepted action's state, and sends each seat the events it may know of with the
    * public log lines. undoBy: the seat that may undo it, or null when it cannot be undone.
    */
-  private commit(r: Extract<ApplyResult, { ok: true }>, undoBy: Seat | null): void {
+  private commit(r: Extract<ApplyResult, { ok: true }>, undoBy: Seat | null, byHand = false): void {
     const game = this.game!;
-    game.undo = undoBy === null ? null : { seat: undoBy, state: game.state };
+    if (!game.state.casting && r.state.casting) game.beforeCast = structuredClone(game.counts);
+    game.undo = undoBy === null ? null : { seat: undoBy, state: game.state, counts: structuredClone(game.counts) };
     game.state = r.state;
-    this.send(r.events);
+    this.send(r.events, byHand);
+    // A cancelled cast never happened (CR 601.2), the mana made for it included.
+    if (game.beforeCast && r.events.some((x) => x.e.k === 'cancelled')) game.counts = structuredClone(game.beforeCast);
   }
 
   /** Each seat gets the events it may know of, and everyone the public log lines. */
-  private send(all: readonly GameEvent[]): void {
+  private send(all: readonly GameEvent[], byHand = false): void {
     const game = this.game!;
     const names = this.g.seats.map((s) => s.name);
     const lines: string[] = [];
@@ -327,7 +340,13 @@ export class RulesRoom implements RulesHost {
     this.g.seats.forEach((_, seat) => {
       const events = eventsFor(game.state, game.lib, seat, all);
       if (events.length > 0 || lines.length > 0) send(this.g, seat, { t: 'rulesEvents', events, lines });
+      const count = game.counts[seat];
+      if (count) {
+        countEvents(count, seat, events, byHand);
+        countView(count, this.viewMsg(seat).view);
+      }
     });
+    if (game.result === 'no' && viewFor(game.state, game.lib, null).result) game.result = 'waiting';
     const events = eventsFor(game.state, game.lib, null, all);
     if (events.length > 0 || lines.length > 0) this.spectatorOut.push({ t: 'rulesEvents', events, lines });
   }
@@ -354,9 +373,29 @@ export class RulesRoom implements RulesHost {
       msg = { t: 'rulesView', view: viewFor(game.state, game.lib, seat), v: game.state.v };
       // Whether this seat may undo now: the undo slot changes only with the state, so the cache holds.
       if (seat !== null) msg.undo = game.undo?.seat === seat;
+      const looks = this.looksFor(seat, game.state);
+      if (looks) msg.looks = looks;
       this.views.set(k, msg);
     }
     return msg;
+  }
+
+  /** What the cards this seat may see wear, by object id: the battlefield, and its own hand and command zone. */
+  private looksFor(seat: number | null, state: EngineState): Record<string, Look> | undefined {
+    const byDef = new Map<DefKey, Look>();
+    this.g.table.players.forEach((p, owner) => {
+      for (const [card, look] of Object.entries(p.deck?.looks ?? {})) byDef.set(defKey(owner, card), look);
+    });
+    if (!byDef.size) return undefined;
+    const out: Record<string, Look> = {};
+    for (const obj of Object.values(state.objects)) {
+      const own = obj.owner === seat;
+      const shown = obj.zone === 'battlefield' ? own || !obj.status.faceDown : own && (obj.zone === 'hand' || obj.zone === 'command');
+      const card = shown && obj.kind === 'card' && obj.card !== null ? state.cards[obj.card] : undefined;
+      const look = card && byDef.get(card.def);
+      if (look) out[obj.id] = look;
+    }
+    return Object.keys(out).length ? out : undefined;
   }
 
   private summary(): RulesServerMsg {
@@ -388,6 +427,35 @@ export class RulesRoom implements RulesHost {
     if (absentMs === 0 && turnMs === 0) return null;
     const seats = [...new Set(waitingOn(game.state).map((w) => w.seat))].filter((s) => defaultAnswer(game.state, game.lib, s) !== null);
     return seats.length > 0 ? { v: game.state.v, seats, absentMs, turnMs } : null;
+  }
+
+  /** The seat's chosen deck as the challenge board sees it; null without one. */
+  private deckProfile(seat: number): DeckProfile | null {
+    const deck = player(this.g, seat).deck;
+    if (!deck) return null;
+    const cards = this.seat(seat).cards;
+    const named = [...deck.commanders, ...libraryOf(deck)];
+    return profileOf(deck.commanders.map((c) => c.name).join(' & ') || 'Your deck', named, { byName: { get: (n) => cards.get(nameKey(n)) } });
+  }
+
+  takeResult(): GameResult | null {
+    const game = this.game;
+    if (!game || game.result !== 'waiting') return null;
+    game.result = 'taken';
+    const view = viewFor(game.state, game.lib, null);
+    const over = view.result!;
+    return {
+      gameId: game.id,
+      seats: game.counts.map((count, seat) => ({
+        seat,
+        stats: finalStats(count, seat, view.turn.number),
+        won: over.winners.includes(seat),
+        draw: over.draw,
+        players: game.counts.length,
+        place: placeOf(count, seat, game.counts.length, over),
+        deck: this.deckProfile(seat),
+      })),
+    };
   }
 
   close(): void {

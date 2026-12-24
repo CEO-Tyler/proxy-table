@@ -206,6 +206,9 @@ describe('the share hint', () => {
 
   it('makes a link that opens the game at the room', () => {
     expect(roomLink({ origin: 'http://192.168.1.66:8787' }, 'QWER')).toBe('http://192.168.1.66:8787/?room=QWER');
+    // The desktop app's own address means nothing to anyone else: no link, and no talk of localhost.
+    expect(roomLink({ origin: 'http://tauri.localhost', app: true }, 'QWER')).toBeNull();
+    expect(shareHint({ origin: 'http://tauri.localhost', hostname: 'tauri.localhost', app: true })).toBe('Friends will see this room in the list when they open Proxy Table.');
   });
 });
 
