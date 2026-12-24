@@ -1,7 +1,10 @@
 // The store: browse by kind, try an item, buy it with coins, equip it.
 import './store.css';
 import './content/emotes.css';
+import { TIERS } from '../cosmetics/rarity.js';
 import { playSound } from './audio.js';
+import { clearPreviewCard, onPreviewCard, previewCard, usePreviewCard } from './card.js';
+import { matches } from './search.js';
 import { CATEGORIES, CURRENCY, ITEMS, PRICE } from './catalog.js';
 import { EMOTES } from './content/emotes.js';
 import { preview, type Preview } from './preview.js';
@@ -21,7 +24,8 @@ const button = (className: string, text: string, onClick: () => void): HTMLButto
   return el;
 };
 
-const RARITIES: readonly Rarity[] = ['common', 'rare', 'epic', 'legendary'];
+const tier = (rarity: Rarity) => TIERS.find((t) => t.id === rarity)!;
+const THEMES = [['all', 'All themes'], ['magic', 'Magic'], ['scrolls', 'Elder Scrolls'], ['hoops', 'Basketball'], ['usa', 'America'], ['original', 'Original']] as const;
 const price = (item: StoreItem): string => `${PRICE[item.rarity].toLocaleString('en-US')} ${CURRENCY}`;
 const soundOf = (item: StoreItem): string | null => (item.category === 'sound' ? item.id : item.category === 'emote' ? EMOTES.find((e) => e.id === item.id)!.sound : null);
 
@@ -30,12 +34,17 @@ export interface StoreOptions {
   onClose?: () => void;
 }
 
+const ITEMS_BY_ID = new Map(ITEMS.map((i) => [i.id, i]));
+
 /** Fills `root` with the store. Returns a function that stops it. */
 export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): () => void {
   let category: Category = 'border';
   let rarity: Rarity | 'all' = 'all';
   let show: 'all' | 'owned' | 'locked' = 'all';
   let chosen: StoreItem | null = null;
+  let theme: (typeof THEMES)[number][0] = 'all';
+  /** What is typed in each tab's search box. */
+  const queries: Partial<Record<Category, string>> = {};
   let closed = false;
 
   const page = make('div', 'st');
@@ -48,19 +57,57 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
   const detail = make('aside', 'st-detail');
   const main = make('div', 'st-main');
   const list = make('div', 'st-list');
-  list.append(filters, note, grid);
+  const search = make('input', 'st-search');
+  search.type = 'search';
+  search.addEventListener('input', () => {
+    queries[category] = search.value;
+    list.scrollTop = 0;
+    renderGrid();
+  });
+  const top = make('div', 'st-top');
+  top.append(search, filters);
+  list.append(top, note, grid);
   main.append(list, detail);
   if (onClose) head.append(button('st-btn', '← Back', () => close()));
-  head.append(make('h1', '', 'Store'), make('span', 'st-gap'), balance);
+  const picker = make('input');
+  picker.type = 'file';
+  picker.accept = 'image/*';
+  picker.hidden = true;
+  const cardBox = make('div', 'st-own');
+  const message = make('span', 'st-message');
+  picker.addEventListener('change', () => {
+    const file = picker.files?.[0];
+    picker.value = '';
+    if (file) usePreviewCard(file).then(() => (message.textContent = ''), (error: Error) => (message.textContent = error.message));
+  });
+  const renderCardBox = (): void => {
+    cardBox.replaceChildren(
+      button('st-btn', previewCard() ? 'Change preview card' : 'Preview on my card', () => picker.click()),
+      ...(previewCard() ? [button('st-btn', 'Remove', () => clearPreviewCard())] : []),
+      message,
+    );
+  };
+  renderCardBox();
+  head.append(make('h1', '', 'Store'), cardBox, picker, make('span', 'st-gap'), balance);
   page.append(head, tabs, main);
   root.append(page);
 
-  // Only the tiles on screen are drawn: fifty canvases at once would crawl.
+  // A tile gets its picture only while it is near the screen: hundreds of canvases at once would crawl.
   const tiles = new Map<Element, Preview>();
-  const visible = new Set<Element>();
   const watcher = new IntersectionObserver((entries) => {
-    for (const e of entries) e.isIntersecting ? visible.add(e.target) : visible.delete(e.target);
-  }, { root: list });
+    for (const e of entries) e.isIntersecting ? mount(e.target as HTMLElement) : unmount(e.target as HTMLElement);
+  }, { root: list, rootMargin: '200px' });
+  function mount(tile: HTMLElement): void {
+    if (tiles.has(tile)) return;
+    const view = preview(ITEMS_BY_ID.get(tile.dataset.item!)!);
+    tiles.set(tile, view);
+    tile.firstElementChild!.replaceWith(view.element);
+  }
+  function unmount(tile: HTMLElement): void {
+    if (!tiles.delete(tile)) return;
+    tile.firstElementChild!.replaceWith(placeholder());
+  }
+  const placeholder = (): HTMLElement => make('div', 'st-stage st-empty');
   let big: Preview | null = null;
 
   const state = (item: StoreItem): string => (isEquipped(item.id) ? 'Equipped' : owns(item.id) ? 'Owned' : price(item));
@@ -96,8 +143,23 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
       return group;
     };
     const slots = SLOTS[category];
+    const select = (options: readonly (readonly [string, string])[], value: string, set: (v: string) => void): HTMLSelectElement => {
+      const el = make('select', 'st-select');
+      el.append(...options.map(([v, text]) => new Option(text, v)));
+      el.value = value;
+      el.addEventListener('change', () => {
+        set(el.value);
+        list.scrollTop = 0;
+        renderGrid();
+      });
+      return el;
+    };
+    const label = CATEGORIES.find((c) => c.id === category)!.label.toLowerCase();
+    search.placeholder = `Search ${label}…`;
+    search.value = queries[category] ?? '';
     filters.replaceChildren(
-      pick<Rarity | 'all'>(rarity, ['all', ...RARITIES], (v) => (rarity = v)),
+      select([['all', 'All rarities'], ...TIERS.map((t) => [t.id, `${t.label} · ${t.price.toLocaleString('en-US')} · ${t.drop}%`] as const)], rarity, (v) => (rarity = v as Rarity | 'all')),
+      select(THEMES, theme, (v) => (theme = v as typeof theme)),
       pick(show, ['all', 'owned', 'locked'], (v) => (show = v)),
       make('span', 'st-count', slots > 1 ? `${equipped(category).length} of ${slots} equipped` : ''),
     );
@@ -107,8 +169,10 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
   function renderGrid(): void {
     watcher.disconnect();
     tiles.clear();
-    visible.clear();
-    const items = ITEMS.filter((i) => i.category === category && (rarity === 'all' || i.rarity === rarity) && (show === 'all' || owns(i.id) === (show === 'owned')));
+    const query = queries[category] ?? '';
+    const items = ITEMS.filter(
+      (i) => i.category === category && (rarity === 'all' || i.rarity === rarity) && (theme === 'all' || (i.flavour ?? 'original') === theme) && (show === 'all' || owns(i.id) === (show === 'owned')) && matches(i, query),
+    );
     grid.replaceChildren(
       ...items.map((item) => {
         const tile = button(`st-tile ${item.rarity}`, '', () => {
@@ -118,15 +182,12 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
           if (sound) playSound(sound);
         });
         tile.dataset.item = item.id;
-        const view = preview(item);
         const label = make('span', 'st-label');
-        label.append(make('b', '', item.name), make('em', '', state(item)));
-        tile.append(view.element, label);
-        if (view.replay) tile.addEventListener('mouseenter', view.replay);
-        if (view.frame) {
-          tiles.set(tile, view);
-          watcher.observe(tile);
-        }
+        label.append(make('b', '', item.name), make('small', '', tier(item.rarity).label), make('em', '', state(item)));
+        tile.style.setProperty('--tier', tier(item.rarity).color);
+        tile.append(placeholder(), label);
+        tile.addEventListener('mouseenter', () => tiles.get(tile)?.replay?.());
+        watcher.observe(tile);
         return tile;
       }),
     );
@@ -139,6 +200,13 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
       tile.querySelector('em')!.textContent = state(item);
       tile.classList.toggle('equipped', isEquipped(item.id));
     }
+  }
+
+  function badge(rarity: Rarity): HTMLElement {
+    const t = tier(rarity);
+    const el = make('span', `st-rarity ${rarity}`, `${t.label} · ${t.drop}% drop rate`);
+    el.style.setProperty('--tier', t.color);
+    return el;
   }
 
   function renderDetail(): void {
@@ -158,7 +226,7 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
     const sound = soundOf(item);
     if (sound) actions.append(button('st-btn', '▶ Hear it', () => playSound(sound)));
     if (big.replay) actions.append(button('st-btn', '▶ Replay', big.replay));
-    detail.replaceChildren(button('st-btn st-close', '✕', () => ((chosen = null), renderDetail())), big.element, make('h2', '', item.name), make('span', `st-rarity ${item.rarity}`, item.rarity), make('p', '', item.blurb), actions);
+    detail.replaceChildren(button('st-btn st-close', '✕', () => ((chosen = null), renderDetail())), big.element, make('h2', '', item.name), badge(item.rarity), make('p', '', item.blurb), actions);
   }
 
   function render(): void {
@@ -178,12 +246,18 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
     renderDetail();
   });
 
+  const uncard = onPreviewCard(() => {
+    renderCardBox();
+    renderGrid();
+    renderDetail();
+  });
+
   let last = performance.now();
   function tick(now: number): void {
     if (closed) return;
     const dt = Math.min(50, now - last);
     last = now;
-    for (const tile of visible) tiles.get(tile)?.frame?.(now, dt);
+    for (const view of tiles.values()) view.frame?.(now, dt);
     big?.frame?.(now, dt);
     requestAnimationFrame(tick);
   }
@@ -192,6 +266,7 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
     if (closed) return;
     closed = true;
     unwatch();
+    uncard();
     watcher.disconnect();
     page.remove();
     onClose?.();

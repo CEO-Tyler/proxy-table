@@ -5,6 +5,7 @@ import { FRAMES } from '../cosmetics/frames/index.js';
 import { GROUND } from '../cosmetics/ground/index.js';
 import type { AimEffect, FrameEffect, GroundEffect, Rect } from '../cosmetics/types.js';
 import { backUrl } from './apply.js';
+import { previewCard } from './card.js';
 import { BACKS } from './content/backs.js';
 import { EMOTES } from './content/emotes.js';
 import { SOUNDS } from './content/sounds.js';
@@ -44,7 +45,13 @@ function layer(stage: HTMLElement, width: number, height: number): () => CanvasR
 
 function sampleCard(stage: HTMLElement, rect: Rect): void {
   const card = node('st-card');
-  card.append(node('st-card-name', 'Your Card'), node('st-card-art'), node('st-card-pt', '3/3'));
+  const picture = previewCard();
+  if (picture) {
+    card.classList.add('own');
+    card.style.backgroundImage = `url("${picture}")`;
+  } else {
+    card.append(node('st-card-name', 'Your Card'), node('st-card-art'), node('st-card-pt', '3/3'));
+  }
   Object.assign(card.style, { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` });
   stage.append(card);
 }

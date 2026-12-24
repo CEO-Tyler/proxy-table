@@ -45,3 +45,8 @@ select.legendary { border-color: #ffb02e; }
 .peek.right { left: auto; right: 356px; }
 .peek.on { opacity: 1; visibility: visible; }
 button:disabled { opacity: 0.4; cursor: default; }
+select.generic { border-color: #8b93a7; }
+select.uncommon { border-color: #5fd07a; }
+select.super-epic { border-color: #ff4fc3; }
+select.super-legendary { border-color: #ff5136; }
+select.super-epic-legendary { border-color: #4dfff0; }

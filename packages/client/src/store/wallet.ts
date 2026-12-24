@@ -8,7 +8,7 @@ const KEY = 'store';
 /** How many of a kind can be equipped at once. */
 export const SLOTS: Record<Category, number> = { border: 1, aura: 1, play: 1, attack: 1, theme: 1, back: 1, emote: 8, sound: 8 };
 /** Everyone owns these from the start. */
-export const STARTERS: readonly string[] = ['emote-baller-laugh', 'emote-baller-cry', 'emote-baller-shock', 'emote-gob-rage', 'sound-buzzer', 'sound-swish'];
+export const STARTERS: readonly string[] = ['emote-buckets-benny', 'emote-brick-city', 'emote-good-game-gigi', 'emote-goblin-guide-gus', 'sound-buzzer', 'sound-swish'];
 
 interface Saved {
   coins: number;
@@ -24,6 +24,8 @@ function load(): Saved {
   for (const [category, ids] of Object.entries(raw.equipped ?? { emote: STARTERS.slice(0, 4), sound: STARTERS.slice(4) })) {
     equipped[category as Category] = strings(ids).filter((id) => itemById(id)?.category === category);
   }
+  // Emotes that were replaced must not leave the picker empty.
+  if (strings(raw.equipped?.emote).length && !equipped.emote?.length) equipped.emote = STARTERS.slice(0, 4);
   return { coins: typeof raw.coins === 'number' && Number.isFinite(raw.coins) ? Math.max(0, raw.coins) : 0, owned: strings(raw.owned), equipped };
 }
 

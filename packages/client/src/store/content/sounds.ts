@@ -1,5 +1,7 @@
 // The soundboard. Every sound is synthesised when played: no files, nothing borrowed.
+import { retier } from '../../cosmetics/rarity.js';
 import type { Rarity } from '../types.js';
+import { PACK_SOUNDS } from './soundPack.js';
 
 export interface Sound {
   id: string;
@@ -24,7 +26,7 @@ function sound(id: string, name: string, icon: string, rarity: Rarity, blurb: st
   return { id: `sound-${id}`, name, icon, rarity, blurb, play };
 }
 
-export const SOUNDS: readonly Sound[] = [
+const BASE: readonly Sound[] = [
   sound('airhorn', 'Air Horn', '📢', 'epic', 'BWA BWA BWAAA.', (s) => [[0, 0.16], [0.2, 0.16], [0.4, 0.7]].forEach(([at, long]) => [440, 554, 660].forEach((f) => s.tone(f, f * 0.97, at!, long!, 'sawtooth', 0.14)))),
   sound('buzzer', 'Shot Clock', '🚨', 'common', 'Violation.', (s) => { s.tone(150, 150, 0, 0.9, 'square', 0.3); s.tone(157, 157, 0, 0.9, 'sawtooth', 0.3); }),
   sound('swish', 'Swish', '🏀', 'common', 'Nothing but net.', (s) => s.noise(0, 0.35, 7000, 1800, 0.5, 'bandpass')),
@@ -56,6 +58,8 @@ export const SOUNDS: readonly Sound[] = [
   sound('squeak', 'Sneaker Squeak', '👟', 'common', 'Hard cut.', (s) => [0, 0.17].forEach((at) => s.tone(2100, 3200, at, 0.09, 'sawtooth', 0.14))),
   sound('mic-drop', 'Mic Drop', '🎤', 'legendary', 'Nothing left to say.', (s) => { s.tone(2400, 2400, 0, 0.25, 'sine', 0.12); s.tone(110, 40, 0.3, 0.3, 'sine', 0.8); s.noise(0.3, 0.15, 1200, 100, 0.6); s.tone(100, 45, 0.62, 0.2, 'sine', 0.35); }),
 ];
+
+export const SOUNDS: readonly Sound[] = [...retier(BASE), ...PACK_SOUNDS];
 
 /** The voices the emotes make; not sold on their own. */
 export const VOICES: Record<string, (s: Synth) => void> = {

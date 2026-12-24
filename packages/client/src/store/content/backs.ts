@@ -1,15 +1,10 @@
 // The card backs: a pattern, a frame and an emblem, drawn as SVG.
+import { retier } from '../../cosmetics/rarity.js';
 import type { Rarity } from '../types.js';
+import { PATTERNS, type CardBack } from './backKit.js';
+import { PACK_BACKS } from './backPack.js';
 
-export interface CardBack {
-  id: string;
-  name: string;
-  rarity: Rarity;
-  blurb: string;
-  /** The edge colour, for the card's border. */
-  edge: string;
-  svg: string;
-}
+export type { CardBack };
 
 const W = 200;
 const H = 280;
@@ -28,36 +23,6 @@ const star = (x: number, y: number, outer: number, inner: number, points: number
     fill,
     extra,
   );
-
-type Pattern = (color: string) => string;
-
-const PATTERNS = {
-  diagonal: (c) => each(30, (i) => path(`M${i * 22 - 280} 280 l280 -280`, c, 8)),
-  diamonds: (c) => each(9, (y) => each(7, (x) => poly([x * 34 + (y % 2) * 17, y * 34, x * 34 + 17 + (y % 2) * 17, y * 34 + 17, x * 34 + (y % 2) * 17, y * 34 + 34, x * 34 - 17 + (y % 2) * 17, y * 34 + 17], c))),
-  rays: (c) => each(16, (i) => {
-    const a = (i / 16) * Math.PI * 2;
-    return poly([100, 140, +(100 + Math.cos(a) * 260).toFixed(0), +(140 + Math.sin(a) * 260).toFixed(0), +(100 + Math.cos(a + 0.2) * 260).toFixed(0), +(140 + Math.sin(a + 0.2) * 260).toFixed(0)], c);
-  }),
-  rings: (c) => each(9, (i) => circle(100, 140, 20 + i * 22, 'none', `stroke="${c}" stroke-width="8"`)),
-  scales: (c) => each(16, (y) => each(7, (x) => path(`M${x * 34 - 17 + (y % 2) * 17} ${y * 19} a17 17 0 0 0 34 0`, c, 4))),
-  dots: (c) => each(14, (y) => each(10, (x) => circle(x * 22 + (y % 2) * 11, y * 22, 5, c))),
-  chevrons: (c) => each(11, (i) => path(`M0 ${i * 30} l100 40 l100 -40`, c, 9)),
-  grid: (c) => each(11, (i) => path(`M${i * 20} 0 V280`, c, 2)) + each(15, (i) => path(`M0 ${i * 20} H200`, c, 2)),
-  hexes: (c) => each(9, (y) => each(6, (x) => {
-    const cx = x * 40 + (y % 2) * 20;
-    const cy = y * 35;
-    return path(`M${cx} ${cy - 22} l19 11 v22 l-19 11 l-19 -11 v-22z`, c, 3);
-  })),
-  waves: (c) => each(14, (i) => path(`M-10 ${i * 22} q27 -20 55 0 t55 0 t55 0 t55 0`, c, 6)),
-  sparkles: (c) => each(46, (i) => star((i * 71) % 200, (i * 113) % 280, 3 + (i % 5) * 1.6, 1, 4, c)),
-  checks: (c) => each(14, (y) => each(10, (x) => ((x + y) % 2 ? `<rect x="${x * 20}" y="${y * 20}" width="20" height="20" fill="${c}"/>` : ''))),
-  court: (c) => each(10, (i) => `<rect x="${i * 20}" width="10" height="280" fill="${c}"/>`) + circle(100, 140, 66, 'none', `stroke="${c}" stroke-width="5"`) + path('M0 140 H200 M40 0 a60 60 0 0 0 120 0 M40 280 a60 60 0 0 1 120 0', c, 5),
-  burst: (c) => each(24, (i) => {
-    const a = (i / 24) * Math.PI * 2;
-    return path(`M${(100 + Math.cos(a) * 62).toFixed(0)} ${(140 + Math.sin(a) * 62).toFixed(0)} L${(100 + Math.cos(a) * (110 + (i % 3) * 40)).toFixed(0)} ${(140 + Math.sin(a) * (110 + (i % 3) * 40)).toFixed(0)}`, c, 5);
-  }),
-  none: () => '',
-} satisfies Record<string, Pattern>;
 
 /** Emblems are drawn round (0, 0) in a box about 100 across; `a` is the bright colour, `b` the dark. */
 type Emblem = (a: string, b: string) => string;
@@ -101,7 +66,7 @@ function back(name: string, rarity: Rarity, blurb: string, pattern: keyof typeof
   return { id: `back-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, name, rarity, blurb, edge: bright, svg };
 }
 
-export const BACKS: readonly CardBack[] = [
+const BASE: readonly CardBack[] = [
   back('Game Ball', 'common', 'Leather on hardwood.', 'court', 'ball', '#3a2210', '#c98a45', '#ff9a3c'),
   back('Nothing But Net', 'rare', 'Swish.', 'grid', 'hoop', '#10203a', '#4a74b8', '#f2f6ff'),
   back('Dynasty', 'legendary', 'Five rings and counting.', 'rays', 'crown', '#2a0f45', '#7a3fb0', '#ffd24a'),
@@ -153,3 +118,5 @@ export const BACKS: readonly CardBack[] = [
   back('Love of the Game', 'epic', 'All heart.', 'court', 'heart', '#2a1408', '#c98a45', '#ff4d5e'),
   back('Founders Edition', 'legendary', 'You were here first.', 'burst', 'mark', '#0c0c10', '#c9a227', '#ffe48a'),
 ];
+
+export const BACKS: readonly CardBack[] = [...retier(BASE), ...PACK_BACKS];

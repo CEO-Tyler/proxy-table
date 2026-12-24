@@ -3,7 +3,8 @@
 // the card or the two ends of a line are.
 
 export type CosmeticKind = 'ground' | 'aim' | 'frame' | 'aura';
-export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
+import type { Rarity } from './rarity.js';
+export type { Rarity };
 
 export interface CosmeticInfo {
   /** Stable, kebab-case, prefixed by kind: `ground-…`, `aim-…`, `frame-…`. It will be saved as owned. */

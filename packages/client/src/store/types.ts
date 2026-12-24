@@ -11,4 +11,6 @@ export interface StoreItem {
   name: string;
   rarity: Rarity;
   blurb: string;
+  /** The theme of the second set; absent on the original items. */
+  flavour?: string;
 }

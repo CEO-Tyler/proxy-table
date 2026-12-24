@@ -3,6 +3,8 @@ import { AIM } from '../cosmetics/aim/index.js';
 import { AURAS } from '../cosmetics/auras/index.js';
 import { FRAMES } from '../cosmetics/frames/index.js';
 import { GROUND } from '../cosmetics/ground/index.js';
+import { FLAVOURS } from '../cosmetics/packs/themes.js';
+import { TIERS } from '../cosmetics/rarity.js';
 import { BACKS } from './content/backs.js';
 import { EMOTES } from './content/emotes.js';
 import { SOUNDS } from './content/sounds.js';
@@ -11,7 +13,7 @@ import type { Category, Rarity, StoreItem } from './types.js';
 
 export const CURRENCY = 'Coins';
 
-export const PRICE: Record<Rarity, number> = { common: 200, rare: 500, epic: 1200, legendary: 2500 };
+export const PRICE = Object.fromEntries(TIERS.map((t) => [t.id, t.price])) as Record<Rarity, number>;
 
 export const CATEGORIES: readonly { id: Category; label: string; note: string }[] = [
   { id: 'border', label: 'Borders', note: 'Worn round a card. Try them in the card playground; they are not shown in real matches yet.' },
@@ -24,18 +26,23 @@ export const CATEGORIES: readonly { id: Category; label: string; note: string }[
   { id: 'back', label: 'Card backs', note: 'Equip one and face-down cards and decks use it on your screen.' },
 ];
 
-const tag = (category: Category, list: readonly { id: string; name: string; rarity: Rarity; blurb: string }[]): StoreItem[] =>
-  list.map(({ id, name, rarity, blurb }) => ({ id, category, name, rarity, blurb }));
+const tag = (category: Category, list: readonly { id: string; name: string; rarity: Rarity; blurb: string; flavour?: string }[], added: number): StoreItem[] =>
+  // The last `added` of each list are the second set, a quarter per theme (the generators alternate or group them).
+  list.map(({ id, name, rarity, blurb, flavour }, i) => {
+    const n = i - (list.length - added);
+    const theme = flavour ?? (n < 0 ? undefined : FLAVOURS[category === 'theme' || category === 'sound' ? Math.floor(n / (added / 4)) : n % 4]);
+    return theme ? { id, category, name, rarity, blurb, flavour: theme } : { id, category, name, rarity, blurb };
+  });
 
 export const ITEMS: readonly StoreItem[] = [
-  ...tag('border', FRAMES),
-  ...tag('aura', AURAS),
-  ...tag('play', GROUND),
-  ...tag('attack', AIM),
-  ...tag('emote', EMOTES),
-  ...tag('sound', SOUNDS),
-  ...tag('theme', THEMES),
-  ...tag('back', BACKS),
+  ...tag('border', FRAMES, 300),
+  ...tag('aura', AURAS, 150),
+  ...tag('play', GROUND, 200),
+  ...tag('attack', AIM, 300),
+  ...tag('emote', EMOTES, 50),
+  ...tag('sound', SOUNDS, 200),
+  ...tag('theme', THEMES, 100),
+  ...tag('back', BACKS, 100),
 ];
 
 export const itemById = (id: string): StoreItem | undefined => ITEMS.find((i) => i.id === id);

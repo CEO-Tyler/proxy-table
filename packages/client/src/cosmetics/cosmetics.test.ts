@@ -12,13 +12,13 @@ const DT = 16;
 
 describe('the set of cosmetics', () => {
   it('has the full store set, each with its own id and name', () => {
-    for (const [prefix, list, size] of [['ground-', GROUND, 25], ['aim-', AIM, 25], ['frame-', FRAMES, 50]] as const) {
+    for (const [prefix, list, size] of [['ground-', GROUND, 225], ['aim-', AIM, 325], ['frame-', FRAMES, 350], ['aura-', AURAS, 175]] as const) {
       expect(list).toHaveLength(size);
       expect(list.every((c: Cosmetic) => c.id.startsWith(prefix) && c.name !== '' && c.blurb !== '')).toBe(true);
     }
-    const all = [...GROUND, ...AIM, ...FRAMES];
-    expect(new Set(all.map((c) => c.id)).size).toBe(100);
-    expect(new Set(all.map((c) => c.name)).size).toBe(100);
+    const all = [...GROUND, ...AIM, ...FRAMES, ...AURAS];
+    expect(new Set(all.map((c) => c.id)).size).toBe(1075);
+    expect(new Set(all.map((c) => c.name)).size).toBe(1075);
   });
 
   it.each(GROUND)('$id draws, stays finite and ends by itself', (item) => {

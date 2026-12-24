@@ -19,3 +19,8 @@ figcaption em { font-style: normal; font-size: 12px; text-transform: uppercase; 
 .rare em { color: #6db3ff; }
 .epic em { color: #c58bff; }
 .legendary em { color: #ffbe4d; }
+.generic em { color: #8b93a7; }
+.uncommon em { color: #5fd07a; }
+.super-epic em { color: #ff4fc3; }
+.super-legendary em { color: #ff5136; }
+.super-epic-legendary em { color: #4dfff0; }

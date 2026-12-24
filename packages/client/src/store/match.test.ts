@@ -3,7 +3,7 @@ import { added, matchLine } from './match.js';
 
 describe('emotes and sounds in chat', () => {
   it('reads a line that is only an emote or a sound', () => {
-    expect(matchLine('Dan: :emote-gob-rage:')).toEqual({ who: 'Dan', kind: 'emote', id: 'emote-gob-rage' });
+    expect(matchLine('Dan: :emote-goblin-guide-gus:')).toEqual({ who: 'Dan', kind: 'emote', id: 'emote-goblin-guide-gus' });
     expect(matchLine('Dan: :sound-airhorn:')).toEqual({ who: 'Dan', kind: 'sound', id: 'sound-airhorn' });
   });
 

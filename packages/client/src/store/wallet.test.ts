@@ -9,13 +9,13 @@ beforeEach(() => resetWallet());
 describe('the catalog', () => {
   it('has the numbers asked for, each with its own id', () => {
     const count = (category: string) => ITEMS.filter((i) => i.category === category).length;
-    expect(count('border')).toBe(50);
-    expect(count('play') + count('attack')).toBe(50);
+    expect(count('border')).toBe(350);
+    expect(count('play') + count('attack')).toBe(550);
     expect(count('emote')).toBe(50);
-    expect(count('theme')).toBe(50);
-    expect(count('back')).toBe(50);
-    expect(count('aura')).toBe(25);
-    expect(count('sound')).toBe(30);
+    expect(count('theme')).toBe(150);
+    expect(count('back')).toBe(150);
+    expect(count('aura')).toBe(175);
+    expect(count('sound')).toBe(230);
     expect(new Set(ITEMS.map((i) => i.id)).size).toBe(ITEMS.length);
     expect(CATEGORIES.map((c) => c.id).every((c) => count(c) > 0)).toBe(true);
   });
@@ -26,7 +26,7 @@ describe('the catalog', () => {
       expect(new Set(names).size).toBe(names.length);
     }
     expect(EMOTES.every((e) => e.sound.startsWith('voice-'))).toBe(true);
-    expect(SOUNDS.length).toBe(30);
+    expect(SOUNDS.length).toBe(230);
   });
 
   it('starts everyone with the starters', () => {
