@@ -2,7 +2,7 @@
 // screen), uses no images or libraries, and knows nothing about the game: the table tells it where
 // the card or the two ends of a line are.
 
-export type CosmeticKind = 'ground' | 'aim' | 'frame';
+export type CosmeticKind = 'ground' | 'aim' | 'frame' | 'aura';
 export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
 
 export interface CosmeticInfo {
@@ -79,4 +79,10 @@ export interface FrameCosmetic extends CosmeticInfo {
   create(card: Rect): FrameEffect;
 }
 
-export type Cosmetic = GroundCosmetic | AimCosmetic | FrameCosmetic;
+/** A frame-like effect that lives only under the card, so it can be worn with a border. */
+export interface AuraCosmetic extends CosmeticInfo {
+  kind: 'aura';
+  create(card: Rect): FrameEffect;
+}
+
+export type Cosmetic = GroundCosmetic | AimCosmetic | FrameCosmetic | AuraCosmetic;

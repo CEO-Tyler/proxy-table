@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fakeCanvas } from '../testing/fakeCanvas.js';
 import { AIM } from './aim/index.js';
+import { AURAS } from './auras/index.js';
 import { FRAMES } from './frames/index.js';
 import { GROUND } from './ground/index.js';
 import { AIM_STRIKE_MAX_MS, GROUND_MAX_MS, type Cosmetic } from './types.js';
@@ -48,7 +49,7 @@ describe('the set of cosmetics', () => {
     }
   });
 
-  it.each(FRAMES)('$id keeps drawing at every card size', (item) => {
+  it.each([...FRAMES, ...AURAS])('$id keeps drawing at every card size', (item) => {
     for (const w of SIZES) {
       const under = fakeCanvas();
       const over = fakeCanvas();
