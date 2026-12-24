@@ -1,6 +1,6 @@
 // Everything one game holds, and the small reads every part of it uses. The Game class (game.ts)
 // keeps one of these; the modules beside this file are functions that take it first.
-import type { AnyServerMsg, CardRef, GameSettings, TurnInfo, Zone } from '@proxytable/shared';
+import type { AnyServerMsg, CardRef, GameSettings, Look, TurnInfo, Zone } from '@proxytable/shared';
 import { settingsFor, type ChosenSettings } from '../settings.js';
 import type { RulesHost } from './rulesApi.js';
 
@@ -16,10 +16,12 @@ export interface CardState {
   pos?: { x: number; y: number };
   token: boolean;
   commander: boolean;
+  /** What the card wears; sent only as view.ts says. */
+  look?: Look;
 }
 
 export interface PlayerState {
-  deck: { cards: CardRef[]; commanders: CardRef[] } | null;
+  deck: { cards: CardRef[]; commanders: CardRef[]; looks?: Record<string, Look> } | null;
   life: number;
   counters: Record<string, number>;
   zones: Record<Zone, CardState[]>;

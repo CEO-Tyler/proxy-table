@@ -3,6 +3,7 @@
 // Pure. The room's own `state` message brings the names, connections, settings and the log; the
 // SeatView brings everything about the game. Rules-only details (P/T, damage, the stack, prompts)
 // are read straight from the SeatView by the rules features.
+import type { Look } from '@proxytable/shared';
 import type { CardRef, CardView, Phase, PlayerSummary, PlayerView } from '@proxytable/shared';
 import { parsePT, parseTypeLine } from '@proxytable/rules';
 import type { ObjectRulesView, ObjectView, SeatView, Step, TokenPrint } from '@proxytable/rules';
@@ -44,6 +45,8 @@ export interface AdaptOptions {
   tax?: ReadonlyMap<string, number>;
   /** The seat each commander card key belongs to, remembered across views (CR 903.10a damage). */
   commanderSeats?: ReadonlyMap<string, number>;
+  /** What cards wear, by object id (the server sends it beside the view). */
+  looks?: Record<string, Look> | undefined;
 }
 
 /** The manual table's card for an engine object. A card the viewer may not know is face down with no ref. */
@@ -66,6 +69,7 @@ export function cardOf(obj: ObjectView, opts: AdaptOptions = {}): CardView {
     counters,
     token: obj.kind === 'token' || obj.rules?.token === true,
     commander: obj.rules?.commander === true,
+    ...(opts.looks?.[obj.id] ? { look: opts.looks[obj.id]! } : {}),
   };
 }
 

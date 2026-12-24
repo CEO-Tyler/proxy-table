@@ -1,0 +1,237 @@
+// What a card wears, drawn on the card: the border and aura for as long as it is there, its entrance
+// when it arrives and its attack across the window. This is the one place an item id becomes an
+// effect.
+import { getPref, onPref, setPref } from '../prefs.js';
+import { motionLevel } from '../ui/motion.js';
+import type { Look } from '@proxytable/shared';
+import { AIM } from './aim/index.js';
+import { AURAS } from './auras/index.js';
+import { FRAMES } from './frames/index.js';
+import { GROUND } from './ground/index.js';
+import { FRAME_BLEED, type FrameEffect, type Rect } from './types.js';
+import './worn.css';
+
+const PREF = 'cardEffects';
+export const effectsOn = (): boolean => getPref(PREF, true);
+export const setEffectsOn = (on: boolean): void => setPref(PREF, on ? undefined : false);
+const moving = (): boolean => motionLevel() === 'full';
+
+/** How far into its life an effect is drawn when it is to stand still. */
+const STILL_AT = 900;
+/** How long an attack's line is aimed before it strikes. */
+const AIM_MS = 700;
+const AIM_MAX_MS = 4000;
+
+interface Worn {
+  look: Look;
+  still: boolean;
+  /** Has been on the screen; once it leaves, it is forgotten. */
+  shown: boolean;
+  /** The card size the effects were made for; '' before they are made. */
+  size: string;
+  t: number;
+  canvases: HTMLCanvasElement[];
+  running: { effect: FrameEffect; under: CanvasRenderingContext2D; over: CanvasRenderingContext2D }[];
+}
+
+const worn = new Map<HTMLElement, Worn>();
+/** Short effects in progress; each returns false when it is done. */
+const passing = new Set<(dt: number) => boolean>();
+let ticking = false;
+let last = 0;
+
+function canvas(width: number, height: number, className: string): [HTMLCanvasElement, CanvasRenderingContext2D] | null {
+  const el = document.createElement('canvas');
+  const scale = Math.min(2, window.devicePixelRatio || 1);
+  el.width = width * scale;
+  el.height = height * scale;
+  el.className = className;
+  const ctx = el.getContext('2d');
+  if (!ctx) return null;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  return [el, ctx];
+}
+
+const clear = (ctx: CanvasRenderingContext2D): void => {
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  ctx.restore();
+};
+
+/** A pair of canvases under and over `el`, reaching `bleed` card widths past it. */
+function layers(el: HTMLElement, bleed: number) {
+  const w = el.clientWidth;
+  const h = el.clientHeight;
+  const pad = w * bleed;
+  const made = (['under', 'over'] as const).map((side) => canvas(w + 2 * pad, h + 2 * pad, `worn-canvas worn-${side}`));
+  if (made.some((m) => !m)) return null;
+  const [[under, underCtx], [over, overCtx]] = made as [[HTMLCanvasElement, CanvasRenderingContext2D], [HTMLCanvasElement, CanvasRenderingContext2D]];
+  for (const c of [under, over]) Object.assign(c.style, { left: `${-pad}px`, top: `${-pad}px`, width: `${w + 2 * pad}px`, height: `${h + 2 * pad}px` });
+  el.classList.add('worn-card');
+  el.append(under, over);
+  return { canvases: [under, over], under: underCtx, over: overCtx, rect: { x: pad, y: pad, width: w, height: h } satisfies Rect };
+}
+
+function unmake(entry: Worn): void {
+  for (const c of entry.canvases) c.remove();
+  entry.canvases = [];
+  entry.running = [];
+  entry.size = '';
+}
+
+function make(el: HTMLElement, entry: Worn): void {
+  unmake(entry);
+  entry.size = `${el.clientWidth}x${el.clientHeight}`;
+  entry.t = 0;
+  // The aura first, so the border is drawn over it.
+  for (const item of [AURAS.find((a) => a.id === entry.look.aura), FRAMES.find((f) => f.id === entry.look.border)]) {
+    if (!item) continue;
+    const made = layers(el, FRAME_BLEED);
+    if (!made) return;
+    entry.canvases.push(...made.canvases);
+    entry.running.push({ effect: item.create(made.rect), under: made.under, over: made.over });
+  }
+}
+
+function paint(entry: Worn, dt: number): void {
+  entry.t += dt;
+  for (const { effect, under, over } of entry.running) {
+    clear(under);
+    clear(over);
+    effect.draw(under, over, entry.t, dt);
+  }
+}
+
+const onScreen = (el: HTMLElement): boolean => {
+  const r = el.getBoundingClientRect();
+  return r.bottom > -100 && r.right > -100 && r.top < window.innerHeight + 100 && r.left < window.innerWidth + 100;
+};
+
+function tick(now: number): void {
+  const dt = Math.max(0, Math.min(50, now - last));
+  last = now;
+  let busy = false;
+  for (const [el, entry] of worn) {
+    if (!el.isConnected) {
+      // A tile is dressed before it is put on the screen; one that has left it is dropped.
+      if (entry.shown) worn.delete(el);
+      else busy = true;
+      continue;
+    }
+    entry.shown = true;
+    const resized = el.clientWidth > 0 && entry.size !== `${el.clientWidth}x${el.clientHeight}`;
+    if (resized) {
+      make(el, entry);
+      if (entry.still) paint(entry, STILL_AT);
+    }
+    if (entry.still) busy ||= entry.size === '';
+    else {
+      busy = true;
+      if (entry.size && onScreen(el)) paint(entry, dt);
+    }
+  }
+  for (const run of passing) if (!run(dt)) passing.delete(run);
+  if (busy || passing.size) requestAnimationFrame(tick);
+  else ticking = false;
+}
+
+function wake(): void {
+  if (ticking || typeof requestAnimationFrame !== 'function') return;
+  ticking = true;
+  last = performance.now();
+  requestAnimationFrame(tick);
+}
+
+/** Puts a card's border and aura on its element, or takes them off; calling again with the same costs nothing. */
+export function dress(el: HTMLElement, look: Look | undefined, { still = false }: { still?: boolean } = {}): void {
+  const wears = effectsOn() && !!(look?.border || look?.aura);
+  const before = worn.get(el);
+  if (!wears) {
+    if (before) {
+      unmake(before);
+      worn.delete(el);
+    }
+    return;
+  }
+  const flat = still || !moving();
+  if (before && before.still === flat && before.look.border === look!.border && before.look.aura === look!.aura) return wake();
+  if (before) unmake(before);
+  worn.set(el, { look: look!, still: flat, shown: before?.shown ?? false, size: '', t: 0, canvases: [], running: [] });
+  wake();
+}
+
+/**
+ * Plays a card's entrance round it, once it has a size. It is drawn over the window rather than
+ * inside the card, so it never makes the battlefield scroll.
+ */
+export function playEntrance(el: HTMLElement, id: string | undefined): void {
+  const item = GROUND.find((g) => g.id === id);
+  if (!item || !effectsOn() || !moving() || typeof requestAnimationFrame !== 'function') return;
+  requestAnimationFrame(() => {
+    if (!el.isConnected || !el.clientWidth) return;
+    const under = canvas(window.innerWidth, window.innerHeight, 'worn-aim');
+    const over = canvas(window.innerWidth, window.innerHeight, 'worn-aim');
+    if (!under || !over) return;
+    const box = el.getBoundingClientRect();
+    const rect: Rect = { x: box.x, y: box.y, width: box.width, height: box.height };
+    const effect = item.create(rect);
+    document.body.append(under[0], over[0]);
+    let t = 0;
+    passing.add((dt) => {
+      t += dt;
+      clear(under[1]);
+      clear(over[1]);
+      const going = el.isConnected && effect.draw(under[1], over[1], t, dt);
+      // What belongs under the card is cut away where the card is, so its face stays clear.
+      under[1].clearRect(rect.x, rect.y, rect.width, rect.height);
+      if (going) return true;
+      under[0].remove();
+      over[0].remove();
+      return false;
+    });
+    wake();
+  });
+}
+
+const centre = (el: Element) => {
+  const r = el.getBoundingClientRect();
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+};
+
+/** Draws a card's attack from it to its target: the line, then the hit. */
+export function playAttack(from: Element, to: Element, id: string | undefined): void {
+  const item = AIM.find((a) => a.id === id);
+  if (!item || !effectsOn() || !moving()) return;
+  const made = canvas(window.innerWidth, window.innerHeight, 'worn-aim');
+  if (!made) return;
+  const [el, ctx] = made;
+  // Where they are now: the elements may be redrawn while it plays.
+  const a = centre(from);
+  const b = centre(to);
+  const effect = item.create(() => a, () => b);
+  document.body.append(el);
+  let t = 0;
+  let released = false;
+  passing.add((dt) => {
+    t += dt;
+    if (!released && t > AIM_MS) {
+      released = true;
+      effect.release();
+    }
+    clear(ctx);
+    if (t < AIM_MAX_MS && effect.draw(ctx, t, dt)) return true;
+    el.remove();
+    return false;
+  });
+  wake();
+}
+
+// Turning the effects off takes them off what is on the screen at once.
+onPref(PREF, () => {
+  if (effectsOn()) return;
+  for (const [el, entry] of worn) {
+    unmake(entry);
+    worn.delete(el);
+  }
+});

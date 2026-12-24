@@ -7,6 +7,7 @@ import { createSeatStore } from './net/seatStore.js';
 import { openDeckEditor } from './ui/deckEditor/index.js';
 import { startCosmetics } from './store/apply.js';
 import { openStore } from './store/store.js';
+import { openInventory } from './store/inventory.js';
 import { openHub } from './progress/hub.js';
 import { STARTERS, hasStoreKey, itemEntry } from '@proxytable/shared';
 import { browserBacking, onProfile, openProfile, payGame, profile, profileState, useDeck, type ProfileBacking } from './progress/profile.js';
@@ -58,7 +59,7 @@ function storeOpener(): (show?: 'all' | 'owned') => void {
 }
 
 /** The main menu's card (level, XP, Pizza Rolls, inventory), the Store Key and the post-game tally. */
-function progression(openShop: (show: 'owned') => void) {
+function progression(openShop: () => void, openDeckEditor: () => void) {
   return {
     storeLocked: () => !hasStoreKey(profile()),
     deck: useDeck,
@@ -84,7 +85,11 @@ function progression(openShop: (show: 'owned') => void) {
       card.append(
         xpBar(),
         purse,
-        button('ptl-btn', 'Inventory', () => openShop('owned')),
+        button('ptl-btn', 'Inventory', () => {
+          const layer = make('div', 'store-layer');
+          document.body.append(layer);
+          openInventory(layer, { onClose: () => layer.remove(), onShop: openShop, onDeckEditor: openDeckEditor });
+        }),
         button('ptl-btn', 'XP & Challenges', () => {
           const layer = make('div', 'store-layer');
           document.body.append(layer);
@@ -128,7 +133,8 @@ export async function startApp(root: HTMLElement): Promise<void> {
     const { fixtureServices } = await import('./demo/fixtures.js');
     const services = fixtureServices(root);
     const shop = storeOpener();
-    enterLobby({ ...services, onDeckEditor: deckEditorOpener(services.index), onStore: shop, progression: progression(shop) });
+    const editor = deckEditorOpener(services.index);
+    enterLobby({ ...services, onDeckEditor: editor, onStore: shop, progression: progression(shop, editor) });
     return;
   }
   const shop = storeOpener();
@@ -140,7 +146,8 @@ export async function startApp(root: HTMLElement): Promise<void> {
     const index = await desktop.prepareLibrary(root, { rejoining });
     const hosting = await import('./desktop/hostCard.js');
     // While this computer hosts, its own server comes first; otherwise the group's hosts in their order.
-    const lobby = enterLobby({ root, index, overrides, onDeckEditor: deckEditorOpener(index), onStore: shop, progression: progression(shop), hosts: () => [...hosting.ownServer(), ...desktop.savedHosts()], homeExtra: desktop.libraryRow });
+    const editor = deckEditorOpener(index);
+    const lobby = enterLobby({ root, index, overrides, onDeckEditor: editor, onStore: shop, progression: progression(shop, editor), hosts: () => [...hosting.ownServer(), ...desktop.savedHosts()], homeExtra: desktop.libraryRow });
     let hostingNow = false;
     const host = hosting.theHosting(desktop.savedHosts);
     host.onChange(() => {
@@ -151,7 +158,8 @@ export async function startApp(root: HTMLElement): Promise<void> {
     return;
   }
   const index = await loadFromFolder(root, { rejoining });
-  enterLobby({ root, index, overrides, onDeckEditor: deckEditorOpener(index), onStore: shop, progression: progression(shop) });
+  const editor = deckEditorOpener(index);
+  enterLobby({ root, index, overrides, onDeckEditor: editor, onStore: shop, progression: progression(shop, editor) });
 }
 
 const root = document.getElementById('app');

@@ -13,7 +13,8 @@ export function viewFor(g: GameState, seat: number): PlayerView {
   const players: PlayerSummary[] = g.seats.map((info, i) => {
     const p = g.table.players[i]!;
     const zones = {} as Record<PublicZone, CardView[]>;
-    for (const z of PUBLIC_ZONES) zones[z] = p.zones[z].map((c) => cardView(c, seat));
+    // What a card wears is for everyone once it is on the battlefield; before that, for its owner.
+    for (const z of PUBLIC_ZONES) zones[z] = p.zones[z].map((c) => cardView(c, seat, z === 'battlefield' || (z === 'command' && c.owner === seat)));
     return {
       seat: i,
       name: info.name,
@@ -35,7 +36,7 @@ export function viewFor(g: GameState, seat: number): PlayerView {
     started: g.table.started,
     turn: g.table.turn ? { ...g.table.turn } : null,
     players,
-    hand: own ? own.zones.hand.map((c) => cardView(c, seat)) : [],
+    hand: own ? own.zones.hand.map((c) => cardView(c, seat, true)) : [],
     looking: own ? own.zones.library.filter((c) => own.looking.includes(c.iid)).map((c) => cardView(c, seat)) : [],
     // In the order they were revealed, wherever each card is now: the order must not show a draw.
     revealed: g.table.players.flatMap((p, owner) => {
@@ -50,7 +51,7 @@ export function viewFor(g: GameState, seat: number): PlayerView {
   };
 }
 
-function cardView(card: CardState, viewer: number): CardView {
+function cardView(card: CardState, viewer: number, worn = false): CardView {
   const hidden = card.faceDown && card.owner !== viewer;
   const counters = { ...card.counters };
   if (hidden) delete counters.tax;
@@ -66,6 +67,7 @@ function cardView(card: CardState, viewer: number): CardView {
   };
   if (card.pos) view.pos = { ...card.pos };
   if (card.front && !hidden) view.transformed = true;
+  if (worn && card.look && !hidden) view.look = { ...card.look };
   return view;
 }
 

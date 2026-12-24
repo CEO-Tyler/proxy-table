@@ -24,7 +24,17 @@ export const CATEGORY_IDS = ['border', 'aura', 'play', 'attack', 'emote', 'sound
 export type Category = (typeof CATEGORY_IDS)[number];
 
 /** How many of a kind can be equipped at once. */
-export const SLOTS: Record<Category, number> = { border: 1, aura: 1, play: 1, attack: 1, theme: 1, back: 1, emote: 8, sound: 8 };
+export const SLOTS: Record<Category, number> = { border: 1, aura: 1, play: 1, attack: 1, theme: 1, back: 1, emote: 6, sound: 6 };
+/** The kinds a card wears. They are owned in copies and put on a card, not equipped. */
+export const CARD_KINDS = ['border', 'aura', 'play', 'attack'] as const;
+export type LookKind = (typeof CARD_KINDS)[number];
+/** What one card wears: item ids. */
+export type Look = Partial<Record<LookKind, string>>;
+/** The kinds with a wheel of numbered positions; '' in the list is an empty one. */
+export const WHEEL_KINDS = ['emote', 'sound'] as const;
+export type WheelKind = (typeof WHEEL_KINDS)[number];
+export const isCardKind = (c: Category): c is LookKind => (CARD_KINDS as readonly string[]).includes(c);
+export const isWheelKind = (c: Category): c is WheelKind => (WHEEL_KINDS as readonly string[]).includes(c);
 /** Everyone owns these from the start. */
 export const STARTERS: readonly string[] = ['emote-buckets-benny', 'emote-brick-city', 'emote-good-game-gigi', 'emote-goblin-guide-gus', 'sound-buzzer', 'sound-swish'];
 

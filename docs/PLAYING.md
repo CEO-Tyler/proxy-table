@@ -304,6 +304,27 @@ there. The main screen shows your level and Pizza Rolls, and you can use the Sto
   each web address. Clearing the browser's data erases it.
 - Progress from before this was added is not carried over.
 
+## Your inventory and card cosmetics
+
+**Inventory** on the main screen holds everything you have bought or won from chests. It works with
+nobody hosting.
+
+- **Borders, auras, entrances and attacks go on cards.** Open the **Deck editor**, pick a card, and
+  choose its **Cosmetics** tab. The card then wears them in every deck that uses it, including decks
+  from your Cockatrice folder. Your Cockatrice files are not changed.
+- Each one you own goes on one card. To put it on another card, the app asks and then moves it. To
+  have it on two cards, use **Buy another** in the Store, or win a second one from a chest.
+- **In a game,** you see your borders and auras in your hand and command zone. Other players see them
+  once the card is on the battlefield. Entrances play when the card arrives.
+- **Attacks** play when the card attacks in a rules game. At a free table, right-click your card on
+  the battlefield on your turn and choose **Attack (player) with this**. It only announces the
+  attack; nothing on the table changes.
+- **Emojis and sounds:** each has a wheel of up to 6. Set them up in your Inventory, where you can
+  also change the keys. In a game, **V** opens emojis and **C** opens sounds.
+- **UI themes and card backs** are equipped from the Inventory.
+- To turn effects off: **Settings** > **Card effects**.
+- A change to a card's cosmetics during a game shows from your next game.
+
 ## Playing
 
 - **Start:** 7 cards each, a random first player, and the starting life chosen in the waiting room.

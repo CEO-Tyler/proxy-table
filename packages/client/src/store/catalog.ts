@@ -21,8 +21,8 @@ export const CATEGORIES: readonly { id: Category; label: string; note: string }[
   { id: 'aura', label: 'Auras', note: 'Sits behind a card, with or without a border. Not shown in real matches yet.' },
   { id: 'play', label: 'Entrances', note: 'Plays when the card lands. Point at one to replay it. Not shown in real matches yet.' },
   { id: 'attack', label: 'Attacks', note: 'Your line while aiming, and the hit. Point at one to replay it. Not shown in real matches yet.' },
-  { id: 'emote', label: 'Emojis', note: 'Equip up to 8, then send them from the chat box during a match.' },
-  { id: 'sound', label: 'Soundboard', note: 'Equip up to 8, then fire them from the chat box during a match.' },
+  { id: 'emote', label: 'Emojis', note: 'Put up to 6 on the wheel, then send them during a match.' },
+  { id: 'sound', label: 'Soundboard', note: 'Put up to 6 on the wheel, then fire them during a match.' },
   { id: 'theme', label: 'UI themes', note: 'Equip one and the whole app changes colour. Only you see it.' },
   { id: 'back', label: 'Card backs', note: 'Equip one and face-down cards and decks use it on your screen.' },
 ];

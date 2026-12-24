@@ -2,11 +2,12 @@
 import type { CardRef, ClientMsg } from '@proxytable/shared';
 import { LIMITS } from '@proxytable/shared';
 import { changeSettings as applySettings } from '../settings.js';
+import { parseLooks } from '../looks.js';
 import * as v from '../validate.js';
 import { newCard } from './cards.js';
 import { drawQuiet, HAND_SIZE, shuffleLibrary } from './library.js';
 import { log, name } from './seats.js';
-import { emptyZones, player, randomInt, Refused, settings, type GameState, type Handler } from './state.js';
+import { emptyZones, player, randomInt, Refused, settings, type CardState, type GameState, type Handler } from './state.js';
 
 /** The library a deck starts with: a commander also listed among the cards leaves it. */
 export function libraryOf(deck: { cards: CardRef[]; commanders: CardRef[] }): CardRef[] {
@@ -30,7 +31,8 @@ function setDeck(g: GameState, seat: number, m: Record<string, unknown>): void {
   if (libraryOf({ cards, commanders }).length + commanders.length > LIMITS.maxDeckSize) {
     throw new Refused('A deck holds at most 400 cards.');
   }
-  player(g, seat).deck = { cards, commanders };
+  const looks = parseLooks(m.looks, [...cards, ...commanders]);
+  player(g, seat).deck = { cards, commanders, ...(looks ? { looks } : {}) };
   const cmdr = commanders.length ? `; commander: ${commanders.map((c) => c.name).join(', ')}` : '';
   log(g, `${name(g, seat)} chose a deck (${cards.length} cards${cmdr})`);
 }
@@ -52,8 +54,12 @@ function start(g: GameState): void {
   g.table.players.forEach((p, seat) => {
     const deck = p.deck!;
     p.zones = emptyZones();
-    p.zones.library = libraryOf(deck).map((ref) => newCard(g, ref, seat));
-    p.zones.command = deck.commanders.map((ref) => newCard(g, ref, seat, { commander: true }));
+    const dressed = (card: CardState): CardState => {
+      const look = deck.looks && Object.hasOwn(deck.looks, card.ref.name) ? deck.looks[card.ref.name] : undefined;
+      return look ? { ...card, look } : card;
+    };
+    p.zones.library = libraryOf(deck).map((ref) => dressed(newCard(g, ref, seat)));
+    p.zones.command = deck.commanders.map((ref) => dressed(newCard(g, ref, seat, { commander: true })));
     p.life = settings(g).startingLife;
     p.counters = {};
     p.mulligans = 0;

@@ -70,13 +70,14 @@ describe('opening', () => {
     expect(owns(pull.item.id)).toBe(true);
   });
 
-  it('gives an unowned item while the category has one, then a duplicate', () => {
+  it('gives an unowned item while the category has one, then another copy of a card item', () => {
     const first = roll(chest, () => 0);
     const items = poolOf(chest.theme, chest.tier).filter((i) => i.category === first.category);
     for (const item of items.slice(0, -1)) grant(item.id);
     const last = openChest(chest, () => 0);
     expect(last).toEqual({ item: items[items.length - 1], duplicate: false });
-    expect(openChest(chest, () => 0).duplicate).toBe(true);
+    // At this draw the category is borders, where a repeat counts.
+    expect(openChest(chest, () => 0).duplicate).toBe(false);
   });
 
   it('keeps within the catalog', () => {

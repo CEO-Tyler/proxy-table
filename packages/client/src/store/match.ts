@@ -5,9 +5,11 @@ import './match.css';
 import { h } from '../ui/dom.js';
 import { getPref, setPref } from '../prefs.js';
 import { playSound } from './audio.js';
+import { SLOTS, type WheelKind } from '@proxytable/shared';
+import { profile } from '../progress/profile.js';
 import { EMOTES } from './content/emotes.js';
 import { SOUNDS } from './content/sounds.js';
-import { equipped, onWallet } from './wallet.js';
+import { WHEEL_LABEL, ring, slotFace, wheelAction } from './wheel.js';
 
 export type MatchCode = { kind: 'emote' | 'sound'; id: string };
 
@@ -79,44 +81,79 @@ export function announce(code: MatchCode & { who: string }): void {
   setTimeout(() => bubble.remove(), 2800);
 }
 
-/** The button beside the chat box, with the equipped emotes and sounds behind it. */
-export function emotePicker(send: (text: string) => void, now: () => number = Date.now): HTMLElement {
-  const panel = h('div.emote-panel');
-  panel.hidden = true;
+/**
+ * The buttons beside the chat box, one for each wheel. A wheel also opens while its key is held
+ * (letting go picks what the pointer is on), and a position with a key of its own fires at once.
+ */
+export function emotePicker(send: (text: string) => void, now: () => number = Date.now): HTMLElement & { dispose(): void } {
   let last = -COOLDOWN_MS;
+  let overlay: HTMLElement | null = null;
+  let hovered: string | null = null;
+  /** The key being held that opened the wheel. */
+  let held: string | null = null;
+  const close = (): void => {
+    overlay?.remove();
+    overlay = null;
+    hovered = null;
+    held = null;
+  };
   const choose = (id: string): void => {
+    close();
     if (now() - last < COOLDOWN_MS) return;
     last = now();
-    panel.hidden = true;
     send(`:${id}:`);
   };
-  const fill = (): void => {
-    const faces = equipped('emote').flatMap((id) => {
-      const emote = EMOTES.find((e) => e.id === id);
-      if (!emote) return [];
-      const button = h('button.emote-choice', { type: 'button', title: emote.name, onclick: () => choose(id) });
-      button.innerHTML = emote.svg;
-      return [button];
-    });
-    const sounds = equipped('sound').flatMap((id) => {
-      const sound = SOUNDS.find((s) => s.id === id);
-      return sound ? [h('button.btn.small', { type: 'button', onclick: () => choose(id) }, `${sound.icon} ${sound.name}`)] : [];
+  const open = (kind: WheelKind): void => {
+    close();
+    const slots = profile().equipped[kind] ?? [];
+    const keys = profile().keys[kind].slots;
+    const wheel = ring(SLOTS[kind], (at) => {
+      const id = slots[at];
+      const button = h('button', { type: 'button', disabled: !id });
+      if (!id) return button;
+      button.append(slotFace(id));
+      if (keys[at]) button.append(h('span.wh-key', null, keys[at]));
+      button.addEventListener('click', () => choose(id));
+      button.addEventListener('pointerenter', () => (hovered = id));
+      button.addEventListener('pointerleave', () => (hovered = null));
+      return button;
     });
     const mute = h('input', { type: 'checkbox' });
     mute.checked = getPref(MUTE, false);
     mute.addEventListener('change', () => setPref(MUTE, mute.checked));
-    panel.replaceChildren(
-      h('div.emote-row', null, ...faces),
-      h('div.emote-row', null, ...sounds),
-      h('label.emote-mute', null, mute, ' Mute emotes and sounds'),
-    );
+    overlay = h('div.wh-overlay', null, h('div.wh-box', null, h('b', null, WHEEL_LABEL[kind]), wheel, h('label.emote-mute', null, mute, ' Mute emotes and sounds')));
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) close();
+    });
+    document.body.append(overlay);
   };
-  const toggle = h('button.btn.small.emote-toggle', { type: 'button', title: 'Emojis and soundboard', onclick: () => {
-    if (panel.hidden) fill();
-    panel.hidden = !panel.hidden;
-  } }, '😀');
-  onWallet(() => {
-    if (!panel.hidden) fill();
-  });
-  return h('span.emote-picker', null, toggle, panel);
+  const button = (kind: WheelKind, icon: string): HTMLElement =>
+    h('button.btn.small.emote-toggle', { type: 'button', title: `${WHEEL_LABEL[kind]} wheel (hold ${profile().keys[kind].open.toUpperCase()})`, onclick: () => (overlay ? close() : open(kind)) }, icon);
+  const root = h('span.emote-picker', null, button('emote', '😀'), button('sound', '🔊'));
+
+  const down = (e: KeyboardEvent): void => {
+    if (!root.isConnected) return;
+    if (e.key === 'Escape') return close();
+    const press = wheelAction(profile(), e);
+    if (!press) return;
+    e.preventDefault();
+    if ('use' in press) return choose(press.use);
+    open(press.open);
+    held = e.key.toLowerCase();
+  };
+  const up = (e: KeyboardEvent): void => {
+    if (held !== e.key.toLowerCase()) return;
+    if (hovered) choose(hovered);
+    else close();
+  };
+  const keys = typeof document !== 'undefined' && typeof document.addEventListener === 'function' ? document : null;
+  keys?.addEventListener('keydown', down);
+  keys?.addEventListener('keyup', up);
+  /** Lets the keys go and takes an open wheel down, when the table is taken down. */
+  const dispose = (): void => {
+    close();
+    keys?.removeEventListener('keydown', down);
+    keys?.removeEventListener('keyup', up);
+  };
+  return Object.assign(root, { dispose });
 }

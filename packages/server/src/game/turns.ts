@@ -52,7 +52,9 @@ export const turnHandlers = {
     const result = declareAttack(seat, m.seat, currentTurn(g).activeSeat, g.seats.length);
     if ('refused' in result) throw new Refused(result.refused);
     log(g, `${name(g, seat)} declares an attack on ${name(g, result.to)}`);
-    broadcastCue(g, { t: 'cue', cue: 'attack', from: seat, to: result.to });
+    // Said only of a card everyone can already see.
+    const card = player(g, seat).zones.battlefield.find((c) => c.iid === m.iid && !c.faceDown);
+    broadcastCue(g, { t: 'cue', cue: 'attack', from: seat, to: result.to, ...(card ? { iid: card.iid } : {}) });
     return false;
   },
   passTurn(g, seat) {

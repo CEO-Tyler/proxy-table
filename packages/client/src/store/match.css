@@ -1,10 +1,6 @@
 .chat-form { position: relative; }
 .emote-picker { display: inline-flex; }
-.emote-panel { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 30; max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--pt-surface); border: 1px solid var(--pt-border); border-radius: var(--pt-radius); box-shadow: 0 10px 30px #0009; }
-.emote-panel[hidden] { display: none; }
 .emote-row { display: flex; flex-wrap: wrap; gap: 6px; }
-.emote-choice { width: 54px; height: 54px; padding: 3px; background: var(--pt-surface-2); border: 1px solid var(--pt-border); border-radius: var(--pt-radius-sm); cursor: pointer; }
-.emote-choice:hover { border-color: var(--pt-accent); }
 .emote-mute { font-size: 12px; color: var(--pt-text-dim); }
 .log-emote { display: inline-flex; align-items: center; gap: 4px; }
 .log-face { display: inline-block; width: 34px; height: 34px; }

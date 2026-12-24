@@ -1,6 +1,6 @@
 // What the player has: Pizza Rolls, what they own and what is equipped. Read from their profile
 // (progress/profile.ts).
-import { STARTERS, grantItem, ownsItem, type Bought } from '@proxytable/shared';
+import { STARTERS, copiesOf, grantItem, ownsItem, type Bought } from '@proxytable/shared';
 import { act, changeLocal, onProfile, profile, resetLocal } from '../progress/profile.js';
 import { ITEMS, itemById } from './catalog.js';
 import type { Category } from './types.js';
@@ -9,7 +9,9 @@ export { SLOTS, STARTERS, type Bought } from '@proxytable/shared';
 
 export const coins = (): number => profile().rolls;
 export const owns = (id: string): boolean => STARTERS.includes(id) || ownsItem(profile(), id);
-export const equipped = (category: Category): string[] => profile().equipped[category] ?? [];
+/** The ids in use, without a wheel's empty positions. */
+export const equipped = (category: Category): string[] => (profile().equipped[category] ?? []).filter(Boolean);
+export const copies = (id: string): number => copiesOf(profile(), id);
 export const isEquipped = (id: string): boolean => {
   const item = itemById(id);
   return !!item && equipped(item.category).includes(id);

@@ -1,4 +1,4 @@
-import { CATEGORY_IDS, hasStoreKey } from '@proxytable/shared';
+import { CATEGORY_IDS, hasStoreKey, isCardKind } from '@proxytable/shared';
 // The store: browse by kind, try an item, buy it with Pizza Rolls or win it from a chest, equip it.
 import './store.css';
 import './content/emotes.css';
@@ -12,7 +12,7 @@ import { CATEGORIES, CURRENCY, ITEMS, PRICE } from './catalog.js';
 import { EMOTES } from './content/emotes.js';
 import { preview, type Preview } from './preview.js';
 import type { Category, Rarity, StoreItem } from './types.js';
-import { SLOTS, buy, coins, earn, equipped, isEquipped, onWallet, owns, resetWallet, toggle, unlockAll } from './wallet.js';
+import { SLOTS, buy, coins, copies, earn, equipped, isEquipped, onWallet, owns, resetWallet, toggle, unlockAll } from './wallet.js';
 
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
   const el = document.createElement(tag);
@@ -123,7 +123,7 @@ export function openStore(root: HTMLElement, { onClose, show: initial = 'all' }:
   const placeholder = (): HTMLElement => make('div', 'st-stage st-empty');
   let big: Preview | null = null;
 
-  const state = (item: StoreItem): string => (isEquipped(item.id) ? 'Equipped' : owns(item.id) ? 'Owned' : price(item));
+  const state = (item: StoreItem): string => (isEquipped(item.id) ? 'Equipped' : !owns(item.id) ? price(item) : copies(item.id) > 1 ? `Owned ×${copies(item.id)}` : 'Owned');
 
   function renderHead(): void {
     balance.replaceChildren(
@@ -255,14 +255,16 @@ export function openStore(root: HTMLElement, { onClose, show: initial = 'all' }:
     const item = chosen;
     big = preview(item, 300, 340);
     const amount = PRICE[item.rarity];
-    const action = owns(item.id)
+    // A card item is bought again for another copy, and is put on a card in the deck editor.
+    const another = owns(item.id) && isCardKind(item.category);
+    const action = owns(item.id) && !another
       ? button('st-btn primary', isEquipped(item.id) ? 'Take off' : 'Equip', () => toggle(item.id))
       : amount === null
-        ? button('st-btn primary', 'Chest only · Go to Chests', openChests)
-        : button('st-btn primary', `Buy for ${price(item)}`, () => {
+        ? button('st-btn primary', another ? 'More from chests · Go to Chests' : 'Chest only · Go to Chests', openChests)
+        : button('st-btn primary', another ? `Buy another for ${price(item)}` : `Buy for ${price(item)}`, () => {
             void buy(item.id).then((bought) => bought === 'bought' && playSound('sound-coin'));
           });
-    if (!owns(item.id) && amount !== null && (coins() < amount || !hasStoreKey(profileState().profile))) action.disabled = true;
+    if ((another || !owns(item.id)) && amount !== null && (coins() < amount || !hasStoreKey(profileState().profile))) action.disabled = true;
     const actions = make('div', 'st-actions');
     actions.append(action);
     const sound = soundOf(item);

@@ -41,7 +41,7 @@ describe('the wallet', () => {
     expect(await buy(item.id)).toBe('short');
     earn(PRICE[item.rarity]! + 5);
     expect(await buy(item.id)).toBe('bought');
-    expect(await buy(item.id)).toBe('owned');
+    expect(await buy(item.id)).toBe('short');
     expect(coins()).toBe(5);
     expect(owns(item.id)).toBe(true);
   });
@@ -61,11 +61,12 @@ describe('the wallet', () => {
   it('grants once, and what was granted stays owned and can be worn', async () => {
     const item = ITEMS.find((i) => i.category === 'border' && i.rarity === 'legendary')!;
     expect(grant(item.id)).toBe(true);
-    expect(grant(item.id)).toBe(false);
+    // A repeat of a card item is another copy.
+    expect(grant(item.id)).toBe(true);
     expect(grant('no-such-thing')).toBe(false);
-    expect(await buy(item.id)).toBe('owned');
-    toggle(item.id);
-    expect(equipped('border')).toEqual([item.id]);
+    // Card items are put on a card, never equipped.
+    await toggle(item.id);
+    expect(equipped('border')).toEqual([]);
   });
 
   it('ignores nonsense earnings', () => {
@@ -74,7 +75,7 @@ describe('the wallet', () => {
     expect(coins()).toBe(0);
   });
 
-  it('wears one theme at a time and at most eight emotes', () => {
+  it('wears one theme at a time and at most six emotes', () => {
     unlockAll();
     const [a, b] = ITEMS.filter((i) => i.category === 'theme');
     toggle(a!.id);
@@ -83,6 +84,6 @@ describe('the wallet', () => {
     toggle(b!.id);
     expect(equipped('theme')).toEqual([]);
     for (const e of EMOTES.slice(0, 12)) toggle(e.id);
-    expect(equipped('emote').length).toBe(8);
+    expect(equipped('emote').length).toBe(6);
   });
 });

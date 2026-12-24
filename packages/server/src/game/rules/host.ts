@@ -4,7 +4,7 @@
 // visibility includes the seat, with the public log lines describeEvent gives.
 //
 // Card text stays in memory here for the room's lifetime: it is never written anywhere or logged.
-import type { CardRef, RulesCard, RulesCardReport, RulesSeatSummary, RulesServerMsg } from '@proxytable/shared';
+import type { CardRef, RulesCard, RulesCardReport, RulesSeatSummary, RulesServerMsg, Look } from '@proxytable/shared';
 import { LIMITS, RULES_LIMITS, RULES_PROTOCOL_VERSION, profileOf, type DeckProfile } from '@proxytable/shared';
 import {
   apply,
@@ -373,9 +373,29 @@ export class RulesRoom implements RulesHost {
       msg = { t: 'rulesView', view: viewFor(game.state, game.lib, seat), v: game.state.v };
       // Whether this seat may undo now: the undo slot changes only with the state, so the cache holds.
       if (seat !== null) msg.undo = game.undo?.seat === seat;
+      const looks = this.looksFor(seat, game.state);
+      if (looks) msg.looks = looks;
       this.views.set(k, msg);
     }
     return msg;
+  }
+
+  /** What the cards this seat may see wear, by object id: the battlefield, and its own hand and command zone. */
+  private looksFor(seat: number | null, state: EngineState): Record<string, Look> | undefined {
+    const byDef = new Map<DefKey, Look>();
+    this.g.table.players.forEach((p, owner) => {
+      for (const [card, look] of Object.entries(p.deck?.looks ?? {})) byDef.set(defKey(owner, card), look);
+    });
+    if (!byDef.size) return undefined;
+    const out: Record<string, Look> = {};
+    for (const obj of Object.values(state.objects)) {
+      const own = obj.owner === seat;
+      const shown = obj.zone === 'battlefield' ? own || !obj.status.faceDown : own && (obj.zone === 'hand' || obj.zone === 'command');
+      const card = shown && obj.kind === 'card' && obj.card !== null ? state.cards[obj.card] : undefined;
+      const look = card && byDef.get(card.def);
+      if (look) out[obj.id] = look;
+    }
+    return Object.keys(out).length ? out : undefined;
   }
 
   private summary(): RulesServerMsg {

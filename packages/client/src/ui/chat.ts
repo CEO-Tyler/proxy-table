@@ -50,11 +50,14 @@ export class ChatPanel {
   private shownSteps = false;
   /** False until the first log arrives, so joining a game does not replay its emotes. */
   private heard = false;
+  /** Lets go of what listens beyond the panel. */
+  readonly destroy: () => void;
   private readonly stepsBox = h('input', { type: 'checkbox' });
   private readonly stepsToggle = h('label.log-steps', { title: 'Show a line for every step of every turn and every land tapped for mana' }, this.stepsBox, ' Every step');
 
   constructor(private readonly ui: () => Ui) {
     const picker = emotePicker((text) => this.ui().send({ t: 'chat', text }));
+    this.destroy = picker.dispose;
     const form = h('form.chat-form', null, this.input, picker, h('button.btn.small', { type: 'submit' }, 'Send'));
     form.addEventListener('submit', (e) => {
       e.preventDefault();

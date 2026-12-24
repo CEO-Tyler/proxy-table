@@ -208,6 +208,7 @@ class Table {
     this.unsubscribe();
     this.stopCardSize();
     this.rail.destroy();
+    this.chat.destroy();
     this.overlays.destroy();
     this.sources.destroy();
     for (const feature of this.features) feature.destroy?.();

@@ -5,6 +5,7 @@ import './opponentHand.js';
 import './layout/feature.js';
 import '../audio/register.js';
 import './attackControl.js';
+import './cardEffects.js';
 import '../playmat/index.js';
 import './rules/feature.js';
 import './attention.js';

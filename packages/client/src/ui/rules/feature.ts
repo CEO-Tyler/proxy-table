@@ -16,6 +16,7 @@ import type { Ui } from '../uiTypes.js';
 import { flipRef, flipTarget, lookup } from '../viewModel.js';
 import { audio } from '../../audio/engine.js';
 import type { SlotId } from '../../audio/slots.js';
+import { createStriker } from '../cardEffects.js';
 import { ArrowLayer, arrowsFor, type ArrowEnd, type Box } from './arrows.js';
 import { playerMenu } from './cardRules.js';
 import { NAG_MS, type RulesController } from './controller.js';
@@ -134,6 +135,7 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
     }
   };
 
+  const playAttacks = createStriker();
   const drawArrows = (): void => {
     const view = rules.view;
     if (!layer.element || !view) return;
@@ -145,7 +147,9 @@ export function createRulesFeature(parts: TableParts, ui: Ui) {
       const r = el.getBoundingClientRect();
       return r.width > 0 && r.height > 0 ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
     };
-    layer.draw(arrowsFor(view, rules.draft, hoverId), box, origin);
+    const arrows = arrowsFor(view, rules.draft, hoverId);
+    layer.draw(arrows, box, origin);
+    playAttacks(arrows, (id) => els.get(id), seatPlate);
   };
   /** Draws now, and again once the cards have settled (a tapped card turns over a moment). */
   const drawSoon = (): void => {

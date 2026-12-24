@@ -1,3 +1,4 @@
+import type { Look } from './progress/catalog.js';
 import type { DeckProfile } from './progress/challenges.js';
 import type { MatchStats } from './progress/stats.js';
 // Wire protocol between the Proxy Table client and server. Types and constants only, so it is
@@ -62,7 +63,8 @@ export type ClientMsg =
    * as long as this connection is in no room. A connection that asked is not closed for not joining.
    */
   | { t: 'rooms' }
-  | { t: 'deck'; cards: CardRef[]; commanders: CardRef[] }
+  /** `looks`: what cards of this deck wear, by name (see view.ts in the server for who is told). */
+  | { t: 'deck'; cards: CardRef[]; commanders: CardRef[]; looks?: Record<string, Look> }
   | { t: 'start' }
   /**
    * Change the room's settings, before the start only; anything left out stays as it is. Until
@@ -114,7 +116,8 @@ export type ClientMsg =
   | { t: 'chat'; text: string }
   | { t: 'die'; sides: number }
   /** Announce an attack on another player (active player only). Changes no game state. */
-  | { t: 'attack'; seat: number }
+  /** `iid`: the card of yours whose attack effect to play. */
+  | { t: 'attack'; seat: number; iid?: string }
   /**
    * Your playmat (see playmat.ts), sent after every join and on every change; it is not part of the
    * game. `mat` left out keeps what the server has, null removes it. `hideOthers` false asks for the
@@ -173,6 +176,8 @@ export const LIMITS = {
 } as const;
 
 export interface CardView {
+  /** The border, aura, entrance and attack it wears, when the viewer is told. */
+  look?: Look;
   iid: string;
   /** null when the card is face-down and the viewer is not its owner. */
   ref: CardRef | null;
@@ -271,7 +276,7 @@ export type ServerMsg =
    */
   | { t: 'room'; id: string; name: string; mode: 'manual' | 'rules'; spectators: number }
   /** A momentary event for sounds and effects, such as an attack declaration. */
-  | { t: 'cue'; cue: 'attack'; from: number; to: number }
+  | { t: 'cue'; cue: 'attack'; from: number; to: number; iid?: string }
   /**
    * Another seat's playmat; null: it has none now. `removed`: the seat was freed before the start,
    * so later seats' mats move down one with their players.

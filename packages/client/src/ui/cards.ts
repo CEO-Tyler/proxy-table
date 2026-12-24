@@ -2,6 +2,7 @@
 // images never reload), with click-to-tap, drag and drop, and the right-click menu.
 import type { CardView, Zone } from '@proxytable/shared';
 import { cardArt, cardBack } from './cardFace.js';
+import { dress, playEntrance } from '../cosmetics/worn.js';
 import { motionLevel } from './motion.js';
 import { showKeywords } from './fx/card.js';
 import { h, setChildren } from './dom.js';
@@ -214,6 +215,8 @@ export class CardElements {
       el.title = rulesTitle(ui.rules, card) ?? el.title;
     }
     setChildren(entry.badges, badges);
+    dress(el, card.look);
+    if (arrived) playEntrance(el, card.look?.play);
     showKeywords(ui, el, card, zone, arrived);
     return el;
   }
@@ -359,6 +362,8 @@ export class CardElements {
 function leaveCopy(el: HTMLElement, place: Place): void {
   if (typeof el.cloneNode !== 'function' || typeof document === 'undefined') return;
   const copy = el.cloneNode(true) as HTMLElement;
+  // A copied canvas is blank.
+  for (const c of copy.querySelectorAll?.('.worn-canvas') ?? []) c.remove();
   // The card's own size, lying on its side again if it was.
   const width = place.turned ? place.height : place.width;
   const height = place.turned ? place.width : place.height;
@@ -437,6 +442,12 @@ export function cardMenu(ui: Ui, card: CardView, zone: Zone): MenuEntry[] {
 
   if (zone === 'battlefield') {
     entries.push({ label: card.tapped ? 'Untap' : 'Tap', action: () => ui.send({ t: 'tap', iid, tapped: !card.tapped }) });
+    // A card wearing an attack effect can be the one an attack is announced with.
+    if (card.look?.attack && !card.faceDown && ui.view.turn?.activeSeat === ui.view.seat) {
+      for (const p of ui.view.players) {
+        if (p.seat !== ui.view.seat) entries.push({ label: `Attack ${p.name} with this`, action: () => ui.send({ t: 'attack', seat: p.seat, iid }) });
+      }
+    }
   }
   if (zone === 'battlefield' || zone === 'exile') {
     entries.push({ label: card.faceDown ? 'Turn face up' : 'Turn face down', action: () => ui.send({ t: 'faceDown', iid, down: !card.faceDown }) });

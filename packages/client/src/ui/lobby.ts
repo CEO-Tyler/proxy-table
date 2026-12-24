@@ -296,7 +296,7 @@ export function enterLobby({ root, index, overrides, onDeckEditor, onStore, prog
         rulesIndex ??= withEngineCards(index, () => game.view);
         tokenEntry ??= tokenEntries(index);
         const mine = rulesView.viewer === null ? [] : [...(deck?.summary.cards ?? [])];
-        shown = adaptView(view, rulesView, { refs: deckRefs(rulesView.viewer, mine), tax: rules.tax, commanderSeats: rules.commanderSeats, tokenEntry });
+        shown = adaptView(view, rulesView, { refs: deckRefs(rulesView.viewer, mine), tax: rules.tax, commanderSeats: rules.commanderSeats, tokenEntry, looks: client.rules.looks });
       }
       const watchingFree = client.spectator && !rules;
       const name = info?.name ?? 'Room';

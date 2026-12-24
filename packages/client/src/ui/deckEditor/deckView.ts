@@ -6,6 +6,9 @@
 //   cockatrice/src/interface/widgets/visual_deck_editor/visual_deck_editor_widget.cpp
 //   cockatrice/src/interface/widgets/visual_deck_editor/visual_deck_display_options_widget.cpp
 //   cockatrice/src/interface/widgets/cards/card_group_display_widgets/*.cpp (overlapped and flat groups)
+import { lookOf } from '@proxytable/shared';
+import { dress } from '../../cosmetics/worn.js';
+import { onProfile, profile } from '../../progress/profile.js';
 import { h, setChildren } from '../dom.js';
 import { preferredRef, type DbCard } from './cardDb.js';
 import { GROUP_BYS, SORT_KEYS, groupDeck, type SortKey } from './deckGroups.js';
@@ -53,7 +56,7 @@ export class DeckView {
       const card = state.findCard(payload.ref);
       if (card) state.add(card, MAIN, payload.ref);
     }, (payload) => payload.kind === 'card');
-    this.offs.push(state.onDeck(() => this.draw()));
+    this.offs.push(state.onDeck(() => this.draw()), onProfile(() => this.draw()));
     this.draw();
   }
 
@@ -167,6 +170,7 @@ export class DeckView {
                     return Array.from({ length: Math.min(row.entry.count, 99) }, () => {
                       const tile = cardBox(this.ctx, ref, row.card, 'de-stack-card');
                       tile.dataset.key = key;
+                      dress(tile, lookOf(profile(), ref.name), { still: true });
                       tile.tabIndex = -1;
                       if (state.currentRow === key) tile.classList.add('current');
                       tile.addEventListener('click', (event: Event) => {

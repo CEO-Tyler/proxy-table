@@ -6,6 +6,7 @@
 // JSON. This package cannot import @proxytable/rules (the engine depends on it), so those types are
 // parameters with an opaque default: a client instantiates them with the engine's SeatView,
 // Action, GameEvent and OverrideFile types.
+import type { Look } from './progress/catalog.js';
 import type { CardRef, ClientMsg, ServerMsg } from './protocol.js';
 
 /** Bumped only for a change an existing rules client could not read. */
@@ -121,7 +122,7 @@ export type RulesServerMsg<View = unknown, Event = unknown, Action = unknown> =
    * undo: true when you may undo your last action now (the server's one-step undo); absent or
    * false otherwise, and always absent for spectators. Optional so an older server's view fits.
    */
-  | { t: 'rulesView'; view: View; v: number; undo?: boolean }
+  | { t: 'rulesView'; view: View; v: number; undo?: boolean; looks?: Record<string, Look> }
   /** What the last action did that you may know of, oldest first, and its public log lines. */
   | { t: 'rulesEvents'; events: Event[]; lines: string[] }
   /**
