@@ -70,6 +70,10 @@ To try the app itself there are two ways:
   newer): the shell will not build without the packed server. It has not been built on Linux or WSL: that needs the
   system packages Tauri lists, and cross-compiling to Windows from there does not work.
 
+The window has `dragDropEnabled: false` in `tauri.conf.json`. Leave it: with the shell's own
+file-drop handling on, Windows never gives the page a drop, and no card can be dragged on the
+table or in the deck editor.
+
 A change that adds something the window asks the shell for (a file, an address, a plugin) needs
 the matching permission in `packages/desktop/src-tauri/capabilities/default.json`, or it fails only
 in the built app. Keep those permissions narrow.
