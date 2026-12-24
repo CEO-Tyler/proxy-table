@@ -17,7 +17,7 @@ const output = (Array.isArray(result) ? result[0] : result).output;
 const js = output.filter((f) => f.type === 'chunk').map((f) => f.code).join('\n');
 const css = output.filter((f) => f.fileName.endsWith('.css')).map((f) => String(f.source)).join('\n');
 
-const target = path.join(root, 'release', 'card-store.html');
+const target = path.join(root, 'release', 'store.html');
 mkdirSync(path.dirname(target), { recursive: true });
 writeFileSync(
   target,

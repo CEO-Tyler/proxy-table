@@ -5,6 +5,8 @@ import { defaultStore } from './data/kvStore.js';
 import { isDesktopApp } from './net/serverAddress.js';
 import { createSeatStore } from './net/seatStore.js';
 import { openDeckEditor } from './ui/deckEditor/index.js';
+import { startCosmetics } from './store/apply.js';
+import { openStore } from './store/store.js';
 import { loadFromFolder } from './ui/folderScreen.js';
 import { enterLobby } from './ui/lobby.js';
 import { Overrides } from './ui/overrides.js';
@@ -32,7 +34,26 @@ function deckEditorOpener(index: CardIndex): () => void {
   };
 }
 
+/** The store, over the lobby the same way the deck editor is. */
+function storeOpener(): () => void {
+  let open = false;
+  return () => {
+    if (open) return;
+    open = true;
+    const layer = document.createElement('div');
+    layer.className = 'store-layer';
+    document.body.append(layer);
+    openStore(layer, {
+      onClose: () => {
+        layer.remove();
+        open = false;
+      },
+    });
+  };
+}
+
 export async function startApp(root: HTMLElement): Promise<void> {
+  startCosmetics();
   // The desktop app looks for a newer version while the cards load; a browser gets the server's copy anyway.
   if (isDesktopApp()) void import('./desktop/update.js').then(async (m) => m.offerUpdate(await m.shellUpdateDeps(), m.updateBar(document.body))).catch(() => {});
   const params = new URLSearchParams(location.search);
@@ -46,7 +67,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     // The real lobby and game server, with invented cards and decks instead of a Cockatrice folder.
     const { fixtureServices } = await import('./demo/fixtures.js');
     const services = fixtureServices(root);
-    enterLobby({ ...services, onDeckEditor: deckEditorOpener(services.index) });
+    enterLobby({ ...services, onDeckEditor: deckEditorOpener(services.index), onStore: storeOpener() });
     return;
   }
   const overrides = await Overrides.load(defaultStore());
@@ -57,7 +78,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     const index = await desktop.prepareLibrary(root, { rejoining });
     const hosting = await import('./desktop/hostCard.js');
     // While this computer hosts, its own server comes first; otherwise the group's hosts in their order.
-    const lobby = enterLobby({ root, index, overrides, onDeckEditor: deckEditorOpener(index), hosts: () => [...hosting.ownServer(), ...desktop.savedHosts()], homeExtra: desktop.libraryRow });
+    const lobby = enterLobby({ root, index, overrides, onDeckEditor: deckEditorOpener(index), onStore: storeOpener(), hosts: () => [...hosting.ownServer(), ...desktop.savedHosts()], homeExtra: desktop.libraryRow });
     let hostingNow = false;
     const host = hosting.theHosting(desktop.savedHosts);
     host.onChange(() => {
@@ -68,7 +89,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     return;
   }
   const index = await loadFromFolder(root, { rejoining });
-  enterLobby({ root, index, overrides, onDeckEditor: deckEditorOpener(index) });
+  enterLobby({ root, index, overrides, onDeckEditor: deckEditorOpener(index), onStore: storeOpener() });
 }
 
 const root = document.getElementById('app');

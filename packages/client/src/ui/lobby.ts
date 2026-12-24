@@ -36,6 +36,7 @@ export interface LobbyServices {
    * Whoever opens something over the home screen calls `showHome()` of the returned Lobby to come back.
    */
   onDeckEditor?: () => void;
+  onStore?: () => void;
   /** Whether this is the desktop app, which must ask where the game server is. Default: found out from the page. */
   desktop?: boolean;
   /** The desktop app: the group's game servers, in the order to try them (each as an address a player could type). */
@@ -54,7 +55,7 @@ export interface Lobby {
 /** How a room is entered. */
 type Entry = { how: 'create'; mode: RoomSummary['mode']; roomName: string } | { how: 'join'; room: string; roomName: string } | { how: 'watch'; room: string; roomName: string };
 
-export function enterLobby({ root, index, overrides, onDeckEditor, desktop = isDesktopApp(), hosts, homeExtra }: LobbyServices): Lobby {
+export function enterLobby({ root, index, overrides, onDeckEditor, onStore, desktop = isDesktopApp(), hosts, homeExtra }: LobbyServices): Lobby {
   const seats = createSeatStore();
   const preferences = browserStrings('localStorage');
   const prefer = (key: string, value: string): void => {
@@ -152,6 +153,7 @@ export function enterLobby({ root, index, overrides, onDeckEditor, desktop = isD
       onJoin: (room, name) => void enter({ how: 'join', room: room.id, roomName: room.name }, name),
       onWatch: (room) => void enter({ how: 'watch', room: room.id, roomName: room.name }, ''),
       onDeckEditor,
+      onStore,
       error,
       ...(server.asks ? { server: serverCard() } : {}),
     });

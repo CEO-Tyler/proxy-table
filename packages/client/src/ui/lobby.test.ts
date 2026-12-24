@@ -211,6 +211,15 @@ describe('the home screen', () => {
     expect(other.button('Create room')).toBeDefined();
     expect(other.button('Deck editor')).toBeDefined();
   });
+
+  it('has a Store button only when the app gives it a store to open', () => {
+    expect(root.elements().some((el) => el.textContent === 'Store')).toBe(false);
+    const other = new FakeElement('div');
+    let opened = 0;
+    enterLobby({ root: asElement(other), index, overrides: new Overrides(null), onStore: () => (opened += 1) });
+    other.button('Store').click();
+    expect(opened).toBe(1);
+  });
 });
 
 describe('creating a room', () => {

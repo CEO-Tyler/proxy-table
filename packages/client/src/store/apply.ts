@@ -10,7 +10,7 @@ export function cosmeticCss(themeId: string | undefined, backId: string | undefi
   const theme = THEMES.find((t) => t.id === themeId);
   if (theme) {
     const tokens = Object.entries(theme.tokens).map(([k, v]) => `${k}:${v};`).join('');
-    css += `:root:root{${tokens}}body{background:${theme.backdrop},var(--pt-bg);background-attachment:fixed;}`;
+    css += `:root:root{${tokens}}body,.store-layer{background:${theme.backdrop},var(--pt-bg);background-attachment:fixed;}`;
     css += `.btn.accent:hover:not(:disabled),.mini.accent:hover:not(:disabled){filter:brightness(1.12);background:var(--pt-accent);border-color:var(--pt-accent);}`;
   }
   const back = BACKS.find((b) => b.id === backId);

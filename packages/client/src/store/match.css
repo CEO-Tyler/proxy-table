@@ -1,0 +1,16 @@
+.chat-form { position: relative; }
+.emote-picker { display: inline-flex; }
+.emote-panel { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 30; max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--pt-surface); border: 1px solid var(--pt-border); border-radius: var(--pt-radius); box-shadow: 0 10px 30px #0009; }
+.emote-panel[hidden] { display: none; }
+.emote-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.emote-choice { width: 54px; height: 54px; padding: 3px; background: var(--pt-surface-2); border: 1px solid var(--pt-border); border-radius: var(--pt-radius-sm); cursor: pointer; }
+.emote-choice:hover { border-color: var(--pt-accent); }
+.emote-mute { font-size: 12px; color: var(--pt-text-dim); }
+.log-emote { display: inline-flex; align-items: center; gap: 4px; }
+.log-face { display: inline-block; width: 34px; height: 34px; }
+.log-sound { font-weight: 700; }
+.emote-stack { position: fixed; left: 18px; bottom: 190px; z-index: 60; display: flex; flex-direction: column-reverse; gap: 8px; pointer-events: none; }
+.emote-bubble { width: 120px; padding: 8px 8px 4px; text-align: center; color: #1b1420; background: #fff; border: 3px solid #1b1420; border-radius: 22px 22px 22px 4px; box-shadow: 0 8px 24px #0008; animation: emote-bubble 2.8s ease-out both; }
+.emote-picture { width: 100px; height: 100px; margin: 0 auto; font-size: 68px; line-height: 100px; }
+@keyframes emote-bubble { 0% { scale: 0.2; opacity: 0; } 10% { scale: 1.12; opacity: 1; } 16%, 85% { scale: 1; opacity: 1; } 100% { scale: 0.9; opacity: 0; } }
+body.pt-motion-off .emote-bubble, body.pt-motion-minimal .emote-bubble { animation: none; }

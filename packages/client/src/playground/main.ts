@@ -4,6 +4,7 @@ import '../ui/fx/fx.css';
 import '../ui/fx/looks/all.css';
 import './playground.css';
 import { AIM } from '../cosmetics/aim/index.js';
+import { AURAS } from '../cosmetics/auras/index.js';
 import { FRAMES } from '../cosmetics/frames/index.js';
 import { GROUND } from '../cosmetics/ground/index.js';
 import { FRAME_BLEED, type AimEffect, type FrameEffect, type GroundEffect, type Point } from '../cosmetics/types.js';
@@ -24,6 +25,7 @@ interface Card {
   hue: number;
   keywords: Set<FxId>;
   frame: string;
+  aura: string;
   ground: string;
   aim: string;
   art: string | null;
@@ -40,7 +42,7 @@ const artOf = (slug: string): string | null => Object.entries(ART).find(([file])
 
 function make(slug: string, name: string, seat: 0 | 1, hue: number, pt: [number, number] | null, keywords: FxId[], frame: number, ground: number, aim: number): Card {
   const art = artOf(slug);
-  return { id: slug, name, seat, hue, pt, keywords: new Set(keywords), frame: FRAMES[frame]?.id ?? '', ground: GROUND[ground]?.id ?? '', aim: AIM[aim]?.id ?? '', art, full: !!art, noBlock: slug === 'troll' };
+  return { id: slug, name, seat, hue, pt, keywords: new Set(keywords), frame: FRAMES[frame]?.id ?? '', aura: '', ground: GROUND[ground]?.id ?? '', aim: AIM[aim]?.id ?? '', art, full: !!art, noBlock: slug === 'troll' };
 }
 
 // Keywords and power/toughness as printed. -1 means no cosmetic of that sort.
@@ -108,7 +110,10 @@ function hidePeek(): void {
 interface Shown {
   el: HTMLElement;
   face: HTMLElement;
-  frame: { id: string; effect: FrameEffect; under: CanvasRenderingContext2D; over: CanvasRenderingContext2D; t: number } | null;
+  /** The aura and border being worn, in the order they are drawn. */
+  worn: { effect: FrameEffect; under: CanvasRenderingContext2D; over: CanvasRenderingContext2D; t: number }[];
+  /** Which aura and border `worn` was built from. */
+  wearing: string;
 }
 
 const shown = new Map<string, Shown>();
@@ -153,7 +158,7 @@ function draw(c: Card): void {
     });
     node.addEventListener('mouseleave', hidePeek);
     rows[c.seat]!.append(node);
-    s = { el: node, face, frame: null };
+    s = { el: node, face, worn: [], wearing: '|' };
     shown.set(c.id, s);
   }
   s.face.style.setProperty('--hue', String(c.hue));
@@ -168,14 +173,16 @@ function draw(c: Card): void {
   }
   s.el.classList.toggle('selected', c.id === selected);
   decorate(s.el, fxOf(c), ['R']);
-  if ((s.frame?.id ?? '') !== c.frame) {
+  const wearing = c.aura + '|' + c.frame;
+  if (s.wearing !== wearing) {
     s.el.querySelectorAll(':scope > .framecanvas').forEach((n) => n.remove());
-    s.frame = null;
-    const item = FRAMES.find((f) => f.id === c.frame);
-    if (item) {
+    s.worn = [];
+    s.wearing = wearing;
+    for (const item of [AURAS.find((a) => a.id === c.aura), FRAMES.find((f) => f.id === c.frame)]) {
+      if (!item) continue;
       const w = s.el.clientWidth;
       const effect = item.create({ x: w * FRAME_BLEED, y: w * FRAME_BLEED, width: w, height: s.el.clientHeight });
-      s.frame = { id: c.frame, effect, under: frameCanvas(s.el, 'below'), over: frameCanvas(s.el, 'above'), t: 0 };
+      s.worn.push({ effect, under: frameCanvas(s.el, 'below'), over: frameCanvas(s.el, 'above'), t: 0 });
     }
   }
 }
@@ -332,8 +339,7 @@ lifeEls.forEach((node, seat) => node.addEventListener('click', () => {
 }));
 addEventListener('resize', () => {
   for (const s of shown.values()) {
-    s.el.querySelectorAll(':scope > .framecanvas').forEach((n) => n.remove());
-    s.frame = null;
+    s.wearing = '';
   }
   for (const c of cards) draw(c);
 });
@@ -368,6 +374,7 @@ function surprise(c: Card): void {
   const first = pick(FX_IDS);
   c.keywords = new Set([first, pick(FX_IDS)]);
   c.frame = pick(FRAMES).id;
+  c.aura = pick(AURAS).id;
   c.ground = pick(GROUND).id;
   c.aim = pick(AIM).id;
 }
@@ -440,7 +447,8 @@ function renderPanel(): void {
     name,
     actions,
     el('h2', '', 'Cosmetics'),
-    picker('Border and aura', c.frame, FRAMES, (id) => (c.frame = id)),
+    picker('Border', c.frame, FRAMES, (id) => (c.frame = id)),
+    picker('Aura', c.aura, AURAS, (id) => (c.aura = id)),
     picker('When played', c.ground, GROUND, (id) => (c.ground = id)),
     picker('Attack line', c.aim, AIM, (id) => (c.aim = id)),
     art,
@@ -492,11 +500,11 @@ function tick(now: number): void {
   }
   if (aim && !aim.effect.draw(above, now - aim.start, dt)) aim = null;
   for (const s of shown.values()) {
-    const f = s.frame;
-    if (!f) continue;
-    f.t += dt;
-    for (const ctx of [f.under, f.over]) ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-    f.effect.draw(f.under, f.over, f.t, dt);
+    for (const f of s.worn) {
+      f.t += dt;
+      for (const ctx of [f.under, f.over]) ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+      f.effect.draw(f.under, f.over, f.t, dt);
+    }
   }
   requestAnimationFrame(tick);
 }

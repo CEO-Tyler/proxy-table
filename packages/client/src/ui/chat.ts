@@ -5,6 +5,7 @@ import type { Ui } from './uiTypes.js';
 import { compactLog } from './rules/logLines.js';
 import { isChatLine } from './viewModel.js';
 import { lastSendWent, noteSend } from '../net/serverBus.js';
+import { added, announce, emotePicker, logContent, matchLine } from '../store/match.js';
 
 /** One row of the manual table's log: a line (shown once with a count when repeated) or a turn divider. */
 export type LogEntry = { kind: 'line'; text: string; count: number } | { kind: 'turn'; text: string };
@@ -47,11 +48,14 @@ export class ChatPanel {
   /** Rules rooms: show every step and mana line (otherwise one heading per turn). */
   private everyStep = false;
   private shownSteps = false;
+  /** False until the first log arrives, so joining a game does not replay its emotes. */
+  private heard = false;
   private readonly stepsBox = h('input', { type: 'checkbox' });
   private readonly stepsToggle = h('label.log-steps', { title: 'Show a line for every step of every turn and every land tapped for mana' }, this.stepsBox, ' Every step');
 
   constructor(private readonly ui: () => Ui) {
-    const form = h('form.chat-form', null, this.input, h('button.btn.small', { type: 'submit' }, 'Send'));
+    const picker = emotePicker((text) => this.ui().send({ t: 'chat', text }));
+    const form = h('form.chat-form', null, this.input, picker, h('button.btn.small', { type: 'submit' }, 'Send'));
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const text = this.input.value.trim();
@@ -76,12 +80,23 @@ export class ChatPanel {
     this.stepsToggle.hidden = !rules;
     this.list.classList.toggle('manual', !rules);
     if (this.shownSteps === this.everyStep && log.length === this.shown.length && log.every((line, i) => line === this.shown[i])) return;
+    if (this.heard) {
+      for (const line of added(this.shown, log)) {
+        const code = isChatLine(line, names) ? matchLine(line) : null;
+        if (code) announce(code);
+      }
+    }
+    this.heard = true;
+    const said = (text: string): HTMLElement | string => {
+      const code = isChatLine(text, names) ? matchLine(text) : null;
+      return code ? logContent(code) : text;
+    };
     const atBottom = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 24;
     if (rules) {
       const entries = compactLog(log, this.everyStep);
       this.list.replaceChildren(
         ...entries.map((e) =>
-          e.kind === 'turn' ? h('div.log-line.log-turn', null, e.text) : h('div.log-line', { class: e.kind === 'detail' ? 'log-detail' : isChatLine(e.text, names) ? 'said' : '' }, e.text),
+          e.kind === 'turn' ? h('div.log-line.log-turn', null, e.text) : h('div.log-line', { class: e.kind === 'detail' ? 'log-detail' : isChatLine(e.text, names) ? 'said' : '' }, said(e.text)),
         ),
       );
     } else {
@@ -89,7 +104,7 @@ export class ChatPanel {
         ...groupLog(log).map((e) =>
           e.kind === 'turn'
             ? h('div.log-line.log-turn', { role: 'separator' }, e.text)
-            : h('div.log-line', { class: isChatLine(e.text, names) ? 'said' : '', title: e.count > 1 ? `${e.count} times in a row` : '' }, logText(e)),
+            : h('div.log-line', { class: isChatLine(e.text, names) ? 'said' : '', title: e.count > 1 ? `${e.count} times in a row` : '' }, matchLine(e.text) ? said(e.text) : logText(e)),
         ),
       );
     }

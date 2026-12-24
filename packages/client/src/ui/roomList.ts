@@ -41,6 +41,8 @@ export interface RoomListOptions {
   onWatch(room: RoomSummary): void;
   /** Opens the deck editor. The button is shown only when this is given. */
   onDeckEditor?: (() => void) | undefined;
+  /** Present when the app can open the store. */
+  onStore?: (() => void) | undefined;
   /** Why the player is back here, such as the server's refusal. */
   error?: string | undefined;
   /** The desktop app's "where is the game server" card, shown above the rooms. */
@@ -221,6 +223,9 @@ export function createRoomList(options: RoomListOptions): RoomListScreen {
       h('span.ptl-spacer'),
       options.onDeckEditor
         ? h('button.ptl-btn.ptl-deck-editor', { type: 'button', title: 'Build and change your decks', onclick: () => options.onDeckEditor?.() }, 'Deck editor')
+        : null,
+      options.onStore
+        ? h('button.ptl-btn.ptl-store', { type: 'button', title: 'Borders, emojis, themes and card backs', onclick: () => options.onStore?.() }, 'Store')
         : null,
       settingsButton(),
     ),
