@@ -11,9 +11,10 @@ import { SOUNDS } from './content/sounds.js';
 import { THEMES } from './content/themes.js';
 import type { Category, Rarity, StoreItem } from './types.js';
 
-export const CURRENCY = 'Coins';
+export const CURRENCY = 'Pizza Rolls';
 
-export const PRICE = Object.fromEntries(TIERS.map((t) => [t.id, t.price])) as Record<Rarity, number>;
+/** Null: not for sale, chests only. */
+export const PRICE = Object.fromEntries(TIERS.map((t) => [t.id, t.price])) as Record<Rarity, number | null>;
 
 export const CATEGORIES: readonly { id: Category; label: string; note: string }[] = [
   { id: 'border', label: 'Borders', note: 'Worn round a card. Try them in the card playground; they are not shown in real matches yet.' },
@@ -26,12 +27,16 @@ export const CATEGORIES: readonly { id: Category; label: string; note: string }[
   { id: 'back', label: 'Card backs', note: 'Equip one and face-down cards and decks use it on your screen.' },
 ];
 
+/** The original set had nothing in the top tier, which would leave its best chest empty. */
+const TOP_ORIGINALS = new Set(['frame-accretion', 'aura-powered-up', 'ground-goat', 'aim-dragonfire', 'theme-prismatic', 'back-founders-edition', 'sound-victory']);
+
 const tag = (category: Category, list: readonly { id: string; name: string; rarity: Rarity; blurb: string; flavour?: string }[], added: number): StoreItem[] =>
   // The last `added` of each list are the second set, a quarter per theme (the generators alternate or group them).
   list.map(({ id, name, rarity, blurb, flavour }, i) => {
     const n = i - (list.length - added);
     const theme = flavour ?? (n < 0 ? undefined : FLAVOURS[category === 'theme' || category === 'sound' ? Math.floor(n / (added / 4)) : n % 4]);
-    return theme ? { id, category, name, rarity, blurb, flavour: theme } : { id, category, name, rarity, blurb };
+    const tier: Rarity = TOP_ORIGINALS.has(id) ? 'super-epic-legendary' : rarity;
+    return theme ? { id, category, name, rarity: tier, blurb, flavour: theme } : { id, category, name, rarity: tier, blurb };
   });
 
 export const ITEMS: readonly StoreItem[] = [

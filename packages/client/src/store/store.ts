@@ -1,9 +1,10 @@
-// The store: browse by kind, try an item, buy it with coins, equip it.
+// The store: browse by kind, try an item, buy it with Pizza Rolls or win it from a chest, equip it.
 import './store.css';
 import './content/emotes.css';
 import { TIERS } from '../cosmetics/rarity.js';
 import { playSound } from './audio.js';
 import { clearPreviewCard, onPreviewCard, previewCard, usePreviewCard } from './card.js';
+import { chestsView } from './chests/view.js';
 import { matches } from './search.js';
 import { CATEGORIES, CURRENCY, ITEMS, PRICE } from './catalog.js';
 import { EMOTES } from './content/emotes.js';
@@ -26,7 +27,10 @@ const button = (className: string, text: string, onClick: () => void): HTMLButto
 
 const tier = (rarity: Rarity) => TIERS.find((t) => t.id === rarity)!;
 const THEMES = [['all', 'All themes'], ['magic', 'Magic'], ['scrolls', 'Elder Scrolls'], ['hoops', 'Basketball'], ['usa', 'America'], ['original', 'Original']] as const;
-const price = (item: StoreItem): string => `${PRICE[item.rarity].toLocaleString('en-US')} ${CURRENCY}`;
+const price = (item: StoreItem): string => {
+  const amount = PRICE[item.rarity];
+  return amount === null ? 'Chest only' : `${amount.toLocaleString('en-US')} ${CURRENCY}`;
+};
 const soundOf = (item: StoreItem): string | null => (item.category === 'sound' ? item.id : item.category === 'emote' ? EMOTES.find((e) => e.id === item.id)!.sound : null);
 
 export interface StoreOptions {
@@ -46,6 +50,10 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
   /** What is typed in each tab's search box. */
   const queries: Partial<Record<Category, string>> = {};
   let closed = false;
+  /** Set while the Chests tab is the open one. */
+  let chests: ReturnType<typeof chestsView> | null = null;
+  const chestBox = make('div', 'st-chests');
+  chestBox.hidden = true;
 
   const page = make('div', 'st');
   const head = make('header', 'st-head');
@@ -89,7 +97,7 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
   };
   renderCardBox();
   head.append(make('h1', '', 'Store'), cardBox, picker, make('span', 'st-gap'), balance);
-  page.append(head, tabs, main);
+  page.append(head, tabs, main, chestBox);
   root.append(page);
 
   // A tile gets its picture only while it is near the screen: hundreds of canvases at once would crawl.
@@ -115,16 +123,41 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
   function renderHead(): void {
     balance.replaceChildren(
       make('b', '', `${coins().toLocaleString('en-US')} ${CURRENCY}`),
-      button('st-btn', `+5,000 test ${CURRENCY.toLowerCase()}`, () => earn(5000)),
+      button('st-btn', `+5,000 test ${CURRENCY}`, () => earn(5000)),
       button('st-btn', 'Unlock everything', () => unlockAll()),
       button('st-btn', 'Reset', () => resetWallet()),
     );
   }
 
+  function openChests(): void {
+    if (chests) return;
+    chests = chestsView();
+    // Nothing behind the chests needs to keep drawing.
+    watcher.disconnect();
+    tiles.clear();
+    grid.replaceChildren();
+    chosen = null;
+    renderDetail();
+    main.hidden = true;
+    chestBox.hidden = false;
+    chestBox.replaceChildren(chests.element);
+    renderTabs();
+  }
+
+  function closeChests(): void {
+    chests?.close();
+    chests = null;
+    chestBox.replaceChildren();
+    chestBox.hidden = true;
+    main.hidden = false;
+  }
+
   function renderTabs(): void {
+    const chestTab = button(chests ? 'st-tab st-tab-chests on' : 'st-tab st-tab-chests', 'Chests', openChests);
     tabs.replaceChildren(
       ...CATEGORIES.map((c) => {
-        const tab = button(c.id === category ? 'st-tab on' : 'st-tab', `${c.label} ${ITEMS.filter((i) => i.category === c.id).length}`, () => {
+        const tab = button(c.id === category && !chests ? 'st-tab on' : 'st-tab', `${c.label} ${ITEMS.filter((i) => i.category === c.id).length}`, () => {
+          closeChests();
           category = c.id;
           chosen = null;
           list.scrollTop = 0;
@@ -133,6 +166,7 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
         tab.dataset.category = c.id;
         return tab;
       }),
+      chestTab,
     );
   }
 
@@ -158,7 +192,7 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
     search.placeholder = `Search ${label}…`;
     search.value = queries[category] ?? '';
     filters.replaceChildren(
-      select([['all', 'All rarities'], ...TIERS.map((t) => [t.id, `${t.label} · ${t.price.toLocaleString('en-US')} · ${t.drop}%`] as const)], rarity, (v) => (rarity = v as Rarity | 'all')),
+      select([['all', 'All rarities'], ...TIERS.map((t) => [t.id, `${t.label} · ${t.price === null ? 'Chest only' : t.price.toLocaleString('en-US')}`] as const)], rarity, (v) => (rarity = v as Rarity | 'all')),
       select(THEMES, theme, (v) => (theme = v as typeof theme)),
       pick(show, ['all', 'owned', 'locked'], (v) => (show = v)),
       make('span', 'st-count', slots > 1 ? `${equipped(category).length} of ${slots} equipped` : ''),
@@ -204,7 +238,7 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
 
   function badge(rarity: Rarity): HTMLElement {
     const t = tier(rarity);
-    const el = make('span', `st-rarity ${rarity}`, `${t.label} · ${t.drop}% drop rate`);
+    const el = make('span', `st-rarity ${rarity}`, t.label);
     el.style.setProperty('--tier', t.color);
     return el;
   }
@@ -215,12 +249,15 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
     if (!chosen) return detail.replaceChildren();
     const item = chosen;
     big = preview(item, 300, 340);
+    const amount = PRICE[item.rarity];
     const action = owns(item.id)
       ? button('st-btn primary', isEquipped(item.id) ? 'Take off' : 'Equip', () => toggle(item.id))
-      : button('st-btn primary', `Buy for ${price(item)}`, () => {
-          if (buy(item.id) === 'bought') playSound('sound-coin');
-        });
-    if (!owns(item.id) && coins() < PRICE[item.rarity]) action.disabled = true;
+      : amount === null
+        ? button('st-btn primary', 'Chest only · Go to Chests', openChests)
+        : button('st-btn primary', `Buy for ${price(item)}`, () => {
+            if (buy(item.id) === 'bought') playSound('sound-coin');
+          });
+    if (!owns(item.id) && amount !== null && coins() < amount) action.disabled = true;
     const actions = make('div', 'st-actions');
     actions.append(action);
     const sound = soundOf(item);
@@ -240,6 +277,8 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
 
   const unwatch = onWallet(() => {
     renderHead();
+    // The grid is rebuilt on the way back from the chests.
+    if (chests) return;
     renderFilters();
     if (show === 'all') refreshTiles();
     else renderGrid();
@@ -248,6 +287,7 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
 
   const uncard = onPreviewCard(() => {
     renderCardBox();
+    if (chests) return;
     renderGrid();
     renderDetail();
   });
@@ -259,6 +299,7 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
     last = now;
     for (const view of tiles.values()) view.frame?.(now, dt);
     big?.frame?.(now, dt);
+    chests?.frame(now, dt);
     requestAnimationFrame(tick);
   }
 
@@ -268,6 +309,7 @@ export function openStore(root: HTMLElement, { onClose }: StoreOptions = {}): ()
     unwatch();
     uncard();
     watcher.disconnect();
+    chests?.close();
     page.remove();
     onClose?.();
   }

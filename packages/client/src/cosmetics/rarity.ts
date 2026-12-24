@@ -1,15 +1,16 @@
-// The nine tiers, lowest first. Prices and drop rates live here so the store and any future pack
-// opening agree. Drop rates are per cent and add up to 100.
+// The nine tiers, lowest first. `price` is what the store asks in Pizza Rolls; null is never sold
+// (those come out of chests only, at the odds in store/chests/loot.ts). `drop` is per cent and adds
+// up to 100.
 export const TIERS = [
-  { id: 'generic', label: 'Generic', price: 100, drop: 30, color: '#8b93a7' },
-  { id: 'common', label: 'Common', price: 200, drop: 24, color: '#c9d1e0' },
-  { id: 'uncommon', label: 'Uncommon', price: 350, drop: 18, color: '#5fd07a' },
-  { id: 'rare', label: 'Rare', price: 600, drop: 12, color: '#4a9dff' },
-  { id: 'epic', label: 'Epic', price: 1000, drop: 7, color: '#b45cff' },
-  { id: 'super-epic', label: 'Super Epic', price: 1600, drop: 4.5, color: '#ff4fc3' },
-  { id: 'legendary', label: 'Legendary', price: 2500, drop: 2.5, color: '#ffae22' },
-  { id: 'super-legendary', label: 'Super Legendary', price: 4000, drop: 1.5, color: '#ff5136' },
-  { id: 'super-epic-legendary', label: 'Super Epic Legendary', price: 7500, drop: 0.5, color: '#4dfff0' },
+  { id: 'generic', label: 'Generic', price: 500, drop: 30, color: '#8b93a7' },
+  { id: 'common', label: 'Common', price: 1250, drop: 24, color: '#c9d1e0' },
+  { id: 'uncommon', label: 'Uncommon', price: 2000, drop: 18, color: '#5fd07a' },
+  { id: 'rare', label: 'Rare', price: null, drop: 12, color: '#4a9dff' },
+  { id: 'epic', label: 'Epic', price: null, drop: 7, color: '#b45cff' },
+  { id: 'super-epic', label: 'Super Epic', price: null, drop: 4.5, color: '#ff4fc3' },
+  { id: 'legendary', label: 'Legendary', price: null, drop: 2.5, color: '#ffae22' },
+  { id: 'super-legendary', label: 'Super Legendary', price: null, drop: 1.5, color: '#ff5136' },
+  { id: 'super-epic-legendary', label: 'Super Epic Legendary', price: null, drop: 0.5, color: '#4dfff0' },
 ] as const;
 
 export type Rarity = (typeof TIERS)[number]['id'];

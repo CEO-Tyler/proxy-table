@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { CATEGORIES, ITEMS, PRICE } from './catalog.js';
 import { EMOTES } from './content/emotes.js';
 import { SOUNDS } from './content/sounds.js';
-import { STARTERS, buy, coins, earn, equipped, owns, resetWallet, toggle, unlockAll } from './wallet.js';
+import { STARTERS, buy, coins, earn, equipped, grant, owns, resetWallet, toggle, unlockAll } from './wallet.js';
 
 beforeEach(() => resetWallet());
 
@@ -37,13 +37,35 @@ describe('the catalog', () => {
 
 describe('the wallet', () => {
   it('will not sell what cannot be paid for, and charges once', () => {
-    const item = ITEMS.find((i) => i.category === 'border')!;
+    const item = ITEMS.find((i) => i.category === 'border' && i.rarity === 'generic')!;
     expect(buy(item.id)).toBe('short');
-    earn(PRICE[item.rarity] + 5);
+    earn(PRICE[item.rarity]! + 5);
     expect(buy(item.id)).toBe('bought');
     expect(buy(item.id)).toBe('owned');
     expect(coins()).toBe(5);
     expect(owns(item.id)).toBe(true);
+  });
+
+  it('sells only up to uncommon, at the asked prices', () => {
+    expect([PRICE.generic, PRICE.common, PRICE.uncommon]).toEqual([500, 1250, 2000]);
+    earn(1_000_000);
+    for (const rarity of ['rare', 'epic', 'super-epic', 'legendary', 'super-legendary', 'super-epic-legendary'] as const) {
+      const item = ITEMS.find((i) => i.rarity === rarity && !STARTERS.includes(i.id))!;
+      expect(PRICE[rarity]).toBeNull();
+      expect(buy(item.id)).toBe('chest-only');
+      expect(owns(item.id)).toBe(false);
+    }
+    expect(coins()).toBe(1_000_000);
+  });
+
+  it('grants once, and what was granted stays owned and can be worn', () => {
+    const item = ITEMS.find((i) => i.category === 'border' && i.rarity === 'legendary')!;
+    expect(grant(item.id)).toBe(true);
+    expect(grant(item.id)).toBe(false);
+    expect(grant('no-such-thing')).toBe(false);
+    expect(buy(item.id)).toBe('owned');
+    toggle(item.id);
+    expect(equipped('border')).toEqual([item.id]);
   });
 
   it('ignores nonsense earnings', () => {

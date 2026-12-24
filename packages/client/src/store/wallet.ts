@@ -1,5 +1,5 @@
-// What the player has: coins, what they own and what is equipped. Kept in this browser only, so it
-// is not secure: once coins cost anything, the server has to keep this.
+// What the player has: Pizza Rolls (saved as `coins`), what they own and what is equipped. Kept in
+// this browser only, so it is not secure: once they cost anything, the server has to keep this.
 import { getPref, onPref, setPref } from '../prefs.js';
 import { ITEMS, PRICE, itemById } from './catalog.js';
 import type { Category } from './types.js';
@@ -48,19 +48,29 @@ export function earn(amount: number): void {
   save(state);
 }
 
-export type Bought = 'bought' | 'owned' | 'short' | 'unknown';
+export type Bought = 'bought' | 'owned' | 'chest-only' | 'short' | 'unknown';
 
 export function buy(id: string): Bought {
   const item = itemById(id);
   if (!item) return 'unknown';
   if (owns(id)) return 'owned';
-  const state = load();
   const price = PRICE[item.rarity];
+  if (price === null) return 'chest-only';
+  const state = load();
   if (state.coins < price) return 'short';
   state.coins -= price;
   state.owned.push(id);
   save(state);
   return 'bought';
+}
+
+/** Hands over an item for nothing, as a chest does. True if it was not owned already. */
+export function grant(id: string): boolean {
+  if (!itemById(id) || owns(id)) return false;
+  const state = load();
+  state.owned.push(id);
+  save(state);
+  return true;
 }
 
 /** Equips or takes off. A full row of emotes or sounds drops the oldest. */
