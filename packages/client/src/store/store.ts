@@ -1,4 +1,4 @@
-import { CATEGORY_IDS } from '@proxytable/shared';
+import { CATEGORY_IDS, hasStoreKey } from '@proxytable/shared';
 // The store: browse by kind, try an item, buy it with Pizza Rolls or win it from a chest, equip it.
 import './store.css';
 import './content/emotes.css';
@@ -262,7 +262,7 @@ export function openStore(root: HTMLElement, { onClose, show: initial = 'all' }:
         : button('st-btn primary', `Buy for ${price(item)}`, () => {
             void buy(item.id).then((bought) => bought === 'bought' && playSound('sound-coin'));
           });
-    if (!owns(item.id) && amount !== null && coins() < amount) action.disabled = true;
+    if (!owns(item.id) && amount !== null && (coins() < amount || !hasStoreKey(profileState().profile))) action.disabled = true;
     const actions = make('div', 'st-actions');
     actions.append(action);
     const sound = soundOf(item);

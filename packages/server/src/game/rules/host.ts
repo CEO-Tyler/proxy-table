@@ -57,6 +57,8 @@ interface Running {
   id: string;
   /** What each seat has done, to tell its player at the end. */
   counts: Count[];
+  /** The counts as they were when the cast now being paid for began, for a cancel to put back. */
+  beforeCast?: Count[];
   /** 'no' until the game ends; then the result waits to be taken. */
   result: 'no' | 'waiting' | 'taken';
 }
@@ -244,7 +246,7 @@ export class RulesRoom implements RulesHost {
     const r = apply(game.state, game.lib, seat, action, m.v);
     if (!r.ok) return refuse(r.reason, r.fix ? { fix: { t: 'fix', op: r.fix } satisfies Action } : {});
     // Leaving is for good; anything that showed a hidden card or was random is final (CR 701.24).
-    this.commit(r, r.final || action.t === 'concede' ? null : seat);
+    this.commit(r, r.final || action.t === 'concede' ? null : seat, action.t === 'fix');
     this.automaticInARow = 0;
   }
 
@@ -316,15 +318,18 @@ export class RulesRoom implements RulesHost {
    * Keeps an accepted action's state, and sends each seat the events it may know of with the
    * public log lines. undoBy: the seat that may undo it, or null when it cannot be undone.
    */
-  private commit(r: Extract<ApplyResult, { ok: true }>, undoBy: Seat | null): void {
+  private commit(r: Extract<ApplyResult, { ok: true }>, undoBy: Seat | null, byHand = false): void {
     const game = this.game!;
+    if (!game.state.casting && r.state.casting) game.beforeCast = structuredClone(game.counts);
     game.undo = undoBy === null ? null : { seat: undoBy, state: game.state, counts: structuredClone(game.counts) };
     game.state = r.state;
-    this.send(r.events);
+    this.send(r.events, byHand);
+    // A cancelled cast never happened (CR 601.2), the mana made for it included.
+    if (game.beforeCast && r.events.some((x) => x.e.k === 'cancelled')) game.counts = structuredClone(game.beforeCast);
   }
 
   /** Each seat gets the events it may know of, and everyone the public log lines. */
-  private send(all: readonly GameEvent[]): void {
+  private send(all: readonly GameEvent[], byHand = false): void {
     const game = this.game!;
     const names = this.g.seats.map((s) => s.name);
     const lines: string[] = [];
@@ -337,7 +342,7 @@ export class RulesRoom implements RulesHost {
       if (events.length > 0 || lines.length > 0) send(this.g, seat, { t: 'rulesEvents', events, lines });
       const count = game.counts[seat];
       if (count) {
-        countEvents(count, seat, events);
+        countEvents(count, seat, events, byHand);
         countView(count, this.viewMsg(seat).view);
       }
     });

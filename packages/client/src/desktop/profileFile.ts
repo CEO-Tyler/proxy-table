@@ -1,7 +1,7 @@
 // The player's profile on this computer: profile.json directly under the app's local data folder
 // (on Windows, %LOCALAPPDATA%\com.proxytable.desktop). It sits beside the card folder, never inside
-// it or a folder the player picked, so card sync cannot touch it. The text is the caller's: nothing
-// here reads it.
+// it or a folder the player picked, so card sync cannot touch it. What the text says is the caller's
+// business.
 import { pathIn } from './library.js';
 
 export interface ProfileFile {
@@ -14,6 +14,8 @@ export const PROFILE_NAME = 'profile.json';
 const NEW_NAME = `${PROFILE_NAME}.tmp`;
 /** The profile as it was before the last write, for putting back by hand. */
 const OLD_NAME = `${PROFILE_NAME}.bak`;
+/** A profile.json that did not parse, kept when something is written over it. */
+const BAD_NAME = `${PROFILE_NAME}.damaged`;
 
 /** What the profile asks of the file system; paths are absolute. */
 export interface ProfileFs {
@@ -29,13 +31,22 @@ export interface ProfileFs {
 /** The profile file in the folder `root`. */
 export function profileFileIn(fs: ProfileFs, root: string): ProfileFile {
   const at = (name: string): string => pathIn(root, name);
+  const readable = async (): Promise<boolean> => {
+    try {
+      JSON.parse((await fs.readTextFile(at(PROFILE_NAME))).replace(/^\uFEFF/, ''));
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const has = async (name: string): Promise<boolean> => (await fs.list(root)).includes(name);
   /** Writes go one at a time: two at once would share the temporary file. */
   let last: Promise<void> = Promise.resolve();
   const replace = async (text: string): Promise<void> => {
     await fs.writeTextFile(at(NEW_NAME), text);
     // Copied, not moved: there is no moment without a profile.json for a crash to leave behind.
-    if (await has(PROFILE_NAME)) await fs.copyFile(at(PROFILE_NAME), at(OLD_NAME));
+    // A damaged file is set aside under its own name, so that it never replaces the good copy.
+    if (await has(PROFILE_NAME)) await fs.copyFile(at(PROFILE_NAME), at((await readable()) ? OLD_NAME : BAD_NAME));
     await fs.rename(at(NEW_NAME), at(PROFILE_NAME));
   };
   return {

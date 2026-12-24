@@ -12,3 +12,20 @@ describe('counting a game', () => {
     expect(finalStats(count, 0, 3)).toMatchObject({ hits: 1, damage: 4, exiled: 1, turns: 3 });
   });
 });
+
+describe('what is not play', () => {
+  it('leaves out hand corrections', () => {
+    const count = newCount();
+    countEvents(count, 0, [{ e: { k: 'step', turn: 1 } } as never]);
+    countEvents(count, 0, [{ e: { k: 'draw', seat: 0, n: 10 } } as never, { e: { k: 'mana', seat: 0, added: ['G'] } } as never], true);
+    expect(finalStats(count, 0, 1)).toMatchObject({ draws: 0, mana: { G: 0 } });
+  });
+
+  it('credits damage to whoever controlled the source when it dealt it', () => {
+    const count = newCount();
+    countView(count, view);
+    countEvents(count, 0, [{ e: { k: 'damage', src: 'bear', to: { player: 1 }, n: 2 } } as never]);
+    countView(count, { battlefield: [{ id: 'bear', controller: 1 }], stack: [] } as never);
+    expect(finalStats(count, 0, 1)).toMatchObject({ hits: 1, damage: 2 });
+  });
+});

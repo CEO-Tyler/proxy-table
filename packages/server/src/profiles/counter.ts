@@ -5,7 +5,7 @@ import type { GameEvent, SeatView } from '@proxytable/rules';
 /** Everything counted so far: plain data, so that an undo can put it back. */
 export interface Count {
   stats: MatchStats;
-  /** Damage by the thing that dealt it; whose it was is settled at the end. */
+  /** Damage by a thing nobody had seen; whose it was is settled at the end. */
   hits: [string, number][];
   owners: Record<string, number>;
   started: boolean;
@@ -13,10 +13,12 @@ export interface Count {
 
 export const newCount = (): Count => ({ stats: noStats(), hits: [], owners: {}, started: false });
 
-export function countEvents(count: Count, seat: number, events: readonly GameEvent[]): void {
+/** `byHand`: these come from a correction with the fix tool, which is not play. */
+export function countEvents(count: Count, seat: number, events: readonly GameEvent[], byHand = false): void {
   const { stats, owners } = count;
   const mine = (s: number): boolean => s === seat;
   for (const { e } of events) {
+    if (byHand && e.k !== 'step' && e.k !== 'zone') continue;
     switch (e.k) {
       case 'step':
         count.started = true;
@@ -27,7 +29,13 @@ export function countEvents(count: Count, seat: number, events: readonly GameEve
         if (count.started && mine(e.seat)) stats.draws += e.n;
         break;
       case 'damage':
-        if (!('player' in e.to) || !mine(e.to.player)) count.hits.push([e.src, e.n]);
+        if ('player' in e.to && mine(e.to.player)) break;
+        // Whose it was is who controlled it when it dealt it; a source not seen yet is settled at the end.
+        if (owners[e.src] === undefined) count.hits.push([e.src, e.n]);
+        else if (mine(owners[e.src]!)) {
+          stats.hits += 1;
+          stats.damage += e.n;
+        }
         break;
       case 'mana':
         if (mine(e.seat)) for (const m of e.added) if ((MANA as readonly string[]).includes(m)) stats.mana[m as Mana] += 1;
@@ -35,7 +43,7 @@ export function countEvents(count: Count, seat: number, events: readonly GameEve
       case 'zone': {
         if (e.new !== null) owners[e.new] = e.lki.controller;
         // Cards swept away by leaving, mulligans and hand corrections are not play.
-        if (!mine(e.seat) || !count.started || e.cause === 'left' || e.cause === 'mulligan' || e.cause === 'fix') break;
+        if (byHand || !mine(e.seat) || !count.started || e.cause === 'left' || e.cause === 'mulligan' || e.cause === 'fix') break;
         const real = e.card !== null;
         if (real && e.to === 'exile') stats.exiled += 1;
         if (real && e.to === 'graveyard') stats.graveyard += 1;

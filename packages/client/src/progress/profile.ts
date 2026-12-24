@@ -25,6 +25,8 @@ export interface ProfileState {
   test: boolean;
   /** What is wrong with saving, in words for the player; null when nothing is. */
   problem: string | null;
+  /** The saved profile cannot be read, so what is shown is not the player's. */
+  unreadable: boolean;
 }
 
 const UNREADABLE = 'Your saved profile could not be read. It has been left exactly as it is, and nothing is being saved. Restart to try again, or restore a backup under XP & Challenges.';
@@ -131,7 +133,7 @@ export function changeLocal<T>(edit: (p: Profile) => T): T {
 export const resetLocal = (): void => setPref(TEST_KEY, undefined);
 
 export const profile = (): Profile => mine?.profile ?? testProfile();
-export const profileState = (): ProfileState => ({ profile: profile(), test: !mine, problem });
+export const profileState = (): ProfileState => ({ profile: profile(), test: !mine, problem, unreadable: mine?.locked ?? false });
 export const act = (action: ProfileAction): Promise<ActionResult> => Promise.resolve(change((p) => applyAction(p, action, Date.now(), Math.random)));
 /** The challenge board is dealt from the deck in use. */
 export const useDeck = (deck: DeckProfile): void => change((p) => setDeck(p, deck));
@@ -140,7 +142,8 @@ export const useDeck = (deck: DeckProfile): void => change((p) => setDeck(p, dec
 export function payGame(result: GameResultMsg): Receipt | null {
   return change((p) => {
     if (p.paidGames.includes(result.gameId)) return null;
-    if (result.deck) setDeck(p, result.deck);
+    // The app's own reading of the deck, with its name, is better than the server's.
+    if (result.deck && !p.deck) setDeck(p, result.deck);
     const receipt = finishGame(p, result.stats, result);
     p.paidGames = [...p.paidGames, result.gameId].slice(-PAID_GAMES_KEPT);
     return receipt;

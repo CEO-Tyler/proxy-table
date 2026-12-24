@@ -285,13 +285,20 @@ export function backupCard(): HTMLElement {
     const file = picker.files?.[0];
     picker.value = '';
     if (!file) return;
+    message.textContent = '';
     void file.text().then(
       (text) => {
         const next = parseBackup(text);
         if (!next) return void (message.textContent = 'That file is not a profile backup. Nothing was changed.');
-        if (!window.confirm(`Replace your profile with this backup (level ${n(next.level)}, ${n(next.rolls)} Pizza Rolls)? What you have now is lost unless you back it up first.`)) return;
-        replaceProfile(next);
-        message.textContent = 'Backup restored.';
+        // Asked on the page: the desktop window's confirm() does not wait for an answer.
+        message.replaceChildren(
+          `Replace your profile with this backup (level ${n(next.level)}, ${n(next.rolls)} Pizza Rolls)? What you have now is lost unless you back it up first. `,
+          button('st-btn', 'Yes, replace it', () => {
+            replaceProfile(next);
+            message.textContent = 'Backup restored.';
+          }),
+          button('st-btn', 'Keep mine', () => (message.textContent = '')),
+        );
       },
       () => void (message.textContent = 'That file could not be read. Nothing was changed.'),
     );
@@ -299,6 +306,7 @@ export function backupCard(): HTMLElement {
   const row = make('div', 'pg-controls');
   row.append(
     button('st-btn', 'Back up my profile', () => {
+      if (profileState().unreadable) return void (message.textContent = 'There is nothing to back up: your saved profile could not be read.');
       const name = `proxy-table-profile-${new Date().toISOString().slice(0, 10)}.json`;
       void keepCopy(JSON.stringify(profile(), null, 2), name).then(
         (kept) => kept && (message.textContent = 'Backup saved.'),

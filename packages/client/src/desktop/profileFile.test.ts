@@ -32,9 +32,20 @@ describe('the profile file', () => {
   it('keeps what was written, and the one before it', async () => {
     const { fs, files } = fakeFs();
     const profile = profileFileIn(fs, ROOT);
-    await Promise.all([profile.write('one'), profile.write('two')]);
-    expect(await profile.read()).toBe('two');
-    expect(Object.fromEntries(files)).toEqual({ [at('profile.json')]: 'two', [at('profile.json.bak')]: 'one' });
+    await Promise.all([profile.write('1'), profile.write('2')]);
+    expect(await profile.read()).toBe('2');
+    expect(Object.fromEntries(files)).toEqual({ [at('profile.json')]: '2', [at('profile.json.bak')]: '1' });
+  });
+
+  it('sets a damaged file aside and keeps the good copy', async () => {
+    const { fs, files } = fakeFs();
+    const profile = profileFileIn(fs, ROOT);
+    await profile.write('1');
+    await profile.write('2');
+    files.set(at('profile.json'), '{oops');
+    await profile.write('3');
+    expect(files.get(at('profile.json.bak'))).toBe('1');
+    expect(files.get(at('profile.json.damaged'))).toBe('{oops');
   });
 
   it('throws, and does not answer "no profile", when the file is there but cannot be read', async () => {
