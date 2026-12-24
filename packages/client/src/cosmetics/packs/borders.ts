@@ -3,8 +3,9 @@ import { glow, rng } from '../fx.js';
 import { TAU, edge, frac } from '../frames/common.js';
 import { around, border, dot, rail, sparkle, sweep, type Pen } from '../frames/kit.js';
 import type { FrameCosmetic } from '../types.js';
+import { MATERIALS, paintThemed, trimOf } from '../frames/themed.js';
 import { paintMotif } from './motifs.js';
-import { seeds, type Ink, type Seed } from './themes.js';
+import { seeds, slugOf, WAYS, type Flavour, type Ink, type Seed } from './themes.js';
 
 /** `#rrggbb` as `r,g,b`, for glow(). */
 export const rgb = (hex: string): string => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(',');
@@ -175,6 +176,19 @@ export function paintBorder(seed: Seed, ink: Ink): Parameters<typeof border>[4] 
 
 const BLURB = ['A plain', 'A tidy', 'A sharp', 'A crisp', 'A bold', 'A lively', 'A blazing', 'A towering', 'The loudest'];
 
-export const PACK_BORDERS: readonly FrameCosmetic[] = seeds(300, 0, ['Trim', 'Frame', 'Ward', 'Edge', 'Crest', 'Bind', 'Lining']).map((seed) =>
-  border(seed.slug, seed.name, seed.rarity, `${BLURB[seed.tier]} ${seed.motif === 'dunker' ? 'slam dunk' : seed.name.split(' ').slice(0, -1).join(' ').toLowerCase()} border.`, paintBorder(seed, seed.ink)),
-);
+const counts: Record<Flavour, number> = { magic: 0, scrolls: 0, hoops: 0, usa: 0 };
+
+/** The Magic borders are drawn above; the other three themes wear the materials in frames/themed.ts. */
+export const PACK_BORDERS: readonly FrameCosmetic[] = seeds(300, 0, ['Trim', 'Frame', 'Ward', 'Edge', 'Crest', 'Bind', 'Lining']).map((seed) => {
+  const { flavour, rarity, tier } = seed;
+  const nth = counts[flavour]++;
+  if (flavour === 'magic') {
+    return border(seed.slug, seed.name, rarity, `${BLURB[tier]} ${seed.name.split(' ').slice(0, -1).join(' ').toLowerCase()} border.`, paintBorder(seed, seed.ink));
+  }
+  const materials = MATERIALS[flavour];
+  const material = materials[nth % materials.length]!;
+  const ways = WAYS[flavour];
+  const [word, a, b, d] = ways[(Math.floor(nth / materials.length) + (nth % materials.length) + 5) % ways.length]!;
+  const name = `${word} ${material.name}`;
+  return border(slugOf(name), name, rarity, material.blurb, paintThemed(material, trimOf(a, b, d, tier)));
+});

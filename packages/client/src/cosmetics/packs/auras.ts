@@ -5,9 +5,8 @@ import { star, type C } from '../art/kit.js';
 import { aura, lookOf } from '../auras/base.js';
 import * as L from '../auras/layers.js';
 import type { Layer } from '../auras/layers.js';
-import { WAYS } from '../moves/pack.js';
 import type { AuraCosmetic } from '../types.js';
-import { seeds, slugOf, type Flavour } from './themes.js';
+import { seeds, slugOf, WAYS, type Flavour } from './themes.js';
 
 interface Idea {
   name: string;
