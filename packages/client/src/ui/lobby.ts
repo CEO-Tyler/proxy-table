@@ -15,6 +15,7 @@ import { adaptView, deckRefs, tokenEntries, withEngineCards } from './rules/adap
 import { RulesController } from './rules/controller.js';
 import { noteSend } from '../net/serverBus.js';
 import { browserStrings, createSeatStore, type SavedSession } from '../net/seatStore.js';
+import { askConfirm, closeConfirm } from './confirm.js';
 import { h } from './dom.js';
 import { brand } from './lobbyKit.js';
 import { deckChoice, roomRow, selectDeck, watchingText, type DeckSelection } from './lobbyModel.js';
@@ -319,7 +320,7 @@ export function enterLobby({ root, index, overrides, onDeckEditor, onStore, prog
             : rules
               ? 'Leave this game? Your seat is kept: the room stays in the list, and Rejoin takes you back. While you are away the game answers for you after a while. To give up for good, use Concede.'
               : 'Leave this game? Your seat is kept: the room stays in the list, and Rejoin takes you back.';
-          if (window.confirm(why)) leave();
+          askConfirm(why, client?.spectator ? 'Stop watching' : 'Leave', leave);
         },
       });
       return;
@@ -371,6 +372,7 @@ export function enterLobby({ root, index, overrides, onDeckEditor, onStore, prog
 
   /** Forgets the connection and the room to return to. In a game the seat key stays; a lobby seat is given up. */
   function drop(): void {
+    closeConfirm();
     rulesGame?.destroy();
     rulesGame = null;
     rulesIndex = null;

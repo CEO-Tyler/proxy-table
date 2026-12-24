@@ -59,8 +59,8 @@ Most of the app is the client, and most client work needs no desktop build:
 
 To try the app itself there are two ways:
 
-- **Let GitHub build it.** Every push to `main` or `feature/desktop-app` that touches the app runs
-  the `desktop` workflow, which keeps a bare `proxy-table.exe` (and `proxy-table-server.exe`, which
+- **Let GitHub build it.** Every push to a branch that touches the app runs the `desktop`
+  workflow, which keeps a bare `proxy-table.exe` (and `proxy-table-server.exe`, which
   must stay in the same folder for "Host a game") for a week under the run's "Artifacts". It needs
   no install and uses the same card folder and settings as an installed copy.
   This is how the app has been tested so far.
@@ -80,21 +80,25 @@ in the built app. Keep those permissions narrow.
 
 ## Releases
 
-**Ask the repo's owners before making a release, every time.** A release reaches every installed
-copy, which offers it to the player on the next start. Make one after a batch of changes that have
-been tried from a workflow build, not for each change.
+**A release is made by merging to `main` with a new version. Ask the repo's owners before raising
+the version or merging, every time.** A release reaches every installed copy, which offers it to
+the player on the next start; and a server turns away clients older than itself, so everyone has
+to take it. Make one after a batch of changes that have been tried from a branch build, not for
+each change.
 
-1. Set the new version in the one place it is written, the `version` of the top `package.json`:
-   `npm version 0.2.0 --no-git-tag-version` does it and updates the lockfile. The desktop app
-   (`tauri.conf.json` points at that file) and `APP_VERSION` in `packages/shared/src/version.ts`
-   (what clients and servers tell each other; a server turns away older clients) both read it.
-   Commit and push.
-2. Tag that commit `desktop-v<version>` and push the tag:
-   `git tag desktop-v0.2.0 && git push origin desktop-v0.2.0`.
-3. The workflow's `release` job builds the installer, signs the update and publishes a GitHub
-   release with the setup exe and `latest.json`. Installed copies read
-   `releases/latest/download/latest.json`, so the release must not be a draft or a pre-release.
+1. On the branch, raise the version in the one place it is written, the `version` of the top
+   `package.json`: `npm version 0.2.0 --no-git-tag-version` does it and updates the lockfile. The
+   desktop app (`tauri.conf.json` points at that file) and `APP_VERSION` in
+   `packages/shared/src/version.ts` (what clients and servers tell each other) both read it.
+2. Open a pull request into `main` and merge it. Never push to `main` directly.
+3. The `desktop` workflow sees a version on `main` that has no release yet, builds the installer,
+   signs the update, and publishes a GitHub release tagged `desktop-v<version>` with the setup exe
+   and `latest.json`. Installed copies read `releases/latest/download/latest.json`.
 4. Check it: an installed older copy shows "Proxy Table <version> is out" on its next start.
+
+A merge to `main` that leaves the version as it was makes no release: the run builds an exe to
+try, as on any branch, and says so in a warning. That is the way to land work on `main` without
+sending it to everyone.
 
 The update is signed with a private key that is not in the repo. It is the repository secret
 `TAURI_SIGNING_PRIVATE_KEY` (no password), and whoever made it keeps a backup. Installed copies

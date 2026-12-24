@@ -172,8 +172,8 @@ to try a change and how to release are in `docs/DESKTOP.md`; read it first.
 - `packages/client/src/net/findHost.ts` and the server card in `ui/lobby.ts`: which host is used.
 - `packages/client/src/data/shrinkImage.ts`: large card pictures are shown as screen-size copies
   (in the browser version too).
-- `.github/workflows/desktop.yml`: a Windows build of every change; a release on a
-  `desktop-v<version>` tag. Ask before releasing.
+- `.github/workflows/desktop.yml`: a Windows build of every push to a branch; a release when a
+  new version reaches `main`. Ask before raising the version or merging.
 - Player profiles are local to each player: `client/src/progress/profile.ts` (desktop file:
   `client/src/desktop/profileFile.ts`). The server stores nothing about players; after a rules game
   it sends each seat its own `gameResult`. Reward rules are in `shared/src/progress`; after changing

@@ -395,7 +395,15 @@ describe('in a room', () => {
     const game = makeView({ players: [playerSummary(0, {}, { name: 'Ann' }), playerSummary(1, {}, { name: 'Bea' })] });
     ws.receive({ t: 'state', view: game });
     expect(root.find('title', (el) => el.className === 'room-title').textContent).toBe("Ann's room");
-    root.button('Leave').click(); // window.confirm says yes
+    root.button('Leave').click();
+    const asked = (): FakeElement => (document.body as unknown as FakeElement).find('confirm box', (el) => el.className === 'pt-confirm-backdrop');
+    expect(asked().textContent).toContain('Your seat is kept');
+    asked().button('Cancel').click();
+    expect(ws.closed).toBe(false);
+    expect(root.button('Leave')).toBeDefined(); // still at the table
+    root.button('Leave').click();
+    expect(ws.closed).toBe(false); // nothing happens before the answer
+    asked().button('Leave').click();
     expect(ws.sent.some((m) => m.t === 'leave')).toBe(false); // in a game the seat is not given up
     const started: RoomSummary = { ...ROOM, name: "Ann's room", host: 'Ann', seats: [{ name: 'Ann', connected: false }, { name: 'Bea', connected: true }], started: true, turn: 3 };
     listRooms([started, { ...ROOM, id: 'ZXCV', started: true, turn: 1 }]);
@@ -427,6 +435,7 @@ describe('in a room', () => {
     expect(ws.sent).toHaveLength(sent);
     expect(text()).toContain('You are watching this game. Only the players can change the table.');
     root.button('Leave').click();
+    (document.body as unknown as FakeElement).find('confirm box', (el) => el.className === 'pt-confirm-backdrop').button('Stop watching').click();
     expect(root.button('Create room')).toBeDefined();
   });
 });
