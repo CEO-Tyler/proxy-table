@@ -280,10 +280,13 @@
 .de-stack-cards { display: flex; flex-direction: column; }
 .de-stack-card { width: var(--de-stack-w); height: var(--de-stack-h); cursor: pointer; box-shadow: 0 -1px 0 rgb(0 0 0 / 55%); }
 .de-stacks[data-layout='overlap'] .de-stack-card + .de-stack-card { margin-top: calc(var(--de-stack-h) * -0.8); }
-.de-stacks[data-layout='overlap'] .de-stack-card:hover { z-index: 2; transform: translateX(6px); }
+/* No card is ever lifted over the ones stacked on it: their strips are how you reach them. */
+.de-stacks[data-layout='overlap'] .de-stack-card:hover { transform: translateX(6px); }
+.de-stack-card:hover { outline: 2px solid var(--pt-text-dim); outline-offset: -2px; }
 .de-stacks[data-layout='flat'] .de-stack-groups { display: grid; gap: 10px; }
 .de-stacks[data-layout='flat'] .de-stack-cards { flex-direction: row; flex-wrap: wrap; gap: 6px; }
-.de-stack-card.current { box-shadow: 0 0 0 2px var(--pt-accent); z-index: 1; }
+.de-stack-card.current { outline: 3px solid var(--pt-accent); outline-offset: -3px; }
+.de:focus { outline: none; }
 
 /* ---- analytics and the sample hand ---- */
 .de-analytics > .de-db-tools, .de-sample > .de-db-tools { padding-bottom: 8px; border-bottom: 1px solid var(--pt-border); }

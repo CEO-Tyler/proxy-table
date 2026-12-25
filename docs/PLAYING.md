@@ -185,6 +185,7 @@ that cost three or less. The **Table** / **Visual** button switches between a li
 - In the pictures: click adds one, right-click removes one, Ctrl+click is for the sideboard.
 - Or drag a card onto the deck.
 - In the Visual Deck View, the box at the top adds a card by name.
+- To let go of the selected card, click it again, click an empty spot, or press **Esc**.
 
 **The commander.** Select a card and press **Commander**, or drag it onto the Commander box. A second
 box appears for a partner. The big number shows how many cards you have out of 100, counting the
@@ -317,8 +318,9 @@ nobody hosting.
 - **In a game,** you see your borders and auras in your hand and command zone. Other players see them
   once the card is on the battlefield. Entrances play when the card arrives.
 - **Attacks** play when the card attacks in a rules game. At a free table, right-click your card on
-  the battlefield on your turn and choose **Attack (player) with this**. It only announces the
-  attack; nothing on the table changes.
+  the battlefield on your turn and choose **Attack (player) with this**. The card is
+  marked **⚔ (player)** for everyone until the turn passes, so different creatures can attack different
+  players. **Stop attacking** takes it back. Nothing else happens by itself: tap and do damage yourself.
 - **Emojis and sounds:** each has a wheel of up to 6. Set them up in your Inventory, where you can
   also change the keys. In a game, **V** opens emojis and **C** opens sounds.
 - **UI themes and card backs** are equipped from the Inventory. A theme changes only your screen. A
@@ -340,6 +342,12 @@ nobody hosting.
   arrives untapped, also a land that says it enters tapped: tap it yourself.
 - **Everything else:** right-click your card. Move it anywhere (including the top or bottom of your
   library), turn it face down, transform it, add counters, make its tokens, reveal it.
+- **Two-sided cards:** a card in your hand that has another side shows a round **⟲** button. Press it
+  to read the other side, and again to come back. Only your screen changes.
+- **Enchantments and Equipment:** right-click your card, choose **Attach to…**, then click any card on
+  the table, yours or anyone's. A purple chain joins the two. **Take it off** is in the same menu. In a
+  rules game the chain appears by itself.
+- **Power and toughness** are written on every creature, counters included.
 - **Library:** click it to draw, look at the top cards (scry), mill, search or shuffle. Dragging a card
   onto the library puts it on top; hold **Shift**, before you start dragging or during the drag, to put it
   on the bottom.
@@ -360,8 +368,9 @@ nobody hosting.
 - **Undo** takes back your last action, only while nobody else has done anything since. It can't undo the
   start, a shuffle, a mulligan, a draw, looking at or searching your library, a mill, a reveal, or a pass
   or phase change that drew you a card. Those would take back something another player has already seen, or roll the dice again.
-- Point at any card to see it large, with its text. The **Card** tab on the right shows the card you
-  last pointed at or clicked, with its full text.
+- Point at any card to see it large. Under the large copy are the notes about it, such as why it
+  can't be cast. The **Card** tab on the right shows the card you last pointed at or clicked, with its
+  full text.
 
 **Finding your way around the table**
 
@@ -379,7 +388,10 @@ nobody hosting.
 - A card with no picture is drawn as a card: a frame in its colour, its name and cost, its type, its
   text and its power and toughness. A card that is not in your card database says so quietly
   ("Not in your card database").
-- The right side of the screen has three tabs: **Log** (with chat), **Card** and **Mana** (a rules game
+- **Keywords:** the **Card** tab lists the shown card's keywords; click one to read what it means. The
+  **Keywords** tab has them all, with a search box. Drag the bar under the card art to make the art
+  bigger or smaller (double-click it to reset), and drag the panel's left edge for a wider panel.
+- The right side of the screen has tabs: **Log** (with chat), **Card**, **Keywords** and **Mana** (a rules game
   has no **Mana** tab: the game works out your mana itself). The turn bar sits under them. The **▸** button
   folds the side panel away; the turn bar (in a rules game, the dock and the stack) then floats in the
   bottom right corner, and **◂ Log** brings the panel back.
@@ -503,7 +515,15 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
 - **Blocking.** Click one of your creatures, then the attacker it blocks. Then press the big button.
 - **Vehicles.** Click the Vehicle and choose **Crew**. The game asks which of your untapped creatures to
   tap: each name shows its power, and the dock adds them up as you pick. Creatures that came in this
-  turn may crew. The Vehicle is a creature until the end of the turn.
+  turn may crew. The Vehicle is a creature until the end of the turn. When you can crew one, the game
+  stops for you at the start of your combat, and again before blocks when you are attacked. Pass to
+  carry on without crewing.
+- **Battles.** A battle arrives with its **defense** (the ⛨ number) and, for a Siege, one of your
+  opponents **protecting** it (with several opponents, you pick). Attack it like a player: click the
+  Siege (your own too) or its name in the dock, then the creatures. Only the protecting player can block
+  for it. Damage, from attacks or spells, takes defense away. When a Siege runs out, it is exiled and
+  you are asked whether to cast its other side for free. If the card does not say its defense, the game
+  asks you.
 - **Suspend.** A card with suspend in your hand offers **Suspend** next to **Cast** whenever you could
   cast it. It goes to exile, face up, with its time counters. The game takes one counter off at each of
   your upkeeps and casts the card for free when the last one comes off.
@@ -512,7 +532,9 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
   what you have picked but not confirmed yet.
 - **The stack** appears above the dock whenever something is waiting to happen, newest on top (the top
   one happens first), with who controls each spell or ability and what it targets. Point at one to light
-  up its targets on the table; click it to read the card in the **Card** tab.
+  up its targets on the table; click it to read the card in the **Card** tab. A trigger has a **Skip**
+  button, for one that shouldn't happen or has got stuck: it leaves the stack and does nothing more.
+  Anything it had already done stays; anyone at the table can press it.
 
 **Keys** (they do nothing while you are typing in a box)
 
@@ -640,10 +662,12 @@ sends it again each time you join. Each room may hold about 1.4 MB of playmat pi
 
 **Your folder**
 
-- After updating cards, a custom set or pictures in Cockatrice, reload the page. On an `http://` address
-  (or with **Choose folder another way**) you also choose the folder again, because the app sees your
-  files as they were when you chose it: a folder chosen that way is a snapshot, and the folder screen
-  says so. A deck that was saved or changed after you chose the folder shows "cannot be read any more".
+- After updating cards, a custom set, pictures or a deck in Cockatrice, go to the main menu and press
+  **Re-scan cards**. It says what changed; nothing needs restarting. On an `http://` address (or with
+  **Choose folder another way**) it asks you to choose the folder again, because the app sees your
+  files as they were when you chose it. In the Windows app it also fetches what is new in the group's
+  shared folder. A deck that was saved or changed after you chose the folder shows "cannot be read any
+  more" until you re-scan.
 - Custom pictures must be in a sub-folder of `pics\CUSTOM`; loose files there are not found.
 - Only the folder you choose is read. If you moved your decks or pictures elsewhere in Cockatrice's
   settings, they are not found.

@@ -10,7 +10,7 @@ import type { Comparison, ObjectFilter, Ref } from './ir.js';
 import { asksChosen, chosenFits, chosenFor } from './chosen.js';
 import type { CardLibrary } from './library.js';
 import { printedValues } from './library.js';
-import type { Derived, GameState, ObjId } from './state.js';
+import type { Derived, GameState, ObjId, Seat } from './state.js';
 import { readTurnLog } from './state.js';
 import { foughtTheGone } from './turnFacts.js';
 import { isLinked } from './linked.js';
@@ -44,15 +44,15 @@ export function countersOf(counters: Readonly<Record<string, number>>, kind: str
 }
 
 /** Whether an Equipment (or an Aura) is attached to the permanent (CR 301.5, 303.4), by the attachment's subtypes. */
-export function hasAttached(state: GameState, id: ObjId, what: 'equipped' | 'enchanted', env: FilterEnv | undefined): boolean {
+export function hasAttached(state: GameState, id: ObjId, what: 'equipped' | 'enchanted', env: FilterEnv | undefined, by?: Seat): boolean {
   const subtype = what === 'equipped' ? 'equipment' : 'aura';
   const fits = (subs: readonly string[]): boolean => subs.some((s) => s.toLowerCase() === subtype);
-  if (env?.all) return env.all.some((x) => x.zone === 'battlefield' && x.attachedTo !== null && 'obj' in x.attachedTo && x.attachedTo.obj === id && fits(x.subtypes));
+  if (env?.all) return env.all.some((x) => x.zone === 'battlefield' && x.attachedTo !== null && 'obj' in x.attachedTo && x.attachedTo.obj === id && (by === undefined || x.controller === by) && fits(x.subtypes));
   const lib = env?.lib;
   if (!lib) return false;
   for (const other of state.zones.battlefield) {
     const o = state.objects[other];
-    if (!o || !o.attachedTo || !('obj' in o.attachedTo) || o.attachedTo.obj !== id) continue;
+    if (!o || !o.attachedTo || !('obj' in o.attachedTo) || o.attachedTo.obj !== id || (by !== undefined && o.controller !== by)) continue;
     const v = printedValues(state, lib, o);
     if (v && fits(v.subtypes)) return true;
   }
@@ -71,7 +71,7 @@ export function inCombatWith(state: GameState, a: ObjId, b: ObjId): boolean {
  * Whether d passes the fields of f this file knows. source is what "~" is for the filter; again
  * judges another whole filter of the same object with the caller's own matcher (anyOf).
  */
-export function matchesMore(state: GameState, f: ObjectFilter, d: Derived, source: ObjId | null, env: FilterEnv | undefined, again: (g: ObjectFilter) => boolean): boolean {
+export function matchesMore(state: GameState, f: ObjectFilter, d: Derived, source: ObjId | null, env: FilterEnv | undefined, again: (g: ObjectFilter) => boolean, you?: Seat): boolean {
   if (f.counters) {
     const n = countersOf(d.counters, f.counters.kind);
     if (f.counters.n ? !compare(n, f.counters.n[0], f.counters.n[1]) : n < 1) return false;
@@ -86,7 +86,8 @@ export function matchesMore(state: GameState, f: ObjectFilter, d: Derived, sourc
   // "that attacked this turn": the log has the ids of the creatures declared as attackers (CR 508.1).
   if (f.attackedThisTurn && !(d.zone === 'battlefield' && (readTurnLog(state)?.attacked.includes(d.id) ?? false))) return false;
   if (f.colorCount && !compare(d.colors.length, f.colorCount[0], f.colorCount[1])) return false;
-  if (f.attached && !hasAttached(state, d.id, f.attached, env)) return false;
+  if (f.attached && !hasAttached(state, d.id, f.attached, env, f.attachedBy ? you : undefined)) return false;
+  if (f.attachedBy && you === undefined) return false;
   const look = (ref: Ref): Derived | null | undefined => (env?.look ? env.look(ref) : undefined);
   if (f.inCombatWith) {
     const other = f.inCombatWith.t === 'self' && !env?.look ? source : look(f.inCombatWith)?.id ?? null;

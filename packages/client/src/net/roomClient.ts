@@ -161,7 +161,11 @@ export function createRoomClient(
 
   const offMessage = conn.onAnyMessage((message: ServerIn) => {
     if (isRulesMessage(message)) {
-      if (message.t === 'spectator') offered = false;
+      if (message.t === 'spectator') {
+        offered = false;
+        // Add-ons (playmats) start from this where a player would get a seat.
+        emitServerMessage(message as unknown as ServerMsg, (m) => conn.send(m));
+      }
       return takeRules(message);
     }
     if (message.t === 'seat') {

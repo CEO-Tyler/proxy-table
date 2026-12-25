@@ -90,10 +90,54 @@ export function previewNotes(card: CardView): string[] {
 }
 
 /**
+ * The card's tooltips, and its badges', moved off the page while it is enlarged: the browser would
+ * pop them up over the large copy. Returns their words for the copy to write under itself, and a
+ * way to put them back. An empty title on the card also silences the tooltip of whatever holds it
+ * (a pile's "click to look through it").
+ */
+export function takeTooltips(card: HTMLElement, name: string): { lines: string[]; restore: () => void } {
+  const found: { el: HTMLElement; text: string }[] = [];
+  const walk = (el: HTMLElement): void => {
+    if (el.title) found.push({ el, text: el.title });
+    for (const child of Array.from(el.childNodes) as HTMLElement[]) if (child.childNodes) walk(child);
+  };
+  walk(card);
+  // Elements only: the document at the top has a "title" too, the page's name.
+  let around = card.parentNode as HTMLElement | null;
+  while (around && !(around.tagName && around.title)) around = around.parentNode as HTMLElement | null;
+
+  const lines = new Set<string>();
+  // Counters and tax are already noted under the copy.
+  const said = found.filter(({ el }) => !el.classList.contains('counter') && !el.classList.contains('tax'));
+  for (const text of [...said.map((s) => s.text), ...(around ? [around.title] : [])]) {
+    for (const line of text.split('\n')) {
+      // The name is on the card already.
+      if (line === name || line === `${name} (face-down)`) continue;
+      // "Name: why it cannot be cast" is the why, begun as a sentence.
+      if (!line.startsWith(name + ': ')) lines.add(line);
+      else {
+        const why = line.slice(name.length + 2);
+        lines.add(why.charAt(0).toUpperCase() + why.slice(1));
+      }
+    }
+  }
+
+  for (const { el } of found) el.title = '';
+  card.title = '';
+  return {
+    lines: [...lines],
+    restore: () => {
+      // The table may have written a newer one since.
+      for (const { el, text } of found) if (el.title === '') el.title = text;
+    },
+  };
+}
+
+/**
  * The enlarged card: its picture when the table has one, else the card written out from the card
  * database. A card the viewer may not see is drawn as a back.
  */
-export function buildPreview(ui: Pick<Ui, 'index' | 'images'>, card: CardView, size: { width: number; height: number }): HTMLElement {
+export function buildPreview(ui: Pick<Ui, 'index' | 'images'>, card: CardView, size: { width: number; height: number }, tips: readonly string[] = []): HTMLElement {
   const face = card.ref === null ? cardBack() : cardArt(card.ref, lookup(ui.index, card), ui.images);
   const notes = previewNotes(card);
   const el = h(
@@ -101,6 +145,7 @@ export function buildPreview(ui: Pick<Ui, 'index' | 'images'>, card: CardView, s
     { style: { width: `${size.width}px` } },
     h('div.card.hover-card', { style: { width: `${size.width}px`, height: `${size.height}px` } }, face),
     notes.length > 0 ? h('div.hover-notes', null, ...notes.map((n) => h('span.hover-note', null, n))) : null,
+    tips.length > 0 ? h('div.hover-tips', { style: { width: `${size.width}px` } }, ...tips.map((t) => h('div.hover-tip', null, t))) : null,
   );
   el.setAttribute('aria-hidden', 'true');
   return el;
@@ -112,9 +157,12 @@ registerTableFeature(({ root }, ui) => {
   let shown: HTMLElement | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let dragging = false;
+  let giveBack: (() => void) | null = null;
 
   const hide = (): void => {
     clearTimeout(timer);
+    giveBack?.();
+    giveBack = null;
     shown?.remove();
     shown = null;
   };
@@ -124,15 +172,25 @@ registerTableFeature(({ root }, ui) => {
     const info = cardInfo(current);
     if (!info) return;
     const viewport = { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight };
-    const size = previewSize(cardSize(viewport.height), viewport);
+    let size = previewSize(cardSize(viewport.height), viewport);
     const rect = current.getBoundingClientRect();
-    shown = buildPreview(ui, info.card, size);
-    // The notes under the card need room too.
-    const whole = { width: size.width, height: size.height + (shown.childElementCount > 1 ? 30 : 0) };
+    const taken = takeTooltips(current, info.card.ref?.name ?? 'Face-down card');
+    giveBack = taken.restore;
+    shown = buildPreview(ui, info.card, size, taken.lines);
+    // What is written under the card needs room too: measure it, and shrink the card if need be.
+    document.body.append(shown);
+    let under = Math.max(0, shown.offsetHeight - size.height);
+    if (size.height + under > viewport.height - EDGE * 2) {
+      size = previewSize(cardSize(viewport.height), { width: viewport.width, height: viewport.height - under });
+      shown.remove();
+      shown = buildPreview(ui, info.card, size, taken.lines);
+      document.body.append(shown);
+      under = Math.max(0, shown.offsetHeight - size.height);
+    }
+    const whole = { width: size.width, height: size.height + under };
     const at = placePreview({ left: rect.left, top: rect.top, width: rect.width, height: rect.height }, whole, viewport, info.zone === 'hand' ? 'above' : 'side');
     Object.assign(shown.style, { left: `${at.left}px`, top: `${at.top}px` });
     if (!animate) shown.classList.add('still');
-    document.body.append(shown);
   };
 
   root.addEventListener('pointerover', (e: PointerEvent) => {

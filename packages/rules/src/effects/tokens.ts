@@ -1,5 +1,6 @@
 // Creating tokens (CR 111, 707.2).
 import { PREDEFINED_TOKENS } from '../builtin.js';
+import { chars } from '../characteristics.js';
 import { clone } from '../clone.js';
 import type { Quantity, StepIR, TokenSpec } from '../ir.js';
 import type { CardDef } from '../library.js';
@@ -107,6 +108,12 @@ export function makeTokens(run: Run, step: Extract<StepIR, { op: 'token' }>, ans
     plans.push(plan);
   }
   for (const plan of plans) for (const c of plan.applied) markUsed(state, c);
+  // CR 303.4: a Role with no creature it can enchant is not created at all.
+  if (step.spec.subtypes.includes('Role') && step.attachTo) {
+    const to = objectsOf(run, step.attachTo)[0];
+    const host = to === undefined ? undefined : findObject(state, to);
+    if (!host || host.zone !== 'battlefield' || !chars(state, lib, host.id).types.includes('creature')) { memo.them = []; return 'next'; }
+  }
   const made: ObjId[] = [];
   const byHand: string[] = plans.flatMap((p) => p.byHand);
   for (const [k, seat] of seats.entries()) {

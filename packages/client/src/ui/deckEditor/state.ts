@@ -77,6 +77,7 @@ export class EditorState {
   private readonly deckListeners = new Set<Listener>();
   private readonly shownListeners = new Set<Listener>();
   private readonly savedListeners = new Set<Listener>();
+  private readonly currentListeners = new Set<Listener>();
   private timer: unknown = null;
   private saving: Promise<void> = Promise.resolve();
   /** True once the deck is among My decks (a new, untouched deck is not). */
@@ -106,6 +107,10 @@ export class EditorState {
     this.savedListeners.add(listener);
     return () => this.savedListeners.delete(listener);
   }
+  onCurrent(listener: Listener): () => void {
+    this.currentListeners.add(listener);
+    return () => this.currentListeners.delete(listener);
+  }
   private emit(listeners: Set<Listener>): void {
     for (const listener of [...listeners]) listener();
   }
@@ -127,6 +132,13 @@ export class EditorState {
     return this.index.findCard({ name: ref.name, set: ref.set, num: ref.num }) ?? this.index.byName.get(ref.name);
   }
   readonly cardOf = (entry: DeckEntry): IndexCard | undefined => this.findCard(entry);
+
+  /** Selects a deck row, or none; the views that mark it are told. */
+  setCurrentRow(key: string | null): void {
+    if (this.currentRow === key) return;
+    this.currentRow = key;
+    this.emit(this.currentListeners);
+  }
 
   show(ref: CardRef | null): void {
     if (ref?.name === this.shown?.name && ref?.set === this.shown?.set && ref?.num === this.shown?.num) return;

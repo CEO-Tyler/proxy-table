@@ -86,6 +86,7 @@ const IN_GAME: Record<InGameMsg, Handler> = {
   hideRevealed: libraryHandlers.hideRevealed,
   tap: moveHandlers.tap,
   faceDown: moveHandlers.faceDown,
+  attach: moveHandlers.attach,
   transform: moveHandlers.transform,
   life: moveHandlers.life,
   counter: moveHandlers.counter,

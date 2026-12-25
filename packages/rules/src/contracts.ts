@@ -366,6 +366,8 @@ export interface ObjectView {
    * permanent does not (CR 406.3). Absent for every other object.
    */
   exiledWith?: ObjId;
+  /** A battle on the battlefield: the seat that protects it (CR 310.9). */
+  protector?: Seat;
 }
 
 /** A token as it was made (CR 111.4): its own characteristics, as card data writes them. */

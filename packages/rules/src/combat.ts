@@ -29,7 +29,7 @@ import type { CardLibrary } from './library.js';
 import { printedValues } from './library.js';
 import type { RuleBoard } from './rules.js';
 import {
-  attackCost, blockCost, blockLimit, combatRulesOn, damageByToughness, hasRule, isLure, mayBlock, mustBlockSomething, ruleBoard, staticRulesOn, totalOf,
+  attackCost, blockCost, blockLimit, combatRulesOn, damageByToughness, goadedBy, hasRule, isLure, mayBlock, mustBlockSomething, protectedDefenders, ruleBoard, staticRulesOn, totalOf,
 } from './rules.js';
 import type { Answer, AnswerOf, AttackOption, BlockOption, Prompt, PromptBodyOf } from './prompts.js';
 import type { CombatAttacker, CombatState, Derived, GameState, Json, ObjId, Seat, Target, TaskOf } from './state.js';
@@ -74,7 +74,11 @@ export function defenderOf(_state: GameState, attacker: CombatAttacker): Seat {
 /** The defending player for something a creature is to attack: the player, or the planeswalker's controller. */
 export function defenderFor(state: GameState, lib: CardLibrary, target: Target): Seat | null {
   if ('player' in target) return target.player;
-  return findObject(state, target.obj) ? chars(state, lib, target.obj).controller : null;
+  const obj = findObject(state, target.obj);
+  if (!obj) return null;
+  const d = chars(state, lib, target.obj);
+  // CR 310.9d, 508.5: for a battle it is the protector, not the controller.
+  return d.types.includes('battle') ? obj.protector ?? null : d.controller;
 }
 
 /** Defending players being attacked, in APNAP order (CR 802.4). */
@@ -95,6 +99,11 @@ function liveTarget(state: GameState, b: Board, attacker: CombatAttacker): Targe
   if ('player' in t) return isPlaying(state, t.player) ? t : null;
   const pw = at(b, t.obj);
   const me = at(b, attacker.id);
+  // CR 506.4c, 310.9b: a battle stays attacked while someone other than the attacker's controller protects it.
+  if (pw && hasType(pw, 'battle')) {
+    const protector = findObject(state, t.obj)?.protector;
+    return protector !== undefined && isPlaying(state, protector) && protector !== me?.controller ? t : null;
+  }
   if (!pw || !hasType(pw, 'planeswalker') || (me && pw.controller === me.controller)) return null;
   return t;
 }
@@ -117,6 +126,13 @@ export const attackOptions: CombatModule['attackOptions'] = (state, lib) => {
       if (d && d.controller === seat && hasType(d, 'planeswalker')) targets.push({ obj: id });
     }
   }
+  // CR 310.5, 310.9b: every battle an opponent protects, the attacking player's own Sieges included.
+  const opponents = opponentsOf(state, active);
+  for (const id of ids) {
+    const d = at(b, id);
+    const protector = findObject(state, id)?.protector;
+    if (d && hasType(d, 'battle') && protector !== undefined && opponents.includes(protector)) targets.push({ obj: id });
+  }
   if (targets.length === 0) return [];
   const already = new Set(state.turn.combat?.attackers.map((a) => a.id) ?? []);
   const rb = ruleBoard(state, lib, Object.values(b));
@@ -129,12 +145,33 @@ export const attackOptions: CombatModule['attackOptions'] = (state, lib) => {
     // CR 508.1c: "can't attack unless <a state of the game>". What speaks of the declaration itself is checked with it.
     if (staticRulesOn(state, rb, 'cantAttackUnless', d).some((m) => alsoAttacking(m.rule.cond) === null
       && condition(state, lib, m.rule.cond, { controller: m.src.controller, source: m.src.id }) === false)) continue;
+    const open = openTargets(state, b, rb, d, targets);
+    if (open.length === 0) continue;
     // CR 508.1g: what attacking each of them would cost.
-    const costs = targets.map((t) => attackCost(state, rb, d, t));
-    options.push({ id, targets: targets.map((t) => ({ ...t })), ...(costs.some((c) => c !== null) ? { costs } : {}) });
+    const costs = open.map((t) => attackCost(state, rb, d, t));
+    options.push({ id, targets: open.map((t) => ({ ...t })), ...(costs.some((c) => c !== null) ? { costs } : {}) });
   }
   return options;
 };
+
+/**
+ * What of the targets d may be declared attacking: not those a rule keeps it off (CR 508.1c,
+ * "can't attack you"), and, goaded, a player who did not goad it if there is one to attack for
+ * nothing (CR 701.15b, 508.1d). With several goaders, the players who are the fewest of them.
+ */
+function openTargets(state: GameState, b: Board, rb: RuleBoard, d: Derived, targets: readonly Target[]): Target[] {
+  const kept = protectedDefenders(state, rb, d);
+  const open = targets.filter((t) => {
+    if ('player' in t) return !kept.players.has(t.player);
+    const pw = at(b, t.obj);
+    return !(pw && hasType(pw, 'planeswalker') && kept.planeswalkers.has(pw.controller));
+  });
+  const goaders = goadedBy(state, rb, d);
+  if (goaders.size === 0) return open;
+  const others = (seat: Seat): number => goaders.size - (goaders.has(seat) ? 1 : 0);
+  const best = Math.max(0, ...open.map((t) => ('player' in t && attackCost(state, rb, d, t) === null ? others(t.player) : 0)));
+  return best === 0 ? open : open.filter((t) => 'player' in t && others(t.player) >= best);
+}
 
 /** "unless a legendary Soldier is also attacking": the filter another declared attacker must fit, or null for any other condition. */
 function alsoAttacking(cond: ConditionIR): import('./ir.js').ObjectFilter | null {
@@ -238,7 +275,7 @@ function attackersProblem(state: GameState, lib: CardLibrary, body: PromptBodyOf
     const able = now.find((o) => o.id === id);
     if (!offered || !able) return name + " can't attack now: it must be an untapped creature you have controlled since your turn began (or have haste), without defender.";
     if (!offered.targets.some((t) => sameTarget(t, target)) || !able.targets.some((t) => sameTarget(t, target))) {
-      return name + ' can attack only an opponent or a planeswalker an opponent controls.';
+      return name + ' can attack only an opponent, a planeswalker an opponent controls, or a battle an opponent protects.';
     }
   }
   const rb = ruleBoard(state, lib, Object.values(b));
@@ -737,7 +774,9 @@ function lethalFor(state: GameState, b: Board, pending: Pending, source: Derived
 /** What a recipient that is not a blocker still "needs": a planeswalker's loyalty left, 0 for a player. */
 function lethalForTarget(b: Board, pending: Pending, t: Target): number {
   if (!('obj' in t)) return 0;
-  return Math.max(0, (at(b, t.obj)?.loyalty ?? 0) - (pending[targetKey(t)]?.n ?? 0));
+  const d = at(b, t.obj);
+  const left = d && hasType(d, 'battle') ? d.counters.defense ?? 0 : d?.loyalty ?? 0;
+  return Math.max(0, left - (pending[targetKey(t)]?.n ?? 0));
 }
 
 /** Lethal damage to each blocker in order, then the rest to the trample target or else the last blocker. */
@@ -830,7 +869,7 @@ function hitsOf(state: GameState, lib: CardLibrary, plan: readonly Assignment[])
         return;
       }
       const r = at(b, to.obj);
-      if (r && (hasType(r, 'creature') || hasType(r, 'planeswalker'))) hits.push({ src, to, n });   // CR 120.1a
+      if (r && (hasType(r, 'creature') || hasType(r, 'planeswalker') || hasType(r, 'battle'))) hits.push({ src, to, n });   // CR 120.1a
     });
   }
   return hits;

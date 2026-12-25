@@ -71,7 +71,8 @@ export function openDeckEditor(host: HTMLElement, deps: DeckEditorDeps): () => v
   const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const store = deps.store ?? defaultStore();
   const state = new EditorState(deps.index, store, deps.timers);
-  const root = h('div.de', { role: 'application', 'aria-label': 'Deck editor' });
+  // Focusable, so that a click on empty space keeps the keys (Escape) inside the editor.
+  const root = h('div.de', { role: 'application', 'aria-label': 'Deck editor', tabIndex: -1 });
   const toastEl = h('div.de-toast', { role: 'status', 'aria-live': 'polite', hidden: true });
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   const ctx: DialogDeps = {
@@ -325,6 +326,8 @@ function build(root: HTMLElement, ctx: DialogDeps, deps: DeckEditorDeps, toastEl
       action();
     };
     if (!mod) {
+      // Menus and dialogs keep their own Escape to themselves.
+      if (key === 'escape' && !typing && target !== db.search && state.currentRow !== null) run(() => state.setCurrentRow(null));
       if (key === '/' && !typing && target !== db.search) run(() => (showTab('Visual Database Display'), db.focusSearch()));
       return;
     }

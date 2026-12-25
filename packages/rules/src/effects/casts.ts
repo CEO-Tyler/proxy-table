@@ -5,6 +5,7 @@ import { makePrompt } from '../agenda.js';
 import { castDuringResolution, castNowProblem } from '../casting.js';
 import { grantCast, hiddenZone } from '../castWays.js';
 import { chars } from '../characteristics.js';
+import { printedValues } from '../library.js';
 import type { Answer } from '../prompts.js';
 import type { Json, ObjId } from '../state.js';
 import { findObject } from '../state.js';
@@ -49,7 +50,13 @@ export function castNow(run: Run, step: StepOf<'castNow'>, answers: Answer[] | n
   const free = step.free === true;
   const named = ownCards(run, objectsOf(run, step.what));
   if (named.others) return MANUAL('Cast that card as the effect says: the game does this by itself only for your own cards.');
-  const cands = named.mine.filter((id) => castNowProblem(state, lib, run.you, id, { free }) === null);
+  const faces = step.transformed ? { face: 'back' as const, transformed: true } : {};
+  const cands = named.mine.filter((id) => castNowProblem(state, lib, run.you, id, { free, ...faces }) === null);
+  /** The name of the face that would be cast. */
+  const nameOf = (id: ObjId): string => {
+    const o = findObject(state, id);
+    return (o && step.transformed ? printedValues(state, lib, { ...o, face: 'back' })?.name : undefined) ?? chars(state, lib, id).name;
+  };
   if (cands.length === 0) { memo.them = []; return 'next'; }
   let chosen: ObjId | undefined;
   const how = free ? ' without paying its mana cost' : '';
@@ -63,7 +70,7 @@ export function castNow(run: Run, step: StepOf<'castNow'>, answers: Answer[] | n
       }));
     }
     if (step.optional) {
-      const name = chars(state, lib, cands[0] as ObjId).name;
+      const name = nameOf(cands[0] as ObjId);
       return askFor(run, makePrompt(state, {
         seat: run.you, for: run.obj.id, title: 'deciding whether to cast a card', private: secret,
         body: { k: 'yesNo', text: 'Cast ' + (secret ? 'that card' : name) + how + '?' }, default: { k: 'yesNo', yes: false },
@@ -80,7 +87,7 @@ export function castNow(run: Run, step: StepOf<'castNow'>, answers: Answer[] | n
   // The effect as it goes on when the cast is taken back (CR 734.1): past this instruction, nothing cast.
   const without: Memo = { ...memo, q: memo.q.slice(1), sub: 0, scr: null, asked: null, them: [], ...(typeof memo.pre === 'number' ? { pre: null, did: false } : {}) };
   const asJson = (m: Memo): Record<string, Json> => JSON.parse(JSON.stringify(m)) as Record<string, Json>;
-  const began = castDuringResolution(state, lib, run.you, chosen, { free, via: run.self },
+  const began = castDuringResolution(state, lib, run.you, chosen, { free, via: run.self, ...faces },
     (spell) => ({ ...run.t, memo: asJson({ ...memo, sub: 1, scr: { spell }, asked: null }) }),
     { ...run.t, memo: asJson(without) });
   if (!began.ok) { memo.them = []; return 'next'; }

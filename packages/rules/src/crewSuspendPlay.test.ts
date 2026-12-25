@@ -7,7 +7,7 @@ import { isAutomatic } from './effects.js';
 import { legalActions } from './engine.js';
 import type { GameEvent } from './events.js';
 import type { Prompt } from './prompts.js';
-import type { GameState, Seat } from './state.js';
+import { defaultStops, type GameState, type Seat } from './state.js';
 import { expectDefaultsValid } from './testing/harness.js';
 import { fight, pick, playTable, written, type PlayTable } from './testing/play.js';
 import { basic, placed, type CardSpec } from './testing/scenario.js';
@@ -327,5 +327,49 @@ describe('time counters on exiled cards (CR 702.62)', () => {
     until(t, mainOf(1, turn));
     expect(t.sc.find('Their Bear').zone).toBe('battlefield');
     expect(t.sc.find('Their Ox')).toMatchObject({ zone: 'exile', counters: { time: 2 } });
+  });
+});
+
+describe('the usual stops and a Vehicle not yet crewed', () => {
+  const wagon = read('Test Wagon', 'Artifact — Vehicle', '{3}', 'Crew 2', '4/3');
+  const bear = (): CardSpec => vanilla('Test Bear', '2/2');
+  /** A table with the stops players start with, not the harness's stop-everywhere. */
+  const usual = (opts: Parameters<typeof playTable>[0]): PlayTable => {
+    const t = playTable(opts);
+    for (const p of t.sc.state.players) p.stops = defaultStops();
+    return t;
+  };
+  const pass = (t: PlayTable, seat: Seat): void => void t.d.act(seat, { t: 'pass' });
+
+  it('stops at the beginning of the owner\'s combat, while crewing can still make it an attacker', () => {
+    const t = usual({ battlefield: [[wagon, bear()], []], libraries: [deck(), deck()] });
+    pass(t, 0);
+    expect(t.sc.state.turn.step).toBe('beginCombat');
+    expect(t.sc.state.turn.priority).toBe(0);
+    expect(offered(t, 0, 'Test Wagon', 'crew')).toBe(true);
+  });
+
+  it('stops the attacked player before blocks, and the crewed Vehicle can block', () => {
+    const t = usual({ turn: { active: 1, step: 'main1', priority: 1 }, battlefield: [[wagon, bear()], [vanilla('Their Ox', '3/3')]], libraries: [deck(), deck()] });
+    t.d.act(1, { t: 'pass' });
+    for (let i = 0; i < 6 && !(t.sc.state.turn.step === 'declareAttackers' && t.sc.state.turn.priority === 0); i++) {
+      const asked = t.sc.state.pending?.prompts[0];
+      if (asked?.body.k === 'attackers') t.d.act(1, { t: 'answer', prompt: asked.id, answer: { k: 'attackers', attacks: [{ id: t.sc.id('Their Ox'), target: { player: 0 } }] } });
+      else pass(t, t.sc.state.turn.priority!);
+    }
+    expect([t.sc.state.turn.step, t.sc.state.turn.priority]).toStrictEqual(['declareAttackers', 0]);
+    t.activate(0, 'Test Wagon', ruleAbility(t, 'Test Wagon', 'crew'), pick('Test Bear'));
+    for (let i = 0; i < 4 && t.sc.state.pending?.prompts[0]?.body.k !== 'blockers'; i++) pass(t, t.sc.state.turn.priority!);
+    const blocks = t.sc.state.pending?.prompts[0];
+    expect(blocks?.body.k).toBe('blockers');
+    expect(blocks?.body.k === 'blockers' ? t.names(blocks.body.options.map((o) => o.id)) : []).toContain('Test Wagon');
+  });
+
+  it('does not stop when the creatures cannot crew it, or the Vehicle could not attack', () => {
+    for (const mine of [[wagon, vanilla('Test Scout', '1/1')], [placed(wagon, { tapped: true }), bear()], [placed(wagon, { sick: true }), bear()]]) {
+      const t = usual({ battlefield: [mine, []], libraries: [deck(), deck()] });
+      pass(t, 0);
+      expect(t.sc.state.turn.step).not.toBe('beginCombat');
+    }
   });
 });

@@ -4,6 +4,7 @@ import type { ClientMsg, Phase } from '@proxytable/shared';
 import { PHASES } from '@proxytable/shared';
 import { declareAttack } from '../attack.js';
 import * as v from '../validate.js';
+import { label } from './cards.js';
 import { draw } from './library.js';
 import { broadcastCue, log, name } from './seats.js';
 import { currentTurn, player, Refused, settings, type GameState, type Handler } from './state.js';
@@ -22,6 +23,7 @@ function passTurn(g: GameState, seat: number): void {
   const next = (turn.activeSeat + 1) % g.table.players.length;
   g.table.turn = { activeSeat: next, phase: 'Untap', number: turn.number + 1 };
   g.table.drewThisTurn = false;
+  for (const p of g.table.players) for (const c of p.zones.battlefield) delete c.attacking;
   if (settings(g).autoUntap) for (const c of player(g, next).zones.battlefield) c.tapped = false;
   const passes = seat === turn.activeSeat ? 'passes the turn.' : `passes the turn for ${name(g, turn.activeSeat)}, who is disconnected.`;
   log(g, `${name(g, seat)} ${passes} Turn ${turn.number + 1}: ${name(g, next)}`);
@@ -49,13 +51,23 @@ export const turnHandlers = {
     return true;
   },
   attack(g, seat, m) {
+    if (m.seat === null) {
+      const own = player(g, seat).zones.battlefield.find((c) => c.iid === m.iid);
+      if (!own) throw new Refused('That card is not on your battlefield.');
+      if (own.attacking === undefined) return false;
+      delete own.attacking;
+      log(g, `${name(g, seat)} takes ${label(g, own, 'battlefield')} out of the attack`);
+      return true;
+    }
     const result = declareAttack(seat, m.seat, currentTurn(g).activeSeat, g.seats.length);
     if ('refused' in result) throw new Refused(result.refused);
-    log(g, `${name(g, seat)} declares an attack on ${name(g, result.to)}`);
-    // Said only of a card everyone can already see.
-    const card = player(g, seat).zones.battlefield.find((c) => c.iid === m.iid && !c.faceDown);
+    const own = player(g, seat).zones.battlefield.find((c) => c.iid === m.iid);
+    if (own) own.attacking = result.to;
+    log(g, own ? `${name(g, seat)} attacks ${name(g, result.to)} with ${label(g, own, 'battlefield')}` : `${name(g, seat)} declares an attack on ${name(g, result.to)}`);
+    // The effect is said only of a card everyone can already see.
+    const card = own && !own.faceDown ? own : undefined;
     broadcastCue(g, { t: 'cue', cue: 'attack', from: seat, to: result.to, ...(card ? { iid: card.iid } : {}) });
-    return false;
+    return own !== undefined;
   },
   passTurn(g, seat) {
     passTurn(g, seat);

@@ -58,7 +58,25 @@ export class RoomPlaymats {
   constructor(
     private readonly budget: PlaymatBudget,
     private readonly peers: ReadonlyMap<number, unknown>,
+    private readonly spectators: ReadonlySet<unknown> = new Set(),
   ) {}
+
+  /** A `playmat` message from a spectator: they are shown the mats and have none of their own. */
+  watch(peer: PlaymatPeer, m: Record<string, unknown>): { error: string; abuse: boolean } | null {
+    if (!peer.playmat.bucket.take()) return { error: 'Too many playmat changes; wait a moment.', abuse: true };
+    if (typeof m.hideOthers !== 'boolean') return { error: 'Malformed playmat message.', abuse: true };
+    this.subscribe(peer, m.hideOthers, null);
+    return null;
+  }
+
+  /** Keeps whether this connection wants the others' mats, and sends them all when it starts to. */
+  private subscribe(peer: PlaymatPeer, hideOthers: boolean, seat: number | null): void {
+    const subscribed = peer.playmat.wants;
+    peer.playmat.wants = !hideOthers;
+    if (!subscribed && peer.playmat.wants) {
+      for (const [other, stored] of this.mats) if (other !== seat) peer.send({ t: 'playmat', seat: other, mat: stored });
+    }
+  }
 
   /** A `playmat` message from the player in `seat`. Returns why it was refused, or null. */
   receive(seat: number, peer: PlaymatPeer, m: Record<string, unknown>): { error: string; abuse: boolean } | null {
@@ -70,11 +88,7 @@ export class RoomPlaymats {
       if (m.mat !== null && mat === null) return { error: 'That playmat was not accepted (PNG, JPEG or WebP up to 256 KB).', abuse: true };
     }
 
-    const subscribed = peer.playmat.wants;
-    peer.playmat.wants = !m.hideOthers;
-    if (!subscribed && peer.playmat.wants) {
-      for (const [other, stored] of this.mats) if (other !== seat) peer.send({ t: 'playmat', seat: other, mat: stored });
-    }
+    this.subscribe(peer, m.hideOthers, seat);
 
     if (mat === undefined) return null;
     const before = this.mats.get(seat);
@@ -112,7 +126,7 @@ export class RoomPlaymats {
   }
 
   private tell(msg: ServerMsg, except?: PlaymatPeer): void {
-    for (const holder of this.peers.values()) {
+    for (const holder of [...this.peers.values(), ...this.spectators]) {
       const peer = holder as PlaymatPeer;
       if (peer !== except && peer.playmat?.wants) peer.send(msg);
     }

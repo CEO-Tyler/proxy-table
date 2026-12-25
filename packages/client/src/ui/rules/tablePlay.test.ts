@@ -68,6 +68,15 @@ describe('the stack in the rail', () => {
     for (const el of list) expect(el.find('thumb', (x) => x.classList.contains('r-stack-thumb'))).toBeDefined();
   });
 
+  it('has a Skip button on each trigger, which takes it off the stack without opening the card', () => {
+    const stack = [item('s2', 'Amber Idol', { kind: 'triggered' }), item('s1', 'Dawn Recruit')];
+    const t = open(seatView({ battlefield, stack }));
+    const [trigger, spell] = items(t);
+    expect(spell!.elements().filter((el) => el.classList.contains('r-stack-skip'))).toHaveLength(0);
+    trigger!.find('skip', (el) => el.classList.contains('r-stack-skip')).click({ stopPropagation: () => {} });
+    expect(t.sent.at(-1)).toMatchObject({ t: 'rules', action: { t: 'fix', op: { op: 'removeStackItem', obj: 's2', to: 'graveyard' } } });
+  });
+
   it('lights up the targets of the item under the pointer, and an ability\'s source', () => {
     const stack = [item('s2', 'Amber Idol', { kind: 'activated', targets: [[{ obj: 'b1' }, { player: 1 }]] }), item('s1', 'Dawn Recruit', { targets: [[{ player: 0 }]] })];
     const t = open(seatView({ battlefield, stack }));

@@ -249,7 +249,8 @@ export type StepIR =
    * what names while this effect resolves (CR 608.2g: timing by card type does not matter), or does
    * not when optional. The spell is "it" afterwards; "if you do" after it is the condition couldNot.
    */
-  | { op: 'castNow'; what: Ref; free?: true; optional?: true }
+  /** transformed: cast with its back face up (CR 310.12b, 712.8a), whatever its layout allows from hand. */
+  | { op: 'castNow'; what: Ref; free?: true; optional?: true; transformed?: true }
   /**
    * "Copy target instant or sorcery spell", "copy that spell", "copy it for each ..." (CR 707.10):
    * n copies (one when absent) of the spell what names are put onto the stack. A copy is not cast.
@@ -618,6 +619,8 @@ export interface ObjectFilter {
   name?: string;
   /** "that are equipped", "that's enchanted": an Equipment, or an Aura, is attached to it (CR 301.5, 303.4). */
   attached?: 'equipped' | 'enchanted';
+  /** With attached: "by an Aura you control". */
+  attachedBy?: 'you';
   /** "with a bounty counter on it", "with three or more +1/+1 counters on it" (CR 122.1); kind '*' is a counter of any kind; at least one when n is absent. */
   counters?: { kind: string; n?: [Comparison, number] };
   /** "damaged": damage is marked on it (CR 120.3). */
@@ -885,7 +888,13 @@ export type StaticIR =
  * objects are. affected is relative to the source.
  */
 export type RuleModIR =
-  | { k: 'cantAttack' | 'cantBlock' | 'cantBeBlocked' | 'mustAttack' | 'mustBlock' | 'doesntUntap'; affected: { filter: ObjectFilter } | Ref }
+  | { k: 'cantAttack' | 'cantBlock' | 'cantBeBlocked' | 'mustAttack' | 'mustBlock' | 'doesntUntap'; affected: { filter: ObjectFilter } | Ref;
+      /** cantAttack only: it may attack, but not the controller of the source ("can't attack you"). */
+      defender?: 'you';
+      /** With defender: "or planeswalkers you control" (CR 508.1c). */
+      planeswalkers?: true;
+      /** mustAttack only: goaded by the controller of the source (CR 701.15b). */
+      goad?: true }
   | { k: 'cantBeBlockedBy'; affected: { filter: ObjectFilter } | Ref; by: ObjectFilter;
       /**
        * Exceptions to by: a creature that fits one of these may block all the same ("except by

@@ -1,8 +1,9 @@
 // What the rules themselves define: the predefined tokens (CR 111.10) and the abilities that
 // keywords stand for (CR 702). Both are written as ability IR, so the same executor, trigger
-// matcher and activation code that run a card's own text run these.
+// matcher and activation code that run a card's own text run these.
+import { SIEGE_DEFEAT } from './battles.js';
 import type { AbilityIR, AbilityOf, CostIR, KeywordId, TargetReq } from './ir.js';
-import { dataSpan } from './ir.js';
+import { dataSpan, keywordAbility } from './ir.js';
 import type { CopiableValues, Derived, DerivedAbility } from './state.js';
 import { MORE_ABILITY_KEYWORDS, moreKeywordAbilities } from './keywordAbilities.js';
 
@@ -21,6 +22,8 @@ function deepFreeze<T>(value: T): T {
 // Predefined tokens (CR 111.10)
 // ---------------------------------------------------------------------------------------------
 
+type Triggered = Omit<AbilityOf<'triggered'>, 'conf' | 'span'>;
+
 const SAC_SELF = { k: 'sacrifice' as const, what: { t: 'self' as const }, n: 1 };
 const generic = (n: number): CostIR['mana'] => [{ kind: 'generic', n }];
 
@@ -28,8 +31,45 @@ const artifactToken = (name: string, abilities: AbilityIR[]): CopiableValues => 
   name, manaCost: [], colors: [], supertypes: [], types: ['artifact'], subtypes: [name], power: null, toughness: null, loyalty: null, abilities,
 });
 
-/** The predefined tokens the engine can make by name, with their abilities (CR 111.10a-g). */
+// Role tokens (CR 111.10): colorless Aura Role enchantment tokens that enchant a creature.
+
+const ENCHANTED = { t: 'enchanted' as const };
+const lasting = (text: string, mods: AbilityOf<'static'>['mods']): AbilityIR =>
+  understood<Omit<AbilityOf<'static'>, 'conf' | 'span'>>(text, { kind: 'static', mods });
+const plusOne = { layer: '7c' as const, affected: ENCHANTED, modify: { k: 'addPT' as const, power: 1, toughness: 1 } };
+const has = (abilities: AbilityIR[]) => ({ layer: '6' as const, affected: ENCHANTED, modify: { k: 'addAbilities' as const, abilities } });
+const MY_ENCHANTMENTS = { count: { types: ['enchantment' as const], controller: 'you' as const } };
+
+const roleToken = (name: string, abilities: AbilityIR[]): CopiableValues => ({
+  name, manaCost: [], colors: [], supertypes: [], types: ['enchantment'], subtypes: ['Aura', 'Role'], power: null, toughness: null, loyalty: null,
+  abilities: [understood<Omit<AbilityOf<'keyword'>, 'conf' | 'span'>>('Enchant creature', { kind: 'keyword', kw: 'enchant', filter: { types: ['creature'] } }), ...abilities],
+});
+
+const ROLE_TOKENS: Readonly<Record<string, CopiableValues>> = {
+  'Cursed Role': roleToken('Cursed Role', [lasting('Enchanted creature has base power and toughness 1/1.', [{ layer: '7b', affected: ENCHANTED, modify: { k: 'setPT', power: 1, toughness: 1 } }])]),
+  'Monster Role': roleToken('Monster Role', [lasting('Enchanted creature gets +1/+1 and has trample.', [plusOne, has([keywordAbility('trample')])])]),
+  'Royal Role': roleToken('Royal Role', [lasting('Enchanted creature gets +1/+1 and has ward {1}.', [plusOne, has([keywordAbility('ward', { cost: { mana: generic(1), parts: [] } })])])]),
+  'Sorcerer Role': roleToken('Sorcerer Role', [lasting('Enchanted creature gets +1/+1 and has "Whenever this creature attacks, scry 1."', [plusOne, has([
+    understood<Triggered>('Whenever ~ attacks, scry 1.', { kind: 'triggered', when: { ev: 'attacks', filter: { nameIsSelf: true } }, optional: false, effect: { steps: [{ op: 'scry', who: 'you', n: 1 }] } }),
+  ])])]),
+  'Virtuous Role': roleToken('Virtuous Role', [lasting('Enchanted creature gets +1/+1 for each enchantment you control.',
+    [{ layer: '7c', affected: ENCHANTED, modify: { k: 'addPT', power: MY_ENCHANTMENTS, toughness: MY_ENCHANTMENTS } }])]),
+  'Wicked Role': roleToken('Wicked Role', [lasting('Enchanted creature gets +1/+1.', [plusOne]),
+    understood<Triggered>('When this Aura is put into a graveyard from the battlefield, each opponent loses 1 life.', {
+      kind: 'triggered', when: { ev: 'dies', filter: { nameIsSelf: true } }, optional: false, effect: { steps: [{ op: 'loseLife', who: 'eachOpponent', n: 1 }] },
+    })]),
+  'Young Hero Role': roleToken('Young Hero Role', [lasting('Enchanted creature has "Whenever this creature attacks, if its toughness is 3 or less, put a +1/+1 counter on it."', [has([
+    understood<Triggered>('Whenever ~ attacks, if its toughness is 3 or less, put a +1/+1 counter on it.', {
+      kind: 'triggered', when: { ev: 'attacks', filter: { nameIsSelf: true } }, optional: false,
+      ifCond: { c: 'compare', a: { stat: 'toughness', of: { t: 'self' } }, cmp: '<=', b: 3 },
+      effect: { steps: [{ op: 'counters', on: { t: 'self' }, kind: '+1/+1', n: 1 }] },
+    }),
+  ])])]),
+};
+
+/** The predefined tokens the engine can make by name, with their abilities (CR 111.10). */
 export const PREDEFINED_TOKENS: Readonly<Record<string, CopiableValues>> = deepFreeze({
+  ...ROLE_TOKENS,
   // CR 111.10a.
   Treasure: artifactToken('Treasure', [understood<Omit<AbilityOf<'activated'>, 'conf' | 'span'>>('{T}, Sacrifice this artifact: Add one mana of any color.', {
     kind: 'activated', cost: { tap: true, parts: [SAC_SELF] }, effect: { steps: [{ op: 'addMana', choices: 'anyColor', n: 1 }] }, mana: true, timing: 'instant',
@@ -64,7 +104,7 @@ export const PREDEFINED_TOKENS: Readonly<Record<string, CopiableValues>> = deepF
 // ---------------------------------------------------------------------------------------------
 
 const SELF = { nameIsSelf: true as const };
-type Triggered = Omit<AbilityOf<'triggered'>, 'conf' | 'span'>;
+
 
 /** CR 702.108a. */
 const PROWESS: AbilityIR = deepFreeze(understood<Triggered>('Prowess', {
@@ -128,6 +168,8 @@ export const ABILITY_KEYWORDS: readonly KeywordId[] = ['prowess', 'exalted', 'un
  * come last, so the indexes of the others do not move. Multiple instances each make one (CR 702.108b).
  */
 export function expandKeywords(d: Derived): void {
+  // CR 310.12b: every Siege has its defeat ability; like the keywords' it comes last.
+  if (d.types.includes('battle') && d.subtypes.includes('Siege')) d.abilities = [...d.abilities, { ir: SIEGE_DEFEAT, origin: { k: 'rule', rule: 'siege' } }];
   if (!d.keywords.some((k) => ABILITY_KEYWORDS.includes(k))) return;
   const extra: DerivedAbility[] = [];
   for (const entry of d.abilities) {

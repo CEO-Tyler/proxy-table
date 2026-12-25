@@ -104,7 +104,8 @@ docs/RULES-ENGINE.md; what card text still cannot say is listed in
     `game/spectatorHiddenInfo.test.ts` and the socket property test in `server.rooms.test.ts` guard
     it, each with a test that proves the check fails when the filter is broken.
   - `src/clock.ts`: injectable timers (`realTimers`, `ManualClock`).
-- `packages/client`: Vite, plain DOM, no framework. `data/` reads the folder, `net/` is the
+- `packages/client`: Vite, plain DOM, no framework. `data/` reads the folder (`data/rescan.ts` reads it
+  again for "Re-scan cards"), `net/` is the
   connection, `ui/` the screens. New table features register through `ui/features.ts`,
   `ui/tableFeatures.ts` and `ui/settingsDialog.ts`. `testing/` has the fake DOM and file system.
   The UI, file by file:

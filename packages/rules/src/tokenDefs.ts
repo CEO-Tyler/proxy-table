@@ -88,6 +88,8 @@ export function predefinedFor(values: CopiableValues): CopiableValues | null {
   for (const [name, def] of Object.entries(PREDEFINED_TOKENS)) {
     if (name.toLowerCase() !== base) continue;
     if (values.types.includes('artifact') && values.subtypes.some((s) => s.toLowerCase() === base)) return def;
+    // A Role is named for what it does, not for a subtype of it.
+    if (values.subtypes.includes('Role') && def.subtypes.includes('Role')) return def;
   }
   return null;
 }

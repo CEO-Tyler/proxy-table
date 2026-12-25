@@ -121,6 +121,7 @@ const CLIENT_TYPES: Record<AnyClientMsg['t'], true> = {
   move: true,
   tap: true,
   faceDown: true,
+  attach: true,
   transform: true,
   life: true,
   counter: true,
@@ -303,9 +304,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         closeSocket(conn.ws, 1000, 'Left the room');
         return room.broadcast();
       }
-      // A client may send its playmat after any join; a spectator has no seat to show it at.
-      // Its own card back too, which it has no seat to show at.
-      return type === 'playmat' || type === 'back' ? undefined : reply(conn, 'Spectators can only watch.');
+      // A spectator asks to see the players' mats; its own it has no seat to show at, nor its card back.
+      if (type === 'playmat') {
+        const refused = room.playmats.watch(conn, msg as Record<string, unknown>);
+        if (refused) (refused.abuse ? abuse : reply)(conn, refused.error);
+        return;
+      }
+      return type === 'back' ? undefined : reply(conn, 'Spectators can only watch.');
     }
     if (type === 'leave') return leave(conn, room);
     if (type === 'back') return room.backs.receive(room.seatOf(conn), conn, msg as Record<string, unknown>);

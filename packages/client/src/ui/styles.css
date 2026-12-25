@@ -289,6 +289,16 @@ section.me { position: relative; display: flex; flex-direction: column; min-heig
 .badge.tok { padding: 0 4px; font-size: 9px; line-height: 12px; text-transform: uppercase; letter-spacing: 0.06em; background: #dfe6f5; color: #1a2233; box-shadow: 0 0 0 1px #0006; }
 .badge.fd { color: var(--pt-text-dim); font-weight: 600; }
 .card .badge.r-pt { position: absolute; right: 0; bottom: 0; padding: 0 6px; font-size: 13px; line-height: 17px; font-weight: 800; background: #f1ead8; color: #17130b; box-shadow: 0 0 0 1px #0009, 0 1px 3px #000a; }
+/* The chain from an enchantment to what it is on: purple links, under panels and menus. */
+.chains { position: absolute; inset: 0; z-index: 14; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.chain-metal { fill: none; stroke: #d8b6ff; stroke-width: 9; stroke-linecap: round; stroke-dasharray: 7 11; filter: drop-shadow(0 0 5px #a45cff); }
+.chain-hole { fill: none; stroke: #3a2158; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 7 11; }
+.card.chained { outline: 2px solid #b98cff; outline-offset: 1px; }
+.attach-note { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 60; padding: 6px 12px; border-radius: 6px; background: #3a2158; color: #f4eaff; font-weight: 700; box-shadow: 0 2px 8px #000a; pointer-events: none; }
+
+/* A two-sided card in hand: press to read its other side. */
+.card-flip { position: absolute; top: 3px; right: 3px; z-index: 2; width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 1px solid #fff6; background: rgb(8 11 16 / 88%); color: #fff; font-size: 14px; line-height: 20px; cursor: pointer; }
+.card-flip:hover { background: var(--pt-gold); color: #2a1f00; }
 .card .badge.r-pt.changed { background: var(--pt-gold); color: #2a1f00; }
 .card .badge.r-damage { background: var(--pt-danger); color: #fff; }
 .bf.small .card .badge, .pile .card .badge { font-size: 10px; line-height: 13px; padding: 0 3px; }
@@ -393,10 +403,23 @@ section.me { position: relative; display: flex; flex-direction: column; min-heig
 .seat-plate.compact > .r-pstat { order: 4; margin-left: auto; }
 
 /* ---- rail: the card being looked at ---- */
+/* The art keeps the size the player drags it to (zoom.ts); the text under it scrolls in what is left. */
 .zoom { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px; overflow: hidden auto; }
-.zoom-art { --card-w: min(232px, 100cqw - 60px); position: relative; flex: none; width: var(--card-w); aspect-ratio: 5 / 7; border-radius: calc(var(--card-w) * 0.055); }
+.zoom-split { flex: none; align-self: stretch; height: 9px; cursor: ns-resize; touch-action: none; border-radius: 4px; background: linear-gradient(var(--pt-border), var(--pt-border)) center / 44px 3px no-repeat; }
+.zoom-split:hover, .zoom-split:focus-visible { background-color: var(--pt-surface-2); outline: none; }
+.zoom-art { --card-w: min(var(--zoom-art-w, 232px), 100cqw - 24px); position: relative; flex: none; width: var(--card-w); aspect-ratio: 5 / 7; border-radius: calc(var(--card-w) * 0.055); }
 .zoom-empty { display: grid; place-items: center; width: min(232px, 100%); aspect-ratio: 5 / 7; padding: 16px; text-align: center; color: var(--pt-text-dim); border: 1px dashed var(--pt-border); border-radius: 12px; }
-.zoom-info { width: 100%; }
+.zoom-info { width: 100%; flex: 1 0 auto; }
+.kw-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.kw-chip { padding: 2px 9px; border-radius: 999px; border: 1px solid var(--pt-accent); background: none; color: var(--pt-text); font-size: var(--pt-fs-sm); font-weight: 600; cursor: pointer; }
+.kw-chip[aria-expanded='true'] { background: var(--pt-accent); color: #14101f; }
+.kw-said { margin: 4px 0 8px; padding: 6px 8px; border-left: 3px solid var(--pt-accent); background: var(--pt-surface-2); border-radius: 0 6px 6px 0; font-size: var(--pt-fs-sm); }
+.compendium { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; overflow: hidden; }
+.compendium[hidden] { display: none; }
+.kw-search { flex: none; width: 100%; }
+.kw-list { flex: 1; min-height: 0; overflow-y: auto; }
+.kw-name { display: block; width: 100%; padding: 4px 6px; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--pt-border); color: var(--pt-text); font-weight: 600; cursor: pointer; }
+.kw-name:hover, .kw-name[aria-expanded='true'] { background: var(--pt-surface-2); }
 .zoom-title { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
 .zoom-title h3 { margin: 0; font-size: var(--pt-fs-lg); }
 .zoom-type { color: var(--pt-text-dim); font-style: italic; }
