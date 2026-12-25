@@ -3,7 +3,7 @@
 // only, and only while the game has not started, so rejoining can never disturb a game.
 import { profile, type GameResultMsg } from '../progress/profile.js';
 import { lookOf, type Look, type PovMsg } from '@proxytable/shared';
-import type { CardRef, PlayerView, RulesCard, RulesServerMsg, ServerMsg } from '@proxytable/shared';
+import type { BotInfo, CardRef, PlayerView, RulesCard, RulesServerMsg, ServerMsg } from '@proxytable/shared';
 import type { SeatView } from '@proxytable/rules';
 import { chunkCards } from './rulesCards.js';
 import { isRulesMessage, type ClientOut, type RulesIn, type ServerIn } from './rulesTypes.js';
@@ -58,6 +58,8 @@ export interface RoomInfo {
   mode: 'manual' | 'rules';
   /** How many are watching without a seat. */
   spectators: number;
+  /** The computer players of a rules room; undefined where the server has none to offer. */
+  bots?: BotInfo[] | undefined;
 }
 
 export interface RoomClient {
@@ -193,7 +195,7 @@ export function createRoomClient(
       pov = message;
       changed();
     } else if (message.t === 'room') {
-      info = { id: message.id, name: message.name, mode: message.mode, spectators: message.spectators };
+      info = { id: message.id, name: message.name, mode: message.mode, spectators: message.spectators, bots: message.bots };
       changed();
     } else if (message.t === 'roomList') return;
     else if (message.t === 'state') {
