@@ -49,6 +49,8 @@ export interface RulesHost {
   act(seat: number, m: Record<string, unknown>): void;
   /** `undo` in a rules room. */
   undo(seat: number): void;
+  /** `rulesWhy`: the reasons a card of the sender's cannot be played, to the sender alone. */
+  why(seat: number, m: Record<string, unknown>): void;
   /** `rulesActFor`: the default for a disconnected seat, now. */
   actFor(seat: number, m: Record<string, unknown>): void;
   /** The seat's player leaves for good: they concede. False when there was nothing to concede. */

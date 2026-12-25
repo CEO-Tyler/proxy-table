@@ -18,7 +18,7 @@ import {
   seedFrom,
   setupEvents,
   validateOverrides,
-  viewFor,
+  viewFor, whyNot,
   waitingOn,
   type Action,
   type ApplyResult,
@@ -219,7 +219,7 @@ export class RulesRoom implements RulesHost {
     const s = g.chosen;
     let state: EngineState;
     try {
-      state = newGame(lib, { decks, settings: { startingLife: s.startingLife, skipFirstDraw: s.skipFirstDraw ?? g.seats.length <= 2 }, startingPlayer: null }, seed);
+      state = newGame(lib, { decks, settings: { startingLife: s.startingLife, skipFirstDraw: s.skipFirstDraw ?? g.seats.length <= 2, ...(s.freeMulligans !== undefined ? { freeMulligans: s.freeMulligans } : {}) }, startingPlayer: null }, seed);
     } catch {
       throw new Refused('The rules engine could not set up this game.');
     }
@@ -266,6 +266,12 @@ export class RulesRoom implements RulesHost {
     const msg: RulesServerMsg = { t: 'rulesUndone', seat, v: game.state.v };
     this.g.seats.forEach((_, i) => send(this.g, i, msg));
     this.spectatorOut.push(msg);
+  }
+
+  why(seat: number, m: Record<string, unknown>): void {
+    const game = this.game;
+    if (!game || typeof m.obj !== 'string') return;
+    send(this.g, seat, { t: 'rulesWhy', obj: m.obj, reasons: whyNot(game.state, game.lib, seat, m.obj), v: game.state.v });
   }
 
   actFor(seat: number, m: Record<string, unknown>): void {

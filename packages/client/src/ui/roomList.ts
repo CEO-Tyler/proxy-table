@@ -39,6 +39,8 @@ export interface RoomListOptions {
   /** Join a free seat, or return to one's own. */
   onJoin(room: RoomSummary, name: string): void;
   onWatch(room: RoomSummary): void;
+  /** Watch two computer players, to try out watching. The button is shown only when this is given. */
+  onBotTest?: (() => void) | undefined;
   /** Opens the deck editor. The button is shown only when this is given. */
   onDeckEditor?: (() => void) | undefined;
   /** Reads the card folder again. The button is shown only when this is given. */
@@ -229,6 +231,9 @@ export function createRoomList(options: RoomListOptions): RoomListScreen {
       h('span.ptl-spacer'),
       options.onRescan
         ? h('button.ptl-btn.ptl-rescan-button', { type: 'button', title: 'Pick up new or changed cards, pictures and decks without restarting', onclick: () => options.onRescan?.() }, 'Re-scan cards')
+        : null,
+      options.onBotTest
+        ? h('button.ptl-btn.ptl-bot-test', { type: 'button', title: 'Watch two computer players, to try out watching', onclick: () => options.onBotTest?.() }, 'Launch Spectator Bot Test')
         : null,
       options.onDeckEditor
         ? h('button.ptl-btn.ptl-deck-editor', { type: 'button', title: 'Build and change your decks', onclick: () => options.onDeckEditor?.() }, 'Deck editor')

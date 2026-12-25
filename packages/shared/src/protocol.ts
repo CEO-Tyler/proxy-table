@@ -51,7 +51,7 @@ export type ClientMsg =
    * refused when there is no such room, which is what a client of the room list wants.
    * spectate: watch the room without a seat (no name or seat key needed); never creates a room.
    */
-  | { t: 'join'; room: string; name: string; seatKey?: string; mode?: 'manual' | 'rules'; spectate?: boolean; create?: boolean }
+  | { t: 'join'; room: string; name: string; seatKey?: string; mode?: 'manual' | 'rules'; spectate?: boolean; create?: boolean; bots?: BotDeck }
   /**
    * Open a new room and take its first seat (the host's). The server makes up the room's id and
    * answers with `seat` (which carries it) and `state`. roomName: what the list calls the room;
@@ -120,6 +120,8 @@ export type ClientMsg =
   | { t: 'undo' }
   | { t: 'chat'; text: string }
   | { t: 'die'; sides: number }
+  /** Ring another player's bell, to get their attention. */
+  | { t: 'ding'; seat: number }
   /** Announce an attack on another player (active player only). Changes no game state. */
   /**
    * `iid`: the card of yours that is attacking them (free table): it says so until the turn passes,
@@ -136,8 +138,8 @@ export type ClientMsg =
   | { t: 'back'; id: string | null }
   /** A player lets watchers see their hand, or stops. Off until said. */
   | { t: 'share'; on: boolean }
-  /** The card the player is pointing at; null: none. */
-  | { t: 'point'; iid: string | null }
+  /** Where the player's mouse is, sent only while somebody watches; null: nowhere on the table. */
+  | { t: 'point'; aim: Aim | null }
   /** A watcher follows a seat; null: none. */
   | { t: 'pov'; seat: number | null };
 
@@ -149,6 +151,8 @@ export interface GameSettings {
   autoDraw: boolean;
   /** The first player skips the draw of turn 1. The default below is the two-player one. */
   skipFirstDraw: boolean;
+  /** Mulligans that cost no card. Absent: none at a free table; in a rules game the first one with three or more players. */
+  freeMulligans?: number;
   /** 'rules' in a room played with the rules engine; absent in a manual room. Set when the room is created. */
   mode?: 'manual' | 'rules';
   /**
@@ -306,13 +310,51 @@ export interface PovMsg {
   hand: CardView[];
   /** The hand in a rules game: the engine's object views (rulesProtocol.ts). */
   objects: { id: string }[];
-  /** The card the player points at, when the watcher may see it. */
-  pointing: string | null;
+}
+
+/**
+ * A join with `spectate` and `bots` watches the bot test table, made if it is not open: two
+ * computer players who use these cards. `lands` and `spells` name the cards that are lands, and
+ * instants or sorceries.
+ */
+export interface BotDeck {
+  cards: CardRef[];
+  commanders: CardRef[];
+  lands: string[];
+  spells: string[];
+}
+
+/** The places on the table a pointer can be over (see Aim). */
+export const AIM_ZONES = ['battlefield', 'hand', 'library', 'graveyard', 'exile', 'command', 'plate', 'stack', 'table'] as const;
+export type AimZone = (typeof AIM_ZONES)[number];
+
+/**
+ * Where a player's mouse is, said in terms of the table rather than of their screen, so that it
+ * lands on the same thing however a watcher's screen is laid out.
+ */
+export interface Aim {
+  /** Whose part of the table. */
+  seat: number;
+  zone: AimZone;
+  /** The card under the pointer. A watcher is told only of a card they may see. */
+  iid?: string;
+  /** In a hand: which card from the left. */
+  index?: number;
+  /** 0 to 1 across the card, or across the zone when there is no card. On a battlefield y 0 is the far edge, towards the opponents. */
+  x: number;
+  y: number;
+}
+
+/** Sent to every watcher: where each player is pointing. */
+export interface CursorsMsg {
+  t: 'cursors';
+  cursors: { seat: number; aim: Aim }[];
 }
 
 export type ServerMsg =
   | GameResultMsg
   | PovMsg
+  | CursorsMsg
   | { t: 'state'; view: PlayerView }
   | { t: 'log'; text: string }
   | { t: 'error'; text: string; /** 'outdated': the client is older than the server and must update. */ code?: 'outdated' }
@@ -332,6 +374,8 @@ export type ServerMsg =
   | { t: 'cue'; cue: 'attack'; from: number; to: number; iid?: string }
   /** A library was just shuffled (a rules room says so in its events instead). */
   | { t: 'cue'; cue: 'shuffle'; seat: number }
+  /** A player rang another's bell. */
+  | { t: 'cue'; cue: 'ding'; from: number; to: number }
   /** A seat's card back. `removed`: the seat was freed before the start, so later seats move down one. */
   | { t: 'seatBack'; seat: number; id: string | null; removed?: true }
   /**

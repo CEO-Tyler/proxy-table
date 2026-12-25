@@ -8,7 +8,7 @@ import { keywordsIn } from './keywords.js';
 import { getPref, setPref } from '../prefs.js';
 import { loadPrefs, savePrefs } from './layout/sizes.js';
 import type { Ui } from './uiTypes.js';
-import { flipRef, flipTarget, lookup, transformChoice } from './viewModel.js';
+import { flipRef, flipTarget, lookup, transformChoice, viewerOf } from './viewModel.js';
 
 /** How wide the card art is drawn, in pixels: the default, and how far the bar under it goes. */
 const ART = { pref: 'zoomArt', usual: 232, min: 140, max: 536, margin: 24 } as const;
@@ -17,7 +17,7 @@ export class ZoomPanel {
   readonly element: HTMLElement;
   private shown: { iid: string; flipped: boolean } | null = null;
   private last: { card: CardView; zone: Zone } | null = null;
-  private lastReason: string | undefined;
+  private lastReason = '';
   /** The buttons live as long as the panel: a redraw that rebuilt them could swallow a click on them. */
   private readonly turnOverButton = h('button.btn.small.transform', { type: 'button', title: 'Turn this card over on the table, for everyone' });
   private readonly flipButton = h('button.btn.small', { type: 'button' });
@@ -135,12 +135,27 @@ export class ZoomPanel {
       this.stale = true;
       return;
     }
-    const reason = this.ui().casts.get(now.card.iid)?.reason;
+    const reason = this.reasonFor(now.card, now.zone);
     if (!this.stale && now.zone === this.last.zone && sameState(now.card, this.last.card) && reason === this.lastReason) return;
     this.stale = false;
     if (this.shown && now.card.ref?.name !== this.last.card.ref?.name) this.shown.flipped = false;
     this.last = now;
     this.draw();
+  }
+
+  /** In a rules game: why the viewer's own card in hand or command zone cannot be played. */
+  private blocked(card: CardView, zone: Zone): string[] {
+    const ui = this.ui();
+    if (!ui.rules || (zone !== 'hand' && zone !== 'command')) return [];
+    // Only a card that really is there: the stack and the pickers show cards under these zones too.
+    const me = viewerOf(ui.view);
+    const held = ui.view.hand.some((c) => c.iid === card.iid) || me?.zones.command.some((c) => c.iid === card.iid);
+    return held ? ui.rules.why(card.iid) : [];
+  }
+
+  /** Everything about the card's verdict, to tell when the panel has to be drawn again. */
+  private reasonFor(card: CardView, zone: Zone): string {
+    return [this.ui().casts.get(card.iid)?.reason ?? '', ...this.blocked(card, zone)].join('\n');
   }
 
   private draw(): void {
@@ -163,7 +178,8 @@ export class ZoomPanel {
     const ref: CardRef = flipped && other ? flipRef(card.ref, data, other) : card.ref;
 
     const info = card.owner === ui.view.seat && !flipped ? ui.casts.get(card.iid) : undefined;
-    this.lastReason = ui.casts.get(card.iid)?.reason;
+    const blocked = this.blocked(card, zone);
+    this.lastReason = this.reasonFor(card, zone);
     const counters = Object.entries(card.counters).filter(([, n]) => n !== 0);
     const stats = data?.pt ?? (data?.loyalty ? `Loyalty ${data.loyalty}` : '');
 
@@ -186,6 +202,7 @@ export class ZoomPanel {
       ...(card.tapped ? [h('div.zoom-note', null, 'Tapped')] : []),
       ...(counters.length > 0 ? [h('div.zoom-note', null, counters.map(([k, n]) => `${k}: ${n}`).join(' · '))] : []),
       ...(info ? [h(`div.zoom-verdict.${info.verdict.status}`, null, info.reason)] : []),
+      ...(blocked.length > 0 ? [h('div.zoom-verdict.uncastable', null, 'You can\'t play this now:', h('ul.zoom-why', null, ...blocked.map((r) => h('li', null, r))))] : []),
       ...(zone === 'hand' && info ? [h('div.zoom-hint', null, 'Summoning sickness is ignored for mana. Cost changes from rules text are not counted.')] : []),
       ...(action ? [action] : []),
     ]);

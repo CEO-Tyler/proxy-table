@@ -9,6 +9,8 @@ export const RECIPES: Readonly<Record<SlotId, readonly Note[]>> = {
   turnEnd: [['sine', 0, 0.14, 440, 440, 0.25], ['sine', 0.12, 0.22, 330, 330, 0.25]],
   // Softer than "your turn": two bell-like notes, quiet, with a faint octave above each.
   needsYou: [['sine', 0, 0.42, 880, 880, 0.22], ['sine', 0, 0.3, 1760, 1760, 0.05], ['sine', 0.16, 0.5, 1175, 1175, 0.18], ['sine', 0.16, 0.34, 2350, 2350, 0.04]],
+  // A struck bell: two bright partials that ring on.
+  ding: [['sine', 0, 0.9, 1568, 1568, 0.4], ['sine', 0, 0.6, 3136, 3136, 0.12], ['sine', 0.18, 0.9, 2093, 2093, 0.3]],
   attacked: [['square', 0, 0.14, 392, 392, 0.3], ['square', 0.17, 0.14, 392, 392, 0.3], ['square', 0.34, 0.25, 311, 311, 0.3]],
   damage: [['sawtooth', 0, 0.28, 220, 70, 0.45], ['noise', 0, 0.12, 600, 200, 0.35]],
   lifeGain: [['sine', 0, 0.16, 587, 880, 0.35], ['sine', 0.12, 0.3, 880, 1175, 0.3]],

@@ -23,7 +23,11 @@ export interface Peer {
   close?(): void;
 }
 
+/** How long a player waits between two rings of the bell. */
+export const DING_COOLDOWN_MS = 5_000;
+
 export class Room {
+  private readonly rungAt = new Map<number, number>();
   /** seat -> its live connection. A seat with no entry is disconnected. */
   private readonly peers = new Map<number, Peer>();
   /**
@@ -55,6 +59,8 @@ export class Room {
   readonly createdAt: number;
   /** The name its host gave it; null: it is called after whoever is host now. */
   label: string | null = null;
+  /** Called when the room goes away (bots.ts stops its clock). */
+  onDispose: () => void = () => {};
   /** Called after every change to the room (the registry sets it): the room list may differ now. */
   onChange: () => void = () => {};
   /** Called when the lobby countdown has freed a seat (the registry sets it). */
@@ -177,6 +183,7 @@ export class Room {
 
   /** Stops the seat countdowns for good, for a room that is going away. */
   dispose(): void {
+    this.onDispose();
     this.grace.dispose();
     this.playmats.clear();
     this.rulesClock.clear();
@@ -248,6 +255,16 @@ export class Room {
       this.result = { ...result, seconds: Math.round((this.now() - (this.startedAt ?? this.now())) / 1000) };
       for (const [seat, peer] of this.peers) this.sendResult(seat, peer);
     }
+  }
+
+  /** One player rings another's bell: everyone connected hears of it, at most once per wait per player. */
+  ding(from: number, to: number): void {
+    if (from === to || !Number.isInteger(to) || to < 0 || to >= this.game.seatStatus().length) return;
+    const now = this.now();
+    if (now - (this.rungAt.get(from) ?? -Infinity) < DING_COOLDOWN_MS) return;
+    this.rungAt.set(from, now);
+    const msg: AnyServerMsg = { t: 'cue', cue: 'ding', from, to };
+    for (const peer of [...this.peers.values(), ...this.spectators]) peer.send(msg);
   }
 
   /** Tells the seat's connection what that seat, and no other, did in the finished game. */

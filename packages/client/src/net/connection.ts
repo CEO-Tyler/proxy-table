@@ -12,7 +12,7 @@
 // take minutes. So the connection also reconnects on its own when the computer wakes up: when its own
 // timer finds a long gap between ticks, when the tab comes back after a long time hidden, and when
 // the browser says it is online again. No message is added to the protocol: a reconnect is a join.
-import type { ClientMsg, RoomMode, ServerMsg } from '@proxytable/shared';
+import type { BotDeck, ClientMsg, RoomMode, ServerMsg } from '@proxytable/shared';
 import { versionProtocol } from '@proxytable/shared';
 import { isKnownMessageType, isRulesMessage, type ClientOut, type ServerIn } from './rulesTypes.js';
 import { createSeatStore, type SeatStore } from './seatStore.js';
@@ -87,6 +87,8 @@ export interface ConnectionDeps {
   create?: { mode: RoomMode; roomName?: string };
   /** Watch the room instead of taking a seat. */
   spectate?: boolean;
+  /** Watch the bot test table, which the server opens with these cards (`room` is then ''). */
+  bots?: BotDeck;
 }
 
 /** The game server is whoever served the page (the dev server forwards `/ws` to it). */
@@ -184,7 +186,7 @@ export function connect(url: string, initialRoom: string, name: string, deps: Co
     ws.onopen = () => {
       if (ws !== socket) return;
       if (spectate) {
-        ws.send(JSON.stringify({ t: 'join', room, name: '', spectate: true } satisfies ClientMsg));
+        ws.send(JSON.stringify({ t: 'join', room, name: '', spectate: true, ...(room === '' && deps.bots ? { bots: deps.bots } : {}) } satisfies ClientMsg));
         return;
       }
       if (room === '' && deps.create) {

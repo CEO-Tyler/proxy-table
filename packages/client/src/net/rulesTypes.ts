@@ -21,8 +21,9 @@ const RULES_TYPES: ReadonlySet<string> = new Set<RulesIn['t']>([
   'rulesReport',
   'rulesSummary',
   'rulesOverridesResult',
+  'rulesWhy',
 ]);
-const MANUAL_TYPES: ReadonlySet<string> = new Set<ServerMsg['t']>(['state', 'log', 'error', 'seat', 'playmat', 'seatBack', 'cue', 'roomList', 'room', 'gameResult', 'pov']);
+const MANUAL_TYPES: ReadonlySet<string> = new Set<ServerMsg['t']>(['state', 'log', 'error', 'seat', 'playmat', 'seatBack', 'cue', 'roomList', 'room', 'gameResult', 'pov', 'cursors']);
 
 export function isRulesMessage(m: ServerIn): m is RulesIn {
   return RULES_TYPES.has(m.t);

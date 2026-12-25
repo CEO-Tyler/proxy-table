@@ -195,3 +195,24 @@ describe('the rules controller', () => {
     expect(f.sent.at(-1)).toEqual({ t: 'rules', action: { t: 'answer', prompt: 'p1', answer: { k: 'targets', chosen: [[{ obj: 'b1' }]] } }, v: 5 });
   });
 });
+
+describe('asking why a card cannot be played', () => {
+  it('asks once per card and view, and keeps the answer', () => {
+    const f = fakeRules(seatView({ v: 4 }));
+    expect(f.controller.why('h1')).toEqual([]);
+    f.controller.why('h1');
+    expect(f.sent).toEqual([{ t: 'rulesWhy', obj: 'h1' }]);
+    f.receive({ t: 'rulesWhy', obj: 'h1', reasons: ['You do not have priority.'], v: 4 });
+    expect(f.controller.why('h1')).toEqual(['You do not have priority.']);
+    expect(f.sent).toHaveLength(1);
+  });
+
+  it('asks again when the table has changed, showing the last answer meanwhile', () => {
+    const f = fakeRules(seatView({ v: 4 }));
+    f.controller.why('h1');
+    f.receive({ t: 'rulesWhy', obj: 'h1', reasons: ['old'], v: 4 });
+    f.receive({ t: 'rulesView', view: seatView({ v: 5 }), v: 5 });
+    expect(f.controller.why('h1')).toEqual(['old']);
+    expect(f.sent).toHaveLength(2);
+  });
+});

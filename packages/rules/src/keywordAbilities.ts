@@ -72,16 +72,27 @@ const VANISHING: AbilityIR[] = [
   }),
 ];
 
+/**
+ * Syphon, the group's own keyword: whenever this creature deals combat damage, a +1/+1 counter on
+ * it, and a -1/-1 counter on each creature it dealt that damage to (triggers.ts adds those). One
+ * trigger for each combat damage step, however many it hit.
+ */
+const SYPHON: AbilityIR[] = [made('Syphon (when it deals combat damage, a +1/+1 counter on it and a -1/-1 counter on each creature it dealt that damage to)', {
+  kind: 'triggered', when: { ev: 'dealsDamage', filter: SELF, combat: true, oneOrMore: true, eachVictim: { counter: '-1/-1' } }, optional: false,
+  effect: { steps: [{ op: 'counters', kind: '+1/+1', n: 1, on: ME }] },
+})];
+
 const BY_N = new Map<string, AbilityIR[]>();
 const NONE: AbilityIR[] = [];
 
 /** Keywords moreKeywordAbilities makes abilities for. */
-export const MORE_ABILITY_KEYWORDS: readonly KeywordId[] = ['melee', 'rampage', 'renown', 'vanishing', 'storm', 'cascade', 'crew', 'suspend'];
+export const MORE_ABILITY_KEYWORDS: readonly KeywordId[] = ['melee', 'rampage', 'renown', 'vanishing', 'storm', 'cascade', 'crew', 'suspend', 'syphon'];
 
 /** The abilities one instance of a keyword stands for; none for a keyword that works some other way. */
 export function moreKeywordAbilities(a: AbilityOf<'keyword'>): readonly AbilityIR[] {
   switch (a.kw) {
     case 'melee': return MELEE;
+    case 'syphon': return SYPHON;
     case 'storm': return STORM;       // copyKeywords.ts
     case 'cascade': return CASCADE;
     case 'vanishing': return VANISHING;

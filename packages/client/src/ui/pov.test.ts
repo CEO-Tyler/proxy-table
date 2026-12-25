@@ -35,11 +35,18 @@ const index = { ...demoIndex(), listDecks: async () => [], loadDeck: async () =>
 const ROOM = { id: 'QWER', name: "Bea's room", mode: 'manual' as const, host: 'Bea', seats: [{ name: 'Bea', connected: true }], spectators: 0, started: true, turn: 1, createdAt: 0 };
 const socket = (): FakeWebSocket => FakeWebSocket.all.at(-1)!;
 let root: FakeElement;
+const sessions = new Map<string, string>();
 
 useFakeDom({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
 beforeEach(async () => {
   FakeWebSocket.all = [];
   setPref(SHARE_PREF, undefined);
+  setPref('watch.allCursors', undefined);
+  setPref('watch.autoFollow', undefined);
+  // Everything has a size, so that a cursor has somewhere to be.
+  vi.spyOn(FakeElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 10, height: 10 } as never);
+  sessions.clear();
+  vi.stubGlobal('sessionStorage', { getItem: (k: string) => sessions.get(k) ?? null, setItem: (k: string, v: string) => void sessions.set(k, v), removeItem: (k: string) => void sessions.delete(k) });
   vi.stubGlobal('WebSocket', FakeWebSocket);
   vi.stubGlobal('location', { protocol: 'http:', host: 'table:8787', origin: 'http://table:8787', hostname: 'table', search: '' });
   root = new FakeElement('div');
@@ -66,6 +73,13 @@ const all = (cls: string): FakeElement[] => root.elements().filter((el) => el.cl
 const strip = (): string => root.elements().map((el) => el.dataset.empty ?? '').join(' ');
 const choose = (name: string): void => all('pov-choice').find((b) => b.textContent === name)!.click();
 const followed = (ws: FakeWebSocket): unknown[] => ws.sent.filter((m) => m.t === 'pov').map((m) => m.seat);
+const ghostNames = (): string[] => all('ghost-name').map((el) => el.textContent).sort();
+const cursors = (...aims: { seat: number; zone: string; iid?: string; index?: number }[]) => ({ t: 'cursors', cursors: aims.map((aim) => ({ seat: aim.seat, aim: { x: 0.5, y: 0.5, ...aim } })) });
+const tick = (label: string): void => {
+  const box = root.find(label, (el) => el.tagName === 'label' && el.textContent === label).childNodes[0] as FakeElement;
+  box.checked = !box.checked;
+  box.dispatch('change');
+};
 
 describe('watching from a side', () => {
   it('offers every player, follows the one chosen and can go back to the whole table', async () => {
@@ -98,12 +112,106 @@ describe('watching from a side', () => {
     const ws = await watch(false);
     choose('Ann');
     const card = cardView('Plains', { iid: 'h1' });
-    ws.receive({ t: 'pov', seat: 0, shared: true, hand: [card], objects: [], pointing: 'h1' });
+    ws.receive({ t: 'pov', seat: 0, shared: true, hand: [card], objects: [] });
     const shown = root.elements().filter((el) => el.dataset.iid === 'h1');
     expect(shown).toHaveLength(1);
+    ws.receive(cursors({ seat: 0, zone: 'hand', iid: 'h1', index: 0 }));
     expect(shown[0]!.classList.contains('pov-point')).toBe(true);
-    ws.receive({ t: 'pov', seat: 0, shared: true, hand: [card], objects: [], pointing: null });
+    expect(ghostNames()).toEqual(['Ann']);
+    ws.receive({ t: 'cursors', cursors: [] });
     expect(all('pov-point')).toHaveLength(0);
+    expect(ghostNames()).toEqual([]);
+  });
+
+  it('shows only the followed player\'s cursor until every cursor is asked for', async () => {
+    const ws = await watch(false);
+    ws.receive(cursors({ seat: 0, zone: 'library' }, { seat: 1, zone: 'library' }));
+    expect(ghostNames()).toEqual([]);
+    choose('Bea');
+    expect(ghostNames()).toEqual(['Bea']);
+    tick('Show all player cursors');
+    expect(ghostNames()).toEqual(['Ann', 'Bea']);
+    choose('Whole table');
+    expect(ghostNames()).toEqual(['Ann', 'Bea']);
+    tick('Show all player cursors');
+    expect(ghostNames()).toEqual([]);
+  });
+
+  it('switches side when a player\'s name is clicked', async () => {
+    const ws = await watch(false);
+    const names = (): FakeElement[] => root.elements().filter((el) => el.classList.contains('pick-seat') && el.textContent.includes('Bea'));
+    names()[0]!.click();
+    expect(followed(ws)).toEqual([1]);
+  });
+
+  it('follows the active turn when asked, a picked player holding until the next one', async () => {
+    const ws = await watch(false);
+    const turn = (number: number, activeSeat: number): void => ws.receive({ t: 'state', view: makeView({ seat: -1, players, turn: { number, activeSeat, phase: 'Main1' } }) });
+    turn(1, 1);
+    expect(followed(ws)).toEqual([]);
+    tick('Auto-follow active turn');
+    expect(followed(ws)).toEqual([1]);
+    turn(2, 0);
+    expect(followed(ws)).toEqual([1, 0]);
+    choose('Bea');
+    turn(2, 0);
+    expect(followed(ws)).toEqual([1, 0, 1]);
+    turn(3, 1);
+    turn(4, 0);
+    expect(followed(ws)).toEqual([1, 0, 1, 0]);
+  });
+
+  it('leaves a watcher nothing to work the table with', async () => {
+    const ws = await watch(false);
+    ws.receive({ t: 'state', view: makeView({ seat: -1, players: [playerSummary(0, { battlefield: [cardView('Plains', { iid: 'b1' })] }, { name: 'Ann' }), players[1]!] }) });
+    choose('Ann');
+    const card = root.find('the card', (el) => el.dataset.iid === 'b1');
+    expect(card.draggable).toBe(false);
+    card.click();
+    card.dispatch('contextmenu');
+    all('library')[0]!.click({ clientX: 0, clientY: 0 });
+    expect(ws.sent.filter((m) => !['join', 'pov', 'playmat', 'back'].includes(m.t as string))).toEqual([]);
+    expect((document.body as unknown as FakeElement).elements().filter((el) => el.classList.contains('menu'))).toEqual([]);
+  });
+
+  it('comes back to the same room and side after a reload', async () => {
+    await watch(false);
+    choose('Bea');
+    root = new FakeElement('div');
+    enterLobby({ root: asElement(root), index, overrides: new Overrides(null) });
+    await vi.advanceTimersByTimeAsync(0);
+    const ws = socket();
+    ws.onopen?.();
+    expect(ws.sent[0]).toMatchObject({ t: 'join', room: 'QWER', spectate: true });
+    ws.receive({ t: 'spectator', room: 'QWER' });
+    ws.receive({ t: 'state', view: makeView({ seat: -1, players }) });
+    expect(followed(ws)).toEqual([1]);
+  });
+
+  it('opens the bot test table from the home screen', async () => {
+    socket().onopen?.();
+    socket().receive({ t: 'roomList', rooms: [], now: 0 });
+    root.button('Launch Spectator Bot Test').click();
+    await vi.advanceTimersByTimeAsync(0);
+    const ws = socket();
+    ws.onopen?.();
+    expect(ws.sent.at(-1)).toEqual({ t: 'join', room: '', name: '', spectate: true, bots: { cards: [], commanders: [], lands: [], spells: [] } });
+    ws.receive({ t: 'spectator', room: 'BOTS' });
+    ws.receive({ t: 'state', view: makeView({ seat: -1, players }) });
+    expect(all('pov-choice')).toHaveLength(3);
+    // Straight onto a player's side, so that there is a cursor to see.
+    expect(followed(ws)).toEqual([0]);
+    expect(sessions.get('proxytable:watch')).toContain('BOTS');
+  });
+
+
+  it('turns a card preview upward when the cursor is low on the screen', async () => {
+    vi.stubGlobal('innerHeight', 200);
+    vi.spyOn(FakeElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 150, width: 10, height: 10 } as never);
+    const ws = await watch(false);
+    choose('Ann');
+    ws.receive(cursors({ seat: 0, zone: 'library' }));
+    expect(all('ghost-cursor')[0]!.classList.contains('near-bottom')).toBe(true);
   });
 
   it('starts a rules game on the first player\'s side', async () => {
@@ -133,14 +241,17 @@ describe('being watched', () => {
   it('points only while somebody watches, and not too often', async () => {
     const share = createWatchShare(() => Date.now());
     share.onServerMessage({ t: 'seat', seatKey: 'k', seat: 0 }, send);
-    share.point('a');
+    const aim = (iid: string) => ({ seat: 0, zone: 'battlefield' as const, iid, x: 0, y: 0 });
+    share.point(aim('a'));
     expect(sent.filter((m) => (m as { t: string }).t === 'point')).toEqual([]);
     share.onServerMessage(room(1), send);
-    share.point('a');
-    share.point('b');
-    share.point('c');
+    share.point(aim('a'));
+    share.point(aim('b'));
+    share.point(aim('c'));
     await vi.advanceTimersByTimeAsync(500);
-    expect(sent.filter((m) => (m as { t: string }).t === 'point')).toEqual([{ t: 'point', iid: 'a' }, { t: 'point', iid: 'c' }]);
+    share.point(aim('c'));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent.filter((m) => (m as { t: string }).t === 'point')).toEqual([{ t: 'point', aim: aim('a') }, { t: 'point', aim: aim('c') }]);
     share.destroy();
   });
 });

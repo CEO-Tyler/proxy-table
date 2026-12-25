@@ -58,7 +58,9 @@ export const MORE_KEYWORDS = ['riot', 'melee', 'rampage', 'renown', 'vanishing',
   // The city's blessing (blessing.ts, CR 702.131).
   'ascend',
   // Suspend N—cost (suspend.ts): n and a cost; neither on a card that was given suspend in exile (CR 702.62).
-  'suspend'] as const;
+  'suspend',
+  // The group's own keyword (keywordAbilities.ts).
+  'syphon'] as const;
 export const KEYWORD_IDS: readonly KeywordId[] = [...STAGE1_KEYWORDS, ...STAGE4_KEYWORDS, ...MORE_KEYWORDS];
 export type Stage1Keyword = (typeof STAGE1_KEYWORDS)[number];
 export type Stage4Keyword = (typeof STAGE4_KEYWORDS)[number];
@@ -823,6 +825,11 @@ export interface TriggerIR {
   opposing?: ObjectFilter;
   /** Damage events: what was dealt the damage ("deals combat damage to a creature"). */
   victim?: ObjectFilter;
+  /**
+   * With oneOrMore on a damage event: a counter of this kind on each creature the source dealt that
+   * damage to, as further instructions of the one ability ("for each creature dealt combat damage this way").
+   */
+  eachVictim?: { counter: string };
   /** For a chapter: the chapter numbers that have this ability ("II, III"). */
   chapters?: number[];
   /**

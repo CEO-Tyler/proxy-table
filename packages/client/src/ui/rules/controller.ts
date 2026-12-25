@@ -218,6 +218,20 @@ export class RulesController {
     for (const cb of [...this.listeners]) cb();
   }
 
+  private readonly whys = new Map<string, { asked: number; reasons: string[] }>();
+
+  /**
+   * Why the card cannot be played, as last answered; empty when it can or nothing is known yet.
+   * Asks the server once per card and state of the table.
+   */
+  why(obj: string): string[] {
+    const view = this.view;
+    if (!view || this.spectator) return [];
+    const known = this.whys.get(obj);
+    if (known?.asked !== view.v && this.link.send({ t: 'rulesWhy', obj })) this.whys.set(obj, { asked: view.v, reasons: known?.reasons ?? [] });
+    return this.whys.get(obj)?.reasons ?? [];
+  }
+
   get view(): SeatView | null {
     return this.link.rules.view;
   }
@@ -496,6 +510,12 @@ export class RulesController {
           this.refusal = { reason: m.reason, fix: null, stale: true, anchor };
           this.draftOf = null;
         } else this.refusal = { reason: m.reason, fix: m.fix ?? null, stale: false, anchor };
+        this.changed();
+        break;
+      }
+      case 'rulesWhy': {
+        const asked = this.whys.get(m.obj)?.asked ?? m.v;
+        this.whys.set(m.obj, { asked, reasons: m.reasons });
         this.changed();
         break;
       }

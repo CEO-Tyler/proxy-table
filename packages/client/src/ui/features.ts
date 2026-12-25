@@ -3,6 +3,8 @@ import './boardSettings.js';
 import './hoverZoom.js';
 import './opponentHand.js';
 import './cardBacks.js';
+import './bell.js';
+import './bigPlays.js';
 import './layout/feature.js';
 import '../audio/register.js';
 import './attackControl.js';

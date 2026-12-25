@@ -242,9 +242,22 @@ people are watching, whether it is **Waiting to start** or **In progress**, and 
    watcher cannot move anything or write in the chat. Up to 8 people can watch a room, and the players
    see "2 watching" at the top.
 
-   At the top of the side panel a watcher can choose **View**: press a player's name to see the table
-   from their side, with the card they point at lit up. On a free table **Whole table** goes back.
-   You see that player's hand only if they allow it (below).
+   At the top of the side panel a watcher can choose **View**: press a player's name there, or on the
+   table, to see the table from their side. On a free table **Whole table** goes back. You see that
+   player's hand only if they allow it (below). A see-through pointer with their name shows where
+   their mouse is, and the card they point at is lit up and shown large beside it.
+
+   Two boxes under **Spectator controls**:
+   - **Show all player cursors:** everyone's pointer at once, not only the player you are watching.
+     On **Whole table** tick this to see any pointers.
+   - **Auto-follow active turn:** the view moves to whoever's turn it is as each turn starts. Pick
+     another player and you stay with them until the next turn.
+
+   Reloading the page brings you back to the same room and side.
+
+   **Launch Spectator Bot Test**, at the top of the room list, opens a table where two computer
+   players play on and on, so you can try watching by yourself. It closes a couple of minutes after
+   the last watcher leaves.
 5. In the waiting room, pick your deck. Each player has a plate that shows **Deck chosen** or
    **Choosing a deck…**, whether they are connected, and their commander; the line beside
    **Start game** says whom it is waiting for. The top of the waiting room names the room and its host.
@@ -262,7 +275,8 @@ people are watching, whether it is **Waiting to start** or **In progress**, and 
 **Letting watchers see your hand.** It is off unless you turn it on: **Settings**, **Board**,
 **Watchers**, then tick **Let watchers see my hand**. Untick it to hide your hand again at once.
 Anyone can watch a room without a name, so an opponent who opens a second window could read your hand
-while it is ticked. Watchers can always see which card on the table you are pointing at.
+while it is ticked. Watchers can always see where your mouse is on the table and which table card it
+is on, but not which card in your hand unless the box is ticked.
 
 **Leave room** (in a game: **Leave**) always brings you back to the list of rooms.
 
@@ -407,6 +421,7 @@ nobody hosting.
   has no **Mana** tab: the game works out your mana itself). The turn bar sits under them. The **▸** button
   folds the side panel away; the turn bar (in a rules game, the dock and the stack) then floats in the
   bottom right corner, and **◂ Log** brings the panel back.
+- **Card names in the log** are underlined. Point at one to see the card large, as on the table.
 - The **log** shows a line repeated in a row once with a count ("Dan taps Island ×3"), and a divider at
   the start of each turn ("Turn 4 · Dan").
 - **Graveyard, exile and command zone viewers** show the cards in a grid, newest first, with how many
@@ -571,6 +586,11 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
   it resolves"): if it should have done something, put it right with **Fix…**.
 - When the game lets you see cards of your library (a search, or a look you asked for), they appear in a
   panel along the bottom of the table. **Done** hides it; it comes back when the cards change.
+- The log says which card did it: "Test Murder destroys Test Bear", "Test Bear gets two +1/+1 counters
+  from Test Boon", and who crewed a Vehicle with which creatures. A free table has no rules, so there the
+  log says only what each player did.
+- **Syphon** is the group's own keyword: whenever the creature deals combat damage, it gets a +1/+1
+  counter and each creature it damaged gets a -1/-1 counter.
 - The log folds the steps of each turn under a heading ("Turn 5 · Ann"). Tick **Every step** above the
   log to see every step, every land tapped and every card that left the game.
 - If the game refuses something (for example a second land dragged onto the battlefield in one turn), a
@@ -638,6 +658,23 @@ The gear button (**Settings**) has three tabs:
 - **Display and Sound:** **Fill the screen** (press Esc to come back), the volumes, and your own sound
   files. The sounds include **Your turn starts** and, in a rules game, a softer chime for **The table
   needs you on another turn** (when the game waits on you during someone else's turn).
+
+- **Ring a bell:** the 🔔 on another player's name plate chimes for them and flashes their plate, to get
+  their attention. You can ring once every five seconds. Watchers cannot ring.
+- **Big plays:** when someone else puts a card onto the battlefield (or, in a rules game, casts a
+  spell), it is shown large for a moment. Lands, tokens and face-down cards are left out. Turn it off
+  under **Settings, Board, Big plays**.
+- **New card:** the card you have just drawn glows in your hand until you point at it or your turn
+  passes (in a rules game, also when you pass priority).
+- **Free mulligans:** in the waiting room, **Game settings, Opening hand** sets how many mulligans cost
+  no card. **Usual rule** means none at a free table, and in a rules game the first one when three or
+  more are playing.
+- **Why can't I play this?** In a rules game, point at or click a card in your hand: the **Card** tab
+  lists every reason it cannot be played right now (whose turn it is, mana, colours, targets and so on).
+  At a free table nothing is ever refused; the Card tab only says whether your mana would cover it.
+- **Card backs:** the back you have equipped shows on your library, your hand as others see it, your
+  face-down cards (even on someone else's side), your seat in the waiting room, and when you shuffle,
+  search or look through your library.
 
 Drag the borders between panels to resize them. Opponents' hands show as card backs, and on your turn
 **Attack** tells an opponent you are attacking them.

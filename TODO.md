@@ -34,6 +34,32 @@ Being fixed on `bugfix-reports`. Tick an item when its tests pass; remove it whe
 - [x] Watchers choose whose side to look from, see that hand when its player allows it, and see the
   card that player points at (was playtest item 13).
 
+## Spectator mode (asked for 24 December 2026)
+
+- [x] Watchers switch sides by a player's name, can follow the active turn, and come back to the same
+  side after a reload.
+- [x] Players' pointers are shown to watchers, one or all of them.
+- [x] A test table with two computer players, from the main screen.
+- [ ] "Missing playmats" could not be reproduced: watchers saw both mats in every case tried. If it
+  happens again, note who was watching, from what (browser or desktop app and its version), and
+  whether **Hide other players' playmats** was ticked there.
+- [ ] The computer players only play free tables, not rules tables.
+
+## Log and Syphon (asked for 25 December 2026)
+
+- Done, not yet released: rules games name the card behind each thing that happens, and say who
+  crewed what; card names in the log can be pointed at; the Syphon keyword.
+- A free table has no rules, so it cannot say which card affected which.
+- Decided: only the spelling "Syphon" is the keyword; "Siphon" on a card is not.
+
+## Group favourites (asked for 25 December 2026)
+
+- Done, not yet released: ringing a player's bell, the large pop-up for cards others play, the glow on
+  a newly drawn card, free mulligans in the room settings, the reasons a card cannot be cast (rules
+  games), and card backs shown in more places.
+- The card back on the end-of-game summary belongs to the scoreboard work.
+- [ ] Try them in a real game with the group.
+
 ## From playtests (20 and 21 December 2026)
 
 Taken from the group's own notes. Priorities are theirs where they gave one. Causes marked "guess"
@@ -46,8 +72,8 @@ Wanted, in the group's order:
 15. Low: house rules in the room settings, starting with how many free mulligans.
 16. Very low: suggest "keep" or "mulligan" for an opening hand (lands and ramp).
 17. Ideas: a playmat slideshow from a folder of pictures; see the table from another player's side
-    by clicking their board, or follow whoever's turn it is. (Watchers can now choose a side; a
-    player cannot.)
+    by clicking their board, or follow whoever's turn it is. (Watchers can now do both; a player
+    cannot.)
 
 Already there: a Commander deck check (asked for as "super low priority"). The waiting room of a
 rules table and the deck editor both list what makes a deck illegal, including colour identity.
@@ -97,7 +123,7 @@ Found in the scripted games of 22 December, still open:
   (seed 144 of a 300-game scan, before the last fixes). Not reproduced since; not explained.
 - Client: after a whole-library look fix the search panel returns on every library change until a
   shuffle fix; no yield action ("pass until something happens" stands in); the lobby summary and
-  the deck report use different words; spectators' life buttons look active; little animation.
+  the deck report use different words; little animation.
 - `npm test` takes about 25 s now, up from about 7 s. The property tests are the bulk.
 
 ## Server

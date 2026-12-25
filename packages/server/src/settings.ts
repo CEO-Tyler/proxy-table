@@ -10,6 +10,8 @@ const validLife = (x: unknown): x is number => v.intIn(x, 1, 1000);
 const FLAGS = ['autoUntap', 'autoDraw', 'skipFirstDraw'] as const;
 /** Rules rooms only: seconds, 0 for off. */
 const TIMERS = ['absentSeconds', 'turnTimerSeconds'] as const;
+/** `freeMulligans` of -1 means: back to the usual rule. */
+const validFree = (x: unknown): x is number => v.intIn(x, -1, 7);
 const validSeconds = (x: unknown): x is number => v.intIn(x, 0, RULES_LIMITS.maxTimerSeconds);
 /** A disconnected player gets a minute to come back before the game answers for them. */
 export const DEFAULT_ABSENT_SECONDS = 60;
@@ -23,6 +25,7 @@ export function initialSettings(given: Partial<GameSettings> = {}): ChosenSettin
     autoDraw: s.autoDraw === true,
   };
   if (given.skipFirstDraw !== undefined) chosen.skipFirstDraw = given.skipFirstDraw === true;
+  if (validFree(given.freeMulligans) && given.freeMulligans >= 0) chosen.freeMulligans = given.freeMulligans;
   // Only a rules room has these, so a manual room's settings (and views) are exactly as they were.
   if (given.mode === 'rules') {
     chosen.mode = 'rules';
@@ -40,6 +43,7 @@ export function settingsFor(chosen: ChosenSettings, players: number): GameSettin
 /** How one value reads in the log. */
 function describe(key: keyof GameSettings, value: number | boolean | string | undefined): string {
   if (key === 'startingLife') return `starting life ${value}`;
+  if (key === 'freeMulligans') return value === undefined ? 'the usual mulligan rule' : `${value} free mulligan${value === 1 ? '' : 's'}`;
   if (key === 'absentSeconds') return value ? `answers for an away player after ${value} s` : 'no answers for away players';
   if (key === 'turnTimerSeconds') return value ? `turn timer ${value} s` : 'turn timer off';
   if (key === 'skipFirstDraw') return value ? 'first player skips the first draw' : 'first player draws on the first turn';
@@ -69,6 +73,12 @@ export function changeSettings(
     next[key] = value;
     named += 1;
   }
+  if (message.freeMulligans !== undefined) {
+    if (!validFree(message.freeMulligans)) return null;
+    if (message.freeMulligans < 0) delete next.freeMulligans;
+    else next.freeMulligans = message.freeMulligans;
+    named += 1;
+  }
   const timers = chosen.mode === 'rules' ? TIMERS : [];
   for (const key of timers) {
     const value = message[key];
@@ -81,6 +91,6 @@ export function changeSettings(
 
   const before = settingsFor(chosen, players);
   const after = settingsFor(next, players);
-  const changed = (['startingLife', ...FLAGS, ...timers] as const).filter((key) => before[key] !== after[key]);
+  const changed = (['startingLife', ...FLAGS, 'freeMulligans', ...timers] as const).filter((key) => before[key] !== after[key]);
   return { chosen: next, notes: changed.map((key) => describe(key, after[key])) };
 }

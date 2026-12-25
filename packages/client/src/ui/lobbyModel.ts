@@ -1,6 +1,6 @@
 // The lobby's logic, without any DOM: what a deck file turns into, who can be its commander, the
 // rows of the room list, and the lines the waiting room and the connection banner show.
-import { colorIdentityOf, LIMITS, type CardRef, type Color, type DeckList, type PlayerView, type RoomSummary } from '@proxytable/shared';
+import { colorIdentityOf, isLand, LIMITS, type BotDeck, type CardRef, type Color, type DeckList, type PlayerView, type RoomSummary } from '@proxytable/shared';
 import { cardRefForEntry, DeckLoadError, type CardIndex } from '../data/cardIndex.js';
 import type { ConnectionStatus } from '../net/connection.js';
 import type { DeckChoice } from '../net/roomClient.js';
@@ -63,6 +63,19 @@ export function deckChoice(summary: DeckSummary, commanders: readonly CardRef[])
   const byName = new Map(summary.distinct.map((c) => [c.ref.name, c.ref]));
   const chosen = commanders.map((c) => byKey.get(refKey(c)) ?? byName.get(c.name)).filter((c): c is CardRef => c !== undefined);
   return { cards: summary.cards, commanders: chosen.slice(0, LIMITS.maxCommanders) };
+}
+
+/** What the bot test table is told about the cards: its players need to know a land from a spell. */
+export function botDeck(deck: DeckChoice | null, index: Pick<CardIndex, 'findCard'>): BotDeck {
+  const names = (wanted: (typeLine: string) => boolean): string[] => [
+    ...new Set((deck?.cards ?? []).filter((c) => wanted(index.findCard(c)?.typeLine ?? '')).map((c) => c.name)),
+  ];
+  return {
+    cards: [...(deck?.cards ?? [])],
+    commanders: [...(deck?.commanders ?? [])],
+    lands: names((typeLine) => isLand({ typeLine })),
+    spells: names((typeLine) => /\b(instant|sorcery)\b/i.test(typeLine)),
+  };
 }
 
 /** A deck file picked in the lobby, with the commanders chosen for it. */

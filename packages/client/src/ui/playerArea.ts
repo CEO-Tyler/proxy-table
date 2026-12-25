@@ -74,7 +74,7 @@ export class Battlefield {
       lands: h('div.bf-row.lands', { dataset: { lane: 'lands' } }),
     };
     for (const lane of LANES) this.lanes[lane].setAttribute('aria-label', LANE_TITLE[lane]);
-    this.element = h(mine ? 'div.bf' : 'div.bf.small', null, ...(mine ? OWN_ORDER : OPPONENT_ORDER).map((lane) => this.lanes[lane]));
+    this.element = h(mine ? 'div.bf' : 'div.bf.small', { dataset: { aim: 'battlefield' } }, ...(mine ? OWN_ORDER : OPPONENT_ORDER).map((lane) => this.lanes[lane]));
   }
 
   render(cards: readonly CardView[]): void {
@@ -239,15 +239,16 @@ export class OwnArea {
         if (e.key !== 'Enter' && e.key !== ' ') return;
         e.preventDefault();
         const box = typeof pile.getBoundingClientRect === 'function' ? pile.getBoundingClientRect() : { left: 0, top: 0 };
-        if (pile === this.library) openMenu(box.left + 8, box.top + 8, libraryMenu(this.ui()));
-        else pile.click();
+        if (pile !== this.library) pile.click();
+        else if (!this.ui().spectating) openMenu(box.left + 8, box.top + 8, libraryMenu(this.ui()));
       });
     }
-    this.library.addEventListener('click', (e) => openMenu(e.clientX, e.clientY, libraryMenu(this.ui())));
-    this.library.addEventListener('contextmenu', (e) => {
+    const openLibrary = (e: MouseEvent): void => {
       e.preventDefault();
-      openMenu(e.clientX, e.clientY, libraryMenu(this.ui()));
-    });
+      if (!this.ui().spectating) openMenu(e.clientX, e.clientY, libraryMenu(this.ui()));
+    };
+    this.library.addEventListener('click', openLibrary);
+    this.library.addEventListener('contextmenu', openLibrary);
     this.graveyard.addEventListener('click', () => this.ui().openPile(this.ui().view.seat, 'graveyard'));
     this.exile.addEventListener('click', () => this.ui().openPile(this.ui().view.seat, 'exile'));
     const piles = h('div.piles', null, this.library, this.graveyard, this.exile, this.command);
@@ -260,6 +261,7 @@ export class OwnArea {
     // The command pile shows its cards on the table; its label opens the viewer.
     this.piles.command.label.classList.add('link');
     this.piles.command.label.addEventListener('click', () => this.ui().openPile(this.ui().view.seat, 'command'));
+    for (const [el, zone] of [[this.handCards, 'hand'], [this.library, 'library'], [this.graveyard, 'graveyard'], [this.exile, 'exile'], [this.command, 'command'], [this.panel.element, 'plate']] as const) el.dataset.aim = zone;
     this.element = h(
       'section.me.seat-area',
       null,
@@ -344,7 +346,7 @@ export class OpponentArea {
         zone,
         label,
         count,
-        button: h('button.opp-pile.zone-pile', { type: 'button', dataset: { zone }, onclick: () => this.ui().openPile(this.seat, zone) }, h('span.zone-label', { dataset: { short } }, label), ' ', count),
+        button: h('button.opp-pile.zone-pile', { type: 'button', dataset: { zone, aim: zone }, onclick: () => this.ui().openPile(this.seat, zone) }, h('span.zone-label', { dataset: { short } }, label), ' ', count),
       };
     };
     this.pileButtons = [button('graveyard', 'Graveyard', 'Gy'), button('exile', 'Exile', 'Ex'), button('command', 'Command', 'Cmd')];
@@ -354,11 +356,15 @@ export class OpponentArea {
       h('span.plate-id', null, this.avatar, this.name, h('span.plate-mat', { hidden: true, title: 'Their playmat' }), this.tags),
       this.life,
       this.hand,
-      h('span.stat.plate-lib', { title: 'Cards in library' }, h('span.plate-icon', null, '▤'), ' ', this.libraryCount),
+      h('span.stat.plate-lib', { title: 'Cards in library', dataset: { aim: 'library' } }, h('span.plate-icon', null, '▤'), ' ', this.libraryCount),
       h('span.plate-zones', null, ...this.pileButtons.map((b) => b.button)),
       this.commanders,
       this.counters,
     );
+    this.head.dataset.aim = 'plate';
+    this.hand.dataset.aim = 'hand';
+    this.commanders.dataset.aim = 'command';
+    for (const el of [this.avatar, this.name]) el.addEventListener('click', () => this.ui().pickSeat?.(this.seat));
     this.element = h('section.opp.seat-area', null, this.head, h('div.opp-body', null, this.field.element, this.revealed));
   }
 
@@ -373,7 +379,10 @@ export class OpponentArea {
     setText(this.avatar, initialOf(p.name));
     this.avatar.dataset.seat = String(p.seat % 6);
     setText(this.name, p.name);
-    this.name.title = p.name;
+    const pick = ui.pickSeat !== undefined;
+    this.name.classList.toggle('pick-seat', pick);
+    this.avatar.classList.toggle('pick-seat', pick);
+    this.name.title = pick ? `Watch from ${p.name}'s side` : p.name;
     const tags: HTMLElement[] = [];
     if (!p.connected) tags.push(h('span.offline-tag', { title: 'This player lost their connection. Their seat and cards are kept.' }, 'disconnected'));
     if (active) tags.push(h('span.active-tag', { title: 'It is their turn' }, 'active'));

@@ -13,6 +13,8 @@ import { h, setChildren } from './dom.js';
 import { Hand } from './hand.js';
 import { hoverZoomPref } from './hoverZoom.js';
 import { closeConfirm } from './confirm.js';
+import { cardArt } from './cardFace.js';
+import { GhostLayer, type Ghost } from './ghosts.js';
 import { closeMenu } from './menus.js';
 import { Overlays } from './overlays.js';
 import type { Overrides } from './overrides.js';
@@ -59,6 +61,11 @@ export interface TableContext {
   povBar?: HTMLElement;
   /** The side being watched from. */
   pov?: Pov;
+  /** Watching without a seat, from a side or not. */
+  spectating?: boolean;
+  onPickSeat?: (seat: number) => void;
+  /** The players' pointers to draw over the table (watchers only). */
+  ghosts?: readonly Ghost[];
 }
 
 const COUNTER_KINDS = ['+1/+1', '-1/-1', 'charge', 'loyalty', 'defense', 'shield', 'stun', 'oil', 'time', 'lore', 'flood'];
@@ -78,7 +85,9 @@ class Table {
   private readonly opponents = new Map<number, OpponentArea>();
   private readonly oppRow = h('div.opponents');
   private readonly povSlot = h('div.pov-slot');
-  private pointed: HTMLElement[] = [];
+  private readonly ghostLayer = new GhostLayer();
+  private readonly pageElement: HTMLElement;
+  private readonly reghost = (): void => this.showGhosts(this.ctx.ghosts ?? []);
   private readonly turnBar: { element: HTMLElement; render(): void };
   private readonly titleEl = h('span.room-title');
   private readonly rail: Rail;
@@ -117,6 +126,12 @@ class Table {
       },
       get pov() {
         return self.ctx.pov;
+      },
+      get spectating() {
+        return self.ctx.spectating;
+      },
+      get pickSeat() {
+        return self.ctx.onPickSeat;
       },
       images: this.images,
       send: (msg) => {
@@ -166,10 +181,12 @@ class Table {
     // Mana in a rules game is the engine's: the manual table's source editor does not apply.
     this.rail.setAvailable('mana', ctx.rules === undefined);
     const side = this.rail.element;
-    const main = h('main.table', null, this.oppRow, this.own.element);
+    const main = h('main.table', { dataset: { aim: 'table' } }, this.oppRow, this.own.element);
     this.main = main;
     main.classList.toggle('rules-game', ctx.rules !== undefined);
-    const ptRoot = h('div.pt-root', null, main, side, this.overlays.element, datalist);
+    const ptRoot = h('div.pt-root', null, main, side, this.overlays.element, datalist, this.ghostLayer.element);
+    this.pageElement = ptRoot;
+    window.addEventListener?.('resize', this.reghost);
     this.rail.attach(ptRoot);
     root.replaceChildren(ptRoot);
     this.features = createFeatures(
@@ -188,17 +205,13 @@ class Table {
     );
   }
 
-  /** Lights the card the watched player points at. */
-  private showPointing(iid: string | null): void {
-    for (const el of this.pointed) el.classList.remove('pov-point');
-    this.pointed = [];
-    if (iid === null) return;
-    const walk = (el: HTMLElement): void => {
-      if (el.dataset?.iid === iid) this.pointed.push(el);
-      for (const child of Array.from(el.childNodes)) if ('classList' in child) walk(child as HTMLElement);
-    };
-    walk(this.main);
-    for (const el of this.pointed) el.classList.add('pov-point');
+  /** Draws the players' pointers where they are now. */
+  showGhosts(ghosts: readonly Ghost[]): void {
+    this.ctx.ghosts = ghosts;
+    this.ghostLayer.show(this.pageElement, ghosts, (iid) => {
+      const card = this.find(iid)?.card;
+      return card?.ref && !card.faceDown ? cardArt(card.ref, this.ctx.index.findCard(card.ref), this.images) : null;
+    });
   }
 
   update(view: PlayerView, ctx: TableContext): void {
@@ -210,6 +223,10 @@ class Table {
     // A watcher switches between the whole table and one side.
     this.main.classList.toggle('watching', ctx.watching === true);
     this.main.classList.toggle('pov', ctx.pov !== undefined);
+    this.main.classList.toggle('spectating', ctx.spectating === true);
+    this.main.dataset.me = String(view.seat);
+    // A watcher has no mana to set up, and a rules game's is the engine's.
+    this.rail.setAvailable('mana', ctx.rules === undefined && !ctx.spectating);
     setChildren(this.povSlot, ctx.povBar ? [ctx.povBar] : []);
 
     this.cards.beginRender();
@@ -222,10 +239,10 @@ class Table {
     this.chat.render();
     this.rail.noteLog(view.log.length);
     this.cards.endRender();
-    this.showPointing(ctx.pov?.pointing ?? null);
     this.zoom.refresh((iid) => this.find(iid));
     for (const feature of this.features) feature.update?.(view, this.previous);
     this.previous = view;
+    this.showGhosts(ctx.ghosts ?? []);
   }
 
   notice(text: string): void {
@@ -233,6 +250,7 @@ class Table {
   }
 
   destroy(): void {
+    window.removeEventListener?.('resize', this.reghost);
     this.unsubscribe();
     this.stopCardSize();
     this.rail.destroy();
@@ -316,6 +334,11 @@ export function renderTable(view: PlayerView, ctx: TableContext): void {
 /** Shows a short-lived line in the log panel, for `{t:'error'}` messages from the server. */
 export function tableNotice(text: string, root?: HTMLElement): void {
   tables.get(rootOf({ ...(root ? { root } : {}) }))?.notice(text);
+}
+
+/** Moves the players' pointers without drawing the table again. */
+export function showGhosts(ghosts: readonly Ghost[], root?: HTMLElement): void {
+  tables.get(rootOf({ ...(root ? { root } : {}) }))?.showGhosts(ghosts);
 }
 
 /** Removes the table from its root (leaving the game). */

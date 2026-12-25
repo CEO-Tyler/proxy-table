@@ -9,6 +9,8 @@ import { backUrl } from '../store/apply.js';
 import { BACKS } from '../store/content/backs.js';
 import { h } from './dom.js';
 import './cardBacks.css';
+import { newLogLines } from '../audio/events.js';
+import { registerTableFeature } from './tableFeatures.js';
 
 const art = new Map(BACKS.map((b) => [b.id, b]));
 const seats = new Map<number, string>();
@@ -25,8 +27,12 @@ export function backCss(bySeat: ReadonlyMap<number, string>): string {
     .flatMap(([seat, id]) => {
       const back = art.get(id);
       if (!back) return [];
-      const at = `.seat-area[data-seat="${seat}"] .card-back`;
-      return [`${at}{background:${backUrl(back.svg)} center/100% 100%;border-color:${back.edge};}${at}>span{display:none;}`];
+      // The seat's side of the table and lobby plate; then any card of theirs, on whoever's side it lies.
+      const at = [`.seat-area[data-seat="${seat}"] .card-back`, `.ptl-plate[data-seat="${seat}"] .card-back`, `.card.card[data-owner="${seat}"] .card-back`];
+      const face = `background:${backUrl(back.svg)} center/100% 100%;border-color:${back.edge};`;
+      // A face-down card gets a ring in the back's own colour, so it stands out as that player's.
+      const trim = `.card.card.facedown[data-owner="${seat}"] .card-back{box-shadow:inset 0 0 0 3px rgb(0 0 0 / 45%),inset 0 0 0 5px ${back.edge};}`;
+      return [...at.map((s) => `${s}{${face}}${s}>span{display:none;}`), trim];
     })
     .join('');
 }
@@ -121,6 +127,56 @@ export function playShuffle(seat: number): void {
     if (running.get(seat) === fx) running.delete(seat);
   }, DURATION + 60);
 }
+
+/** The seats the log lines say are looking through their library, in order. */
+export function peeks(lines: readonly string[], players: readonly { seat: number; name: string }[]): number[] {
+  return lines.flatMap((line) =>
+    players.flatMap((p) => (line.startsWith(`${p.name} searches their library`) || line.startsWith(`${p.name} looks at the top `) ? [p.seat] : [])),
+  );
+}
+
+const FAN = 7;
+const FAN_MS = 1100;
+
+/** A scry or a search: the top of the pile opens into a fan of backs and closes again. */
+export function playFan(seat: number): void {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return;
+  const pile = document.querySelector<HTMLElement>(`.seat-area[data-seat="${seat}"] .pile.library .card-back`)
+    ?? document.querySelector<HTMLElement>(`.seat-area[data-seat="${seat}"]`);
+  if (!pile || !effectsOn() || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  const box = pile.getBoundingClientRect();
+  const width = 70;
+  const fx = h('div.shuffle-fx', { ariaHidden: 'true' });
+  // Kept far enough from the edges of the window that the whole fan shows.
+  fx.style.left = `${Math.min(window.innerWidth - width * 2, Math.max(width * 2, box.left + box.width / 2))}px`;
+  fx.style.top = `${Math.min(window.innerHeight - width, Math.max(width * 1.5, box.top + box.height / 2))}px`;
+  fx.style.setProperty('--w', `${width}px`);
+  const back = art.get(seats.get(seat) ?? '');
+  for (let i = 0; i < FAN; i++) {
+    const face = h('div.card-back', null, h('span', null, 'PT'));
+    if (back) {
+      face.style.background = `${backUrl(back.svg)} center/100% 100%`;
+      face.style.borderColor = back.edge;
+      face.firstElementChild?.remove();
+    }
+    const card = h('div.shuffle-card.fanned', null, face);
+    fx.append(card);
+    const side = i - (FAN - 1) / 2;
+    const open = `translate(${side * width * 0.42}px, ${Math.abs(side) * 5 - 20}px) rotate(${side * 9}deg)`;
+    card.animate?.(
+      [{ transform: 'none', opacity: 0 }, { transform: open, opacity: 1, offset: 0.3 }, { transform: open, opacity: 1, offset: 0.7 }, { transform: 'none', opacity: 0 }],
+      { duration: FAN_MS, fill: 'both', easing: 'ease-in-out' },
+    );
+  }
+  document.body.append(fx);
+  setTimeout(() => fx.remove(), FAN_MS + 60);
+}
+
+registerTableFeature(() => ({
+  update(view, previous) {
+    if (previous?.started) peeks(newLogLines(previous.log, view.log), view.players).forEach(playFan);
+  },
+}));
 
 onServerMessage((message: ServerMsg, sender) => {
   if (message.t === 'seat' || (message as { t: string }).t === 'spectator') {

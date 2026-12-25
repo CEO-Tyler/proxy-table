@@ -1036,6 +1036,8 @@ export interface RulesSettings {
   startingHandSize: number;
   /** CR 103.5c: on in games of three or more. */
   freeFirstMulligan: boolean;
+  /** The room's own number of free mulligans; absent: freeFirstMulligan decides. */
+  freeMulligans?: number;
   /** CR 103.8a: on in two-player games. */
   skipFirstDraw: boolean;
   /** CR 704.6c: 21. */

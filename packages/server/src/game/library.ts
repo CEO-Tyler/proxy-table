@@ -65,8 +65,8 @@ export const libraryHandlers = {
     p.zones.library.push(...hand);
     shuffleLibrary(g, p);
     p.mulligans += 1;
-    p.owedBottom = p.mulligans;
-    log(g, `${name(g, seat)} mulligans (mulligan ${p.mulligans}: draws 7, puts ${p.mulligans} on the bottom)`);
+    p.owedBottom = Math.max(0, p.mulligans - (g.chosen.freeMulligans ?? 0));
+    log(g, `${name(g, seat)} mulligans (mulligan ${p.mulligans}: draws 7, puts ${p.owedBottom} on the bottom)`);
     drawQuiet(g, p, HAND_SIZE);
     return true;
   },

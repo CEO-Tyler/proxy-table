@@ -40,6 +40,7 @@ export class RulesBar {
   private readonly undo: HTMLButtonElement;
   private readonly fix: HTMLButtonElement;
   private readonly more: HTMLButtonElement;
+  private readonly stops: HTMLButtonElement;
   private promptKey = '';
 
   constructor(private readonly ui: () => Ui) {
@@ -67,6 +68,7 @@ export class RulesBar {
     );
     this.fix = h('button.btn.ghost.small', { type: 'button', title: 'Put anything right by hand (logged for everyone)', onclick: () => void openFixPanel(rules()) }, 'Fix…');
     this.more = h('button.btn.ghost.small', { type: 'button', title: 'Dice, a coin, conceding', onclick: () => this.openMore() }, 'More ▾');
+    this.stops = h('button.btn.ghost.small', { type: 'button', title: 'When the game stops to let you act (the ringed dots above are the same stops)', onclick: () => openSettings() }, 'Stops…');
     this.element.append(
       h('div.r-phase', { role: 'group', ariaLabel: 'The steps of the turn. Click one to stop there.' }, ...this.pips),
       h('div.r-turnline', null, this.turn, this.who, this.stepName),
@@ -79,7 +81,7 @@ export class RulesBar {
         'div.r-utility',
         null,
         this.fix,
-        h('button.btn.ghost.small', { type: 'button', title: 'When the game stops to let you act (the ringed dots above are the same stops)', onclick: () => openSettings() }, 'Stops…'),
+        this.stops,
         this.more,
         h('span.spacer'),
         h('button.btn.ghost.small.r-help', { type: 'button', title: 'Keyboard shortcuts', ariaLabel: 'Keyboard shortcuts', onclick: () => void openShortcutSheet() }, '?'),
@@ -252,5 +254,7 @@ export class RulesBar {
     this.cancel.hidden = !view.myActions.some((x) => x.action.t === 'cancel');
     this.undo.hidden = !rules.undoable;
     this.fix.disabled = rules.spectator;
+    // None of these is anything to someone watching.
+    for (const button of [this.fix, this.stops, this.more]) button.hidden = rules.spectator;
   }
 }

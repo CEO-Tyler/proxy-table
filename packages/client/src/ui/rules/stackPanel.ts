@@ -22,7 +22,7 @@ export class StackPanel {
   private readonly count = h('span.r-stack-count');
   readonly element = h(
     'section.r-stack',
-    { ariaLabel: 'The stack' },
+    { ariaLabel: 'The stack', dataset: { aim: 'stack' } },
     h('div.r-stack-head', null, h('span.panel-title', null, 'Stack'), this.count, h('span.r-stack-note', null, 'top resolves first')),
     this.list,
   );
