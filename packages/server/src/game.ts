@@ -36,7 +36,7 @@ export interface GameOptions {
 /** Messages a seat may send in the lobby as well as in the game. */
 type AnytimeMsg = 'chat' | 'die' | 'undo' | 'join' | 'deck' | 'start' | 'settings';
 /** Answered by the transport (server.ts); one that reaches the game is an unknown message. */
-type TransportMsg = 'leave' | 'playmat' | 'back' | 'create' | 'rooms' | 'share' | 'point' | 'pov';
+type TransportMsg = 'leave' | 'playmat' | 'back' | 'create' | 'rooms' | 'share' | 'point' | 'pov' | 'bot';
 /** Rules rooms only; routed to the room's RulesHost. */
 type RulesMsg = 'rulesCards' | 'rulesOverrides' | 'rules' | 'rulesActFor';
 type InGameMsg = Exclude<AnyClientMsg['t'], AnytimeMsg | TransportMsg | RulesMsg>;

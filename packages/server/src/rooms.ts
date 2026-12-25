@@ -3,13 +3,14 @@
 // sockets here: a Peer is anything that can be sent a ServerMsg.
 import { createHash } from 'node:crypto';
 import { randomInt } from 'node:crypto';
-import type { AnyServerMsg, RoomMode, RoomSummary } from '@proxytable/shared';
-import { RULES_LIMITS } from '@proxytable/shared';
+import type { AnyClientMsg, AnyServerMsg, BotLevel, RoomMode, RoomSummary } from '@proxytable/shared';
+import { LIMITS, RULES_LIMITS } from '@proxytable/shared';
 import { realTimers, type TimerId, type Timers } from './clock.js';
 import type { Game } from './game.js';
 import type { GameResult, ResultPlayer } from './game/rulesApi.js';
 import { LobbyGrace } from './lobbyGrace.js';
 import { RoomBacks } from './backs.js';
+import { BotSeat, botName } from './bot.js';
 import { RoomPov } from './pov.js';
 import { PlaymatBudget, RoomPlaymats } from './playmats.js';
 import { RulesClock } from './rulesClock.js';
@@ -67,8 +68,9 @@ export class Room {
     readonly game: Game,
     seatGraceMs: number,
     playmatBudget = new PlaymatBudget(),
-    timers: Timers = realTimers,
+    private readonly timers: Timers = realTimers,
     now: () => number = Date.now,
+    private readonly rng: () => number = Math.random,
   ) {
     this.playmats = new RoomPlaymats(playmatBudget, this.peers, this.spectators);
     this.backs = new RoomBacks(this.peers, this.spectators);
@@ -90,8 +92,79 @@ export class Room {
     );
   }
 
+  /** People connected to a seat. A computer player is not one: it never keeps a room open by itself. */
   get connected(): number {
-    return this.peers.size;
+    return this.peers.size - this.bots.length;
+  }
+
+  /** The computer players, in seat order. */
+  private get bots(): { seat: number; bot: BotSeat }[] {
+    const out: { seat: number; bot: BotSeat }[] = [];
+    for (const [seat, bot] of this.peers) if (bot instanceof BotSeat) out.push({ seat, bot });
+    return out.sort((a, b) => a.seat - b.seat);
+  }
+
+  // ---- the computer player (bot.ts) ------------------------------------------------------------
+
+  /** A `bot` message from a seat. The words for the sender when it is refused, else null. Follow it with broadcast(). */
+  commandBot(from: number, m: Record<string, unknown>): string | null {
+    if (this.game.mode !== 'rules') return 'The computer player needs a room that plays with the rules engine.';
+    if (from !== 0) return 'Only the host (the first seat) can change the computer player.';
+    if (this.started) return 'The computer player can only be changed before the game starts.';
+    const level = m.level;
+    if (level !== undefined && level !== 'gentle' && level !== 'steady') return 'Unknown level.';
+    if (m.op === 'add') return this.addBot(level ?? 'steady');
+    const bot = typeof m.seat === 'number' ? this.peers.get(m.seat) : undefined;
+    if (!(bot instanceof BotSeat)) return 'There is no computer player in that seat.';
+    const seat = m.seat as number;
+    switch (m.op) {
+      case 'set':
+        if (level) bot.level = level;
+        if (typeof m.quiet === 'boolean') bot.quiet = m.quiet;
+        return null;
+      case 'remove':
+        this.free(seat);
+        return null;
+      case 'give': {
+        const give = m.msg as Record<string, unknown> | null | undefined;
+        if (typeof give !== 'object' || give === null || (give.t !== 'rulesCards' && give.t !== 'deck')) return 'Malformed message.';
+        // Checked and refused as if its seat had sent it; the refusal is told to whoever really did.
+        this.game.takeAllMessages(seat);
+        this.game.applyMessage(seat, give as AnyClientMsg);
+        const kept = this.game.takeAllMessages(seat);
+        const error = kept.find((x) => x.t === 'error');
+        if (error?.t === 'error') return error.text;
+        if (give.t === 'rulesCards') bot.learn((give as Extract<AnyClientMsg, { t: 'rulesCards' }>).cards, give.reset === true);
+        return null;
+      }
+      default:
+        return 'Malformed message.';
+    }
+  }
+
+  private addBot(level: BotLevel): string | null {
+    const roster = this.game.roster();
+    if (roster.length >= LIMITS.maxPlayers) return 'The room is full.';
+    const joined = this.game.join(botName(roster.map((s) => s.name)));
+    if ('error' in joined) return joined.error;
+    const act = (msg: AnyClientMsg): void => {
+      const seat = this.seatOf(bot);
+      if (seat < 0) return;
+      this.game.applyMessage(seat, msg);
+      this.broadcast();
+    };
+    const bot: BotSeat = new BotSeat({
+      level,
+      timers: this.timers,
+      rng: this.rng,
+      act,
+      giveUp: (v) => {
+        if (this.game.rulesTimeout(this.seatOf(bot), v, true)) this.broadcast();
+      },
+      company: () => this.connected > 0,
+    });
+    this.attach(joined.seat, bot);
+    return null;
   }
 
   /** The game has been started. */
@@ -105,7 +178,7 @@ export class Room {
    */
   get finished(): boolean {
     if (this.game.over) return true;
-    return this.started ? this.left.size === this.seats : this.seats === 0;
+    return this.started ? this.left.size === this.seats - this.bots.length : this.seats === 0;
   }
 
   /** The seat's player leaves a started game on purpose; taking the seat again undoes it. */
@@ -151,7 +224,8 @@ export class Room {
 
   /** The standing `room` message: what everyone in the room is told about it. */
   private info(): AnyServerMsg {
-    return { t: 'room', id: this.code, name: this.name, mode: this.game.mode, spectators: this.spectators.size };
+    const bots = this.game.mode === 'rules' ? { bots: this.bots.map(({ seat, bot }) => ({ seat, level: bot.level, quiet: bot.quiet })) } : {};
+    return { t: 'room', id: this.code, name: this.name, mode: this.game.mode, spectators: this.spectators.size, ...bots };
   }
 
   /** The seat this connection holds, or -1. Ask each time: seats move when one is freed. */
@@ -167,17 +241,22 @@ export class Room {
 
   private free(seat: number): boolean {
     if (!this.game.removeSeat(seat)) return false;
+    const gone = this.peers.get(seat);
+    if (gone instanceof BotSeat) gone.close();
     closeGap(this.peers, seat);
     closeGap(this.awaySince, seat);
     this.playmats.removeSeat(seat);
     this.backs.removeSeat(seat);
     this.pov.removeSeat(seat);
+    // A computer player is its host's guest: it is never left to be the host itself.
+    if (this.peers.get(0) instanceof BotSeat) this.free(0);
     return true;
   }
 
   /** Stops the seat countdowns for good, for a room that is going away. */
   dispose(): void {
     this.grace.dispose();
+    for (const { bot } of this.bots) bot.close();
     this.playmats.clear();
     this.rulesClock.clear();
     this.game.close();
@@ -207,6 +286,8 @@ export class Room {
     if (previous !== peer) this.pov.reset(seat);
     this.awaySince.delete(seat);
     this.left.delete(seat);
+    // It waits while nobody is here.
+    if (!(peer instanceof BotSeat) && this.connected === 1) for (const { bot } of this.bots) bot.wake();
     return previous;
   }
 
@@ -243,8 +324,8 @@ export class Room {
     this.syncRulesClock();
     this.onChange();
     const result = this.game.takeResult();
-    // A game needs two players to count for anyone.
-    if (result && result.seats.length >= 2) {
+    // A game needs two players to count for anyone, and one with a computer player in it is practice.
+    if (result && result.seats.length >= 2 && this.bots.length === 0) {
       this.result = { ...result, seconds: Math.round((this.now() - (this.startedAt ?? this.now())) / 1000) };
       for (const [seat, peer] of this.peers) this.sendResult(seat, peer);
     }
@@ -290,7 +371,7 @@ export class Room {
   private syncRulesClock(): void {
     this.rulesClock.sync(
       this.game.rulesWaiting(),
-      this.peers.size > 0,
+      this.connected > 0,
       (seat) => this.peers.has(seat),
       (seat) => this.awaySince.get(seat),
     );
@@ -317,6 +398,8 @@ export interface RegistryOptions {
   playmatBudget?: PlaymatBudget;
   /** Default: the real timers. */
   timers?: Timers;
+  /** Chance for the computer player's choices. Default Math.random. */
+  rng?: () => number;
   /** Called whenever the room list may have changed: a room came, went or changed. */
   onChange?: () => void;
 }
@@ -355,7 +438,7 @@ export class RoomRegistry {
    */
   create(code: string, mode: RoomMode = 'manual', label: string | null = null): Room | null {
     if (this.rooms.size >= this.opts.maxRooms && !this.evictOne()) return null;
-    const room = new Room(code, this.opts.makeGame(mode), this.opts.seatGraceMs, this.opts.playmatBudget, this.timers, this.opts.now ?? Date.now);
+    const room = new Room(code, this.opts.makeGame(mode), this.opts.seatGraceMs, this.opts.playmatBudget, this.timers, this.opts.now ?? Date.now, this.opts.rng);
     room.label = label;
     room.onChange = () => this.opts.onChange?.();
     room.onSeatFreed = () => {

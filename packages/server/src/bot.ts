@@ -1,0 +1,143 @@
+// The computer player at a rules table: a seat's connection with nobody behind it. The room sends it
+// the messages it would send a person's screen and nothing else (Room.sendState(its own seat)), and
+// what it does goes through Game.applyMessage like anyone's. How it plays is packages/rules/src/bot;
+// this file only holds its memory, its pace and its chair. docs/COMPUTER-PLAYER.md.
+import { byHandRemark, decide, newMemory, newTalk, refused, remark, type BotLevel, type OwnCard } from '@proxytable/rules/bot';
+import type { Action, SeatView } from '@proxytable/rules';
+import type { AnyClientMsg, AnyServerMsg, RulesCard } from '@proxytable/shared';
+import type { TimerId, Timers } from './clock.js';
+
+/** Its name at the table; a second one is "J.A.R.V.I.S. II". */
+export const BOT_NAME = 'J.A.R.V.I.S.';
+const NUMERALS = ['', ' II', ' III', ' IV'];
+
+/** A name for one more computer player that nobody in `taken` has. */
+export function botName(taken: readonly string[]): string {
+  const used = new Set(taken.map((n) => n.trim().toLowerCase()));
+  const free = NUMERALS.map((n) => BOT_NAME + n).find((n) => !used.has(n.toLowerCase()));
+  return free ?? BOT_NAME + ' ' + (used.size + 1);
+}
+
+/** Milliseconds it takes over a move, so that a person can follow it. */
+const PACE = { pass: 250, answer: 350, play: 900, attack: 1100 } as const;
+/** Refusals in a row, with nothing accepted between, before it stops asking and leaves the answer to the game. */
+const MAX_REFUSALS = 6;
+
+const cardKey = (name: string): string => name.trim().toLowerCase();
+
+function paceOf(action: Action): number {
+  if (action.t === 'cast' || action.t === 'activate' || action.t === 'playLand') return PACE.play;
+  if (action.t === 'answer') return action.answer.k === 'attackers' || action.answer.k === 'blockers' ? PACE.attack : PACE.answer;
+  return PACE.pass;
+}
+
+export interface BotSeatOptions {
+  level: BotLevel;
+  timers: Timers;
+  /** Uniform [0, 1). */
+  rng(): number;
+  /** Sends a message from its seat, as a person's client would. */
+  act(msg: AnyClientMsg): void;
+  /** Gives the game's default answer for its seat; the last resort when its own are refused. */
+  giveUp(v: number): void;
+  /** Whether anyone is there to play with: it does nothing at an empty table. */
+  company(): boolean;
+}
+
+export class BotSeat {
+  level: BotLevel;
+  quiet = false;
+  private readonly cards = new Map<string, OwnCard>();
+  private memory = newMemory();
+  private talk = newTalk();
+  private names: string[] = [];
+  private view: SeatView | null = null;
+  private v = -1;
+  private timer: TimerId | undefined;
+  private refusals = 0;
+  private closed = false;
+
+  constructor(private readonly o: BotSeatOptions) {
+    this.level = o.level;
+  }
+
+  /** The cards of its own deck, as they were sent for its seat: the only cards it knows by name. */
+  learn(cards: readonly RulesCard[], reset: boolean): void {
+    if (reset) this.cards.clear();
+    for (const { name, manaCost, typeLine, text } of cards) this.cards.set(cardKey(name), { manaCost, typeLine, text });
+  }
+
+  // ---- Peer ------------------------------------------------------------------------------------
+
+  send(msg: AnyServerMsg): void {
+    if (this.closed) return;
+    if (msg.t === 'state') this.names = msg.view.players.map((p) => p.name);
+    else if (msg.t === 'rulesView') {
+      const before = this.view;
+      this.view = msg.view as SeatView;
+      if (msg.v !== this.v) this.refusals = 0;
+      this.v = msg.v;
+      this.speak(before, this.view);
+      this.wake();
+    } else if (msg.t === 'rulesRefused') {
+      this.refusals += 1;
+      if (msg.view) this.view = msg.view as SeatView;
+      if (!msg.stale) refused(this.memory);
+      this.wake();
+    }
+  }
+
+  /** Nobody can take its seat over; asked to go, it goes. */
+  evict(): void {
+    this.close();
+  }
+
+  close(): void {
+    this.closed = true;
+    this.o.timers.clearTimeout(this.timer);
+    this.timer = undefined;
+  }
+
+  // ---- playing ---------------------------------------------------------------------------------
+
+  /** Looks at the table again: after every change of it, and when somebody has come back to it. */
+  wake(): void {
+    this.o.timers.clearTimeout(this.timer);
+    this.timer = undefined;
+    const { view, v } = this;
+    if (this.closed || !view || !this.o.company()) return;
+    // Decided now and done in a moment. Should the table change first, this was only a thought: the
+    // memory it was thought with is dropped, and the new table is looked at afresh.
+    const memory = structuredClone(this.memory);
+    const action = decide(view, memory, { level: this.level, own: (name) => this.cards.get(cardKey(name)), dice: this.o.rng });
+    if (!action) return;
+    this.timer = this.o.timers.setTimeout(() => {
+      this.timer = undefined;
+      if (this.closed || !this.o.company()) return;
+      if (this.refusals >= MAX_REFUSALS) return this.o.giveUp(v);
+      this.memory = memory;
+      this.mention(view, action);
+      this.o.act({ t: 'rules', action, v });
+    }, paceOf(action));
+  }
+
+  // ---- talking ---------------------------------------------------------------------------------
+
+  private say(line: string | null): void {
+    // Out of the way of the broadcast this came from.
+    if (line !== null) this.o.timers.setTimeout(() => this.closed || this.o.act({ t: 'chat', text: line }), 400);
+  }
+
+  private speak(before: SeatView | null, now: SeatView): void {
+    if (!this.quiet) this.say(remark(before, now, this.talk, { names: this.names, dice: this.o.rng }));
+  }
+
+  /** It never types a fix, so a card of its own that needs one goes without; that is said even when it is quiet. */
+  private mention(view: SeatView, action: Action): void {
+    const body = view.myPrompt?.body;
+    if (action.t !== 'answer' || body?.k !== 'resolveByHand' || body.obj === null) return;
+    const all = [...view.battlefield, ...view.stack, ...view.command, ...view.exile, ...view.graveyards.flat()] as { id: string; owner?: number; controller?: number; def?: { name: string } | null }[];
+    const card = all.find((x) => x.id === body.obj);
+    if (card?.def && (card.owner ?? card.controller) === view.viewer) this.say(byHandRemark(card.def.name, this.talk, { names: this.names, dice: this.o.rng }));
+  }
+}

@@ -153,6 +153,7 @@ const CLIENT_TYPES: Record<AnyClientMsg['t'], true> = {
   rulesOverrides: true,
   rules: true,
   rulesActFor: true,
+  bot: true,
 };
 
 function secureRandom(): number {
@@ -245,6 +246,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     seatGraceMs: opts.seatGraceMs ?? 60_000,
     makeGame: (mode) => new Game({ rng, mode, rulesHost: (g) => new RulesRoom(g) }),
     playmatBudget: new PlaymatBudget(opts.maxPlaymatBytes, opts.maxPlaymatBytesPerRoom),
+    rng,
     timers,
     onChange: () => publishRooms(),
   });
@@ -343,6 +345,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const refused = room.playmats.receive(room.seatOf(conn), conn, msg as Record<string, unknown>);
       if (refused) (refused.abuse ? abuse : reply)(conn, refused.error);
       return;
+    }
+    if (type === 'bot') {
+      const refused = room.commandBot(room.seatOf(conn), msg as Record<string, unknown>);
+      if (refused !== null) reply(conn, refused);
+      return room.broadcast();
     }
     // From here Game validates every field itself; it refuses (and reports) rather than throws.
     // A refusal queues an error for the sender only, and broadcast sends a view only where it changed.
