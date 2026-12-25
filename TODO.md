@@ -31,6 +31,8 @@ Being fixed on `bugfix-reports`. Tick an item when its tests pass; remove it whe
 - [x] A Match History of finished rules games, on the main screen.
 - [x] Everyone is taken back to the main menu after a decided game.
 - [x] Finished and abandoned rooms are closed and leave the list at once.
+- [x] Watchers choose whose side to look from, see that hand when its player allows it, and see the
+  card that player points at (was playtest item 13).
 
 ## From playtests (20 and 21 December 2026)
 
@@ -40,12 +42,12 @@ have not been looked into yet.
 Wanted, in the group's order:
 10. Very high: a bell button to ding another player.
 11. A played card should pop up large enough that nobody skips past it by mistake.
-13. Watchers may see players' hands, at least as a room setting.
 14. Low: make it obvious which card was just drawn.
 15. Low: house rules in the room settings, starting with how many free mulligans.
 16. Very low: suggest "keep" or "mulligan" for an opening hand (lands and ramp).
 17. Ideas: a playmat slideshow from a folder of pictures; see the table from another player's side
-    by clicking their board, or follow whoever's turn it is.
+    by clicking their board, or follow whoever's turn it is. (Watchers can now choose a side; a
+    player cannot.)
 
 Already there: a Commander deck check (asked for as "super low priority"). The waiting room of a
 rules table and the deck editor both list what makes a deck illegal, including colour identity.

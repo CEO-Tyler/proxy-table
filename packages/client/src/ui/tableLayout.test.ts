@@ -77,7 +77,7 @@ describe('the right rail', () => {
     const t = mountTable();
     const rail = one(t.root, 'side');
     expect(all(rail, 'rail-tab').map((b) => b.textContent)).toEqual(['Log', 'Card', 'Mana', 'Keywords']);
-    expect(rail.childNodes.map((n) => (n as FakeElement).className.split(' ')[0])).toEqual(['brand', 'rail-tabs', 'rail-body', 'turn-dock']);
+    expect(rail.childNodes.map((n) => (n as FakeElement).className.split(' ')[0])).toEqual(['brand', 'pov-slot', 'rail-tabs', 'rail-body', 'turn-dock']);
     expect(all(one(rail, 'turn-dock'), 'turnbar').length).toBe(1);
     // The turn bar is nowhere else.
     expect(all(one(t.root, 'table'), 'turnbar').length).toBe(0);

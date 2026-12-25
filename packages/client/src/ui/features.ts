@@ -9,6 +9,7 @@ import './attackControl.js';
 import './cardEffects.js';
 import './chains.js';
 import '../playmat/index.js';
+import './watchShare.js';
 import './rules/feature.js';
 import './attention.js';
 export {};

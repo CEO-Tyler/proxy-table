@@ -28,6 +28,8 @@ export function railPrefs(): Required<RailPrefs> {
 export interface RailParts {
   /** The first row: the mark, the room title, Settings, Leave. The fold button is added at its end. */
   brand: HTMLElement;
+  /** Something of the table's own under the first row. */
+  extra?: HTMLElement;
   panels: Record<RailTab, HTMLElement>;
   /** The turn bar. */
   dock: HTMLElement;
@@ -61,7 +63,7 @@ export class Rail {
     for (const id of RAIL_TABS) parts.panels[id].classList.add('rail-panel');
     this.body = h('div.rail-body', null, ...RAIL_TABS.map((id) => parts.panels[id]));
     this.dock = h('div.turn-dock', null, parts.dock);
-    this.element = h('aside.side', null, parts.brand, h('div.rail-tabs', { role: 'tablist' }, ...RAIL_TABS.map((id) => this.tabs[id])), this.body, this.dock);
+    this.element = h('aside.side', null, parts.brand, ...(parts.extra ? [parts.extra] : []), h('div.rail-tabs', { role: 'tablist' }, ...RAIL_TABS.map((id) => this.tabs[id])), this.body, this.dock);
     this.draw();
     this.unsubscribe = onPref(RAIL_PREF, () => {
       const collapsed = railPrefs().collapsed;

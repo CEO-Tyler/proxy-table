@@ -2,7 +2,7 @@
 // the seat has the chosen deck. The deck travels as card names, set codes and collector numbers
 // only, and only while the game has not started, so rejoining can never disturb a game.
 import { profile, type GameResultMsg } from '../progress/profile.js';
-import { lookOf, type Look } from '@proxytable/shared';
+import { lookOf, type Look, type PovMsg } from '@proxytable/shared';
 import type { CardRef, PlayerView, RulesCard, RulesServerMsg, ServerMsg } from '@proxytable/shared';
 import type { SeatView } from '@proxytable/rules';
 import { chunkCards } from './rulesCards.js';
@@ -86,6 +86,10 @@ export interface RoomClient {
   retry(): void;
   /** Ends the visit. Before the game starts this gives the seat up; in a game it is kept. */
   leave(): void;
+  /** A watcher's chosen side: what the server last sent about it, or null. */
+  readonly pov: PovMsg | null;
+  /** Follows a seat (null: none). Saying the same again sends nothing. */
+  follow(seat: number | null): void;
 }
 
 export function createRoomClient(
@@ -101,6 +105,9 @@ export function createRoomClient(
   const errorListeners = new Set<(text: string) => void>();
   let view: PlayerView | null = null;
   let info: RoomInfo | null = null;
+  let pov: PovMsg | null = null;
+  /** What the server was last told on this connection. */
+  let following: number | null = null;
   let deck = initialDeck;
   /** A choice the server has not been given yet. */
   let unsent = initialDeck !== null;
@@ -163,6 +170,8 @@ export function createRoomClient(
     if (isRulesMessage(message)) {
       if (message.t === 'spectator') {
         offered = false;
+        following = null;
+        pov = null;
         // Add-ons (playmats) start from this where a player would get a seat.
         emitServerMessage(message as unknown as ServerMsg, (m) => conn.send(m));
       }
@@ -180,7 +189,10 @@ export function createRoomClient(
       }
     } else if (message.t === 'gameResult') options.onGameResult?.(message);
     else if (message.t === 'error') failed(message.text);
-    else if (message.t === 'room') {
+    else if (message.t === 'pov') {
+      pov = message;
+      changed();
+    } else if (message.t === 'room') {
       info = { id: message.id, name: message.name, mode: message.mode, spectators: message.spectators };
       changed();
     } else if (message.t === 'roomList') return;
@@ -196,6 +208,14 @@ export function createRoomClient(
   return {
     get room() {
       return conn.room;
+    },
+    get pov() {
+      return pov;
+    },
+    follow(seat) {
+      if (seat === following || !conn.send({ t: 'pov', seat })) return;
+      following = seat;
+      pov = null;
     },
     get info() {
       return info;

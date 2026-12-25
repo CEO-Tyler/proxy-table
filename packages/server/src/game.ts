@@ -8,7 +8,7 @@ import { libraryHandlers } from './game/library.js';
 import { lobbyHandlers } from './game/lobby.js';
 import { moveHandlers } from './game/moves.js';
 import { disconnect, error, join, log, name, removeSeat, takeMessages, type JoinResult } from './game/seats.js';
-import type { RulesHostFactory, GameResult, RulesWaiting } from './game/rulesApi.js';
+import type { HandObjects, RulesHostFactory, GameResult, RulesWaiting } from './game/rulesApi.js';
 import { randomInt, Refused, type GameState, type Handler } from './game/state.js';
 import { turnHandlers } from './game/turns.js';
 import { FINAL, undoHandlers } from './game/undo.js';
@@ -36,7 +36,7 @@ export interface GameOptions {
 /** Messages a seat may send in the lobby as well as in the game. */
 type AnytimeMsg = 'chat' | 'die' | 'undo' | 'join' | 'deck' | 'start' | 'settings';
 /** Answered by the transport (server.ts); one that reaches the game is an unknown message. */
-type TransportMsg = 'leave' | 'playmat' | 'back' | 'create' | 'rooms';
+type TransportMsg = 'leave' | 'playmat' | 'back' | 'create' | 'rooms' | 'share' | 'point' | 'pov';
 /** Rules rooms only; routed to the room's RulesHost. */
 type RulesMsg = 'rulesCards' | 'rulesOverrides' | 'rules' | 'rulesActFor';
 type InGameMsg = Exclude<AnyClientMsg['t'], AnytimeMsg | TransportMsg | RulesMsg>;
@@ -71,7 +71,7 @@ const ANYTIME: Record<AnytimeMsg, Handler> = {
 };
 
 /** The manual protocol's server messages (protocol.ts ServerMsg). */
-const MANUAL_MESSAGES: Record<ServerMsg['t'], true> = { state: true, log: true, error: true, seat: true, cue: true, playmat: true, seatBack: true, roomList: true, room: true, gameResult: true };
+const MANUAL_MESSAGES: Record<ServerMsg['t'], true> = { state: true, log: true, error: true, seat: true, cue: true, playmat: true, seatBack: true, roomList: true, room: true, gameResult: true, pov: true };
 
 /** Messages refused until the game has started. */
 const IN_GAME: Record<InGameMsg, Handler> = {
@@ -144,6 +144,19 @@ export class Game {
 
   get started(): boolean {
     return this.g.table.started;
+  }
+
+  /** The seat's own hand, for a watcher its player allows: cards at a free table, objects in a rules game. */
+  handOf(seat: number): { hand: PlayerView['hand']; objects: HandObjects } {
+    const rules = this.g.rules;
+    return rules ? { hand: [], objects: rules.hand(seat) } : { hand: this.viewFor(seat).hand, objects: [] };
+  }
+
+  /** The ids of every card all players can see. */
+  shownIds(): Set<string> {
+    if (this.g.rules) return this.g.rules.shownIds();
+    const view = this.spectatorView();
+    return new Set([...view.players.flatMap((p) => Object.values(p.zones).flat()), ...view.revealed.map((r) => r.card)].map((c) => c.iid));
   }
 
   /** A rules game with a result: it can only be reopened by the players correcting it. */

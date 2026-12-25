@@ -10,6 +10,7 @@ import type { Game } from './game.js';
 import type { GameResult, ResultPlayer } from './game/rulesApi.js';
 import { LobbyGrace } from './lobbyGrace.js';
 import { RoomBacks } from './backs.js';
+import { RoomPov } from './pov.js';
 import { PlaymatBudget, RoomPlaymats } from './playmats.js';
 import { RulesClock } from './rulesClock.js';
 import { closeGap } from './seatShift.js';
@@ -48,6 +49,7 @@ export class Room {
 
   readonly playmats: RoomPlaymats;
   readonly backs: RoomBacks;
+  readonly pov: RoomPov;
   private readonly now: () => number;
   /** When the room was created, for the room list. */
   readonly createdAt: number;
@@ -70,6 +72,7 @@ export class Room {
   ) {
     this.playmats = new RoomPlaymats(playmatBudget, this.peers, this.spectators);
     this.backs = new RoomBacks(this.peers, this.spectators);
+    this.pov = new RoomPov(this.spectators, game, (peer, msg) => this.sendIfChanged(peer, msg), (peer) => void this.sent.get(peer)?.delete('pov'));
     this.rulesClock = new RulesClock(timers, now, (seat, v, present) => {
       if (this.game.rulesTimeout(seat, v, present)) this.broadcast();
       else this.syncRulesClock();
@@ -168,6 +171,7 @@ export class Room {
     closeGap(this.awaySince, seat);
     this.playmats.removeSeat(seat);
     this.backs.removeSeat(seat);
+    this.pov.removeSeat(seat);
     return true;
   }
 
@@ -200,6 +204,7 @@ export class Room {
   attach(seat: number, peer: Peer): Peer | undefined {
     const previous = this.peers.get(seat);
     this.peers.set(seat, peer);
+    if (previous !== peer) this.pov.reset(seat);
     this.awaySince.delete(seat);
     this.left.delete(seat);
     return previous;
@@ -210,6 +215,7 @@ export class Room {
     if (this.peers.get(seat) !== peer) return false;
     this.peers.delete(seat);
     this.awaySince.set(seat, this.now());
+    this.pov.reset(seat);
     return true;
   }
 
@@ -233,6 +239,7 @@ export class Room {
       for (const msg of watched) peer.send(msg);
       this.sendState(null, peer);
     }
+    this.pov.sync();
     this.syncRulesClock();
     this.onChange();
     const result = this.game.takeResult();

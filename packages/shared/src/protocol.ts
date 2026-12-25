@@ -133,7 +133,13 @@ export type ClientMsg =
    */
   | { t: 'playmat'; mat?: Playmat | null; hideOthers: boolean }
   /** Your equipped card back, an item id or null; sent after every join and on change, like the playmat. */
-  | { t: 'back'; id: string | null };
+  | { t: 'back'; id: string | null }
+  /** A player lets watchers see their hand, or stops. Off until said. */
+  | { t: 'share'; on: boolean }
+  /** The card the player is pointing at; null: none. */
+  | { t: 'point'; iid: string | null }
+  /** A watcher follows a seat; null: none. */
+  | { t: 'pov'; seat: number | null };
 
 export interface GameSettings {
   startingLife: number;
@@ -290,8 +296,23 @@ export interface GameResultMsg {
   deck: DeckProfile | null;
 }
 
+/** Sent to a watcher about the seat it follows, and to nobody else. */
+export interface PovMsg {
+  t: 'pov';
+  seat: number;
+  /** The player allows their hand to be seen; without it `hand` and `objects` are empty. */
+  shared: boolean;
+  /** The hand at a free table. */
+  hand: CardView[];
+  /** The hand in a rules game: the engine's object views (rulesProtocol.ts). */
+  objects: { id: string }[];
+  /** The card the player points at, when the watcher may see it. */
+  pointing: string | null;
+}
+
 export type ServerMsg =
   | GameResultMsg
+  | PovMsg
   | { t: 'state'; view: PlayerView }
   | { t: 'log'; text: string }
   | { t: 'error'; text: string; /** 'outdated': the client is older than the server and must update. */ code?: 'outdated' }

@@ -117,6 +117,9 @@ const PLAYMAT_PREFIX = Buffer.from('{"t":"playmat",');
 const CLIENT_TYPES: Record<AnyClientMsg['t'], true> = {
   join: true,
   create: true,
+  share: true,
+  point: true,
+  pov: true,
   rooms: true,
   deck: true,
   start: true,
@@ -317,9 +320,24 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         if (refused) (refused.abuse ? abuse : reply)(conn, refused.error);
         return;
       }
-      return type === 'back' ? undefined : reply(conn, 'Spectators can only watch.');
+      if (type === 'pov') {
+        const { seat } = msg as { seat?: unknown };
+        if (seat !== null && !(Number.isInteger(seat) && (seat as number) >= 0 && (seat as number) < LIMITS.maxPlayers)) return abuse(conn, 'Malformed message.');
+        return room.pov.follow(conn, seat as number | null);
+      }
+      // Sent by a player's page before it knew it was watching: nothing to do with them here.
+      return type === 'back' || type === 'share' || type === 'point' ? undefined : reply(conn, 'Spectators can only watch.');
     }
     if (type === 'leave') return leave(conn, room);
+    if (type === 'pov') return; // only a watcher follows a player
+    if (type === 'share') {
+      const { on } = msg as { on?: unknown };
+      return typeof on === 'boolean' ? room.pov.share(room.seatOf(conn), on) : abuse(conn, 'Malformed message.');
+    }
+    if (type === 'point') {
+      const { iid } = msg as { iid?: unknown };
+      return iid === null || (typeof iid === 'string' && iid.length <= 64) ? room.pov.point(room.seatOf(conn), iid) : abuse(conn, 'Malformed message.');
+    }
     if (type === 'back') return room.backs.receive(room.seatOf(conn), conn, msg as Record<string, unknown>);
     if (type === 'playmat') {
       const refused = room.playmats.receive(room.seatOf(conn), conn, msg as Record<string, unknown>);

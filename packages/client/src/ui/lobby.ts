@@ -16,6 +16,7 @@ import { adaptView, deckRefs, tokenEntries, withEngineCards } from './rules/adap
 import { RulesController } from './rules/controller.js';
 import { noteSend } from '../net/serverBus.js';
 import { browserStrings, createSeatStore, type SavedSession } from '../net/seatStore.js';
+import { povBar } from './povBar.js';
 import { showGameOver } from './gameOver.js';
 import { askConfirm, closeConfirm } from './confirm.js';
 import { h } from './dom.js';
@@ -265,6 +266,11 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     seats.saveSession({ room, name: playerName, deckFile: deck?.file ?? null, commanders: deck?.commanders ?? [] });
   }
 
+  /** A watcher's chosen side; undefined: the default (the whole free table, the first seat of a rules game). */
+  let side: number | null | undefined;
+  /** The rules view with the followed player's hand in it: what the watcher's card lookups read. */
+  let watched: RulesController['view'] | null = null;
+
   /** Takes the game-over bar down; null while no game is decided. */
   let over: (() => void) | null = null;
 
@@ -321,16 +327,34 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
       atTable = true;
       let shown = view;
       let rules: RulesController | undefined;
+      // Watching: whose side, and what the server has sent about them.
+      let seat: number | null = null;
+      if (client.spectator) {
+        const rulesRoom = view.settings.mode === 'rules';
+        seat = side === undefined ? (rulesRoom ? 0 : null) : side;
+        if (seat !== null && seat >= view.players.length) seat = null;
+        client.follow(seat);
+      }
+      const pov = seat !== null && client.pov?.seat === seat ? client.pov : null;
+      watched = null;
       if (view.settings.mode === 'rules' && rulesView) {
         rulesGame ??= new RulesController(client, { card: (name) => index.byName.get(name) });
         rules = rulesGame;
         const game = rulesGame;
-        rulesIndex ??= withEngineCards(index, () => game.view);
+        rulesIndex ??= withEngineCards(index, () => watched ?? game.view);
         tokenEntry ??= tokenEntries(index);
         const mine = rulesView.viewer === null ? [] : [...(deck?.summary.cards ?? [])];
-        shown = adaptView(view, rulesView, { refs: deckRefs(rulesView.viewer, mine), tax: rules.tax, commanderSeats: rules.commanderSeats, tokenEntry, looks: client.rules.looks });
+        if (pov) watched = { ...rulesView, hand: pov.objects as typeof rulesView.hand };
+        shown = adaptView(view, watched ?? rulesView, { ...(seat === null ? {} : { seat }), refs: deckRefs(rulesView.viewer, mine), tax: rules.tax, commanderSeats: rules.commanderSeats, tokenEntry, looks: client.rules.looks });
       }
-      const watchingFree = client.spectator && !rules;
+      const freeWatcher = client.spectator && !rules;
+      if (freeWatcher && seat !== null) shown = { ...view, seat, hand: pov?.hand ?? [] };
+      // With a side chosen the free table is drawn like anyone's own, so not as a "watching" table.
+      const watchingFree = freeWatcher && seat === null;
+      const choose = (next: number | null): void => {
+        side = next;
+        render();
+      };
       const name = info?.name ?? 'Room';
       const watchers = info && info.spectators > 0 ? ` · ${watchingText(info.spectators)}` : '';
       renderTable(shown, {
@@ -339,11 +363,13 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
         root,
         // Someone watching a free table has no seat to act from: the server would refuse it anyway.
         send: (m) =>
-          watchingFree
+          freeWatcher
             ? tableNotice('You are watching this game. Only the players can change the table.', root)
             : void (client ? client.send(m) : noteSend(false)),
         title: (client.spectator ? `Watching ${name}` : name) + watchers,
         ...(watchingFree ? { watching: true } : {}),
+        ...(client.spectator ? { povBar: povBar(view.players.map((p) => p.name), seat, !rules, choose) } : {}),
+        ...(seat === null ? {} : { pov: { name: view.players[seat]!.name, shared: pov?.shared === true, pointing: pov?.pointing ?? null } }),
         ...(rules ? { rules } : {}),
         onLeave: () => {
           const why = client?.spectator
@@ -370,6 +396,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     if (url === null) return showHome('There is no game server to play on yet.');
     closeHome();
     drop();
+    side = undefined;
     playerName = name;
     if (entry.how === 'watch') deck = null;
     else if (selection !== undefined) deck = selection;

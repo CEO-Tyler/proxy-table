@@ -25,7 +25,7 @@ import { settingsButton } from './settingsDialog.js';
 import { SourcesPanel } from './sourcesPanel.js';
 import { createFeatures, type TableFeature } from './tableFeatures.js';
 import { TurnBar } from './turnBar.js';
-import type { Slot, Ui } from './uiTypes.js';
+import type { Pov, Slot, Ui } from './uiTypes.js';
 import { arrangeSeats, MAX_OPPONENTS, opponentsOf } from './viewModel.js';
 import { CompendiumPanel } from './compendium.js';
 import { ZoomPanel } from './zoom.js';
@@ -55,6 +55,10 @@ export interface TableContext {
    * is no area of one's own to draw. Every player's area fills the table instead.
    */
   watching?: boolean;
+  /** A watcher's switch between sides, shown in the side panel. */
+  povBar?: HTMLElement;
+  /** The side being watched from. */
+  pov?: Pov;
 }
 
 const COUNTER_KINDS = ['+1/+1', '-1/-1', 'charge', 'loyalty', 'defense', 'shield', 'stun', 'oil', 'time', 'lore', 'flood'];
@@ -73,6 +77,8 @@ class Table {
   private readonly hand: Hand;
   private readonly opponents = new Map<number, OpponentArea>();
   private readonly oppRow = h('div.opponents');
+  private readonly povSlot = h('div.pov-slot');
+  private pointed: HTMLElement[] = [];
   private readonly turnBar: { element: HTMLElement; render(): void };
   private readonly titleEl = h('span.room-title');
   private readonly rail: Rail;
@@ -108,6 +114,9 @@ class Table {
       },
       get rules() {
         return self.ctx.rules;
+      },
+      get pov() {
+        return self.ctx.pov;
       },
       images: this.images,
       send: (msg) => {
@@ -151,7 +160,7 @@ class Table {
         settingsButton(),
         ctx.onLeave ? h('button.btn.ghost.small', { type: 'button', title: 'Leave the table', onclick: () => this.ctx.onLeave?.() }, 'Leave') : null,
       ),
-      panels: { log: this.chat.element, card: this.zoom.element, mana: this.sources.element, words: new CompendiumPanel().element },
+      extra: this.povSlot, panels: { log: this.chat.element, card: this.zoom.element, mana: this.sources.element, words: new CompendiumPanel().element },
       dock: this.turnBar.element,
     });
     // Mana in a rules game is the engine's: the manual table's source editor does not apply.
@@ -160,7 +169,6 @@ class Table {
     const main = h('main.table', null, this.oppRow, this.own.element);
     this.main = main;
     main.classList.toggle('rules-game', ctx.rules !== undefined);
-    main.classList.toggle('watching', ctx.watching === true);
     const ptRoot = h('div.pt-root', null, main, side, this.overlays.element, datalist);
     this.rail.attach(ptRoot);
     root.replaceChildren(ptRoot);
@@ -180,12 +188,29 @@ class Table {
     );
   }
 
+  /** Lights the card the watched player points at. */
+  private showPointing(iid: string | null): void {
+    for (const el of this.pointed) el.classList.remove('pov-point');
+    this.pointed = [];
+    if (iid === null) return;
+    const walk = (el: HTMLElement): void => {
+      if (el.dataset?.iid === iid) this.pointed.push(el);
+      for (const child of Array.from(el.childNodes)) if ('classList' in child) walk(child as HTMLElement);
+    };
+    walk(this.main);
+    for (const el of this.pointed) el.classList.add('pov-point');
+  }
+
   update(view: PlayerView, ctx: TableContext): void {
     this.view = view;
     this.ctx = ctx;
     // In a rules game what can be played comes from the engine's legal actions (rules/cardRules.ts).
     this.casts = ctx.rules ? new Map() : analyzeCasts(view, ctx.index, ctx.overrides);
     this.titleEl.textContent = ctx.title ?? '';
+    // A watcher switches between the whole table and one side.
+    this.main.classList.toggle('watching', ctx.watching === true);
+    this.main.classList.toggle('pov', ctx.pov !== undefined);
+    setChildren(this.povSlot, ctx.povBar ? [ctx.povBar] : []);
 
     this.cards.beginRender();
     this.turnBar.render();
@@ -197,6 +222,7 @@ class Table {
     this.chat.render();
     this.rail.noteLog(view.log.length);
     this.cards.endRender();
+    this.showPointing(ctx.pov?.pointing ?? null);
     this.zoom.refresh((iid) => this.find(iid));
     for (const feature of this.features) feature.update?.(view, this.previous);
     this.previous = view;

@@ -194,7 +194,7 @@ export class Overlays {
     const cards = [...p.zones[target.zone]].reverse(); // newest first
     const shown = filterCards(cards, ui.index, this.pileFilter.value);
     // Someone watching a rules game sees a player's seat from below: its piles are that player's.
-    const mine = p.seat === ui.view.seat && ui.rules?.spectator !== true;
+    const mine = p.seat === ui.view.seat && ui.rules?.spectator !== true && ui.pov === undefined;
     const whose = mine ? 'Your' : `${p.name}'s`;
     setText(this.pileTitle, `${whose} ${ZONE_NAME[target.zone]}`);
     setText(this.pileCount, shown.length === cards.length ? `${cards.length} card${cards.length === 1 ? '' : 's'}` : `${shown.length} of ${cards.length} cards`);
