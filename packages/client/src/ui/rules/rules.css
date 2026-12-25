@@ -201,7 +201,7 @@
 .badge.r-sick { color: var(--muted); }
 .badge.r-exiled-with { color: var(--muted); }
 .badge.r-check { color: var(--warn); }
-.badge.r-loyalty { font-weight: 700; }
+.badge.r-loyalty, .badge.r-defense { font-weight: 700; }
 /* Opponents' cards are small: smaller labels, so the card still shows. */
 .bf.small .badge[class*='r-'] { font-size: 9px; line-height: 11px; padding: 0 2px; }
 .bf.small .badge.r-sick { display: none; }

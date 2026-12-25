@@ -17,7 +17,16 @@ import {
 /** What a rules game knows about battlefield cards: their real types, what is attached to what, their state. */
 function factsOf(ui: Ui): BattlefieldFacts {
   const rules = ui.rules;
-  if (!rules) return {};
+  // A card with something on it never hides in a pile of its kind: the chain has to reach it.
+  const hosts = new Set<string>();
+  for (const p of ui.view.players) {
+    for (const c of p.zones.battlefield) {
+      const on = rules ? rules.object(c.iid)?.rules?.attachedTo : c.attachedTo !== undefined ? { obj: c.attachedTo } : undefined;
+      if (on && 'obj' in on) hosts.add(on.obj);
+    }
+  }
+  const apart = (card: CardView): string => (hosts.has(card.iid) ? card.iid : '');
+  if (!rules) return { host: (card) => card.attachedTo ?? null, signature: apart };
   return {
     lane: (card) => {
       const types = rules.object(card.iid)?.rules?.types;
@@ -30,7 +39,7 @@ function factsOf(ui: Ui): BattlefieldFacts {
     },
     // Two cards share a pile only when the game says the same about both.
     signature: (card) =>
-      JSON.stringify([rulesClasses(rules, card), rulesBadges(rules, card, 'battlefield').map((b) => `${b.className}:${b.textContent ?? ''}`)]),
+      JSON.stringify([apart(card), rulesClasses(rules, card), rulesBadges(rules, card, 'battlefield').map((b) => `${b.className}:${b.textContent ?? ''}`)]),
   };
 }
 

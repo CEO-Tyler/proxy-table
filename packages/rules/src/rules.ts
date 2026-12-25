@@ -42,9 +42,10 @@ export function ruleBoard(state: GameState, lib: CardLibrary, all: Derived[] = a
   return { all, byId: new Map(all.map((d) => [d.id, d])), mods };
 }
 
-function affects(state: GameState, rule: AffectingRule, src: Derived, d: Derived): boolean {
+function affects(state: GameState, rule: AffectingRule, src: Derived, d: Derived, all: Derived[]): boolean {
   const a = rule.affected;
-  if ('filter' in a) return matchesObjectFilter(state, a.filter, d, src.controller, src.id);
+  // (all: the battlefield, so that "enchanted by an Aura you control" can be judged.)
+  if ('filter' in a) return matchesObjectFilter(state, a.filter, d, src.controller, src.id, { all });
   if (a.t === 'self') return d.id === src.id;
   if (a.t === 'enchanted' || a.t === 'equipped') return src.attachedTo !== null && 'obj' in src.attachedTo && src.attachedTo.obj === d.id;
   return false;
@@ -53,7 +54,28 @@ function affects(state: GameState, rule: AffectingRule, src: Derived, d: Derived
 /** Whether a rule about objects applies to d right now: from a static ability or from a resolved effect. */
 export function hasRule(state: GameState, rb: RuleBoard, k: Exclude<ObjectRule, 'mayPlay'>, d: Derived): boolean {
   if (state.ruleEffects.some((e) => e.rule === k && e.objs.includes(d.id))) return true;
-  return rb.mods.some((m) => m.rule.k === k && 'affected' in m.rule && affects(state, m.rule as AffectingRule, m.src, d));
+  return rb.mods.some((m) => m.rule.k === k && !('defender' in m.rule && m.rule.defender) && 'affected' in m.rule && affects(state, m.rule as AffectingRule, m.src, d, rb.all));
+}
+
+/** The players d may not attack, and those whose planeswalkers it may not attack either (CR 508.1c). */
+export function protectedDefenders(state: GameState, rb: RuleBoard, d: Derived): { players: Set<Seat>; planeswalkers: Set<Seat> } {
+  const out = { players: new Set<Seat>(), planeswalkers: new Set<Seat>() };
+  for (const m of rb.mods) {
+    const r = m.rule;
+    if (r.k !== 'cantAttack' || r.defender !== 'you' || !affects(state, r, m.src, d, rb.all)) continue;
+    out.players.add(m.src.controller);
+    if (r.planeswalkers) out.planeswalkers.add(m.src.controller);
+  }
+  return out;
+}
+
+/** The players who have goaded d, by a resolved effect or by a static ability (CR 701.15a-b). */
+export function goadedBy(state: GameState, rb: RuleBoard, d: Derived): Set<Seat> {
+  const out = new Set<Seat>(state.ruleEffects.filter((e) => e.goad && e.objs.includes(d.id)).map((e) => e.controller));
+  for (const m of rb.mods) {
+    if (m.rule.k === 'mustAttack' && m.rule.goad && affects(state, m.rule, m.src, d, rb.all)) out.add(m.src.controller);
+  }
+  return out;
 }
 
 /** Extra lands a seat may play each turn (CR 305.2) from static abilities. */
@@ -140,7 +162,7 @@ export function mayBlock(state: GameState, rb: RuleBoard, attacker: Derived, blo
   // CR 702.16f: protection from the would-be blocker.
   if (protectedFrom(state, attacker, blocker)) return false;
   for (const m of rb.mods) {
-    if (m.rule.k === 'cantBeBlockedBy' && affects(state, m.rule, m.src, attacker) && keptOut(state, m.rule, attacker, blocker, m.src.controller, m.src.id)) return false;
+    if (m.rule.k === 'cantBeBlockedBy' && affects(state, m.rule, m.src, attacker, rb.all) && keptOut(state, m.rule, attacker, blocker, m.src.controller, m.src.id)) return false;
   }
   // The same from resolved effects ("can't be blocked by creatures with power 3 or greater this turn").
   for (const e of combatRulesOn(state, 'cantBeBlockedBy', attacker.id)) {
@@ -178,7 +200,7 @@ type StaticOf<K extends RuleModIR['k']> = { rule: WithK<RuleModIR, K>; src: Deri
 
 /** The static rules of one kind that apply to d right now, each with the permanent it comes from. */
 export function staticRulesOn<K extends AffectingRule['k']>(state: GameState, rb: RuleBoard, k: K, d: Derived): StaticOf<K>[] {
-  return rb.mods.filter((m): m is StaticOf<K> => m.rule.k === k && 'affected' in m.rule && affects(state, m.rule as AffectingRule, m.src, d));
+  return rb.mods.filter((m): m is StaticOf<K> => m.rule.k === k && 'affected' in m.rule && affects(state, m.rule as AffectingRule, m.src, d, rb.all));
 }
 
 /** Whether a creature blocks each combat if able, whatever it blocks (CR 509.1c): a static ability or a resolved effect. */

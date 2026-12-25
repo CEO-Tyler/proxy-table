@@ -43,16 +43,6 @@ function printedPt(rules: RulesController, obj: ObjectView): string | null {
   return base ? base[0] + '/' + base[1] : null;
 }
 
-/**
- * Whether the game's P/T badge says anything the card does not: it is shown only when the numbers
- * differ from what is printed (counters, pumps, anthems, a creature that is not printed as one).
- */
-export function ptShown(rules: RulesController, obj: ObjectView): boolean {
-  const pt = obj.rules?.pt;
-  if (!pt) return false;
-  return printedPt(rules, obj) !== pt[0] + '/' + pt[1];
-}
-
 /** What was chosen for a permanent as it entered ("choose a color"), in words for its badge; null when nothing was. */
 export function chosenLabel(obj: Pick<ObjectView, 'chosen'>, who: (seat: number) => string): string | null {
   return obj.chosen && Object.keys(obj.chosen).length > 0 ? 'chose ' + chosenWords(obj.chosen, who) : null;
@@ -82,11 +72,15 @@ export function rulesBadges(rules: RulesController, card: CardView, zone: Zone):
   if (obj?.exiledWith !== undefined) out.push(h('span.badge.r-exiled-with', { title: 'Exiled with ' + objName(names, obj.exiledWith) }, 'with ' + objName(names, obj.exiledWith)));
   if (!obj || !r) return out;
   if (zone === 'battlefield') {
-    if (r.pt && isCreature(obj) && !obj.faceDown && ptShown(rules, obj)) {
+    if (r.pt && isCreature(obj) && !obj.faceDown) {
       const changed = r.basePt !== null && (r.basePt[0] !== r.pt[0] || r.basePt[1] !== r.pt[1]);
       out.push(h('span.badge.r-pt', { class: changed ? 'changed' : '', title: 'Power/toughness as the game counts it (the card says ' + (printedPt(rules, obj) ?? 'none') + ')' }, r.pt[0] + '/' + r.pt[1]));
     }
     if (r.loyalty !== null && r.types.includes('planeswalker')) out.push(h('span.badge.r-loyalty', { title: 'Loyalty' }, '◆' + (obj.counters.loyalty ?? r.loyalty)));
+    if (r.types.includes('battle')) {
+      out.push(h('span.badge.r-defense', { title: 'Defense: each damage takes one away' }, '⛨' + (obj.counters.defense ?? 0)));
+      if (obj.protector !== undefined) out.push(h('span.badge.r-protector', { title: 'This player protects it: they block for it and cannot attack it' }, 'protected by ' + seatName(names, obj.protector)));
+    }
     if (r.damage > 0) out.push(h('span.badge.r-damage', { title: 'Damage marked this turn' }, r.damage + ' dmg'));
     if (r.sick) out.push(h('span.badge.r-sick', { title: 'Summoning sick: it cannot attack or use {T} this turn' }, 'sick'));
     if (r.attacking) out.push(h('span.badge.r-attack', { title: 'Attacking' }, '⚔ ' + targetName(names, r.attacking)));

@@ -9,7 +9,7 @@ import { h, setChildren } from './dom.js';
 import { counterRow, openMenu, type MenuEntry } from './menus.js';
 import { rulesBadges, rulesCardMenu, rulesClasses, rulesClick, rulesTitle } from './rules/cardRules.js';
 import type { Slot, Ui } from './uiTypes.js';
-import { doubleClickTarget, lookup, refKey, relatedTokenNames, tokenRefFor, transformChoice } from './viewModel.js';
+import { doubleClickTarget, flipRef, flipTarget, lookup, refKey, relatedTokenNames, tokenRefFor, transformChoice } from './viewModel.js';
 
 const DRAG_TYPE = 'application/x-proxytable-card';
 
@@ -25,6 +25,8 @@ interface Entry {
   artKey: string;
   art: HTMLElement;
   badges: HTMLElement;
+  /** Turns a two-sided card in hand over; on the card only while it has another side. */
+  flip?: HTMLElement;
 }
 
 const ZONE_LABEL: Readonly<Record<Zone, string>> = {
@@ -53,10 +55,55 @@ interface Place {
   turned: boolean;
 }
 
+/** The card of yours waiting for a click on what to put it on (free table), and the line saying so. */
+let attaching: { iid: string; note: HTMLElement; stop: () => void } | null = null;
+
+/** Forgets an "Attach to…" that was never finished. */
+export function cancelAttach(): void {
+  attaching?.stop();
+  attaching = null;
+}
+
+function startAttach(iid: string, name: string): void {
+  cancelAttach();
+  const note = h('div.attach-note', { role: 'status' }, `Click the card to put ${name} on. Esc cancels.`);
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape') cancelAttach();
+  };
+  document.addEventListener('keydown', onKey);
+  document.body?.append(note);
+  attaching = {
+    iid,
+    note,
+    stop: () => {
+      document.removeEventListener('keydown', onKey);
+      note.remove();
+    },
+  };
+}
+
 /** A counter badge short enough for a small card: "+2/+2" for two +1/+1 counters, "3 charge" otherwise. */
 export function counterLabel(kind: string, n: number): string {
   const pt = /^([+-])1\/([+-])1$/.exec(kind);
   return pt && n > 0 ? `${pt[1]}${n}/${pt[2]}${n}` : `${n} ${kind}`;
+}
+
+/**
+ * Power and toughness of a card on the free table: what is printed, with its +N/+N counters added.
+ * Null when the card prints none, or prints something that is not a number.
+ */
+export function countedPt(pt: string | undefined, counters: Readonly<Record<string, number>>): string | null {
+  const printed = /^(-?\d+)\/(-?\d+)$/.exec(pt ?? '');
+  if (!printed) return null;
+  let power = Number(printed[1]);
+  let toughness = Number(printed[2]);
+  for (const [kind, n] of Object.entries(counters)) {
+    const change = /^([+-]\d+)\/([+-]\d+)$/.exec(kind);
+    if (!change) continue;
+    power += Number(change[1]) * n;
+    toughness += Number(change[2]) * n;
+  }
+  return `${power}/${toughness}`;
 }
 
 /** What each card element shows, for add-ons that work from the element under the pointer. */
@@ -114,6 +161,8 @@ export class CardElements {
   private readonly meta = meta;
   /** False until the first render is done: the cards a table opens with do not animate in. */
   private drawn = false;
+  /** Cards in hand the player has turned over to read the other side. Only this screen knows. */
+  private turnedOver = new Set<string>();
   /** Where the battlefield and hand cards were before this render (Animations: Full only). */
   private places = new Map<string, Place>();
 
@@ -156,12 +205,17 @@ export class CardElements {
     this.used.add(key);
     const mine = card.owner === ui.view.seat;
     const hidden = card.ref === null || card.faceDown;
-    const artKey = hidden ? `back:${card.ref ? refKey(card.ref) : ''}` : `face:${refKey(card.ref!)}`;
+    // A two-sided card in your own hand can be turned over; everything else shows the side it is on.
+    const data = card.ref === null ? undefined : lookup(ui.index, card);
+    const other = zone === 'hand' && mine && !card.faceDown && data ? flipTarget(data, ui.index.byName as Parameters<typeof flipTarget>[1]) : null;
+    const turned = other !== null && this.turnedOver.has(card.iid);
+    const shown: CardView = turned ? { ...card, ref: flipRef(card.ref!, ui.index.byName.get(other!), other!) } : card;
+    const artKey = hidden ? `back:${card.ref ? refKey(card.ref) : ''}` : `face:${refKey(shown.ref!)}`;
 
     let entry = this.entries.get(key);
     let arrived = false;
     if (!entry || entry.artKey !== artKey) {
-      const art = hidden ? cardBack() : cardArt(card.ref!, lookup(ui.index, card), ui.images);
+      const art = hidden ? cardBack() : cardArt(shown.ref!, lookup(ui.index, shown), ui.images);
       if (entry) {
         entry.art.replaceWith(art);
         entry.art = art;
@@ -181,7 +235,7 @@ export class CardElements {
     }
 
     const { el } = entry;
-    this.meta.set(el, { card, zone, mine, slot });
+    this.meta.set(el, { card: shown, zone, mine, slot });
     el.dataset.iid = card.iid;
     el.draggable = mine;
     el.classList.toggle('small', opts.small === true);
@@ -193,7 +247,7 @@ export class CardElements {
     el.classList.toggle('v-castable', info?.verdict.status === 'castable');
     el.classList.toggle('v-check', info?.verdict.status === 'check');
     el.classList.toggle('v-short', info?.verdict.status === 'short-colors' || info?.verdict.status === 'short-mana');
-    const name = card.ref?.name ?? 'Face-down card';
+    const name = shown.ref?.name ?? 'Face-down card';
     el.title = info ? `${name}: ${info.reason}` : card.faceDown && mine ? `${name} (face-down)` : name;
 
     const badges: HTMLElement[] = [];
@@ -214,11 +268,48 @@ export class CardElements {
       for (const [cls, on] of Object.entries(rulesClasses(ui.rules, card))) el.classList.toggle(cls, on);
       el.title = rulesTitle(ui.rules, card) ?? el.title;
     }
+    if (!ui.rules && zone === 'battlefield' && !card.faceDown) {
+      const pt = countedPt(data?.pt, card.counters);
+      if (pt !== null) badges.push(h('span.badge.r-pt', { class: pt === data?.pt ? '' : 'changed', title: 'Power/toughness' }, pt));
+    }
     setChildren(entry.badges, badges);
+    this.flipControl(entry, slot, card, zone, opts, other === null ? null : turned ? data!.name : other);
+    // What it is on, for the chain (chains.ts).
+    const on = zone !== 'battlefield' ? undefined : ui.rules ? ui.rules.object(card.iid)?.rules?.attachedTo : card.attachedTo !== undefined ? { obj: card.attachedTo } : undefined;
+    if (on && 'obj' in on) el.dataset.on = on.obj;
+    else delete el.dataset.on;
+    if (on && 'player' in on) el.dataset.onSeat = String(on.player);
+    else delete el.dataset.onSeat;
     dress(el, card.look);
     if (arrived) playEntrance(el, card.look?.play);
     showKeywords(ui, el, card, zone, arrived);
     return el;
+  }
+
+  /** The button that turns a two-sided card in hand over; `to` names the side it would show. */
+  private flipControl(entry: Entry, slot: Slot, card: CardView, zone: Zone, opts: { small?: boolean }, to: string | null): void {
+    if (to === null) {
+      entry.flip?.remove();
+      delete entry.flip;
+      return;
+    }
+    if (!entry.flip) {
+      entry.flip = h('button.card-flip', {
+        type: 'button',
+        ariaLabel: 'Flip the card over',
+        onclick: (e: MouseEvent) => {
+          e.stopPropagation();
+          if (!this.turnedOver.delete(card.iid)) this.turnedOver.add(card.iid);
+          this.get(slot, card, zone, opts);
+          const m = this.meta.get(entry.el);
+          if (m) this.ui().showDetails(m.card, m.zone);
+        },
+        // Two quick presses are two flips, never the card's own double-click.
+        ondblclick: (e: MouseEvent) => e.stopPropagation(),
+      }, '⟲');
+      entry.el.append(entry.flip);
+    }
+    entry.flip.title = `Flip to ${to}`;
   }
 
   private wire(el: HTMLElement): void {
@@ -233,6 +324,12 @@ export class CardElements {
     el.addEventListener('click', (e) => {
       const m = this.meta.get(el);
       const ui = this.ui();
+      if (attaching && !ui.rules && m?.zone === 'battlefield') {
+        e.stopPropagation();
+        if (m.card.iid !== attaching.iid) ui.send({ t: 'attach', iid: attaching.iid, to: m.card.iid });
+        cancelAttach();
+        return;
+      }
       // The Card tab shows the card last pointed at or clicked.
       if (m) ui.showDetails(m.card, m.zone);
       if (m && ui.rules) {
@@ -442,6 +539,8 @@ export function cardMenu(ui: Ui, card: CardView, zone: Zone): MenuEntry[] {
 
   if (zone === 'battlefield') {
     entries.push({ label: card.tapped ? 'Untap' : 'Tap', action: () => ui.send({ t: 'tap', iid, tapped: !card.tapped }) });
+    entries.push({ label: 'Attach to…', action: () => startAttach(iid, card.ref?.name ?? 'the face-down card') });
+    if (card.attachedTo !== undefined) entries.push({ label: 'Take it off', action: () => ui.send({ t: 'attach', iid, to: null }) });
     // A card wearing an attack effect can be the one an attack is announced with.
     if (card.look?.attack && !card.faceDown && ui.view.turn?.activeSeat === ui.view.seat) {
       for (const p of ui.view.players) {

@@ -216,6 +216,7 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
       tapped: obj.status.tapped,
       faceDown: obj.status.faceDown,
       counters: { ...obj.counters },
+      ...(obj.protector !== undefined && obj.zone === 'battlefield' ? { protector: obj.protector } : {}),
       // CR 614.12: a choice made as it entered is public for a permanent the viewer may know.
       ...(values && obj.zone === 'battlefield' && hasChoice(chosenOf(obj)) ? { chosen: chosenOf(obj) } : {}),
       rules: values ? rulesOf(obj) : null,

@@ -1,10 +1,11 @@
-// The engine's facts on cards: the P/T badge is shown only when it says something the card does not.
+// The engine's facts on cards: the P/T badge and the other labels the game puts on them.
 import type { Card } from '@proxytable/shared';
 import { describe, expect, it } from 'vitest';
 import { fakeRulesLink, obj, objRules, seatView } from '../../testing/rulesKit.js';
 import { useFakeDom } from '../../testing/tableKit.js';
-import { chosenLabel, keywordWords, ptShown, rulesBadges } from './cardRules.js';
+import { chosenLabel, keywordWords, rulesBadges } from './cardRules.js';
 import { RulesController } from './controller.js';
+import { PromptDraft } from './draft.js';
 
 useFakeDom();
 
@@ -27,30 +28,6 @@ describe('the choice made as a permanent entered', () => {
   });
 });
 
-describe('the P/T badge', () => {
-  it('shows only numbers that differ from the printed ones', () => {
-    const printed: Record<string, string> = { 'Dawn Recruit': '2/2', 'Copper Warden': '1/3' };
-    const battlefield = [
-      obj('a', 'Dawn Recruit', { rules: objRules('Dawn Recruit', { pt: [2, 2], basePt: [2, 2] }) }),
-      obj('b', 'Dawn Recruit', { rules: objRules('Dawn Recruit', { pt: [3, 3], basePt: [2, 2] }) }),
-      obj('c', 'Amber Idol', { rules: objRules('Amber Idol', { pt: [4, 4], basePt: [4, 4] }) }),
-      obj('d', 'Copper Warden', { rules: objRules('Copper Warden', { pt: [1, 3], basePt: [1, 3] }) }),
-    ];
-    const f = fakeRulesLink(seatView({ battlefield }));
-    const rules = new RulesController(f.link, { card: (name) => (printed[name] ? ({ pt: printed[name] } as Card) : ({} as Card)) });
-    expect(battlefield.map((o) => ptShown(rules, o))).toEqual([false, true, true, false]);
-  });
-
-  it('takes the engine\'s base P/T as printed for a card the database lacks, such as a token made from text', () => {
-    const tokens = [
-      obj('t1', 'Dawn Spirit', { kind: 'token', rules: objRules('Dawn Spirit', { token: true, pt: [1, 1], basePt: [1, 1] }) }),
-      obj('t2', 'Dawn Spirit', { kind: 'token', rules: objRules('Dawn Spirit', { token: true, pt: [2, 2], basePt: [1, 1] }) }),
-    ];
-    const rules = new RulesController(fakeRulesLink(seatView({ battlefield: tokens })).link, { card: () => undefined });
-    expect(tokens.map((o) => ptShown(rules, o))).toEqual([false, true]);
-  });
-});
-
 describe('a card exiled with a permanent', () => {
   it('says which permanent, also when the card is face down, and nothing on any other exiled card', () => {
     const keeper = obj('k', 'Copper Warden', { rules: objRules('Copper Warden') });
@@ -61,5 +38,34 @@ describe('a card exiled with a permanent', () => {
     const badges = (o: typeof held): string[] => rulesBadges(rules, { iid: o.id, ref: null, owner: o.owner, tapped: false, faceDown: o.faceDown, counters: {}, token: false, commander: false }, 'exile')
       .filter((b) => b.className.includes('r-exiled-with')).map((b) => b.textContent ?? '');
     expect([held, hidden, loose].map(badges)).toEqual([['with Copper Warden'], ['with Copper Warden'], []]);
+  });
+});
+
+describe('the P/T badge on every creature', () => {
+  it('is drawn also when the numbers are the printed ones', () => {
+    const recruit = obj('a', 'Dawn Recruit', { rules: objRules('Dawn Recruit', { pt: [2, 2], basePt: [2, 2] }) });
+    const rules = new RulesController(fakeRulesLink(seatView({ battlefield: [recruit] })).link, { card: () => ({ pt: '2/2' }) as Card });
+    const badges = rulesBadges(rules, { iid: 'a', ref: { name: 'Dawn Recruit', set: '', num: '' }, owner: 0, tapped: false, faceDown: false, counters: {}, token: false, commander: false }, 'battlefield');
+    expect(badges.filter((b) => b.textContent === '2/2')).toHaveLength(1);
+  });
+});
+
+describe('a battle', () => {
+  const siege = obj('s', 'Test Siege', { rules: objRules('Test Siege', { types: ['battle'], subtypes: ['Siege'], pt: null, basePt: null }), counters: { defense: 3 }, protector: 1 });
+  const card = { iid: 's', ref: null, owner: 0, tapped: false, faceDown: false, counters: { defense: 3 }, token: false, commander: false };
+
+  it('shows its defense and who protects it', () => {
+    const rules = new RulesController(fakeRulesLink(seatView({ battlefield: [siege] })).link, { card: () => undefined });
+    const badges = rulesBadges(rules, card, 'battlefield').map((b) => [b.className.match(/r-[a-z]+/)?.[0], b.textContent]);
+    expect(badges).toContainEqual(['r-defense', '⛨3']);
+    expect(badges).toContainEqual(['r-protector', 'protected by Bob']);
+  });
+
+  it('can be aimed at when declaring attackers, also by its own controller', () => {
+    const prompt = { id: 1, seat: 0, for: null, private: false, title: 'declaring attackers', body: { k: 'attackers', must: [], options: [{ id: 'a', targets: [{ player: 1 }, { obj: 's' }] }] }, default: { k: 'attackers', attacks: [] } };
+    const draft = new PromptDraft(prompt as never);
+    expect(draft.clickObj('s')).toBe(true);
+    draft.clickObj('a');
+    expect(draft.attacks.get('a')).toEqual({ obj: 's' });
   });
 });

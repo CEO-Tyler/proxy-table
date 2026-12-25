@@ -25,7 +25,7 @@ function countersText(c: NonNullable<ObjectFilter['counters']>): string {
 
 export function moreSuffixes(f: ObjectFilter, many: boolean, refText: (r: Ref) => string): string[] {
   const out: string[] = [];
-  if (f.attached) out.push((many ? 'that are ' : "that's ") + f.attached);
+  if (f.attached) out.push((many ? 'that are ' : "that's ") + f.attached + (f.attachedBy ? ' by an Aura you control' : ''));
   if (f.counters) out.push(countersText(f.counters));
   if (f.colorCount && !moreAdjectives({ colorCount: f.colorCount }).length) {
     out.push(f.colorCount[0] === '>=' ? 'with ' + f.colorCount[1] + ' or more colors' : "that's exactly " + f.colorCount[1] + ' colors');

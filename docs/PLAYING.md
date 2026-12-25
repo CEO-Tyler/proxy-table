@@ -341,6 +341,12 @@ nobody hosting.
   arrives untapped, also a land that says it enters tapped: tap it yourself.
 - **Everything else:** right-click your card. Move it anywhere (including the top or bottom of your
   library), turn it face down, transform it, add counters, make its tokens, reveal it.
+- **Two-sided cards:** a card in your hand that has another side shows a round **⟲** button. Press it
+  to read the other side, and again to come back. Only your screen changes.
+- **Enchantments and Equipment:** right-click your card, choose **Attach to…**, then click any card on
+  the table, yours or anyone's. A purple chain joins the two. **Take it off** is in the same menu. In a
+  rules game the chain appears by itself.
+- **Power and toughness** are written on every creature, counters included.
 - **Library:** click it to draw, look at the top cards (scry), mill, search or shuffle. Dragging a card
   onto the library puts it on top; hold **Shift**, before you start dragging or during the drag, to put it
   on the bottom.
@@ -505,7 +511,15 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
 - **Blocking.** Click one of your creatures, then the attacker it blocks. Then press the big button.
 - **Vehicles.** Click the Vehicle and choose **Crew**. The game asks which of your untapped creatures to
   tap: each name shows its power, and the dock adds them up as you pick. Creatures that came in this
-  turn may crew. The Vehicle is a creature until the end of the turn.
+  turn may crew. The Vehicle is a creature until the end of the turn. When you can crew one, the game
+  stops for you at the start of your combat, and again before blocks when you are attacked. Pass to
+  carry on without crewing.
+- **Battles.** A battle arrives with its **defense** (the ⛨ number) and, for a Siege, one of your
+  opponents **protecting** it (with several opponents, you pick). Attack it like a player: click the
+  Siege (your own too) or its name in the dock, then the creatures. Only the protecting player can block
+  for it. Damage, from attacks or spells, takes defense away. When a Siege runs out, it is exiled and
+  you are asked whether to cast its other side for free. If the card does not say its defense, the game
+  asks you.
 - **Suspend.** A card with suspend in your hand offers **Suspend** next to **Cast** whenever you could
   cast it. It goes to exile, face up, with its time counters. The game takes one counter off at each of
   your upkeeps and casts the card for free when the last one comes off.

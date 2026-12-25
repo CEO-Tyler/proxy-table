@@ -9,6 +9,7 @@
 // loop guard counts every piece of automatic work.
 import { ask, isWaiting, makePrompt, pushTask, takeAnswer } from './agenda.js';
 import * as casting from './casting.js';
+import { chars } from './characteristics.js';
 import { hashState, LOOP_HASH_OMIT } from './clone.js';
 import * as combat from './combat.js';
 import { settleControl } from './control.js';
@@ -22,7 +23,7 @@ import * as sba from './sba.js';
 import * as stack from './stack.js';
 import { collectStateTriggers } from './stateTriggers.js';
 import type { GameState, Seat, Task, TaskOf } from './state.js';
-import { isPlaying, livingSeats, nextSeat, stackTop, task, yieldKey } from './state.js';
+import { getObject, hasType, isPlaying, isSummoningSick, livingSeats, nextSeat, stackTop, task, yieldKey } from './state.js';
 import * as triggers from './triggers.js';
 import * as turn from './turn.js';
 import * as zones from './zones.js';
@@ -260,6 +261,7 @@ function autoPass(state: GameState, lib: CardLibrary, seat: Seat): boolean {
     }
     stop = (t.active === seat ? stops.own : stops.opponents).includes(t.step);
     if (!stop && stops.whenAttacked && t.step === 'declareBlockers' && isAttacked(state, seat)) stop = true;
+    if (!stop) stop = crewMatters(state, lib, seat);
   }
 
   if (!stop) return true;
@@ -267,6 +269,30 @@ function autoPass(state: GameState, lib: CardLibrary, seat: Seat): boolean {
   // do not count: mana with nothing to spend it on is nothing to do.
   if (stops.skipWhenNothingToDo && !casting.playableActions(state, lib, seat).some((h) => h.action.t !== 'pass' && h.action.t !== 'manaAbility')) return true;
   return false;
+}
+
+/**
+ * A stop the player's settings do not have, at the one moment crewing still changes the combat: the
+ * beginning of their own combat (before attackers are declared, CR 508.1a) and, when they are
+ * attacked, before blocks (CR 509.1a). Only with a Vehicle that is not a creature yet and that the
+ * seat can crew right now (CR 702.122a). It looks only at the board, so it tells nobody anything.
+ */
+function crewMatters(state: GameState, lib: CardLibrary, seat: Seat): boolean {
+  const t = state.turn;
+  const attacking = t.active === seat && t.step === 'beginCombat';
+  const blocking = t.active !== seat && t.step === 'declareAttackers' && state.players[seat]!.stops.whenAttacked && isAttacked(state, seat);
+  if (!attacking && !blocking) return false;
+  return casting.playableActions(state, lib, seat).some((h) => {
+    if (h.action.t !== 'activate') return false;
+    const d = chars(state, lib, h.action.obj);
+    const ability = d.abilities[h.action.ability]?.ir;
+    if (ability?.kind !== 'activated' || !ability.cost.parts.some((p) => p.k === 'tapOther' && p.totalPower !== undefined)) return false;
+    if (!d.subtypes.includes('Vehicle') || hasType(d, 'creature')) return false;
+    const vehicle = getObject(state, h.action.obj);
+    if (vehicle.status.tapped) return false;
+    // To attack it must also have been there since the turn began, or have haste (CR 302.6).
+    return blocking || !isSummoningSick(state, vehicle) || d.keywords.includes('haste');
+  });
 }
 
 /** The seat, or a permanent it controls, is being attacked (CR 506.2). */

@@ -24,6 +24,7 @@ describe('read, and read back from their own explanation', () => {
     ['Whenever you cast a spell with 3 or more colors, you gain 1 life.', false],
     ['Whenever ~ becomes blocked, destroy each creature blocking or blocked by ~.', false],
     ["{1}: Destroy each creature with power greater than ~'s power.", false],
+    ["Creatures that are equipped can't block.", false],
     ['Destroy each creature with no counters on it.', true],
     ['Destroy each creature with 2 or more +1/+1 counters on it.', true],
     ['Exile target damaged creature.', true],
@@ -75,7 +76,6 @@ describe('left to the players where the engine could not judge them', () => {
     "Creatures with power greater than ~'s power can't block.",
     "Creatures with power greater than ~'s power get -1/-1.",
     'Creatures blocking or blocked by ~ have first strike.',
-    "Creatures that are equipped can't block.",
     // A replacement's description is judged by a matcher that does not know these fields.
     'Damaged creatures enter tapped.',
   ])('%s is unread', (text) => {

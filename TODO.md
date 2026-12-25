@@ -2,6 +2,24 @@
 
 Open work as of 2026-12-22. Remove an item when it is done; the history is in git.
 
+## Reported 24 December 2026
+
+Being fixed on `bugfix-reports`. Tick an item when its tests pass; remove it when it is merged.
+
+- [x] A two-sided card can be turned over in hand, so both sides can be read.
+- [x] Creatures always show their power and toughness in the large badge, on both tables.
+- [x] An enchantment or Equipment is visibly chained to the card it is on, whoever's it is.
+  - [x] Free table: "Attach to..." puts your card on any permanent.
+- [x] Vehicles cannot be crewed in time: with the usual stops the game never stops where crewing
+      matters, neither before attacks are declared nor before blocks (`priority.ts`).
+- [x] Battles (Sieges) do nothing: no defense counters, no protector, cannot be attacked or damaged,
+      never defeated, and "When this Siege enters" is unread.
+- [x] Enchantments on other players' creatures (Eriette of the Charmed Apple):
+  - [x] "Can't attack you or planeswalkers you control" is unread.
+  - [x] "Creatures that are enchanted by an Aura you control" is unread.
+  - [x] Goad Auras are unread.
+  - [x] Role tokens are never made, and the one-Role rule is missing (CR 111.10, 704.5y).
+
 ## From playtests (20 and 21 December 2026)
 
 Taken from the group's own notes. Priorities are theirs where they gave one. Causes marked "guess"

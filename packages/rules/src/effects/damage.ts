@@ -102,7 +102,7 @@ export function damage(run: Run, step: StepOf<'damage'>, answers: Answer[] | nul
     const d = chars(state, lib, o.id);
     const lethal = hasType(d, 'creature') ? Math.max(0, (d.toughness ?? 0) - o.damage) : null;
     const forCreature = lethal === null ? null : hasDeathtouch(src.keywords) ? Math.min(lethal, 1) : lethal;
-    const forWalker = hasType(d, 'planeswalker') ? countersOn(o, 'loyalty') : null;
+    const forWalker = hasType(d, 'planeswalker') ? countersOn(o, 'loyalty') : hasType(d, 'battle') ? countersOn(o, 'defense') : null;
     return forCreature === null ? forWalker : forWalker === null ? forCreature : Math.min(forCreature, forWalker);
   });
   const picks = shieldPicks(run, answers);

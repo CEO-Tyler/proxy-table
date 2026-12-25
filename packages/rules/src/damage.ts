@@ -211,6 +211,16 @@ export function dealDamage(state: GameState, lib: CardLibrary, asked: readonly H
       else obj.damage += n;   // CR 120.3e
       if (hasDeathtouch(src.keywords)) obj.deathtouched = true;   // CR 702.2b, for sba.ts
     }
+    if (hasType(target, 'battle')) {
+      // CR 120.3, 310.6: that many defense counters are removed.
+      const removed = Math.min(n, countersOn(obj, 'defense'));
+      if (removed > 0) {
+        const left = countersOn(obj, 'defense') - removed;
+        if (left > 0) obj.counters.defense = left;
+        else delete obj.counters.defense;
+        emit(state, 'public', { k: 'counters', on: { obj: obj.id }, kind: 'defense', delta: -removed });
+      }
+    }
     if (hasType(target, 'planeswalker')) {
       // CR 120.3c: that many loyalty counters are removed.
       const removed = Math.min(n, countersOn(obj, 'loyalty'));

@@ -165,6 +165,8 @@ function settleSteps(steps: readonly StepIR[], around: Around): StepIR[] {
   });
 }
 
+/** Rule changes rules.ts judges with the whole battlefield at hand, so what is attached can be asked. */
+const AFFECTED_BY_BOARD: readonly string[] = ['cantAttack', 'cantBlock', 'cantBeBlocked', 'mustAttack', 'doesntUntap'];
 const WORDS = /"(?:powerVs|notRef|inCombatWith|attached|anyOf|damaged|colorCount|counters)"|"t":"oneOf"|"eachOtherOpponent"|"bound":"difference"|"name":"sacrificed"|"op":"grant"/;
 
 /**
@@ -182,7 +184,7 @@ export function settleMore<T extends { kind: string }>(body: T, text = ''): T | 
         if (isRec(mod.rule)) {
           // rules.ts and mana.ts judge these without the library or anything to compare with.
           const k = mod.rule.k;
-          if (k === 'costChange' || k === 'castFrom' ? !only(mod, 'colorCount') : !only(mod, 'counters', 'damaged', 'colorCount', 'anyOf')) return null;
+          if (k === 'costChange' || k === 'castFrom' ? !only(mod, 'colorCount') : !only(mod, 'counters', 'damaged', 'colorCount', 'anyOf', ...(AFFECTED_BY_BOARD.includes(String(k)) ? ['attached'] : []))) return null;
         } else if (!only({ affected: mod.affected }, 'attached', 'counters', 'damaged', 'colorCount', 'anyOf') || !only({ modify: mod.modify }, 'attached', 'counters', 'damaged', 'colorCount', 'anyOf')) return null;
       }
       return only({ cond: b.cond }, 'attached', 'counters', 'damaged', 'colorCount', 'anyOf') ? body : null;

@@ -143,9 +143,15 @@ export const poolToken: P<TokenRead> = map(seq(cardName, opt(tokenWord), opt(att
   spec: { name, colors: [], supertypes: [], types: [], subtypes: [], abilities: [] }, n: 1, ...(to ? { attachTo: to } : {}),
 }));
 
+/** "a Monster Role token", "a Young Hero Role token" (CR 111.10). */
+const role: P<TokenSpec> = map(
+  seq(alt(...['Cursed', 'Monster', 'Royal', 'Sorcerer', 'Virtuous', 'Wicked', 'Young Hero'].map((n) => map(lit(n.toLowerCase()), () => n))), word('role'), tokenWord),
+  ([kind]) => ({ name: kind + ' Role', colors: [], supertypes: [], types: ['enchantment'], subtypes: ['Aura', 'Role'], abilities: [], predefined: kind + ' Role' }),
+);
+
 /** What follows "create": how many, which token, and how it enters. */
 export const tokenPhrase: P<TokenRead> = map(
-  seq(alt(count, thatMany), opt(word('tapped')), alt(named, described, plain, byName), opt(tappedAndAttacking), opt(attachedTo), opt(forEach)),
+  seq(alt(count, thatMany), opt(word('tapped')), alt(role, named, described, plain, byName), opt(tappedAndAttacking), opt(attachedTo), opt(forEach)),
   ([n, tapped, spec, ta, to, each]) => {
     const q = withForEach(n, each);
     if (q === null) return null;

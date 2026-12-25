@@ -19,6 +19,17 @@ function bump(rec: Record<string, number>, key: string, delta: number): void {
   else rec[key] = next;
 }
 
+/** Points every card that is on `from` at `to` instead, or takes them off (to undefined). */
+function reattach(g: GameState, from: string, to: string | undefined): void {
+  for (const p of g.table.players) {
+    for (const c of p.zones.battlefield) {
+      if (c.attachedTo !== from) continue;
+      if (to === undefined) delete c.attachedTo;
+      else c.attachedTo = to;
+    }
+  }
+}
+
 function move(g: GameState, seat: number, m: Record<string, unknown>): void {
   const to = v.zone(m.to);
   if (!to) throw new Refused('Unknown zone.');
@@ -45,6 +56,8 @@ function move(g: GameState, seat: number, m: Record<string, unknown>): void {
     card.tapped = false;
     clearCounters(card);
     delete card.pos;
+    delete card.attachedTo;
+    reattach(g, card.iid, undefined);
     restoreFace(card);
   }
   if (staysHidden) {
@@ -89,11 +102,27 @@ export const moveHandlers = {
     const was = card.iid;
     setFaceDown(g, card, m.down);
     if (card.iid !== was) {
+      reattach(g, was, card.iid);
       // The fresh iid stays in the owner's look; a card turned face down is no longer revealed.
       p.looking = p.looking.map((x) => (x === was ? card.iid : x));
       p.revealed = p.revealed.filter((x) => x !== was);
     }
     log(g, `${name(g, seat)} turns ${m.down ? shown : label(g, card)} face ${m.down ? 'down' : 'up'}`);
+    return true;
+  },
+  attach(g, seat, m) {
+    const { card, zone } = ownCard(g, seat, m.iid);
+    if (zone !== 'battlefield') throw new Refused('That card is not on the battlefield.');
+    if (m.to === null) {
+      if (card.attachedTo === undefined) return false;
+      delete card.attachedTo;
+      log(g, `${name(g, seat)} takes ${label(g, card)} off`);
+      return true;
+    }
+    const host = g.table.players.flatMap((p) => p.zones.battlefield).find((c) => c.iid === m.to);
+    if (!host || host === card) throw new Refused('That is not another permanent.');
+    card.attachedTo = host.iid;
+    log(g, `${name(g, seat)} puts ${label(g, card)} on ${label(g, host, 'battlefield')}`);
     return true;
   },
   transform(g, seat, m) {

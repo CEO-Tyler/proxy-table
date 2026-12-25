@@ -10,6 +10,7 @@
 // makes them cease to exist as they leave the stack), k (world rule), r-aa.
 import { ask, makePrompt, pushTasks, takeAnswers } from './agenda.js';
 import { checkAscend } from './blessing.js';
+import { chooseProtector, protectorOptions } from './battles.js';
 import * as characteristics from './characteristics.js';
 import { leaveCombatUnlessCreature } from './combat.js';
 import type { AnswerChecker, SbaModule } from './contracts.js';
@@ -26,12 +27,13 @@ import {
   apnapOrder, findObject, hasKeyword, hasSubtype, hasSupertype, hasType, isCommander, isPlaying, makeMoveRequest,
   objectsIn, playerOf, task,
 } from './state.js';
+import { collect } from './triggers.js';
 import * as zones from './zones.js';
 
 /** The state-based actions this module performs, by rule number. */
 export type SbaRule =
   | '704.5a' | '704.5b' | '704.5c' | '704.5d' | '704.5f' | '704.5g' | '704.5h' | '704.5i' | '704.5j'
-  | '704.5m' | '704.5n' | '704.5p' | '704.5q' | '704.6c' | '704.6d' | '714.4';
+  | '704.5m' | '704.5n' | '704.5p' | '704.5q' | '704.6c' | '704.6d' | '714.4' | '704.5y' | '310.7' | '310.11';
 
 /** Everything one pass found, before any of it is done. */
 export interface SbaFindings {
@@ -45,6 +47,8 @@ export interface SbaFindings {
   cancel: { obj: ObjId; n: number }[];
   /** CR 704.5j: each group is one player's legendary permanents with one name, oldest first. */
   legend: { controller: Seat; objs: ObjId[] }[];
+  /** CR 310.11: battles whose controller has to choose a new protector. */
+  protect: ObjId[];
   /** CR 704.6d: commanders whose owner is to be asked, in APNAP order of owners. */
   commanderAsk: ObjId[];
 }
@@ -117,7 +121,7 @@ function matchesSimple(f: ObjectFilter, d: Derived, aura: Derived): boolean {
 
 /** CR 704.3: everything that applies right now. Pure: state is not changed. */
 export function findSBAs(state: GameState, lib: CardLibrary): SbaFindings {
-  const found: SbaFindings = { losers: [], moves: [], unattach: [], cancel: [], legend: [], commanderAsk: [] };
+  const found: SbaFindings = { losers: [], moves: [], unattach: [], cancel: [], legend: [], commanderAsk: [], protect: [] };
   const moving = new Set<ObjId>();
   const move = (obj: ObjId, to: ZoneName, cause: MoveCause, rule: SbaRule): void => {
     if (moving.has(obj)) return;
@@ -181,10 +185,35 @@ export function findSBAs(state: GameState, lib: CardLibrary): SbaFindings {
       if (last > 0 && (d.counters.lore ?? 0) >= last && !busy) move(d.id, 'graveyard', 'sacrifice', '714.4');
     }
 
+    // CR 310.7: no defense left, unless an ability it triggered (a Siege's defeat) is still to happen.
+    // CR 310.11: a battle nobody attacks with no protector it may have gets one, or goes.
+    if (hasType(d, 'battle')) {
+      const waiting = state.pendingTriggers.some((t) => t.source === d.id)
+        || objectsIn(state, 'stack').some((o) => o.stack?.source === d.id && o.stack.kind !== 'spell');
+      const options = protectorOptions(state, d.subtypes, d.controller);
+      if ((d.counters.defense ?? 0) <= 0) { if (!waiting) move(d.id, 'graveyard', 'sba', '310.7'); }
+      else if ((obj.protector === undefined || !options.includes(obj.protector)) && !state.turn.combat?.attackers.some((a) => a.target !== null && 'obj' in a.target && a.target.obj === d.id)) {
+        if (options.length === 0) move(d.id, 'graveyard', 'sba', '310.11');
+        else found.protect.push(d.id);
+      }
+    }
+
     // CR 704.5q.
     const plus = d.counters['+1/+1'] ?? 0;
     const minus = d.counters['-1/-1'] ?? 0;
     if (plus > 0 && minus > 0) found.cancel.push({ obj: d.id, n: Math.min(plus, minus) });
+  }
+
+  // CR 704.5y: of one player's Roles on one permanent, only the newest stays.
+  const roles = new Map<string, ObjId[]>();
+  for (const d of derived) {
+    if (!hasSubtype(d, 'Role') || moving.has(d.id) || d.attachedTo === null || !('obj' in d.attachedTo)) continue;
+    const key = d.controller + '|' + d.attachedTo.obj;
+    roles.set(key, [...(roles.get(key) ?? []), d.id]);
+  }
+  for (const group of roles.values()) {
+    const oldestFirst = group.sort((a, b) => timestampOf(state, a) - timestampOf(state, b));
+    for (const id of oldestFirst.slice(0, -1)) move(id, 'graveyard', 'sba', '704.5y');
   }
 
   // CR 704.5j: by controller and name. Permanents already leaving in this pass are left out;
@@ -227,7 +256,7 @@ function timestampOf(state: GameState, id: ObjId): number {
 
 /** Whether a pass would do or ask anything. */
 function anything(f: SbaFindings): boolean {
-  return f.losers.length + f.moves.length + f.unattach.length + f.cancel.length + f.legend.length + f.commanderAsk.length > 0;
+  return f.losers.length + f.moves.length + f.unattach.length + f.cancel.length + f.legend.length + f.commanderAsk.length + f.protect.length > 0;
 }
 
 /** One pass of CR 704.3; see SbaModule in contracts.ts. */
@@ -237,6 +266,8 @@ export const performSBAs: SbaModule['performSBAs'] = (state, lib) => {
   leaveCombatUnlessCreature(state, lib);
   // Nor is this one (CR 702.131b): the city's blessing, for a player with ascend and ten permanents.
   checkAscend(state, lib);
+  // A battle that just lost its last counter triggers before it is looked at (CR 310.7, 603.2).
+  if (state.zones.battlefield.some((id) => { const o = findObject(state, id); return o !== undefined && (o.counters.defense ?? 0) <= 0 && characteristics.chars(state, lib, id).types.includes('battle'); })) collect(state, lib);
   const found = findSBAs(state, lib);
 
   // The flags are consumed by this check whether or not anything happens (CR 704.5b, 704.5h).
@@ -271,6 +302,7 @@ export const performSBAs: SbaModule['performSBAs'] = (state, lib) => {
     emit(state, 'public', { k: 'attach', obj: id, to: null });
   }
   clearFlags();
+  for (const id of found.protect) chooseProtector(state, lib, id);
   if (found.moves.length > 0) {
     const requests: MoveRequest[] = found.moves.map((m) =>
       makeMoveRequest(m.obj, m.to, m.cause, { commanderChoiceMade: m.to === 'command' }));

@@ -56,7 +56,7 @@ export interface TableContext {
   watching?: boolean;
 }
 
-const COUNTER_KINDS = ['+1/+1', '-1/-1', 'charge', 'loyalty', 'shield', 'stun', 'oil', 'time', 'lore', 'flood'];
+const COUNTER_KINDS = ['+1/+1', '-1/-1', 'charge', 'loyalty', 'defense', 'shield', 'stun', 'oil', 'time', 'lore', 'flood'];
 
 class Table {
   private view: PlayerView;

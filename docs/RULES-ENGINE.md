@@ -85,7 +85,7 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `shields.ts` | Prevention shields that are used up (`PreventionShield.left`): a plan that replays the affected players' picks, which of several simultaneous hits a shield is used on and which of two prevention effects on one hit applies first; unpreventable damage leaves a shield alone; a `prevented` event for "when damage is prevented this way" | 615.7, 615.12, 615.13, 616.1 |
 | `spent.ts` | The mana spent on a spell or ability (`StackData.paid`), kept on the permanent a spell becomes only when one of its abilities asks (`GameObject.castMana`), and what produced it | 106.3, 601.2h |
 | `keywordAbilities.ts` | The triggered abilities melee, rampage, renown and vanishing stand for, built as IR when the keyword is on an object (hooked into `builtin.ts`); `effects/designations.ts` carries out the `designate` step (renowned) | 702.121, 702.23, 702.112, 702.63 |
-| `keywordCrewSuspend.ts`, `crew.ts`, `suspend.ts`, `effects/suspend.ts` | Crew: an activated ability whose cost is tapping untapped creatures with total power N or more (`CostPart.totalPower`; the question and its check in `costs.ts` and `crew.ts`), making the Vehicle an artifact creature until end of turn. Suspend: an ability of the card in hand marked `special`, paid like a cost and carried out without the stack (`suspend.finishSpecial`, called from `casting.ts`); two triggered abilities that work in exile (the upkeep counter, the cast when the last one comes off: `castSuspended`, through `castDuringResolution`); haste for a creature cast that way (`stack.ts`); "exile ... with N time counters on it. If it doesn't have suspend, it gains suspend" (`StepIR` `suspend`, the designation `suspend` on the exiled card; reader in `text/grammar/suspend.ts`) | 702.122, 301.7, 702.62 |
+| `keywordCrewSuspend.ts`, `crew.ts`, `suspend.ts`, `effects/suspend.ts` | Crew: an activated ability whose cost is tapping untapped creatures with total power N or more (`CostPart.totalPower`; the question and its check in `costs.ts` and `crew.ts`), making the Vehicle an artifact creature until end of turn; a seat that could crew is given priority at its own beginning of combat and, when attacked, at declare attackers whatever its stops say (`priority.ts`, `crewMatters`). Suspend: an ability of the card in hand marked `special`, paid like a cost and carried out without the stack (`suspend.finishSpecial`, called from `casting.ts`); two triggered abilities that work in exile (the upkeep counter, the cast when the last one comes off: `castSuspended`, through `castDuringResolution`); haste for a creature cast that way (`stack.ts`); "exile ... with N time counters on it. If it doesn't have suspend, it gains suspend" (`StepIR` `suspend`, the designation `suspend` on the exiled card; reader in `text/grammar/suspend.ts`) | 702.122, 301.7, 702.62 |
 | `keywordEnters.ts` | What a keyword does as its permanent enters: riot's choice of a +1/+1 counter or haste (asked from `zones.ts`), vanishing's time counters (`replace.ts`) | 702.136, 702.63 |
 | `chosen.ts`, `enterChoice.ts` | A choice made as a permanent enters ("As ~ enters, choose a color": a colour, creature types, a card name, a player, an opponent, an anchor word). `enterChoice.ts` asks its controller once it has entered, before state-based actions and triggers (asked from `zones.ts`, as riot is); `chosen.ts` keeps the answer on the object (`GameObject.chosen`, lost with the object, never copied, shown in the view) and is what filters ("of the chosen type"), "the chosen player", "mana of the chosen color" and an anchor word's abilities (`AbilityIR.onlyIfWord`) read. The fix `choice` sets or clears it. The reader is `text/enterChoice.ts` | 614.12, 607.2d, 400.7 |
 | `kicker.ts` | Kicker: the question while casting, the cost added to the total and named in the pay prompt, "if it was kicked" for the spell and the permanent it becomes; `text/grammar/keywordsMore.ts` reads these keywords and the keyword actions connive and detain | 702.33, 601.2b, 701.50, 701.35 |
@@ -1062,7 +1062,8 @@ engine and applied with fix, as before.
   is one choice together.
 - 118.12: a payment inside an effect is yes or no; the engine pays with its own mana plan and the
   first candidates for anything to be chosen.
-- 701.15: goad only forces the attack; "a player other than" is not enforced.
+- 701.15: goad forces the attack and, while there is another player to attack for nothing, keeps the
+  creature off those who goaded it (`combat.ts openTargets`).
 - 701.20e, 701.22: after scry, surveil and `dig` the cards not moved keep their order.
 - 601.2c: "another target" and the same object chosen for two requirements are not checked across
   requirements. 603.12 after a payment ("when you do" following "you may pay") is carried out as
@@ -1086,6 +1087,23 @@ again. What is left, with counts, is in `text/gaps.ts`.
   combination listed for a mana ability of up to three mana), "the total power of ..." and "the
   greatest power among ..." (`Quantity.total`), and mana kept until end of turn by a mana ability
   (`manaCombination.test.ts`).
+- Battles (CR 310; `battles.ts`, `battlesPlay.test.ts`). A battle enters with defense counters from
+  the number the card file gives as loyalty (its controller is asked when there is none), and with a
+  protector (`GameObject.protector`, absent on everything else): an opponent for a Siege, its
+  controller otherwise. Anyone whose defending player the protector is may attack it, and the
+  protector blocks. Damage removes counters; with none left it goes to the graveyard (310.7) unless
+  a triggered ability of it is waiting. Every Siege has the defeat ability (310.12b, added in
+  `builtin.ts`): exile it, then cast the back face for free (`castNow` with `transformed`). Not
+  done: a battle that is also an Aura or Equipment is not specially unattached (310.10), and when
+  the Siege's controller does not own the card, the cast is left to the players.
+- Auras on other players' creatures (`auraPlay.test.ts`). "Can't attack you" (and "or planeswalkers
+  you control") is a `cantAttack` rule with `defender: 'you'`: it takes targets away, not the attack
+  (508.1c; battles are never taken away). "Is goaded" is a `mustAttack` rule with `goad` (701.15b).
+  "Enchanted by an Aura you control" is `attached` with `attachedBy`; rule changes about attacking,
+  blocking and untapping may now ask what is attached. Role tokens are predefined (111.10,
+  `builtin.ts`), are not created without a creature to enchant (303.4), and only the newest Role of
+  one player stays on a permanent (704.5y). Not done: "goaded" as a description ("goaded creatures"),
+  and a goad Aura does not say "goaded" anywhere in the view.
 - The fix "go to a step" (`fix.ts setStep`) really leaves the step it was in: the unfinished work
   of that step and its question are dropped, the stack and every effect stay, creatures are removed
   from combat when the game leaves it (untapped when going back), and going back does not repeat the

@@ -318,12 +318,13 @@ function queueCast(state: GameState, lib: CardLibrary, spell: ObjId, ways: reado
  * by card type does not matter then, everything else does. free: without paying its mana cost,
  * so a card with no mana cost can be cast too (CR 118.9; a cost of nothing in its place).
  */
-export function castNowProblem(state: GameState, lib: CardLibrary, seat: Seat, id: ObjId, opts: { free?: boolean; face?: 'front' | 'back' } = {}): string | null {
+export function castNowProblem(state: GameState, lib: CardLibrary, seat: Seat, id: ObjId, opts: { free?: boolean; face?: 'front' | 'back'; transformed?: boolean } = {}): string | null {
   const face = opts.face ?? 'front';
   if (state.casting !== null) return 'Another spell is in the middle of being cast.';
   const obj = findObject(state, id);
   if (!obj || obj.kind !== 'card' || obj.zone === 'stack' || obj.zone === 'battlefield') return 'That is not a card that can be cast.';
-  const wrongFace = faceProblem(state, lib, obj, face);
+  // An effect that says "transformed" reaches the back face of any two-faced card (CR 712.8a).
+  const wrongFace = opts.transformed ? null : faceProblem(state, lib, obj, face);
   if (wrongFace !== null) return wrongFace;
   const info = faceInfo(state, lib, obj, face);
   if (info === null) return 'That card has no such face.';
@@ -362,7 +363,7 @@ export function castNowProblem(state: GameState, lib: CardLibrary, seat: Seat, i
  * the caller has asked.
  */
 export function castDuringResolution(
-  state: GameState, lib: CardLibrary, seat: Seat, id: ObjId, opts: { free?: boolean; via?: ObjId | null; face?: 'front' | 'back' },
+  state: GameState, lib: CardLibrary, seat: Seat, id: ObjId, opts: { free?: boolean; via?: ObjId | null; face?: 'front' | 'back'; transformed?: boolean },
   resume: (spell: ObjId) => Task, declined: Task,
 ): Refusal | { ok: true; spell: ObjId } {
   const problem = castNowProblem(state, lib, seat, id, opts);
@@ -831,7 +832,7 @@ export function matchesFilter(state: GameState, d: Derived, f: ObjectFilter, you
   if (f.colorless && d.colors.length > 0) return false;
   if (f.not && matchesFilter(state, d, { ...f.not, zone: f.not.zone ?? d.zone }, you, source, env)) return false;
   // Counters, damage, attachments, combat and comparisons with another object (filterMore.ts).
-  if (hasMore(f) && !matchesMore(state, f, d, source, env, (g) => matchesFilter(state, d, { ...g, zone: g.zone ?? d.zone }, you, source, env))) return false;
+  if (hasMore(f) && !matchesMore(state, f, d, source, env, (g) => matchesFilter(state, d, { ...g, zone: g.zone ?? d.zone }, you, source, env), you)) return false;
   if (f.controller === 'you' && d.controller !== you) return false;
   if (f.controller === 'opponent' && d.controller === you) return false;
   if (f.controller === 'defendingPlayer' || f.controller === 'thatPlayer') return false;

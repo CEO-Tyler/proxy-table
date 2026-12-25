@@ -23,7 +23,7 @@ const xChange: P<[string | number, string | number]> = tok((tk) => {
 /** The filter fields statics.ts judges from copiable values and the permanents themselves (statics.ts matchesPrinted); power and toughness there are the printed ones, so they are left out. */
 const PRINTED: ReadonlySet<string> = new Set([
   'types', 'allTypes', 'subtypes', 'allSubtypes', 'supertypes', 'colors', 'colorless', 'controller', 'tapped', 'other', 'nameIsSelf', 'token', 'name',
-  'keyword', 'zone', 'not', 'counters', 'damaged', 'colorCount', 'attached', 'anyOf',
+  'keyword', 'zone', 'not', 'counters', 'damaged', 'colorCount', 'attached', 'attachedBy', 'anyOf',
 ]);
 const printed = (f: ObjectFilter): boolean =>
   Object.keys(f).every((k) => PRINTED.has(k)) && (f.not === undefined || printed(f.not)) && (f.anyOf ?? []).every(printed) && f.controller !== 'defendingPlayer';

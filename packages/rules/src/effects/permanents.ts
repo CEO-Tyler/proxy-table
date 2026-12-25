@@ -86,10 +86,10 @@ export function grant(run: Run, step: StepOf<'grant'>, answers: Answer[] | null)
 
 export function goad(run: Run, step: StepOf<'goad'>): Out {
   const { state, memo } = run;
-  // CR 701.15: goaded creatures attack each combat if able. That they attack a player other
-  // than the goading one is left to the table.
+  // CR 701.15a-b: until your next turn they attack each combat if able, and attack a player
+  // other than you if able (combat.ts reads who goaded them).
   const ids = objectsOf(run, step.what);
-  addRule(state, 'mustAttack', ids, run.you, 'untilYourNextTurn');
+  addRule(state, 'mustAttack', ids, run.you, 'untilYourNextTurn', true);
   memo.them = ids;
   return 'next';
 }

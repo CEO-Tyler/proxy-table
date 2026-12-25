@@ -237,6 +237,8 @@ export interface GameObject {
    * what summoning sickness compares with. Absent: controller.
    */
   heldBy?: Seat;
+  /** For a battle on the battlefield: who protects it (CR 310.9). Absent on anything else. */
+  protector?: Seat;
   /** The zone the object is in; always consistent with GameState.zones (checked by invariants). */
   zone: ZoneName;
   /** Which face is up (CR 712). */
@@ -787,6 +789,8 @@ export interface RuleEffect {
   id: string;
   rule: 'cantBlock' | 'cantAttack' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap' | 'mayPlay' | 'cantActivate';
   objs: ObjId[];
+  /** For 'mustAttack': the creatures are goaded by controller (CR 701.15). */
+  goad?: true;
   /** Who made it; for 'mayPlay', who may play the cards. */
   controller: Seat;
   /**
