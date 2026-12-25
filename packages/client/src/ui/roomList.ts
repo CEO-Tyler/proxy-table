@@ -41,6 +41,8 @@ export interface RoomListOptions {
   onWatch(room: RoomSummary): void;
   /** Opens the deck editor. The button is shown only when this is given. */
   onDeckEditor?: (() => void) | undefined;
+  /** Reads the card folder again. The button is shown only when this is given. */
+  onRescan?: (() => void) | undefined;
   /** Present when the app can open the store. */
   onStore?: (() => void) | undefined;
   /** The store is shown but not open yet (no Store Key before level 1). */
@@ -225,6 +227,9 @@ export function createRoomList(options: RoomListOptions): RoomListScreen {
       brand(),
       h('span.ptl-pill', null, `${options.cardsReady.toLocaleString('en-US')} cards ready`),
       h('span.ptl-spacer'),
+      options.onRescan
+        ? h('button.ptl-btn.ptl-rescan-button', { type: 'button', title: 'Pick up new or changed cards, pictures and decks without restarting', onclick: () => options.onRescan?.() }, 'Re-scan cards')
+        : null,
       options.onDeckEditor
         ? h('button.ptl-btn.ptl-deck-editor', { type: 'button', title: 'Build and change your decks', onclick: () => options.onDeckEditor?.() }, 'Deck editor')
         : null,

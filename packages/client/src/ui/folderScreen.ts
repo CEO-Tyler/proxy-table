@@ -4,6 +4,7 @@
 // only on https and localhost, and Chrome refuses some folders under AppData. The file input works
 // everywhere, including the plain http address friends use, so it is always offered.
 import { loadIndex, type CardIndex } from '../data/cardIndex.js';
+import { folderRescan, type Rescan } from '../data/rescan.js';
 import { hasRememberedFolder, pickCockatriceFolder, reopenCockatriceFolder, type DirHandleLike } from '../fs/cockatriceFolder.js';
 import { dirFromFileList } from '../fs/fileListFolder.js';
 import { h, setText } from './dom.js';
@@ -12,11 +13,49 @@ import { folderTrouble, LOAD_STEPS, loadProgress } from './lobbyModel.js';
 
 const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+export interface FolderOptions {
+  /** The room the player will be put back into afterwards. */
+  rejoining?: string | undefined;
+  /** Given, before the promise resolves, how to read the chosen folder again. */
+  onRescan?: (rescan: Rescan) => void;
+}
+
+/**
+ * Asks for the folder once more with the file input, for a browser that only handed over a copy of
+ * the file list. Call during a click. Null when the window is closed without a choice.
+ */
+function pickFolderAgain(): Promise<DirHandleLike | null> {
+  return new Promise((resolve, reject) => {
+    const input = h('input', { type: 'file', hidden: true, multiple: true });
+    input.setAttribute('webkitdirectory', '');
+    const done = (): void => input.remove();
+    input.addEventListener('change', () => {
+      done();
+      if (!input.files || input.files.length === 0) return resolve(null);
+      try {
+        resolve(dirFromFileList(input.files));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    input.addEventListener('cancel', () => {
+      done();
+      resolve(null);
+    });
+    document.body.append(input);
+    input.click();
+  });
+}
+
+/** Re-scanning the folder the cards came from. `live`: from the folder picker, so it can be read again as it is. */
+function browserRescan(folder: DirHandleLike, live: boolean): Rescan {
+  return folderRescan({ folder, live, pickAgain: pickFolderAgain, load: (handle, say) => loadIndex(handle, say) });
+}
+
 /**
  * Draws the folder screen in `root` and resolves once a folder has loaded. The screen stays up.
- * `rejoining` is the room the player will be put back into afterwards.
  */
-export function loadFromFolder(root: HTMLElement, options: { rejoining?: string | undefined } = {}): Promise<CardIndex> {
+export function loadFromFolder(root: HTMLElement, options: FolderOptions = {}): Promise<CardIndex> {
   return new Promise((resolve) => {
     const canPick = typeof (window as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function';
     const pick = h('button.ptl-btn.primary.big', { type: 'button', hidden: !canPick }, 'Choose Cockatrice folder');
@@ -96,7 +135,7 @@ export function loadFromFolder(root: HTMLElement, options: { rejoining?: string 
             h(
               'p',
               null,
-              'Chosen the other way, the page keeps a copy of the folder\'s file list. After you add or change a deck, reload this page and choose the folder again.',
+              'Chosen the other way, the page keeps a copy of the folder\'s file list. After you add or change a card or a deck, press "Re-scan cards" on the main menu and choose the folder again.',
             ),
           ),
           input,
@@ -105,7 +144,7 @@ export function loadFromFolder(root: HTMLElement, options: { rejoining?: string 
     );
 
     let busy = false;
-    const load = async (handle: DirHandleLike): Promise<void> => {
+    const load = async (handle: DirHandleLike, live: boolean): Promise<void> => {
       if (busy) return;
       busy = true;
       pick.disabled = browse.disabled = reopen.disabled = true;
@@ -118,6 +157,7 @@ export function loadFromFolder(root: HTMLElement, options: { rejoining?: string 
         const index = await loadIndex(handle, say);
         say(`Loaded in ${((performance.now() - began) / 1000).toFixed(1)} s.`);
         for (const warning of index.warnings) say(`Warning: ${warning}`);
+        options.onRescan?.(browserRescan(handle, live));
         resolve(index);
       } catch (error) {
         progress.hidden = true;
@@ -128,7 +168,7 @@ export function loadFromFolder(root: HTMLElement, options: { rejoining?: string 
     };
 
     pick.addEventListener('click', () => {
-      pickCockatriceFolder().then(load, (error: unknown) => {
+      pickCockatriceFolder().then((handle) => load(handle, true), (error: unknown) => {
         if (!(error instanceof DOMException && error.name === 'AbortError')) fail(describe(error));
       });
     });
@@ -139,14 +179,14 @@ export function loadFromFolder(root: HTMLElement, options: { rejoining?: string 
         const folder = dirFromFileList(input.files);
         // Cleared so that choosing the same folder again (after a mistake) fires `change` again.
         input.value = '';
-        void load(folder);
+        void load(folder, false);
       } catch (error) {
         fail(describe(error));
       }
     });
     reopen.addEventListener('click', () => {
       reopenCockatriceFolder().then(
-        (handle) => (handle ? load(handle) : fail('Permission was not granted.')),
+        (handle) => (handle ? load(handle, true) : fail('Permission was not granted.')),
         (error: unknown) => fail(describe(error)),
       );
     });
@@ -154,7 +194,7 @@ export function loadFromFolder(root: HTMLElement, options: { rejoining?: string 
     // Load the last folder straight away if the browser still allows it; otherwise offer it.
     if (!canPick) return;
     reopenCockatriceFolder({ prompt: false }).then(
-      (handle) => (handle ? load(handle) : undefined),
+      (handle) => (handle ? load(handle, true) : undefined),
       () => undefined,
     );
     hasRememberedFolder().then(

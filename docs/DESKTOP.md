@@ -15,7 +15,8 @@ from the browser, all under `packages/client/src/desktop/` and switched on by `i
   fetches only what is new or changed (`cardSync.ts` plans, `syncRun.ts` carries out,
   `startScreen.ts` is the screen). A first run can take the files from a Cockatrice folder already
   on the computer, matched by content (`migrate.ts`). The player may keep the folder anywhere
-  (`library.ts`); the default is `library` in the app's local data folder.
+  (`library.ts`); the default is `library` in the app's local data folder. **Re-scan cards** on
+  the home screen does the same again without a restart (`rescan.ts`).
 - **Game server.** The app asks every address in the shared folder's `hosts.txt` and uses the first
   in list order that answers (`net/findHost.ts`, the server card in `ui/lobby.ts`). A player can
   type an address of their own, which is tried first.

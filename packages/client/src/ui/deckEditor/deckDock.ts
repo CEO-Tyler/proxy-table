@@ -77,7 +77,7 @@ export class DeckDock {
     this.tree.addEventListener('keydown', (event: Event) => this.keys(event as KeyboardEvent));
     // Anything dropped on the list goes to the main deck; the zone headings take drops for their zone.
     dropTarget(this.tree, (payload) => this.dropOn(payload, MAIN));
-    this.offs.push(state.onDeck(() => this.draw()));
+    this.offs.push(state.onDeck(() => this.draw()), state.onCurrent(() => this.markCurrent()));
     this.draw();
   }
 
@@ -156,12 +156,13 @@ export class DeckDock {
         const card = state.cardOf(entry);
         el = h(
           'div.de-slot.filled',
-          { tabIndex: 0, title: entry.name, onclick: () => this.select(key), onfocus: () => this.select(key, false) },
+          { tabIndex: 0, title: entry.name, onclick: () => this.select(key), onfocus: () => this.select(key) },
           h('span.de-slot-label', null, slot === 0 ? 'Commander' : 'Partner'),
           h('span.de-slot-name', null, entry.name),
           card && card.manaCost !== '' ? manaCostEl(card.manaCost) : null,
           h('button.btn.mini', { type: 'button', title: 'Back to the main deck', 'aria-label': 'Move ' + entry.name + ' back to the main deck', onclick: (event: Event) => (event.stopPropagation(), state.apply(swapEntry(state.deck, key))) }, '×'),
         );
+        el.dataset.key = key;
         if (state.currentRow === key) el.classList.add('current');
         draggable(el, () => ({ kind: 'row', key }));
       } else {
@@ -225,7 +226,7 @@ export class DeckDock {
     count.addEventListener('keydown', (event: Event) => event.stopPropagation());
     count.addEventListener('focus', () => typeof count.select === 'function' && count.select());
     const step = (label: string, title: string, delta: number): HTMLElement =>
-      h('button.de-step', { type: 'button', tabIndex: -1, title, 'aria-label': title + ': ' + entry.name, onclick: (event: Event) => (event.stopPropagation(), this.select(key, false), state.apply(changeCount(state.deck, key, delta))) }, label);
+      h('button.de-step', { type: 'button', tabIndex: -1, title, 'aria-label': title + ': ' + entry.name, onclick: (event: Event) => (event.stopPropagation(), this.select(key), state.apply(changeCount(state.deck, key, delta))) }, label);
     const el = h(
       'div.de-deck-row',
       { role: 'treeitem', dataset: { key, name: entry.name }, title: entry.name + (entry.set !== '' ? ' (' + entry.set + ') ' + entry.num : '') },
@@ -295,18 +296,21 @@ export class DeckDock {
   }
 
   /** Makes a row current and shows its card. */
-  select(key: string, redraw = true): void {
+  select(key: string): void {
     const { state } = this.ctx;
     const entry = state.deck.entries.find((e) => entryKey(e) === key);
     if (!entry) return;
-    state.currentRow = key;
     state.show({ name: entry.name, set: entry.set, num: entry.num });
-    if (!redraw) return this.drawRowButtons();
-    for (const el of Array.from(this.tree.childNodes) as HTMLElement[]) {
+    state.setCurrentRow(key);
+  }
+
+  private markCurrent(): void {
+    const key = this.ctx.state.currentRow;
+    for (const el of [...Array.from(this.tree.childNodes), ...Array.from(this.slots.childNodes)] as HTMLElement[]) {
       if (el.dataset?.key === undefined) continue;
       el.classList.toggle('current', el.dataset.key === key);
+      if (el.dataset.name !== undefined) el.setAttribute('aria-selected', String(el.dataset.key === key));
     }
-    this.drawSlots();
     this.drawRowButtons();
   }
 

@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 const rulesCss = readFileSync(new URL('./rules/rules.css', import.meta.url), 'utf8');
 const styles = readFileSync(new URL('./styles.css', import.meta.url), 'utf8');
 
+const editorCss = readFileSync(new URL('./deckEditor/deckEditor.css', import.meta.url), 'utf8');
+
 const uncommented = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, '');
 
 /** The z-index of the first rule whose selector list contains this selector exactly. */
@@ -53,5 +55,14 @@ describe('one class, one look', () => {
     const seat = (css: string) => selectorsOf(css).filter((s) => /seat-area\.r-(candidate|selected)$/.test(s));
     expect(seat(styles)).toEqual([]);
     expect(seat(rulesCss).length).toBe(2);
+  });
+});
+
+describe('a stack of cards in the deck editor', () => {
+  it('never lifts a card over the ones stacked on it, selected or under the mouse: they could not be clicked', () => {
+    const lifting = [...uncommented(editorCss).matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter((m) => /\.de-stack-card[^,{]*(:hover|\.current)/.test(m[1]!) && /z-index/.test(m[2]!))
+      .map((m) => m[1]!.trim());
+    expect(lifting).toEqual([]);
   });
 });

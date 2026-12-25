@@ -185,6 +185,7 @@ that cost three or less. The **Table** / **Visual** button switches between a li
 - In the pictures: click adds one, right-click removes one, Ctrl+click is for the sideboard.
 - Or drag a card onto the deck.
 - In the Visual Deck View, the box at the top adds a card by name.
+- To let go of the selected card, click it again, click an empty spot, or press **Esc**.
 
 **The commander.** Select a card and press **Commander**, or drag it onto the Commander box. A second
 box appears for a partner. The big number shows how many cards you have out of 100, counting the
@@ -360,8 +361,9 @@ nobody hosting.
 - **Undo** takes back your last action, only while nobody else has done anything since. It can't undo the
   start, a shuffle, a mulligan, a draw, looking at or searching your library, a mill, a reveal, or a pass
   or phase change that drew you a card. Those would take back something another player has already seen, or roll the dice again.
-- Point at any card to see it large, with its text. The **Card** tab on the right shows the card you
-  last pointed at or clicked, with its full text.
+- Point at any card to see it large. Under the large copy are the notes about it, such as why it
+  can't be cast. The **Card** tab on the right shows the card you last pointed at or clicked, with its
+  full text.
 
 **Finding your way around the table**
 
@@ -640,10 +642,12 @@ sends it again each time you join. Each room may hold about 1.4 MB of playmat pi
 
 **Your folder**
 
-- After updating cards, a custom set or pictures in Cockatrice, reload the page. On an `http://` address
-  (or with **Choose folder another way**) you also choose the folder again, because the app sees your
-  files as they were when you chose it: a folder chosen that way is a snapshot, and the folder screen
-  says so. A deck that was saved or changed after you chose the folder shows "cannot be read any more".
+- After updating cards, a custom set, pictures or a deck in Cockatrice, go to the main menu and press
+  **Re-scan cards**. It says what changed; nothing needs restarting. On an `http://` address (or with
+  **Choose folder another way**) it asks you to choose the folder again, because the app sees your
+  files as they were when you chose it. In the Windows app it also fetches what is new in the group's
+  shared folder. A deck that was saved or changed after you chose the folder shows "cannot be read any
+  more" until you re-scan.
 - Custom pictures must be in a sub-folder of `pics\CUSTOM`; loose files there are not found.
 - Only the folder you choose is read. If you moved your decks or pictures elsewhere in Cockatrice's
   settings, they are not found.

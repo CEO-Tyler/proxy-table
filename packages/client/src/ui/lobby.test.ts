@@ -4,7 +4,7 @@
 import type { RoomSummary, ServerMsg } from '@proxytable/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardIndex } from '../data/cardIndex.js';
-import { asElement, FakeElement, type FakeText } from '../testing/fakeDom.js';
+import { asElement, asFake, FakeElement, type FakeText } from '../testing/fakeDom.js';
 import { lobbyView, makeView, playerSummary, useFakeDom } from '../testing/tableKit.js';
 import { demoIndex } from '../demo/demoCards.js';
 import { enterLobby, type Lobby } from './lobby.js';
@@ -210,6 +210,33 @@ describe('the home screen', () => {
     withEditor.showHome();
     expect(other.button('Create room')).toBeDefined();
     expect(other.button('Deck editor')).toBeDefined();
+  });
+
+  it('re-scans the cards from the home screen: progress, what changed, and the new count', async () => {
+    expect(root.elements().some((el) => el.textContent === 'Re-scan cards')).toBe(false);
+    const other = new FakeElement('div');
+    const newer = { ...index, byName: new Map([...index.byName, ['Brand New', { ...index.byName.values().next().value!, name: 'Brand New' }]]) };
+    let release = (): void => {};
+    enterLobby({
+      root: asElement(other),
+      index,
+      overrides: new Overrides(null),
+      rescan: async (current, ui) => {
+        expect(current).toBe(index);
+        ui.say('Reading your cards…');
+        await new Promise<void>((resolve) => (release = resolve));
+        return { index: newer, lines: ['1 new card: Brand New'] };
+      },
+    });
+    other.button('Re-scan cards').click();
+    const dialog = () => asFake(document.body).find('dialog', (el) => el.className.includes('ptl-rescan'));
+    expect(dialog().textContent).toContain('Reading your cards…');
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dialog().textContent).toContain('1 new card: Brand New');
+    expect(other.textContent).toContain(`${newer.byName.size} cards ready`);
+    dialog().button('Done').click();
+    expect(asFake(document.body).elements().some((el) => el.className.includes('ptl-rescan'))).toBe(false);
   });
 
   it('has a Store button only when the app gives it a store to open', () => {

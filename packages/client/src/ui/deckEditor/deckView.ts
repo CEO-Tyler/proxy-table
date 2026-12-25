@@ -32,6 +32,8 @@ export class DeckView {
   private readonly layoutToggle = h('button.btn.mini', { type: 'button', onclick: () => this.toggleLayout() });
   private found: DbCard[] = [];
   private picked = 0;
+  /** The card pictures now on screen, to mark the selected one without drawing them again. */
+  private tiles: HTMLElement[] = [];
   private readonly offs: (() => void)[] = [];
 
   constructor(private readonly ctx: EditorCtx) {
@@ -56,7 +58,14 @@ export class DeckView {
       const card = state.findCard(payload.ref);
       if (card) state.add(card, MAIN, payload.ref);
     }, (payload) => payload.kind === 'card');
-    this.offs.push(state.onDeck(() => this.draw()), onProfile(() => this.draw()));
+    // A click that did not come from a card unselects.
+    this.body.addEventListener('click', (event: Event) => {
+      for (let at = event.target as Node | null; at && at !== this.body; at = at.parentNode) {
+        if ((at as HTMLElement).classList?.contains('de-stack-card')) return;
+      }
+      state.setCurrentRow(null);
+    });
+    this.offs.push(state.onDeck(() => this.draw()), state.onCurrent(() => this.markCurrent()), onProfile(() => this.draw()));
     this.draw();
   }
 
@@ -130,8 +139,13 @@ export class DeckView {
 
   // ---- the cards ----
 
+  private markCurrent(): void {
+    for (const tile of this.tiles) tile.classList.toggle('current', tile.dataset.key === this.ctx.state.currentRow);
+  }
+
   draw(): void {
     const { state } = this.ctx;
+    this.tiles = [];
     const overlap = state.prefs.deckLayout === 'Overlap';
     this.layoutToggle.textContent = 'Toggle Layout: ' + state.prefs.deckLayout;
     this.layoutToggle.title = overlap ? 'Cards of a group overlap. Press for a flat grid.' : 'Cards lie side by side. Press to overlap them.';
@@ -175,9 +189,9 @@ export class DeckView {
                       if (state.currentRow === key) tile.classList.add('current');
                       tile.addEventListener('click', (event: Event) => {
                         if ((event as MouseEvent).altKey) return void state.apply(changeCount(state.deck, key, 1));
-                        state.currentRow = key;
+                        // A second click on the selected card lets it go.
                         state.show(ref);
-                        this.draw();
+                        state.setCurrentRow(state.currentRow === key ? null : key);
                       });
                       tile.addEventListener('dblclick', () => state.apply(swapEntry(state.deck, key)));
                       tile.addEventListener('contextmenu', (event: Event) => {
@@ -189,6 +203,7 @@ export class DeckView {
                         if (state.currentRow === null) state.show(ref);
                       });
                       draggable(tile, () => ({ kind: 'row', key }));
+                      this.tiles.push(tile);
                       return tile;
                     });
                   }),

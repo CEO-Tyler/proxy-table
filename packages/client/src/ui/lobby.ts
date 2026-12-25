@@ -2,6 +2,7 @@
 // state comes from the server; this only decides which screen shows the latest view.
 import { ROOM_GONE, type RoomSummary } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
+import type { Rescan, RescanResult } from '../data/rescan.js';
 import { connect } from '../net/connection.js';
 import { firstAnswering } from '../net/findHost.js';
 import { isDesktopApp, serverChoice, socketUrl } from '../net/serverAddress.js';
@@ -22,6 +23,7 @@ import { deckChoice, roomRow, selectDeck, watchingText, type DeckSelection } fro
 import { createNetBanner } from './netBanner.js';
 import { holdHandAnimation } from './opponentHand.js';
 import type { Overrides } from './overrides.js';
+import { openRescan } from './rescanDialog.js';
 import { createRoomList, type RoomListScreen } from './roomList.js';
 import { disposeTable, renderTable, tableNotice } from './table.js';
 import { createWaitingRoom, type WaitingRoom } from './waitingRoom.js';
@@ -40,6 +42,8 @@ export interface LobbyServices {
    */
   onDeckEditor?: () => void;
   onStore?: () => void;
+  /** Reads the card folder again; the home screen shows "Re-scan cards" only when this is given. */
+  rescan?: Rescan;
   /** Progression, when the app has it: the store's lock, the XP card, the deck in use and where a finished game is paid. */
   progression?: { storeLocked(): boolean; card(): HTMLElement; deck(deck: DeckProfile): void; paid(result: GameResultMsg): void; onChange(fn: () => void): void };
   /** Whether this is the desktop app, which must ask where the game server is. Default: found out from the page. */
@@ -60,7 +64,9 @@ export interface Lobby {
 /** How a room is entered. */
 type Entry = { how: 'create'; mode: RoomSummary['mode']; roomName: string } | { how: 'join'; room: string; roomName: string } | { how: 'watch'; room: string; roomName: string };
 
-export function enterLobby({ root, index, overrides, onDeckEditor, onStore, progression, desktop = isDesktopApp(), hosts, homeExtra }: LobbyServices): Lobby {
+export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEditor, onStore, progression, desktop = isDesktopApp(), hosts, homeExtra }: LobbyServices): Lobby {
+  /** The cards in use; a re-scan replaces them. Only from the home screen, so never under a room. */
+  let index = loaded;
   const seats = createSeatStore();
   const preferences = browserStrings('localStorage');
   const prefer = (key: string, value: string): void => {
@@ -161,6 +167,7 @@ export function enterLobby({ root, index, overrides, onDeckEditor, onStore, prog
       onWatch: (room) => void enter({ how: 'watch', room: room.id, roomName: room.name }, ''),
       onDeckEditor,
       onStore,
+      ...(rescan ? { onRescan: () => openRescan(rescan, index, rescanned) } : {}),
       ...(progression ? { storeLocked: progression.storeLocked(), progress: progression.card() } : {}),
       error,
       ...(server.asks ? { server: serverCard() } : {}),
@@ -179,6 +186,17 @@ export function enterLobby({ root, index, overrides, onDeckEditor, onStore, prog
       if (rooms.rooms !== null) followLink(rooms.rooms, screen);
     });
     screen.update(rooms);
+  }
+
+  /** The cards were read again: everything made from the old ones is made again. */
+  function rescanned(result: RescanResult): void {
+    const old = index;
+    index = result.index;
+    deck = null;
+    rulesIndex = null;
+    tokenEntry = undefined;
+    if (!client) showHome(homeError);
+    if (old !== index) old.dispose?.();
   }
 
   /** How long "Look again" stays off after a look, so a host that is up is not asked over and over. */

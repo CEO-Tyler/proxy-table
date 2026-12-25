@@ -239,6 +239,10 @@
 .ptl .ptl-dialog .ptl-head { margin-bottom: 0; }
 .ptl .ptl-dialog-actions { padding-top: 4px; }
 .ptl .ptl-dialog-actions .primary { min-width: 170px; }
+/* "Re-scan cards": only its window, over the home screen. */
+.ptl.ptl-rescan { min-height: 0; padding: 0; background: none; }
+.ptl .ptl-rescan-changes { margin: 0; padding-left: 18px; max-height: 50vh; overflow-y: auto; overflow-wrap: anywhere; }
+.ptl .ptl-rescan-changes:empty { display: none; }
 .ptl .ptl-modes { margin: 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .ptl .ptl-modes legend { padding: 0; margin-bottom: 8px; font-size: 13px; font-weight: 650; color: var(--pt-text-dim, #9ba5b7); }
 .ptl .ptl-mode-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

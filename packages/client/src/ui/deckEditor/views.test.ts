@@ -472,3 +472,68 @@ describe('openDeckEditor', () => {
     expect(zoneCount((await createMyDecks(store).load((await createMyDecks(store).list())[0]!.id))!, 'main')).toBe(3);
   });
 });
+
+describe('the deck in pictures: selecting a card', () => {
+  const opened = () => {
+    const made = makeCtx();
+    made.state.add(cardNamed('Plains'), MAIN);
+    made.state.add(cardNamed('Dawn Recruit'), MAIN);
+    // Adding a card selects it; start with nothing selected.
+    made.state.setCurrentRow(null);
+    const view = new DeckView(made.ctx);
+    const dock = new DeckDock(made.ctx);
+    const el = asFake(view.element);
+    const tiles = () => rowsOf(el, 'de-stack-card');
+    const marked = () => tiles().filter((t) => t.classList.contains('current')).length;
+    const dockMarked = () => rowsOf(asFake(dock.element), 'de-deck-row').filter((r) => r.classList.contains('current')).length;
+    return { ...made, tiles, marked, dockMarked, body: el.find('cards', (x) => x.classList.contains('de-stacks')) };
+  };
+
+  it('clicking the selected card again unselects it, here and in the deck list', () => {
+    const { state, tiles, marked, dockMarked } = opened();
+    tiles()[0]!.dispatch('click', { altKey: false });
+    expect([marked(), dockMarked()]).toEqual([1, 1]);
+    tiles()[0]!.dispatch('click', { altKey: false });
+    expect(state.currentRow).toBeNull();
+    expect([marked(), dockMarked()]).toEqual([0, 0]);
+  });
+
+  it('keeps the same tiles when the selection changes, so a double click and the keyboard focus survive', () => {
+    const { tiles } = opened();
+    const [first, second] = tiles();
+    first!.dispatch('click', { altKey: false });
+    second!.dispatch('click', { altKey: false });
+    expect(tiles()[0]).toBe(first);
+    expect(tiles()[1]).toBe(second);
+    expect(first!.classList.contains('current')).toBe(false);
+    expect(second!.classList.contains('current')).toBe(true);
+  });
+
+  it('a click on empty space unselects; a click that comes up from a card does not', () => {
+    const { state, tiles, body } = opened();
+    tiles()[0]!.dispatch('click', { altKey: false });
+    body.dispatch('click', { target: tiles()[0] });
+    expect(state.currentRow).not.toBeNull();
+    body.dispatch('click');
+    expect(state.currentRow).toBeNull();
+  });
+});
+
+describe('the editor and Escape', () => {
+  it('unselects the card', async () => {
+    const host = document.createElement('div');
+    openDeckEditor(host, { index: testIndex(), store: createMemoryStore(), onClose: () => {}, timers: manualTimers() });
+    await flush();
+    const root = asFake(host).find('editor', (x) => x.classList.contains('de'));
+    const search = root.find('search', (x) => x.classList.contains('de-search'));
+    search.value = 'plains';
+    search.dispatch('input');
+    search.dispatch('keydown', key('Enter'));
+    root.button('Visual Deck View').click();
+    const tile = rowsOf(root, 'de-stack-card')[0]!;
+    // The card just added is the selected one.
+    expect(tile.classList.contains('current')).toBe(true);
+    root.dispatch('keydown', key('Escape'));
+    expect(tile.classList.contains('current')).toBe(false);
+  });
+});

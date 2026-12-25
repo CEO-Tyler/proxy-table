@@ -3,9 +3,10 @@
 // first time, when everything would have to be downloaded, the player may point at a Cockatrice
 // folder they already have and only what differs is fetched.
 import { loadIndex, type CardIndex } from '../data/cardIndex.js';
+import type { Rescan } from '../data/rescan.js';
 import { dirFromFileList } from '../fs/fileListFolder.js';
 import { h, setText } from '../ui/dom.js';
-import { loadFromFolder } from '../ui/folderScreen.js';
+import { loadFromFolder, type FolderOptions } from '../ui/folderScreen.js';
 import { brand } from '../ui/lobbyKit.js';
 import { downloadUrl, parseManifest, planSummary, planSync, type Manifest } from './cardSync.js';
 import { MANIFEST_URL } from './config.js';
@@ -14,10 +15,9 @@ import { hostCard } from './hostCard.js';
 import { parseHosts } from './hosts.js';
 import { chooseLibrary, chosenLibrary, libraryLocation, rememberLibrary } from './library.js';
 import { migrateFrom } from './migrate.js';
+import { ASK_ABOVE_BYTES, desktopRescan } from './rescan.js';
 import { applyPlan, fetchBytes, readState, type SyncState } from './syncRun.js';
 
-/** Below this, an update is simply fetched; above it the player is asked first. */
-const ASK_ABOVE_BYTES = 150 * 1024 * 1024;
 const HOSTS_KEY = 'proxytable:hosts';
 
 const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -52,8 +52,21 @@ export function savedHosts(): string[] {
   }
 }
 
+/** Re-scanning the app's own card folder, from the home screen. */
+function appRescan(): Rescan {
+  return desktopRescan({
+    disk: appDisk,
+    manifest: async () => {
+      const manifest = await fetchManifest();
+      await rememberHosts(manifest);
+      return manifest;
+    },
+    load: (disk, say) => loadIndex(dirHandle(disk), say),
+  });
+}
+
 /** Draws the screen in `root` and resolves with the loaded cards. */
-export function prepareLibrary(root: HTMLElement, options: { rejoining?: string | undefined } = {}): Promise<CardIndex> {
+export function prepareLibrary(root: HTMLElement, options: FolderOptions = {}): Promise<CardIndex> {
   return new Promise((resolve) => {
     const line = h('p.ptl-step-text');
     const detail = h('p.ptl-hint');
@@ -117,6 +130,7 @@ export function prepareLibrary(root: HTMLElement, options: { rejoining?: string 
       say('Loading your cards…');
       try {
         const index = await loadIndex(dirHandle(disk), (text) => (status.textContent = `${status.textContent ?? ''}${text}\n`.split('\n').slice(-6).join('\n')));
+        options.onRescan?.(appRescan());
         resolve(index);
       } catch (error) {
         say('Your cards could not be loaded.', describe(error));

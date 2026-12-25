@@ -1,6 +1,7 @@
 // The app entry: load the player's cards, then into the lobby.
 import './ui/styles.css';
 import type { CardIndex } from './data/cardIndex.js';
+import type { Rescan } from './data/rescan.js';
 import { defaultStore } from './data/kvStore.js';
 import { isDesktopApp } from './net/serverAddress.js';
 import { createSeatStore } from './net/seatStore.js';
@@ -20,7 +21,7 @@ import { Overrides } from './ui/overrides.js';
  * The home screen's Deck editor button: the editor opens over the whole window and the home screen,
  * with its live room list, is still there underneath when the player comes back.
  */
-function deckEditorOpener(index: CardIndex): () => void {
+function deckEditorOpener(cards: () => CardIndex): () => void {
   let open = false;
   return () => {
     if (open) return;
@@ -30,12 +31,29 @@ function deckEditorOpener(index: CardIndex): () => void {
     layer.style.cssText = 'position:fixed;inset:0;z-index:50;background:var(--pt-bg,#0d1017)';
     document.body.append(layer);
     openDeckEditor(layer, {
-      index,
+      index: cards(),
       onClose: () => {
         layer.remove();
         open = false;
       },
     });
+  };
+}
+
+/**
+ * The cards of this run, which "Re-scan cards" on the home screen replaces: the lobby gets the
+ * re-scan, and whatever is opened later asks for the newest ones.
+ */
+function cardLibrary(first: CardIndex, rescan: Rescan | undefined): { cards: () => CardIndex; rescan?: Rescan } {
+  let index = first;
+  if (!rescan) return { cards: () => index };
+  return {
+    cards: () => index,
+    async rescan(current, ui) {
+      const result = await rescan(current, ui);
+      if (result) index = result.index;
+      return result;
+    },
   };
 }
 
@@ -133,21 +151,24 @@ export async function startApp(root: HTMLElement): Promise<void> {
     const { fixtureServices } = await import('./demo/fixtures.js');
     const services = fixtureServices(root);
     const shop = storeOpener();
-    const editor = deckEditorOpener(services.index);
+    const editor = deckEditorOpener(() => services.index);
     enterLobby({ ...services, onDeckEditor: editor, onStore: shop, progression: progression(shop, editor) });
     return;
   }
   const shop = storeOpener();
   const overrides = await Overrides.load(defaultStore());
   const rejoining = createSeatStore().session()?.room;
+  let rescanner: Rescan | undefined;
+  const onRescan = (rescan: Rescan): void => void (rescanner = rescan);
   // The desktop app keeps its own card folder, kept up to date from the group's shared one; a browser reads the player's Cockatrice folder.
   if (isDesktopApp()) {
     const desktop = await import('./desktop/startScreen.js');
-    const index = await desktop.prepareLibrary(root, { rejoining });
+    const index = await desktop.prepareLibrary(root, { rejoining, onRescan });
+    const library = cardLibrary(index, rescanner);
     const hosting = await import('./desktop/hostCard.js');
     // While this computer hosts, its own server comes first; otherwise the group's hosts in their order.
-    const editor = deckEditorOpener(index);
-    const lobby = enterLobby({ root, index, overrides, onDeckEditor: editor, onStore: shop, progression: progression(shop, editor), hosts: () => [...hosting.ownServer(), ...desktop.savedHosts()], homeExtra: desktop.libraryRow });
+    const editor = deckEditorOpener(library.cards);
+    const lobby = enterLobby({ root, index, ...(library.rescan ? { rescan: library.rescan } : {}), overrides, onDeckEditor: editor, onStore: shop, progression: progression(shop, editor), hosts: () => [...hosting.ownServer(), ...desktop.savedHosts()], homeExtra: desktop.libraryRow });
     let hostingNow = false;
     const host = hosting.theHosting(desktop.savedHosts);
     host.onChange(() => {
@@ -157,9 +178,10 @@ export async function startApp(root: HTMLElement): Promise<void> {
     });
     return;
   }
-  const index = await loadFromFolder(root, { rejoining });
-  const editor = deckEditorOpener(index);
-  enterLobby({ root, index, overrides, onDeckEditor: editor, onStore: shop, progression: progression(shop, editor) });
+  const index = await loadFromFolder(root, { rejoining, onRescan });
+  const library = cardLibrary(index, rescanner);
+  const editor = deckEditorOpener(library.cards);
+  enterLobby({ root, index, ...(library.rescan ? { rescan: library.rescan } : {}), overrides, onDeckEditor: editor, onStore: shop, progression: progression(shop, editor) });
 }
 
 const root = document.getElementById('app');
