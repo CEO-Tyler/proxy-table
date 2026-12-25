@@ -23,7 +23,7 @@ import { showGameOver } from './gameOver.js';
 import { askConfirm, closeConfirm } from './confirm.js';
 import { h } from './dom.js';
 import { brand } from './lobbyKit.js';
-import { botDeck, deckChoice, roomRow, selectDeck, watchingText, type DeckSelection } from './lobbyModel.js';
+import { deckChoice, roomRow, selectDeck, watchingText, type DeckSelection } from './lobbyModel.js';
 import { createNetBanner } from './netBanner.js';
 import { holdHandAnimation } from './opponentHand.js';
 import type { Overrides } from './overrides.js';
@@ -68,7 +68,7 @@ export interface Lobby {
 /** How a room is entered. */
 const ALL_CURSORS = 'watch.allCursors';
 const AUTO_FOLLOW = 'watch.autoFollow';
-type Entry = { how: 'create'; mode: RoomSummary['mode']; roomName: string } | { how: 'join'; room: string; roomName: string } | { how: 'watch'; room: string; roomName: string; side?: number | null | undefined; bots?: boolean };
+type Entry = { how: 'create'; mode: RoomSummary['mode']; roomName: string } | { how: 'join'; room: string; roomName: string } | { how: 'watch'; room: string; roomName: string; side?: number | null | undefined };
 
 export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEditor, onStore, progression, desktop = isDesktopApp(), hosts, homeExtra }: LobbyServices): Lobby {
   /** The cards in use; a re-scan replaces them. Only from the home screen, so never under a room. */
@@ -171,7 +171,6 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
       },
       onJoin: (room, name) => void enter({ how: 'join', room: room.id, roomName: room.name }, name),
       onWatch: (room) => void enter({ how: 'watch', room: room.id, roomName: room.name }, ''),
-      onBotTest: () => void enter({ how: 'watch', room: '', roomName: 'the bot test', bots: true, side: 0 }, ''),
       onDeckEditor,
       onStore,
       ...(rescan ? { onRescan: () => openRescan(rescan, index, rescanned) } : {}),
@@ -443,9 +442,6 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     side = entry.how === 'watch' ? entry.side : undefined;
     followedTurn = '';
     playerName = name;
-    // The bots play the deck played here last, so that the cards on their table are real ones.
-    const last = entry.how === 'watch' && entry.bots ? preferences.getItem(DECK_KEY) : null;
-    const bots = entry.how === 'watch' && entry.bots ? botDeck(last ? await selectDeck(index, last).then((s) => deckChoice(s.summary, s.commanders), () => null) : null, index) : null;
     if (entry.how === 'watch') deck = null;
     else if (selection !== undefined) deck = selection;
     else if (deck === null) {
@@ -459,7 +455,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     }
     enteringText = entry.how === 'create' ? 'Creating your room…' : entry.how === 'watch' ? `Opening ${entry.roomName}…` : `Joining ${entry.roomName}…`;
     remembered = '';
-    const how = entry.how === 'create' ? { create: { mode: entry.mode, ...(entry.roomName ? { roomName: entry.roomName } : {}) } } : entry.how === 'watch' ? { spectate: true, ...(bots ? { bots } : {}) } : {};
+    const how = entry.how === 'create' ? { create: { mode: entry.mode, ...(entry.roomName ? { roomName: entry.roomName } : {}) } } : entry.how === 'watch' ? { spectate: true } : {};
     client = createRoomClient(
       connect(url, entry.how === 'create' ? '' : entry.room, name, { seats, ...how }),
       deck ? deckChoice(deck.summary, deck.commanders) : null,

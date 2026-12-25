@@ -188,22 +188,6 @@ describe('watching from a side', () => {
     expect(followed(ws)).toEqual([1]);
   });
 
-  it('opens the bot test table from the home screen', async () => {
-    socket().onopen?.();
-    socket().receive({ t: 'roomList', rooms: [], now: 0 });
-    root.button('Launch Spectator Bot Test').click();
-    await vi.advanceTimersByTimeAsync(0);
-    const ws = socket();
-    ws.onopen?.();
-    expect(ws.sent.at(-1)).toEqual({ t: 'join', room: '', name: '', spectate: true, bots: { cards: [], commanders: [], lands: [], spells: [] } });
-    ws.receive({ t: 'spectator', room: 'BOTS' });
-    ws.receive({ t: 'state', view: makeView({ seat: -1, players }) });
-    expect(all('pov-choice')).toHaveLength(3);
-    // Straight onto a player's side, so that there is a cursor to see.
-    expect(followed(ws)).toEqual([0]);
-    expect(sessions.get('proxytable:watch')).toContain('BOTS');
-  });
-
 
   it('turns a card preview upward when the cursor is low on the screen', async () => {
     vi.stubGlobal('innerHeight', 200);

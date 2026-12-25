@@ -52,7 +52,7 @@ export type ClientMsg =
    * refused when there is no such room, which is what a client of the room list wants.
    * spectate: watch the room without a seat (no name or seat key needed); never creates a room.
    */
-  | { t: 'join'; room: string; name: string; seatKey?: string; mode?: 'manual' | 'rules'; spectate?: boolean; create?: boolean; bots?: BotDeck }
+  | { t: 'join'; room: string; name: string; seatKey?: string; mode?: 'manual' | 'rules'; spectate?: boolean; create?: boolean }
   /**
    * Open a new room and take its first seat (the host's). The server makes up the room's id and
    * answers with `seat` (which carries it) and `state`. roomName: what the list calls the room;
@@ -313,18 +313,6 @@ export interface PovMsg {
   hand: CardView[];
   /** The hand in a rules game: the engine's object views (rulesProtocol.ts). */
   objects: { id: string }[];
-}
-
-/**
- * A join with `spectate` and `bots` watches the bot test table, made if it is not open: two
- * computer players who use these cards. `lands` and `spells` name the cards that are lands, and
- * instants or sorceries.
- */
-export interface BotDeck {
-  cards: CardRef[];
-  commanders: CardRef[];
-  lands: string[];
-  spells: string[];
 }
 
 /** The places on the table a pointer can be over (see Aim). */

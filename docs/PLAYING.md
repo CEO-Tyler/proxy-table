@@ -254,10 +254,6 @@ people are watching, whether it is **Waiting to start** or **In progress**, and 
      another player and you stay with them until the next turn.
 
    Reloading the page brings you back to the same room and side.
-
-   **Launch Spectator Bot Test**, at the top of the room list, opens a table where two computer
-   players play on and on, so you can try watching by yourself. It closes a couple of minutes after
-   the last watcher leaves.
 5. In the waiting room, pick your deck. Each player has a plate that shows **Deck chosen** or
    **Choosing a deck…**, whether they are connected, and their commander; the line beside
    **Start game** says whom it is waiting for. The top of the waiting room names the room and its host.

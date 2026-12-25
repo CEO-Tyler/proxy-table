@@ -59,8 +59,6 @@ export class Room {
   readonly createdAt: number;
   /** The name its host gave it; null: it is called after whoever is host now. */
   label: string | null = null;
-  /** Called when the room goes away (bots.ts stops its clock). */
-  onDispose: () => void = () => {};
   /** Called after every change to the room (the registry sets it): the room list may differ now. */
   onChange: () => void = () => {};
   /** Called when the lobby countdown has freed a seat (the registry sets it). */
@@ -183,7 +181,6 @@ export class Room {
 
   /** Stops the seat countdowns for good, for a room that is going away. */
   dispose(): void {
-    this.onDispose();
     this.grace.dispose();
     this.playmats.clear();
     this.rulesClock.clear();

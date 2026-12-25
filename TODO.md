@@ -39,11 +39,9 @@ Being fixed on `bugfix-reports`. Tick an item when its tests pass; remove it whe
 - [x] Watchers switch sides by a player's name, can follow the active turn, and come back to the same
   side after a reload.
 - [x] Players' pointers are shown to watchers, one or all of them.
-- [x] A test table with two computer players, from the main screen.
 - [ ] "Missing playmats" could not be reproduced: watchers saw both mats in every case tried. If it
   happens again, note who was watching, from what (browser or desktop app and its version), and
   whether **Hide other players' playmats** was ticked there.
-- [ ] The computer players only play free tables, not rules tables.
 
 ## Log and Syphon (asked for 25 December 2026)
 

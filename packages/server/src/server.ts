@@ -8,7 +8,6 @@ import { compareVersions, outdatedText, versionFromProtocols } from '@proxytable
 import { realTimers, type TimerId, type Timers } from './clock.js';
 import { Game } from './game.js';
 import { RulesRoom } from './game/rules/host.js';
-import { openBotTable, parseBotDeck } from './bots.js';
 import { parseAim } from './pov.js';
 import { PlaymatBudget, PlaymatSocket } from './playmats.js';
 import { SlidingWindowLimit, TokenBucket } from './rateLimit.js';
@@ -445,13 +444,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   function join(conn: Conn, m: Record<string, unknown>): void {
-    // "Watch the bot test": the room is made here if it is not open, then watched like any other.
-    if (m.spectate === true && m.bots !== undefined) {
-      const botDeck = parseBotDeck(m.bots);
-      if (!botDeck) return abuse(conn, 'Malformed message.');
-      const table = openBotTable(registry, botDeck, { rng, timers, now });
-      return table ? watch(conn, table.room.code) : reply(conn, 'The server has too many rooms open right now; try again later.');
-    }
     const code = normalizeRoomCode(m.room);
     if (code === null) return reply(conn, 'Room code must be 4 letters (A to Z).');
     if (m.spectate === true) return watch(conn, code);

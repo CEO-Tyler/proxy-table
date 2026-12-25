@@ -132,14 +132,6 @@ export class Game {
     return join(this.g, name, seatKey);
   }
 
-  /** Deals the same decks afresh, as if the game had not been started (the bot test table). */
-  restart(): void {
-    this.g.table.started = false;
-    this.g.table.turn = null;
-    this.g.undoSlot = null;
-    this.applyMessage(0, { t: 'start' });
-  }
-
   /** The seat stays reserved and its state kept; views show connected: false. */
   disconnect(seat: number): void {
     disconnect(this.g, seat);

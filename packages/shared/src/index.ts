@@ -27,7 +27,6 @@ export type {
   Aim,
   AimZone,
   CursorsMsg,
-  BotDeck,
   ResultPlayer,
   PublicZone,
   RoomSummary,
