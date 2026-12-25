@@ -221,7 +221,10 @@ describe('leaving the seat', () => {
       out.fake.setStatus(LOST);
       return out;
     }, true],
-    ['the game has started', () => leaving(view(true, true)), false],
+    // Told all the same, so that a game everyone has left is closed at once; the seat stays.
+    ['a free game has started', () => leaving(view(true, true)), true],
+    // In a rules game "leave" would concede.
+    ['a rules game has started', () => leaving({ ...view(true, true), settings: { ...view(true, true).settings, mode: 'rules' } }), false],
     ['there is no connection to say so on', () => leaving(view(true), false), false],
     ['it is not yet known whether the game has started', () => leaving(null), false],
   ])('keeps the key when %s, so the player can return', (_name, run, asked) => {

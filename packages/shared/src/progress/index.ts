@@ -6,3 +6,4 @@ export * from './profile.js';
 export * from './state.js';
 export * from './stats.js';
 export * from './deck.js';
+export * from './history.js';

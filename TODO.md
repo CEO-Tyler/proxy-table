@@ -26,6 +26,12 @@ Being fixed on `bugfix-reports`. Tick an item when its tests pass; remove it whe
 - [x] The card art on the right can be made bigger.
 - [x] Rules table: a Skip button on triggers.
 
+## Reported 24 December 2026, after 0.1.5
+
+- [x] A Match History of finished rules games, on the main screen.
+- [x] Everyone is taken back to the main menu after a decided game.
+- [x] Finished and abandoned rooms are closed and leave the list at once.
+
 ## From playtests (20 and 21 December 2026)
 
 Taken from the group's own notes. Priorities are theirs where they gave one. Causes marked "guess"

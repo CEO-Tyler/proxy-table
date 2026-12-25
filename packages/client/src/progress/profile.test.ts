@@ -16,7 +16,7 @@ function disk(text: string | null = null) {
   return { file, backing };
 }
 
-const result = (gameId: string): GameResultMsg => ({ t: 'gameResult', gameId, stats: noStats(), won: true, draw: false, players: 2, place: 1, deck: null });
+const result = (gameId: string): GameResultMsg => ({ t: 'gameResult', gameId, stats: noStats(), won: true, draw: false, players: 2, place: 1, deck: null, table: [], seconds: 0 });
 const cheap = ITEMS.find((i) => i.category === 'border' && i.rarity === 'common')!;
 
 beforeEach(() => resetLocal());
@@ -32,6 +32,33 @@ describe('the profile on this computer', () => {
     payGame(result('a'));
     await saved();
     expect(JSON.parse(file.text!)).toEqual(profile());
+  });
+
+  it('writes each paid game into the match history', async () => {
+    const { file, backing } = disk();
+    await openProfile(backing);
+    const table = [
+      { name: 'Ann', deck: 'Invented Leader', life: 12, won: true, you: true },
+      { name: 'Bo', deck: '', life: 0, won: false, you: false },
+    ];
+    const before = Date.now();
+    const receipt = payGame({ ...result('a'), table, seconds: 754, stats: { ...noStats(), damage: 9 } })!;
+    payGame({ ...result('a'), table, seconds: 754 });
+    payGame({ ...result('b'), won: false, place: 2 });
+    payGame({ ...result('c'), won: false, draw: true });
+    await saved();
+    const { matches } = profile();
+    expect(matches.map((m) => [m.id, m.outcome])).toEqual([['a', 'win'], ['b', 'loss'], ['c', 'draw']]);
+    expect(matches[0]).toMatchObject({ seconds: 754, table, players: 2, place: 1, xp: receipt.totalXp, rolls: receipt.rolls, score: receipt.score, stats: { damage: 9 } });
+    expect(matches[0]!.at).toBeGreaterThanOrEqual(before);
+    expect(JSON.parse(file.text!).matches).toEqual(matches);
+  });
+
+  it('pays and records a result from a server that sends no table or duration', async () => {
+    await openProfile(disk().backing);
+    const { table: _t, seconds: _s, ...old } = result('a');
+    expect(payGame(old as GameResultMsg)).not.toBeNull();
+    expect(profile().matches[0]).toMatchObject({ id: 'a', table: [], seconds: 0 });
   });
 
   it('pays a game once, also after a restart', async () => {

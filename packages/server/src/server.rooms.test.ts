@@ -110,14 +110,13 @@ describe('the room list', () => {
     expect((await eve.closed()).code).toBe(1000);
     await list.listed(() => room().spectators === 0, 'nobody watching');
 
-    // A started game stays listed while its players are away, so that they can come back to it.
+    // A game all its players are away from leaves the list at once, and is kept a short while.
     ann.ws.terminate();
     back.ws.terminate();
-    await list.listed(() => room().seats.every((s) => !s.connected), 'both away');
-    expect(room().started).toBe(true);
-    await eventually(() => server.stats().emptyRooms === 1, 'the room to be empty');
-    clock.advance(30 * MIN);
     await list.listed((rooms) => rooms.length === 0, 'the room gone from the list');
+    await eventually(() => server.stats().emptyRooms === 1, 'the room to be empty');
+    expect(server.roomCount()).toBe(1);
+    clock.advance(30_000);
     expect(server.roomCount()).toBe(0);
 
     // Nothing was sent that changed nothing: every list differs from the one before it.

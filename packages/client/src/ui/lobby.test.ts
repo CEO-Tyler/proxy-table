@@ -431,7 +431,7 @@ describe('in a room', () => {
     root.button('Leave').click();
     expect(ws.closed).toBe(false); // nothing happens before the answer
     asked().button('Leave').click();
-    expect(ws.sent.some((m) => m.t === 'leave')).toBe(false); // in a game the seat is not given up
+    expect(ws.sent.filter((m) => m.t === 'leave')).toHaveLength(1); // said so, though the seat stays
     const started: RoomSummary = { ...ROOM, name: "Ann's room", host: 'Ann', seats: [{ name: 'Ann', connected: false }, { name: 'Bea', connected: true }], started: true, turn: 3 };
     listRooms([started, { ...ROOM, id: 'ZXCV', started: true, turn: 1 }]);
     expect(visible(row('QWER'))).toContain('In progress, turn 3');

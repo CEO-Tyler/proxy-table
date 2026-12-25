@@ -2,7 +2,7 @@
 // desktop app in a file (desktop/profileFile.ts). Until openProfile() has run, which is so on the
 // testing screen and in demos, the screens show a separate test profile that is free to change.
 import {
-  PAID_GAMES_KEPT, applyAction, finishGame, freshProfile, normalizeProfile, setDeck,
+  HISTORY_KEPT, PAID_GAMES_KEPT, applyAction, finishGame, freshProfile, normalizeMatches, normalizeProfile, setDeck,
   type ActionResult, type DeckProfile, type Profile, type ProfileAction, type Receipt, type ServerMsg,
 } from '@proxytable/shared';
 import { getPref, onPref, setPref } from '../prefs.js';
@@ -146,6 +146,20 @@ export function payGame(result: GameResultMsg): Receipt | null {
     if (result.deck && !p.deck) setDeck(p, result.deck);
     const receipt = finishGame(p, result.stats, result);
     p.paidGames = [...p.paidGames, result.gameId].slice(-PAID_GAMES_KEPT);
+    p.matches = [...p.matches, ...normalizeMatches([{
+      id: result.gameId,
+      at: Date.now(),
+      seconds: result.seconds,
+      outcome: result.draw ? 'draw' : result.won ? 'win' : 'loss',
+      players: result.players,
+      place: result.place,
+      deck: p.deck?.name ?? '',
+      table: result.table,
+      score: receipt.score,
+      xp: receipt.totalXp,
+      rolls: receipt.rolls,
+      stats: result.stats,
+    }])].slice(-HISTORY_KEPT);
     return receipt;
   });
 }

@@ -7,7 +7,7 @@ import type { AnyServerMsg, RoomMode, RoomSummary } from '@proxytable/shared';
 import { RULES_LIMITS } from '@proxytable/shared';
 import { realTimers, type TimerId, type Timers } from './clock.js';
 import type { Game } from './game.js';
-import type { GameResult } from './game/rulesApi.js';
+import type { GameResult, ResultPlayer } from './game/rulesApi.js';
 import { LobbyGrace } from './lobbyGrace.js';
 import { RoomBacks } from './backs.js';
 import { PlaymatBudget, RoomPlaymats } from './playmats.js';
@@ -36,6 +36,10 @@ export class Room {
   private readonly awaySince = new Map<number, number>();
   private readonly rulesClock: RulesClock;
   idleTimer: TimerId | undefined;
+  /** Seats of a started game whose player left it on purpose and has not come back. */
+  private readonly left = new Set<number>();
+  /** When the game was first seen started, for how long it took. */
+  private startedAt: number | undefined;
   /** When the last connection left (set by RoomRegistry.release). */
   emptySince = 0;
 
@@ -51,8 +55,10 @@ export class Room {
   label: string | null = null;
   /** Called after every change to the room (the registry sets it): the room list may differ now. */
   onChange: () => void = () => {};
+  /** Called when the lobby countdown has freed a seat (the registry sets it). */
+  onSeatFreed: () => void = () => {};
   /** The last finished game, for seats that come back. Seats never move once a game has started. */
-  private result: GameResult | null = null;
+  private result: (GameResult & { seconds: number }) | null = null;
 
   constructor(
     readonly code: string,
@@ -73,7 +79,9 @@ export class Room {
     this.grace = new LobbyGrace(
       seatGraceMs,
       (seatKey) => {
-        if (this.free(game.seatOfKey(seatKey))) this.broadcast();
+        if (!this.free(game.seatOfKey(seatKey))) return;
+        this.broadcast();
+        this.onSeatFreed();
       },
       timers,
     );
@@ -86,6 +94,20 @@ export class Room {
   /** The game has been started. */
   get started(): boolean {
     return this.game.started;
+  }
+
+  /**
+   * Nothing to come back for, once nobody is connected: a lobby with no seat taken, a game every
+   * player left on purpose, or a game that is over.
+   */
+  get finished(): boolean {
+    if (this.game.over) return true;
+    return this.started ? this.left.size === this.seats : this.seats === 0;
+  }
+
+  /** The seat's player leaves a started game on purpose; taking the seat again undoes it. */
+  markLeft(seat: number): void {
+    this.left.add(seat);
   }
 
   /** Seats taken, connected or not. */
@@ -179,6 +201,7 @@ export class Room {
     const previous = this.peers.get(seat);
     this.peers.set(seat, peer);
     this.awaySince.delete(seat);
+    this.left.delete(seat);
     return previous;
   }
 
@@ -198,6 +221,7 @@ export class Room {
    */
   broadcast(skip?: Peer): void {
     this.grace.sync(this.game.seatStatus(), this.game.started);
+    if (this.game.started) this.startedAt ??= this.now();
     for (const [seat, peer] of this.peers) {
       if (peer === skip) continue;
       for (const msg of this.game.takeAllMessages(seat)) peer.send(msg);
@@ -214,7 +238,7 @@ export class Room {
     const result = this.game.takeResult();
     // A game needs two players to count for anyone.
     if (result && result.seats.length >= 2) {
-      this.result = result;
+      this.result = { ...result, seconds: Math.round((this.now() - (this.startedAt ?? this.now())) / 1000) };
       for (const [seat, peer] of this.peers) this.sendResult(seat, peer);
     }
   }
@@ -223,8 +247,10 @@ export class Room {
   sendResult(seat: number, peer: Peer): void {
     const own = this.result?.seats.find((s) => s.seat === seat);
     if (!own) return;
+    const { gameId, seconds } = this.result!;
+    const table: ResultPlayer[] = this.result!.table.map((p, i) => ({ ...p, you: i === seat }));
     const { stats, won, draw, players, place, deck } = own;
-    peer.send({ t: 'gameResult', gameId: this.result!.gameId, stats, won, draw, players, place, deck });
+    peer.send({ t: 'gameResult', gameId, table, seconds, stats, won, draw, players, place, deck });
   }
 
   /**
@@ -325,6 +351,9 @@ export class RoomRegistry {
     const room = new Room(code, this.opts.makeGame(mode), this.opts.seatGraceMs, this.opts.playmatBudget, this.timers, this.opts.now ?? Date.now);
     room.label = label;
     room.onChange = () => this.opts.onChange?.();
+    room.onSeatFreed = () => {
+      if (room.connected === 0 && room.finished) this.discard(room);
+    };
     this.rooms.set(code, room);
     return room;
   }
@@ -338,12 +367,12 @@ export class RoomRegistry {
   }
 
   /**
-   * The room list, oldest room first. A lobby everyone has left (no seat taken) is not listed: it
-   * has no host and nothing to join, and goes away by itself.
+   * The room list, oldest room first. Only a room with a seated player connected is in it (a watcher
+   * does not count), and never one whose game is over.
    */
   list(): RoomSummary[] {
     const out: RoomSummary[] = [];
-    for (const room of this.rooms.values()) if (room.seats > 0 || room.started) out.push(room.summary());
+    for (const room of this.rooms.values()) if (room.connected > 0 && !room.game.over) out.push(room.summary());
     return out;
   }
 
@@ -360,9 +389,13 @@ export class RoomRegistry {
     this.cancelIdle(room);
   }
 
-  /** A connection left. If nobody is connected any more, the room starts its countdown. */
+  /**
+   * A connection left. If nobody is connected any more, a finished room (Room.finished) is dropped
+   * now, and any other starts its countdown.
+   */
   release(room: Room): void {
     if (this.disposed || room.connected > 0) return;
+    if (room.finished) return this.discard(room);
     // Nobody is left to see the pictures; whoever comes back sends their own again.
     room.playmats.clear();
     this.cancelIdle(room);

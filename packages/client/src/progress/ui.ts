@@ -325,7 +325,7 @@ export function backupCard(): HTMLElement {
 /** The post-game tally, over everything until closed. */
 const ordinal = (place: number): string => `${place}${['th', 'st', 'nd', 'rd'][place % 100 > 10 && place % 100 < 14 ? 0 : place % 10] ?? 'th'}`;
 
-export function showReceipt(r: Receipt): void {
+export function showReceipt(r: Receipt, onClose: () => void = () => {}): void {
   const root = make('div', 'pg-over');
   const sheet = make('div', 'pg-receipt');
   const line = (label: string, value: string, className = ''): HTMLElement => {
@@ -352,7 +352,10 @@ export function showReceipt(r: Receipt): void {
     else sheet.append(line(`Level ${up.level}${up.draft ? ': pick 1 of 3 chests' : ''}`, '⬆', 'hot'));
   }
   if (r.levels.some((l) => l.draft || l.chest)) sheet.append(make('p', 'pg-dim', 'Your chests are waiting under XP & Challenges on the main screen.'));
-  sheet.append(button('st-btn primary', 'Continue', () => root.remove()));
+  sheet.append(button('st-btn primary', 'Continue', () => {
+    root.remove();
+    onClose();
+  }));
   root.append(sheet);
   document.body.append(root);
   celebrateAll(r.levels);

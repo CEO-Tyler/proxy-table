@@ -278,13 +278,15 @@ If something goes wrong:
   the game, wait a minute and try again.
 - Before the start, **Leave room** gives up your seat, and a seat whose player has been disconnected for
   60 seconds is freed. So if you dropped out before the start, just join again as usual (if the room
-  says it is full, wait a minute). After the start your seat is kept: press **Leave**, and the room in
-  the list has a **Rejoin** button for you.
+  says it is full, wait a minute). After the start your seat is kept while someone else is still in the game:
+  press **Leave**, and the room in the list has a **Rejoin** button for you.
 - If the player whose turn it is has disconnected, anyone can press **Pass turn** for them. The log says it
   was done for a disconnected player.
-- A started game that everyone has disconnected from is kept for 30 minutes. If only one player was ever
-  in it, it is kept for 5 minutes. If the host is full of rooms, a room nobody is in can be removed sooner.
-- A room that everyone has left before the start disappears from the list at once.
+- A room with no player connected disappears from the list at once. If everyone pressed **Leave**, it is
+  closed there and then. If the connections just dropped, it waits 30 seconds so that reloading the page
+  still gets you back.
+- A rules game that has been decided leaves the list at once. A bar at the top (**Back to the main
+  menu**) takes everyone home: at a press, when you close your rewards, or by itself after a minute.
 - To play another game, everyone leaves and someone creates a new room.
 
 ## Your profile: level, Pizza Rolls and chests
@@ -295,6 +297,8 @@ there. The main screen shows your level and Pizza Rolls, and you can use the Sto
 **Inventory** and your chests whether or not anybody is hosting.
 
 - **Only games played with rules count,** with at least two players.
+- **Match History** on the main screen lists those games: who played, with which commanders, final life,
+  how long it took and what you earned. A free table never ends by itself, so it is not listed.
 - **Stay until the game ends.** If you close the app or leave before it is over and do not come back,
   that game does not count for you.
 - **Back it up now and then:** **XP & Challenges** > **Back up my profile**. If your computer dies, or
@@ -711,7 +715,7 @@ whole number, except `HOST`; a wrong number stops the program with a message.
 | `PORT` | Port to listen on | 8787 |
 | `HOST` | The one network address to listen on; `127.0.0.1` means this computer only | every address |
 | `MAX_ROOMS` | Rooms open at once. When full, a room nobody is connected to is removed to make space | 500 |
-| `ROOM_TTL_MS` | How long a started game with nobody connected is kept, in milliseconds. A game that only ever had one player is kept 5 minutes, or this long if that is shorter | 1800000 (30 minutes) |
+| `ROOM_TTL_MS` | How long a started game whose connections all dropped waits for someone to come back, in milliseconds. It is not listed meanwhile | 30000 (30 seconds) |
 | `MAX_SOCKETS_PER_ADDRESS` | Connections at once from one address | 20 |
 | `MAX_ROOM_CREATES_PER_MINUTE` | New rooms one address may make per minute | 10 |
 

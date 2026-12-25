@@ -10,6 +10,7 @@ import { startCosmetics } from './store/apply.js';
 import { openStore } from './store/store.js';
 import { openInventory } from './store/inventory.js';
 import { openHub } from './progress/hub.js';
+import { openHistory } from './progress/history.js';
 import { hasStoreKey, itemEntry } from '@proxytable/shared';
 import { browserBacking, onProfile, openProfile, payGame, profile, profileState, useDeck, type ProfileBacking } from './progress/profile.js';
 import { button, make, showReceipt, xpBar } from './progress/ui.js';
@@ -81,9 +82,9 @@ function progression(openShop: () => void, openDeckEditor: () => void) {
   return {
     storeLocked: () => !hasStoreKey(profile()),
     deck: useDeck,
-    paid(result: Parameters<typeof payGame>[0]): void {
+    paid(result: Parameters<typeof payGame>[0], done: () => void): void {
       const receipt = payGame(result);
-      if (receipt) showReceipt(receipt);
+      if (receipt) showReceipt(receipt, done);
     },
     onChange: (fn: () => void) => void onProfile(fn),
     card(): HTMLElement {
@@ -112,6 +113,11 @@ function progression(openShop: () => void, openDeckEditor: () => void) {
           const layer = make('div', 'store-layer');
           document.body.append(layer);
           openHub(layer, () => layer.remove());
+        }),
+        button('ptl-btn', 'Match History', () => {
+          const layer = make('div', 'store-layer');
+          document.body.append(layer);
+          openHistory(layer, () => layer.remove());
         }),
         note,
       );

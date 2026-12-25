@@ -25,13 +25,20 @@ export interface ServerOptions {
   host?: string;
   /** Turn away clients older than this version, and clients that name none. Default: every client is let in. */
   minClientVersion?: string;
-  /** How long a started game with every seat disconnected survives. Default 30 minutes. */
+  /**
+   * How long a started game with every seat disconnected survives, so that a reload or a network blip
+   * can rejoin it. Default 30 seconds. (One every player left, or that is over, goes at once.)
+   */
   roomTtlMs?: number;
-  /** How long a lobby that never started survives once empty (capped at roomTtlMs). Default 2 minutes. */
+  /**
+   * How long a lobby that never started survives once empty (capped at roomTtlMs). Default 2 minutes,
+   * so 30 seconds unless roomTtlMs is raised.
+   */
   unstartedRoomTtlMs?: number;
   /**
    * How long a started game with only one seat survives once empty (capped at roomTtlMs), so that
-   * rooms opened and abandoned alone do not pile up. Default 5 minutes.
+   * rooms opened and abandoned alone do not pile up. Default 5 minutes, so 30 seconds unless roomTtlMs
+   * is raised.
    */
   soloRoomTtlMs?: number;
   /** How long a disconnected seat is held before the game starts. Default 60 s. */
@@ -217,7 +224,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const maxStrikes = opts.maxStrikes ?? 20;
   const strikeForgiveMs = opts.strikeForgiveMs ?? 10_000;
   const now = opts.now ?? Date.now;
-  const roomTtlMs = opts.roomTtlMs ?? 30 * 60_000;
+  const roomTtlMs = opts.roomTtlMs ?? 30_000;
   const joinTimeoutMs = opts.joinTimeoutMs ?? 10_000;
   const maxSocketsPerAddress = opts.maxSocketsPerAddress ?? 20;
   const perSecond = opts.rateLimit?.perSecond ?? 30;
@@ -326,13 +333,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   /**
-   * In a lobby the seat is freed and the socket is done with. In a manual game the seat is kept;
-   * in a rules game the player concedes (CR 104.3a) and the socket is done with, the seat kept.
+   * In a lobby the seat is freed. In a started game the seat is kept, and in a rules game the player
+   * concedes (CR 104.3a). Either way the socket is done with, and a room nobody is left in may go now.
    */
   function leave(conn: Conn, room: Room): void {
     const seat = room.seatOf(conn);
     if (!room.vacate(conn)) {
-      if (!room.game.leaveForGood(seat)) return;
+      room.game.leaveForGood(seat);
+      // Conceding may have ended the game: the leaver is told before its socket goes.
+      room.broadcast();
+      room.markLeft(seat);
       room.detach(seat, conn);
       room.game.disconnect(seat);
     }

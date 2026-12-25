@@ -438,6 +438,10 @@ export class RulesRoom implements RulesHost {
     return profileOf(deck.commanders.map((c) => c.name).join(' & ') || 'Your deck', named, { byName: { get: (n) => cards.get(nameKey(n)) } });
   }
 
+  over(): boolean {
+    return this.game?.state.stage === 'over';
+  }
+
   takeResult(): GameResult | null {
     const game = this.game;
     if (!game || game.result !== 'waiting') return null;
@@ -446,6 +450,12 @@ export class RulesRoom implements RulesHost {
     const over = view.result!;
     return {
       gameId: game.id,
+      table: this.g.seats.map((info, seat) => ({
+        name: info.name,
+        deck: player(this.g, seat).deck?.commanders.map((c) => c.name).join(' & ') ?? '',
+        life: view.players[seat]!.life,
+        won: over.winners.includes(seat),
+      })),
       seats: game.counts.map((count, seat) => ({
         seat,
         stats: finalStats(count, seat, view.turn.number),
