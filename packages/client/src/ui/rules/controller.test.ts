@@ -216,3 +216,14 @@ describe('asking why a card cannot be played', () => {
     expect(f.sent).toHaveLength(2);
   });
 });
+
+describe('a step chosen by hand', () => {
+  it('names the big button "Move to Next Step" for the player it waits for', () => {
+    const held = seatView();
+    held.turn.held = held.viewer as number;
+    expect(fakeRules(held).controller.primaryAction()?.label).toBe('Move to Next Step');
+    const theirs = seatView();
+    theirs.turn.held = (theirs.viewer as number) + 1;
+    expect(fakeRules(theirs).controller.primaryAction()?.label).toBe('Pass');
+  });
+});

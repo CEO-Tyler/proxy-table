@@ -591,6 +591,9 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
   log says only what each player did.
 - **Syphon** is the group's own keyword: whenever the creature deals combat damage, it gets a +1/+1
   counter and each creature it damaged gets a -1/-1 counter.
+- **A step you choose by hand stays put.** Your skip settings do not pass it: the game waits until you
+  press **Move to Next Step**. Going back to before combat
+  lets your creatures attack again; damage already dealt stays.
 - The log folds the steps of each turn under a heading ("Turn 5 · Ann"). Tick **Every step** above the
   log to see every step, every land tapped and every card that left the game.
 - If the game refuses something (for example a second land dragged onto the battlefield in one turn), a

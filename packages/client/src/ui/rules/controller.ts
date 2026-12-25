@@ -340,7 +340,9 @@ export class RulesController {
       return { action: { t: 'answer', prompt: prompt.id, answer }, label: primaryLabel(this.names, prompt, answer, answer !== prompt.default) };
     }
     const pass = view.myActions.find((h) => h.action.t === 'pass');
-    return pass ? { action: pass.action, label: 'Pass' } : null;
+    // A step chosen by hand waits for this: with something on the stack, a pass only resolves it.
+    const moves = view.turn.held === this.seat && view.stack.length === 0;
+    return pass ? { action: pass.action, label: moves ? 'Move to Next Step' : 'Pass' } : null;
   }
 
   /**
