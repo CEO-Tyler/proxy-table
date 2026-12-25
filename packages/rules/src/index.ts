@@ -86,3 +86,4 @@ export { COMPILER_VERSION, compileCard, compileCards, compileText, learnKeywords
 export type { CompileOptions, KeywordBook } from './text/compile.js';
 export { explainAbilities, explainAbility } from './text/explain.js';
 export * from './overrides.js';
+export { whyNot } from './casting.js';

@@ -15,6 +15,29 @@ export interface MatchStats {
   spells: number;
   lands: number;
   turns: number;
+  /** Damage dealt to this player. */
+  damageTaken: number;
+  /** Damage dealt to this player's permanents. */
+  soaked: number;
+  /** Of the damage dealt: in combat. The rest of `damage` came from spells and abilities. */
+  combatDamage: number;
+  biggestHit: number;
+  lifeGained: number;
+  lifeLost: number;
+  /** Creatures of other players that died or were exiled, whoever did it. */
+  foesDestroyed: number;
+  foesExiled: number;
+  /** This player's creatures that died. */
+  creaturesLost: number;
+  attacks: number;
+  blocks: number;
+  activations: number;
+  tokens: number;
+  /** Counters this player put on things. */
+  counters: number;
+  ownTurns: number;
+  /** This player's longest turn, in seconds. */
+  longestTurn: number;
   creature: number;
   instant: number;
   sorcery: number;
@@ -28,6 +51,8 @@ export interface MatchStats {
 
 export const noStats = (): MatchStats => ({
   draws: 0, hits: 0, damage: 0, exiled: 0, graveyard: 0, recurred: 0, spells: 0, lands: 0, turns: 0,
+  damageTaken: 0, soaked: 0, combatDamage: 0, biggestHit: 0, lifeGained: 0, lifeLost: 0, foesDestroyed: 0, foesExiled: 0,
+  creaturesLost: 0, attacks: 0, blocks: 0, activations: 0, tokens: 0, counters: 0, ownTurns: 0, longestTurn: 0,
   creature: 0, instant: 0, sorcery: 0, artifact: 0, enchantment: 0, planeswalker: 0,
   mana: { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 }, played: {},
 });
@@ -47,12 +72,14 @@ const WEIGHTS = [
 ] as const;
 
 export interface Factor {
+  /** The statistic it was counted from. */
+  key: (typeof WEIGHTS)[number]['key'];
   label: string;
   count: number;
   points: number;
 }
 
-export const factorsOf = (s: MatchStats): Factor[] => WEIGHTS.map((w) => ({ label: w.label, count: s[w.key], points: Math.floor(s[w.key] * w.per) }));
+export const factorsOf = (s: MatchStats): Factor[] => WEIGHTS.map((w) => ({ key: w.key, label: w.label, count: s[w.key], points: Math.floor(s[w.key] * w.per) }));
 
 export const scoreOf = (s: MatchStats): number => factorsOf(s).reduce((n, f) => n + f.points, 0);
 

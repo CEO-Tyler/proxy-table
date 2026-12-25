@@ -13,7 +13,10 @@ import { openHub } from './progress/hub.js';
 import { openHistory } from './progress/history.js';
 import { hasStoreKey, itemEntry } from '@proxytable/shared';
 import { browserBacking, onProfile, openProfile, payGame, profile, profileState, useDeck, type ProfileBacking } from './progress/profile.js';
-import { button, make, showReceipt, xpBar } from './progress/ui.js';
+import { button, make, xpBar } from './progress/ui.js';
+import { mvpCard } from './progress/mvpCard.js';
+import { showScoreboard } from './progress/scoreboard.js';
+import { backOf } from './ui/cardBacks.js';
 import { loadFromFolder } from './ui/folderScreen.js';
 import { enterLobby } from './ui/lobby.js';
 import { Overrides } from './ui/overrides.js';
@@ -82,9 +85,10 @@ function progression(openShop: () => void, openDeckEditor: () => void) {
   return {
     storeLocked: () => !hasStoreKey(profile()),
     deck: useDeck,
-    paid(result: Parameters<typeof payGame>[0], done: () => void): void {
+    paid(result: Parameters<typeof payGame>[0], done: () => void, index: CardIndex): void {
       const receipt = payGame(result);
-      if (receipt) showReceipt(receipt, done);
+      const { stats, mvp, seconds, table } = result;
+      if (receipt) showScoreboard(receipt, done, { stats, mvp, seconds, table, card: mvpCard(index), backs: table.map((_, seat) => backOf(seat)) });
     },
     onChange: (fn: () => void) => void onProfile(fn),
     card(): HTMLElement {

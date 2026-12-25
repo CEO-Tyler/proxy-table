@@ -67,6 +67,8 @@ export const KEYWORDS: KeywordsModule['KEYWORDS'] = {
   ascend: info('ascend', 'Ascend', '702.131', 4),
   // A special action from the hand and two abilities that work in exile (suspend.ts).
   suspend: info('suspend', 'Suspend', '702.62', 4, 'cost'),
+  // The group's own: no rule of the Comprehensive Rules to cite.
+  syphon: info('syphon', 'Syphon', 'custom', 4),
 };
 
 const squash = (text: string): string => text.toLowerCase().replace(/[^a-z]/g, '');

@@ -121,8 +121,11 @@ export function viewTax(view: SeatView | null): Map<string, number> | null {
   return out;
 }
 
-export function soundFor(e: GameEvent): 'destroyed' | 'exiled' | 'instant' | 'sorcery' | null {
-  const b = e.e as { k: string; from?: string; to?: string; lki?: { types?: string[] } | null };
+export function soundFor(e: GameEvent): 'destroyed' | 'exiled' | 'instant' | 'sorcery' | 'combat' | 'phase' | null {
+  const b = e.e as { k: string; from?: string; to?: string; step?: string; combat?: boolean; n?: number; lki?: { types?: string[] } | null };
+  if (b.k === 'damage') return b.combat && (b.n ?? 0) > 0 ? 'combat' : null;
+  // The steps a player would call a new phase; the turn's own sound covers its beginning.
+  if (b.k === 'step') return b.step === 'beginCombat' || b.step === 'main2' || b.step === 'end' ? 'phase' : null;
   if (b.k !== 'zone') return null;
   if (b.from === 'battlefield' && b.to === 'graveyard') return 'destroyed';
   if (b.from === 'battlefield' && b.to === 'exile') return 'exiled';
@@ -216,6 +219,20 @@ export class RulesController {
 
   private changed(): void {
     for (const cb of [...this.listeners]) cb();
+  }
+
+  private readonly whys = new Map<string, { asked: number; reasons: string[] }>();
+
+  /**
+   * Why the card cannot be played, as last answered; empty when it can or nothing is known yet.
+   * Asks the server once per card and state of the table.
+   */
+  why(obj: string): string[] {
+    const view = this.view;
+    if (!view || this.spectator) return [];
+    const known = this.whys.get(obj);
+    if (known?.asked !== view.v && this.link.send({ t: 'rulesWhy', obj })) this.whys.set(obj, { asked: view.v, reasons: known?.reasons ?? [] });
+    return this.whys.get(obj)?.reasons ?? [];
   }
 
   get view(): SeatView | null {
@@ -326,7 +343,9 @@ export class RulesController {
       return { action: { t: 'answer', prompt: prompt.id, answer }, label: primaryLabel(this.names, prompt, answer, answer !== prompt.default) };
     }
     const pass = view.myActions.find((h) => h.action.t === 'pass');
-    return pass ? { action: pass.action, label: 'Pass' } : null;
+    // A step chosen by hand waits for this: with something on the stack, a pass only resolves it.
+    const moves = view.turn.held === this.seat && view.stack.length === 0;
+    return pass ? { action: pass.action, label: moves ? 'Move to Next Step' : 'Pass' } : null;
   }
 
   /**
@@ -496,6 +515,12 @@ export class RulesController {
           this.refusal = { reason: m.reason, fix: null, stale: true, anchor };
           this.draftOf = null;
         } else this.refusal = { reason: m.reason, fix: m.fix ?? null, stale: false, anchor };
+        this.changed();
+        break;
+      }
+      case 'rulesWhy': {
+        const asked = this.whys.get(m.obj)?.asked ?? m.v;
+        this.whys.set(m.obj, { asked, reasons: m.reasons });
         this.changed();
         break;
       }

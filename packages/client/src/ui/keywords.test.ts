@@ -93,3 +93,12 @@ describe('art wider than the side panel', () => {
     expect(loadPrefs().side).toBe(424);
   });
 });
+
+describe('syphon, the group\'s own keyword', () => {
+  const rules = 'Whenever this creature deals combat damage, put a +1/+1 counter on it. For each creature dealt combat damage by this creature this way, put a -1/-1 counter on that creature.';
+
+  it('is in the compendium with its rules in full, and is found on a card', () => {
+    expect(searchKeywords('syphon')[0]).toMatchObject({ name: 'Syphon', text: rules });
+    expect(keywordsIn('Flying, syphon').map((k) => k.name)).toEqual(['Flying', 'Syphon']);
+  });
+});

@@ -13,8 +13,6 @@ export interface Pov {
   name: string;
   /** They let watchers see their hand. */
   shared: boolean;
-  /** The card they point at. */
-  pointing: string | null;
 }
 
 export interface Ui {
@@ -28,6 +26,10 @@ export interface Ui {
   readonly rules?: RulesController | undefined;
   /** Watching from a player's side. */
   readonly pov?: Pov | undefined;
+  /** Watching the room without a seat: nothing on the table can be worked. */
+  readonly spectating?: boolean | undefined;
+  /** A watcher looks from this player's side (a click on their name). */
+  readonly pickSeat?: ((seat: number) => void) | undefined;
   send(msg: ClientMsg): void;
   /** A card element for this card in this place, reused across renders. */
   card(slot: Slot, card: CardView, zone: Zone, opts?: { small?: boolean }): HTMLElement;

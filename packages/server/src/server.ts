@@ -8,6 +8,7 @@ import { compareVersions, outdatedText, versionFromProtocols } from '@proxytable
 import { realTimers, type TimerId, type Timers } from './clock.js';
 import { Game } from './game.js';
 import { RulesRoom } from './game/rules/host.js';
+import { parseAim } from './pov.js';
 import { PlaymatBudget, PlaymatSocket } from './playmats.js';
 import { SlidingWindowLimit, TokenBucket } from './rateLimit.js';
 import { Room, RoomRegistry, type Peer } from './rooms.js';
@@ -119,6 +120,7 @@ const CLIENT_TYPES: Record<AnyClientMsg['t'], true> = {
   create: true,
   share: true,
   point: true,
+  ding: true,
   pov: true,
   rooms: true,
   deck: true,
@@ -153,6 +155,7 @@ const CLIENT_TYPES: Record<AnyClientMsg['t'], true> = {
   rulesOverrides: true,
   rules: true,
   rulesActFor: true,
+  rulesWhy: true,
 };
 
 function secureRandom(): number {
@@ -326,7 +329,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         return room.pov.follow(conn, seat as number | null);
       }
       // Sent by a player's page before it knew it was watching: nothing to do with them here.
-      return type === 'back' || type === 'share' || type === 'point' ? undefined : reply(conn, 'Spectators can only watch.');
+      return type === 'back' || type === 'share' || type === 'point' || type === 'ding' ? undefined : reply(conn, 'Spectators can only watch.');
     }
     if (type === 'leave') return leave(conn, room);
     if (type === 'pov') return; // only a watcher follows a player
@@ -335,9 +338,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return typeof on === 'boolean' ? room.pov.share(room.seatOf(conn), on) : abuse(conn, 'Malformed message.');
     }
     if (type === 'point') {
-      const { iid } = msg as { iid?: unknown };
-      return iid === null || (typeof iid === 'string' && iid.length <= 64) ? room.pov.point(room.seatOf(conn), iid) : abuse(conn, 'Malformed message.');
+      const aim = parseAim((msg as { aim?: unknown }).aim);
+      return aim === undefined ? abuse(conn, 'Malformed message.') : room.pov.point(room.seatOf(conn), aim);
     }
+    if (type === 'ding') return room.ding(room.seatOf(conn), (msg as { seat?: unknown }).seat as number);
     if (type === 'back') return room.backs.receive(room.seatOf(conn), conn, msg as Record<string, unknown>);
     if (type === 'playmat') {
       const refused = room.playmats.receive(room.seatOf(conn), conn, msg as Record<string, unknown>);

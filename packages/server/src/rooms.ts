@@ -23,7 +23,11 @@ export interface Peer {
   close?(): void;
 }
 
+/** How long a player waits between two rings of the bell. */
+export const DING_COOLDOWN_MS = 5_000;
+
 export class Room {
+  private readonly rungAt = new Map<number, number>();
   /** seat -> its live connection. A seat with no entry is disconnected. */
   private readonly peers = new Map<number, Peer>();
   /**
@@ -250,14 +254,24 @@ export class Room {
     }
   }
 
+  /** One player rings another's bell: everyone connected hears of it, at most once per wait per player. */
+  ding(from: number, to: number): void {
+    if (from === to || !Number.isInteger(to) || to < 0 || to >= this.game.seatStatus().length) return;
+    const now = this.now();
+    if (now - (this.rungAt.get(from) ?? -Infinity) < DING_COOLDOWN_MS) return;
+    this.rungAt.set(from, now);
+    const msg: AnyServerMsg = { t: 'cue', cue: 'ding', from, to };
+    for (const peer of [...this.peers.values(), ...this.spectators]) peer.send(msg);
+  }
+
   /** Tells the seat's connection what that seat, and no other, did in the finished game. */
   sendResult(seat: number, peer: Peer): void {
     const own = this.result?.seats.find((s) => s.seat === seat);
     if (!own) return;
     const { gameId, seconds } = this.result!;
     const table: ResultPlayer[] = this.result!.table.map((p, i) => ({ ...p, you: i === seat }));
-    const { stats, won, draw, players, place, deck } = own;
-    peer.send({ t: 'gameResult', gameId, table, seconds, stats, won, draw, players, place, deck });
+    const { stats, mvp, won, draw, players, place, deck } = own;
+    peer.send({ t: 'gameResult', gameId, table, seconds, stats, mvp, won, draw, players, place, deck });
   }
 
   /**

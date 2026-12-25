@@ -123,7 +123,7 @@ describe('going back from combat', () => {
     expect(t.life(1)).toBe(34);
   });
 
-  it('after the combat is over: back to the first main phase, and nothing of the turn is undone or repeated', () => {
+  it('after the combat is over: back to the first main phase, and the attack can be made again, but nothing else is undone or repeated', () => {
     const saga = written('Test Chronicle', 'Enchantment \u{2014} Saga', '{1}', 'I, II, III, IV \u{2014} You gain 1 life.');
     const t = table({ battlefield: [[ogre, saga], [bear]] });
     const lore = (): number => t.sc.find('Test Chronicle').counters.lore ?? 0;
@@ -135,7 +135,7 @@ describe('going back from combat', () => {
     expect(t.sc.state.turn).toMatchObject({ step: 'main1', priority: 0 });
     expect(lore()).toBe(before);
     expect(lines(t, events)).toContain('This turn has had its first main phase begin: Sagas get no second lore counter.');
-    expect(tapped(t, 'Test Ogre')).toBe(true);
+    expect(tapped(t, 'Test Ogre')).toBe(false);
     expect(t.life(1)).toBe(36);
     // Back to the draw step draws nothing; forward from the upkeep of a later turn it would.
     expect(lines(t, goTo(t, 'draw'))).toContain('No card is drawn again: this turn has had its draw.');

@@ -16,7 +16,9 @@ import { adaptView, deckRefs, tokenEntries, withEngineCards } from './rules/adap
 import { RulesController } from './rules/controller.js';
 import { noteSend } from '../net/serverBus.js';
 import { browserStrings, createSeatStore, type SavedSession } from '../net/seatStore.js';
-import { povBar } from './povBar.js';
+import { getPref, setPref } from '../prefs.js';
+import type { Ghost } from './ghosts.js';
+import { createSpectatorPanel } from './spectatorPanel.js';
 import { showGameOver } from './gameOver.js';
 import { askConfirm, closeConfirm } from './confirm.js';
 import { h } from './dom.js';
@@ -27,7 +29,7 @@ import { holdHandAnimation } from './opponentHand.js';
 import type { Overrides } from './overrides.js';
 import { openRescan } from './rescanDialog.js';
 import { createRoomList, type RoomListScreen } from './roomList.js';
-import { disposeTable, renderTable, tableNotice } from './table.js';
+import { disposeTable, renderTable, showGhosts, tableNotice } from './table.js';
 import { createWaitingRoom, type WaitingRoom } from './waitingRoom.js';
 
 const NAME_KEY = 'proxytable:name';
@@ -47,7 +49,7 @@ export interface LobbyServices {
   /** Reads the card folder again; the home screen shows "Re-scan cards" only when this is given. */
   rescan?: Rescan;
   /** Progression, when the app has it: the store's lock, the XP card, the deck in use and where a finished game is paid. */
-  progression?: { storeLocked(): boolean; card(): HTMLElement; deck(deck: DeckProfile): void; paid(result: GameResultMsg, done: () => void): void; onChange(fn: () => void): void };
+  progression?: { storeLocked(): boolean; card(): HTMLElement; deck(deck: DeckProfile): void; paid(result: GameResultMsg, done: () => void, index: CardIndex): void; onChange(fn: () => void): void };
   /** Whether this is the desktop app, which must ask where the game server is. Default: found out from the page. */
   desktop?: boolean;
   /** The desktop app: the group's game servers, in the order to try them (each as an address a player could type). */
@@ -64,7 +66,9 @@ export interface Lobby {
 }
 
 /** How a room is entered. */
-type Entry = { how: 'create'; mode: RoomSummary['mode']; roomName: string } | { how: 'join'; room: string; roomName: string } | { how: 'watch'; room: string; roomName: string };
+const ALL_CURSORS = 'watch.allCursors';
+const AUTO_FOLLOW = 'watch.autoFollow';
+type Entry = { how: 'create'; mode: RoomSummary['mode']; roomName: string } | { how: 'join'; room: string; roomName: string } | { how: 'watch'; room: string; roomName: string; side?: number | null | undefined };
 
 export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEditor, onStore, progression, desktop = isDesktopApp(), hosts, homeExtra }: LobbyServices): Lobby {
   /** The cards in use; a re-scan replaces them. Only from the home screen, so never under a room. */
@@ -268,6 +272,38 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
 
   /** A watcher's chosen side; undefined: the default (the whole free table, the first seat of a rules game). */
   let side: number | null | undefined;
+  /** The turn auto-follow last moved for: a side picked by hand holds until the next one. */
+  let followedTurn = '';
+  /** The seat watched from as last drawn, for pointers that move between draws. */
+  let watchedSeat: number | null = null;
+
+  const spectatorPanel = createSpectatorPanel({
+    choose: (seat) => choose(seat),
+    allCursors: (on) => {
+      setPref(ALL_CURSORS, on);
+      render();
+    },
+    autoFollow: (on) => {
+      setPref(AUTO_FOLLOW, on);
+      followedTurn = '';
+      render();
+    },
+  });
+  const choose = (seat: number | null): void => {
+    side = seat;
+    render();
+  };
+
+  /** The pointers to draw: the followed player's, or everyone's when asked. */
+  function ghosts(): Ghost[] {
+    if (!client?.spectator) return [];
+    const all = getPref(ALL_CURSORS, false);
+    const players = client.view?.players ?? [];
+    return client.cursors
+      .filter((c) => (all || c.seat === watchedSeat) && players[c.seat])
+      .map((c) => ({ seat: c.seat, name: players[c.seat]!.name, aim: c.aim, preview: c.seat === watchedSeat }));
+  }
+
   /** The rules view with the followed player's hand in it: what the watcher's card lookups read. */
   let watched: RulesController['view'] | null = null;
 
@@ -331,10 +367,20 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
       let seat: number | null = null;
       if (client.spectator) {
         const rulesRoom = view.settings.mode === 'rules';
+        const turn = rulesRoom ? rulesView && { number: rulesView.turn.number, active: rulesView.turn.active } : view.turn && { number: view.turn.number, active: view.turn.activeSeat };
+        if (getPref(AUTO_FOLLOW, false) && turn) {
+          const key = `${turn.number}:${turn.active}`;
+          if (key !== followedTurn) {
+            followedTurn = key;
+            side = turn.active;
+          }
+        }
         seat = side === undefined ? (rulesRoom ? 0 : null) : side;
         if (seat !== null && seat >= view.players.length) seat = null;
         client.follow(seat);
+        if (room !== '') seats.saveWatch({ room, ...(side === undefined ? {} : { side }) });
       }
+      watchedSeat = seat;
       const pov = seat !== null && client.pov?.seat === seat ? client.pov : null;
       watched = null;
       if (view.settings.mode === 'rules' && rulesView) {
@@ -351,12 +397,9 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
       if (freeWatcher && seat !== null) shown = { ...view, seat, hand: pov?.hand ?? [] };
       // With a side chosen the free table is drawn like anyone's own, so not as a "watching" table.
       const watchingFree = freeWatcher && seat === null;
-      const choose = (next: number | null): void => {
-        side = next;
-        render();
-      };
       const name = info?.name ?? 'Room';
       const watchers = info && info.spectators > 0 ? ` · ${watchingText(info.spectators)}` : '';
+      if (client.spectator) spectatorPanel.update({ names: view.players.map((p) => p.name), chosen: seat, whole: !rules, allCursors: getPref(ALL_CURSORS, false), autoFollow: getPref(AUTO_FOLLOW, false) });
       renderTable(shown, {
         index: rules && rulesIndex ? rulesIndex : index,
         overrides,
@@ -368,8 +411,8 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
             : void (client ? client.send(m) : noteSend(false)),
         title: (client.spectator ? `Watching ${name}` : name) + watchers,
         ...(watchingFree ? { watching: true } : {}),
-        ...(client.spectator ? { povBar: povBar(view.players.map((p) => p.name), seat, !rules, choose) } : {}),
-        ...(seat === null ? {} : { pov: { name: view.players[seat]!.name, shared: pov?.shared === true, pointing: pov?.pointing ?? null } }),
+        ...(client.spectator ? { spectating: true, onPickSeat: choose, ghosts: ghosts(), povBar: spectatorPanel.element } : {}),
+        ...(seat === null ? {} : { pov: { name: view.players[seat]!.name, shared: pov?.shared === true } }),
         ...(rules ? { rules } : {}),
         onLeave: () => {
           const why = client?.spectator
@@ -396,7 +439,8 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     if (url === null) return showHome('There is no game server to play on yet.');
     closeHome();
     drop();
-    side = undefined;
+    side = entry.how === 'watch' ? entry.side : undefined;
+    followedTurn = '';
     playerName = name;
     if (entry.how === 'watch') deck = null;
     else if (selection !== undefined) deck = selection;
@@ -421,10 +465,11 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
         // Closing the rewards screen is the end of the game, unless the verdict has been taken back since.
         progression?.paid(result, () => {
           if (client === at && at?.rules.view?.result) leave();
-        });
+        }, index);
       } },
     );
     client.onChange(render);
+    client.onCursors(() => atTable && showGhosts(ghosts(), root));
     noteDeck();
     client.onError((text) => (atTable ? tableNotice(text, root) : waiting?.showError(text)));
     showWaitingRoom(enteringText);
@@ -447,6 +492,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     client = null;
     remembered = '';
     seats.clearSession();
+    seats.clearWatch();
   }
 
   /** Leave room, from the waiting room or the table: back to the room list. */
@@ -468,9 +514,13 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
   });
 
   const session = seats.session();
+  const watch = seats.watching();
   if (session && seats.seatKey(session.room) !== undefined) {
     linked = null;
     void rejoin(session);
+  } else if (watch) {
+    linked = null;
+    void enter({ how: 'watch', room: watch.room, roomName: 'the game', side: watch.side }, '');
   } else showHome();
 
   return {

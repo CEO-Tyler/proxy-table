@@ -34,9 +34,18 @@ export function hoverZoomPref(): HoverZoomPref {
 
 /** Face-up cards, and face-down ones of the viewer's own. Never another player's hidden card. */
 export function canMagnify(card: Element): boolean {
-  if (card.classList.contains('mine')) return true;
+  // A name in the log: the log says only what everyone may read.
+  if (card.classList.contains('mine') || card.classList.contains('log-card')) return true;
   const art = card.childNodes[0] as Element | undefined;
   return !card.classList.contains('facedown') && !art?.classList.contains('card-back');
+}
+
+/**
+ * Whether a scroll takes the card out from beside its enlarged copy. A name in the log is left: the
+ * log scrolls a little by itself as old lines leave, and a name scrolled away sends a pointerout.
+ */
+export function hidesOnScroll(current: Element, scrolled: Node): boolean {
+  return !current.classList.contains('log-card') && scrolled.contains(current);
 }
 
 export interface Box {
@@ -148,7 +157,7 @@ registerTableFeature(({ root }, ui) => {
   root.addEventListener('pointerover', (e: PointerEvent) => {
     if (e.pointerType === 'touch' || e.buttons !== 0) return;
     dragging = false; // a drag whose card was redrawn elsewhere never sends dragend
-    const card = (e.target as Element).closest<HTMLElement>('.card');
+    const card = (e.target as Element).closest<HTMLElement>('.card, .log-card');
     if (card === current) return;
     hide();
     current = card;
@@ -169,11 +178,11 @@ registerTableFeature(({ root }, ui) => {
     true,
   );
   for (const type of ['dragend', 'drop']) root.addEventListener(type, () => (dragging = false), true);
-  // Scrolling moves the card out from beside its copy. (The log scrolling by itself does not.)
+  // Scrolling moves the card out from beside its copy.
   root.addEventListener(
     'scroll',
     (e: Event) => {
-      if (current && (e.target as Node).contains(current)) hide();
+      if (current && hidesOnScroll(current, e.target as Node)) hide();
     },
     true,
   );

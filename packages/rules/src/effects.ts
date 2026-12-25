@@ -22,7 +22,7 @@ import { pushTask, takeAnswers } from './agenda.js';
 import { effectSteps, isPermanentSpell } from './casting.js';
 import { chars } from './characteristics.js';
 import { clone } from './clone.js';
-import { emit } from './events.js';
+import { emit, eventsSince } from './events.js';
 import type { StepIR } from './ir.js';
 import type { CardLibrary } from './library.js';
 import { givePriority } from './priority.js';
@@ -110,8 +110,12 @@ export function runEffects(state: GameState, lib: CardLibrary, t: TaskOf<'resolv
     const next = memo.q[1];
     const watched = next !== undefined && next.op === 'if' && next.cond.c === 'couldNot';
     if (watched && typeof memo.pre !== 'number') memo.pre = fingerprint(state, obj.id);
+    const before = state.eventSeq;
     let out = exec(run, step, answers);
     answers = null;
+    // Whatever this instruction did, this spell or ability's card did it.
+    const source = st.kind === 'spell' ? obj.id : st.source;
+    if (source !== null) for (const ev of eventsSince(state, before)) ev.source ??= source;
     if (out === 'asked') return;
     if (watched) {
       // An instruction that became others (a choice, a part by hand) is not judged here: the controller says.

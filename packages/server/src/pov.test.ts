@@ -1,10 +1,12 @@
 // Watching from a player's side: their hand only with their permission, and only to the watcher who
 // follows them; and the card they point at, never one the watcher may not see.
 import { describe, expect, it } from 'vitest';
-import type { AnyServerMsg } from '@proxytable/shared';
-import { act, namedDeck, registry, sit, spectate } from './testkit.js';
+import type { Aim, AnyServerMsg } from '@proxytable/shared';
+import { act, drop, namedDeck, registry, sit, spectate } from './testkit.js';
 
 type Pov = Extract<AnyServerMsg, { t: 'pov' }>;
+
+const aimOf = (p: ReturnType<typeof spectate>, seat: number): Aim | undefined => p.of('cursors').at(-1)?.cursors.find((c) => c.seat === seat)?.aim;
 
 function table() {
   const room = registry().reg.create('ABCD')!;
@@ -54,20 +56,47 @@ describe('following a player', () => {
     expect(last()!.seat).toBe(1);
   });
 
-  it('passes on what the player points at, but never a card the watcher may not see', () => {
-    const { room, ann, watcher, last } = table();
+  it('passes on where a player aims, but never names a card the watcher may not see', () => {
+    const { room, ann, watcher } = table();
     room.pov.follow(watcher, 0);
     const inHand = ann.view().hand[0]!.iid;
-    room.pov.point(0, inHand);
-    expect(last()!.pointing).toBeNull();
+    const hand = { seat: 0, zone: 'hand', iid: inHand, index: 0, x: 0.5, y: 0.5 } as const;
+    room.pov.point(0, hand);
+    expect(aimOf(watcher, 0)).toEqual({ seat: 0, zone: 'hand', index: 0, x: 0.5, y: 0.5 });
     const commander = ann.view().players[0]!.zones.command[0]!.iid;
-    room.pov.point(0, commander);
-    expect(last()!.pointing).toBe(commander);
+    room.pov.point(0, { seat: 0, zone: 'command', iid: commander, x: 0.1, y: 0.2 });
+    expect(aimOf(watcher, 0)!.iid).toBe(commander);
     room.pov.share(0, true);
-    room.pov.point(0, inHand);
-    expect(last()!.pointing).toBe(inHand);
-    room.pov.point(0, 'nonsense');
-    expect(last()!.pointing).toBeNull();
+    room.pov.point(0, hand);
+    expect(aimOf(watcher, 0)!.iid).toBe(inHand);
+    room.pov.point(0, { seat: 0, zone: 'battlefield', iid: 'nonsense', x: 0, y: 0 });
+    expect(aimOf(watcher, 0)!.iid).toBeUndefined();
+    room.pov.point(0, null);
+    expect(aimOf(watcher, 0)).toBeUndefined();
+  });
+
+  it('sends every cursor to every watcher, a shared hand named only to those who follow it', () => {
+    const { room, ann, bob, watcher } = table();
+    const whole = spectate(room);
+    room.pov.follow(watcher, 0);
+    room.pov.share(0, true);
+    const inHand = ann.view().hand[0]!.iid;
+    room.pov.point(0, { seat: 0, zone: 'hand', iid: inHand, index: 0, x: 0.5, y: 0.5 });
+    room.pov.point(1, { seat: 0, zone: 'battlefield', x: 0.25, y: 0.75 });
+    expect(aimOf(watcher, 0)!.iid).toBe(inHand);
+    expect(aimOf(watcher, 1)).toEqual({ seat: 0, zone: 'battlefield', x: 0.25, y: 0.75 });
+    expect(aimOf(whole, 0)).toEqual({ seat: 0, zone: 'hand', index: 0, x: 0.5, y: 0.5 });
+    expect(JSON.stringify(whole.got)).not.toContain(inHand);
+    expect(ann.of('cursors')).toEqual([]);
+    expect(bob.of('cursors')).toEqual([]);
+  });
+
+  it('drops the cursor of a player who loses their connection', () => {
+    const { room, ann, watcher } = table();
+    room.pov.point(0, { seat: 0, zone: 'battlefield', x: 0, y: 0 });
+    expect(aimOf(watcher, 0)).toBeDefined();
+    drop(room, ann);
+    expect(aimOf(watcher, 0)).toBeUndefined();
   });
 
   it('does not let a newcomer on the seat inherit the permission', () => {

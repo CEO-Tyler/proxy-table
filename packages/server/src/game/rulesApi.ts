@@ -1,7 +1,7 @@
 // What the room's Game asks of a rules-engine host (game/rules/host.ts). Kept apart from the host so
 // that game.ts, which the browser demo also runs, never imports the engine: a rules room gets its
 // host from the factory the server passes in (GameOptions.rulesHost).
-import type { AnyServerMsg, DeckProfile, MatchStats, RulesServerMsg } from '@proxytable/shared';
+import type { AnyServerMsg, DeckProfile, MatchStats, Mvp, RulesServerMsg } from '@proxytable/shared';
 import type { GameState } from './state.js';
 
 /** Who the engine waits for, for the away and turn timers (rulesClock.ts). */
@@ -27,7 +27,7 @@ export interface GameResult {
   gameId: string;
   /** Everyone at the table in seat order, public things only; the room marks each reader's own row. */
   table: Omit<ResultPlayer, 'you'>[];
-  seats: { seat: number; stats: MatchStats; won: boolean; draw: boolean; players: number; place: number; deck: DeckProfile | null }[];
+  seats: { seat: number; stats: MatchStats; mvp: Mvp | null; won: boolean; draw: boolean; players: number; place: number; deck: DeckProfile | null }[];
 }
 
 /**
@@ -49,6 +49,8 @@ export interface RulesHost {
   act(seat: number, m: Record<string, unknown>): void;
   /** `undo` in a rules room. */
   undo(seat: number): void;
+  /** `rulesWhy`: the reasons a card of the sender's cannot be played, to the sender alone. */
+  why(seat: number, m: Record<string, unknown>): void;
   /** `rulesActFor`: the default for a disconnected seat, now. */
   actFor(seat: number, m: Record<string, unknown>): void;
   /** The seat's player leaves for good: they concede. False when there was nothing to concede. */

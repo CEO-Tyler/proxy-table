@@ -162,7 +162,8 @@ export function fuzzyKeyword(text: string): string | null {
   if (t.length < 6 || !/^[a-z ]+$/.test(t)) return null;
   let best: string | null = null;
   for (const name of KEYWORD_NAMES) {
-    if (name.length < 6) continue;
+    // "Siphon" is a word of its own, so it is not taken for a misspelling of the group's Syphon.
+    if (name.length < 6 || name === 'syphon') continue;
     const d = distance(t, name);
     if (d > 0 && d <= (name.length >= 10 ? 2 : 1) && best === null) best = name;
   }

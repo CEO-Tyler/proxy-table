@@ -17,6 +17,8 @@ export interface GameEvent {
   /** Gates the log and cues. Triggers see every event whatever its visibility. */
   vis: Visibility;
   e: EventBody;
+  /** The card that made it happen (the source of a resolving effect or of damage); the log names it. */
+  source?: ObjId;
 }
 
 export type EventBody =
@@ -123,6 +125,8 @@ export type EventBody =
   | { k: 'requirement'; obj: ObjId; what: 'attack' | 'block' }
   /** An attacking creature became blocked by an effect, with no creature blocking it (CR 509.1h). */
   | { k: 'becameBlocked'; obj: ObjId }
+  /** A seat tapped creatures to crew a Vehicle (CR 702.122a). */
+  | { k: 'crew'; seat: Seat; obj: ObjId; crew: ObjId[] }
   /** A manual correction (docs section 5.4); always public. */
   | { k: 'fix'; seat: Seat; op: FixOp };
 

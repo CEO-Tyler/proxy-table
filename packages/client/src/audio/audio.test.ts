@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryStore } from '../data/kvStore.js';
-import { RECIPES } from './defaults.js';
+import { renderDefault } from './defaults.js';
 import { AudioManager } from './engine.js';
 import { MAX_FILE_BYTES, SoundLibrary } from './library.js';
 import { pickIndex, Throttle } from './policy.js';
@@ -39,9 +39,26 @@ describe('Throttle', () => {
 });
 
 describe('sounds', () => {
-  it('has a different built-in cue for every slot', () => {
-    expect(new Set(SLOTS.map((s) => JSON.stringify(RECIPES[s.id]))).size).toBe(SLOTS.length);
-  });
+  it('has an audible, clean, short built-in sound of its own for every slot', () => {
+    const seen = new Set<string>();
+    for (const { id } of SLOTS) {
+      const { left, right, rate } = renderDefault(id);
+      expect(left.length, id).toBeGreaterThan(rate * 0.1);
+      expect(left.length, id).toBeLessThanOrEqual(rate * 6);
+      let peak = 0;
+      let energy = 0;
+      for (let i = 0; i < left.length; i++) {
+        const v = Math.max(Math.abs(left[i]!), Math.abs(right[i]!));
+        if (!Number.isFinite(v)) throw new Error(`${id}: bad sample at ${i}`);
+        peak = Math.max(peak, v);
+        energy += left[i]! ** 2;
+      }
+      expect(peak, id).toBeGreaterThan(0.3);
+      expect(peak, id).toBeLessThanOrEqual(1);
+      seen.add(`${left.length}:${energy}`);
+    }
+    expect(seen.size).toBe(SLOTS.length);
+  }, 30_000);
 
   it('does nothing, without throwing, where there is no Web Audio', () => {
     const manager = new AudioManager(new SoundLibrary(() => createMemoryStore()));

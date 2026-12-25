@@ -22,7 +22,7 @@ import { randomModes } from './random.js';
 import type { AbilityIR, AbilityOf, Comparison, Confidence, KeywordId, ObjectFilter, StepIR, TargetReq } from './ir.js';
 import { minConfidence } from './ir.js';
 import type { CardLibrary } from './library.js';
-import { faceOf, getDef, isModalDfc } from './library.js';
+import { faceOf, getDef, isModalDfc, manaValueOf } from './library.js';
 import { manaSources } from './mana.js';
 import { activateForbidden, castForbidden, landDropsFromEffects, playLandForbidden, targetForbidden } from './playerRules.js';
 import { givePriority } from './priority.js';
@@ -1071,4 +1071,61 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
     }
   }
   return hints;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Why not (the players' checklist)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Every reason the card cannot be played now, not just the first one found: whose priority and
+ * timing, then what is in force against it, then mana and targets (CR 601.2). Empty for a card that
+ * can be played. Asked for one card at a time: working it out for every card in every view is slow.
+ */
+export function whyNot(state: GameState, lib: CardLibrary, seat: Seat, id: ObjId): string[] {
+  const card = findObject(state, id);
+  // Only ever about a card in the seat's own hand, or its own commander: anything else would tell what it may not see.
+  if (!card || card.kind !== 'card' || card.owner !== seat || (card.zone !== 'hand' && card.zone !== 'command') || state.stage !== 'playing') return [];
+  if (playableActions(state, lib, seat).some((h) => h.obj === id && (h.action.t === 'cast' || h.action.t === 'playLand'))) return [];
+  const info = faceInfo(state, lib, card, 'front');
+  if (info === null) return [];
+  if (info.types.length === 0) return [noCardType(info.name)];
+  const reasons: string[] = [];
+  const add = (reason: string | null): void => {
+    if (reason !== null && !reasons.includes(reason)) reasons.push(reason);
+  };
+  const busy = priorityProblem(state, seat);
+  add(busy);
+  if (info.types.includes('land')) {
+    add(busy === null ? playLandProblem(state, lib, seat, id, 'front') : sorcerySpeedProblem(state, seat, 'play a land'));
+    return reasons;
+  }
+  const { d, abilities } = faceChars(state, lib, card, 'front', info);
+  if (busy === null) add(castProblem(state, lib, seat, id, 'front'));
+  else {
+    add(castForbidden(state, lib, seat, d, card.zone));
+    add(castOnlyProblem(state, lib, seat, card, info.name, abilities));
+    const quick = info.types.includes('instant') || info.keywords.includes('flash') || flashPermitted(state, lib, seat, d);
+    if (!quick) add(sorcerySpeedProblem(state, seat, 'cast ' + info.name));
+  }
+  const def = cardOf(state, card);
+  const tax = def && card.zone === 'command' ? commanderTax(state, def.key) : 0;
+  const ways = waysOf(state, lib, seat, card, 'front', info);
+  const costsOf = ways.map(({ way }) => {
+    const base = wayCost(way, info.manaCost);
+    const mana = costs.changedMana(state, lib, seat, chars(state, lib, id), tax > 0 ? [...(base.mana ?? []), { kind: 'generic', n: tax }] : [...(base.mana ?? [])], way?.less ?? []);
+    return { mana, parts: base.parts };
+  });
+  const [first] = costsOf;
+  if (first && !costsOf.some((cost) => costs.canPay(state, lib, seat, cost, id))) {
+    const total = manaValueOf(first.mana);
+    // The same amount of any mana at all: if that could be paid, only the colours are missing.
+    if (costs.canPay(state, lib, seat, { mana: [{ kind: 'generic', n: total }], parts: first.parts }, id)) {
+      add('Wrong colours: you can make enough mana, but not the colours it needs.');
+    } else add('Not enough mana: it costs ' + total + ' and you cannot make that much now.');
+    if (tax > 0) add('That includes ' + tax + ' commander tax.');
+  }
+  const asSpell: GameObject = { ...card, controller: seat, stack: makeStackData({ kind: 'spell', text: info.text, confidence: info.confidence, castFrom: card.zone }) };
+  if (!targetsThere(state, lib, seat, asSpell)) add('There is nothing legal for it to target.');
+  return reasons;
 }

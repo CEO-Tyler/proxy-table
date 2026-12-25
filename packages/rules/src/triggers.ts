@@ -868,12 +868,22 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
           }
           // "This ability triggers only once each turn": remembered on the source like a once-a-turn activation.
           if (limited) limited.usedAbilities.push(index);
+          // "For each creature dealt combat damage this way": one more instruction for each, on the one ability.
+          const struck: Record<string, Binding> = {};
+          let effect = ir.effect;
+          if (when.eachVictim) {
+            const hit = [...new Set(events.flatMap((x) => (x.e.k === 'damage' && x.e.src === c.d.id && x.e.combat && 'obj' in x.e.to ? [x.e.to.obj] : [])))]
+              .filter((id) => { const d = find(id); return d !== null && hasType(d, 'creature'); });
+            const counter = when.eachVictim.counter;
+            hit.forEach((id, i) => { struck['struck' + i] = { obj: id }; });
+            effect = { ...ir.effect, steps: [...ir.effect.steps, ...hit.map((_, i) => ({ op: 'counters' as const, kind: counter, n: 1, on: { t: 'bound' as const, name: 'struck' + i } }))] };
+          }
           const times = limited || when.oneOrMore || when.last || when.nth !== undefined ? 1 : Math.min(fact.times, left);
           if (several) noteTriggered(state, c.d.id, index, several, fact.player, times);
           for (let i = 0; i < times; i++) {
             add({
               controller: ctx.controller, source: c.d.id, sourceLki: clone(c.d), abilityIndex: index,
-              ability: wholeByHand ? { ...clone(ir), effect: { steps: [{ op: 'manual', text: ir.span.text }] } } : clone(ir),
+              ability: wholeByHand ? { ...clone(ir), effect: { steps: [{ op: 'manual', text: ir.span.text }] } } : clone({ ...ir, effect }),
               delayed: null, builtin: null, event: e.seq, confidence: wholeByHand ? 'none' : confidence, text: ir.span.text,
               // "that creature" after "blocks a creature" / "becomes blocked by a creature" is the other one.
               bindings: {
@@ -882,6 +892,7 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
                 ...castBindings(when.opposing && fact.opposing ? { ...fact, bindings: { ...fact.bindings, it: { obj: fact.opposing.id } } } : fact, ir),
                 // The player the intervening "if" spoke of, not the one whose step it is.
                 ...thatPlayer,
+                ...struck,
               },
             });
           }

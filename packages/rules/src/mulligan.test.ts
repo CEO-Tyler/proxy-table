@@ -178,3 +178,11 @@ describe('cardsToBottom (CR 103.5, 103.5c)', () => {
     expect(sc.state.players[0]!.kept).toBe(true);
   });
 });
+
+describe('a room that gives free mulligans', () => {
+  it.each<[number, number, number]>([[0, 1, 1], [2, 1, 0], [2, 2, 0], [2, 3, 1]])('%i free, %i taken: %i', (freeMulligans, taken, expected) => {
+    const sc = scenario({ settings: { freeFirstMulligan: true, freeMulligans } });
+    sc.state.players[0]!.mulligans = taken;
+    expect(mulligan.cardsToBottom(sc.state, 0)).toBe(expected);
+  });
+});

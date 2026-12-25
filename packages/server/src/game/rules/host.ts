@@ -18,7 +18,7 @@ import {
   seedFrom,
   setupEvents,
   validateOverrides,
-  viewFor,
+  viewFor, whyNot,
   waitingOn,
   type Action,
   type ApplyResult,
@@ -31,7 +31,7 @@ import {
   type Seat,
   type SeatView,
 } from '@proxytable/rules';
-import { countEvents, countView, finalStats, newCount, placeOf, type Count } from '../../profiles/counter.js';
+import { countEvents, countView, finalStats, mvpOf, newCount, placeOf, type Count } from '../../profiles/counter.js';
 import * as v from '../../validate.js';
 import { libraryOf } from '../lobby.js';
 import type { GameResult, RulesHost, RulesWaiting } from '../rulesApi.js';
@@ -82,7 +82,11 @@ export class RulesRoom implements RulesHost {
   private views = new Map<number, ViewMsg>();
   private viewsOf: EngineState | null = null;
 
-  constructor(private readonly g: GameState) {}
+  constructor(
+    private readonly g: GameState,
+    /** The clock, for how long turns took. */
+    private readonly now: () => number = Date.now,
+  ) {}
 
   // ---- lobby -----------------------------------------------------------------------------------
 
@@ -219,7 +223,7 @@ export class RulesRoom implements RulesHost {
     const s = g.chosen;
     let state: EngineState;
     try {
-      state = newGame(lib, { decks, settings: { startingLife: s.startingLife, skipFirstDraw: s.skipFirstDraw ?? g.seats.length <= 2 }, startingPlayer: null }, seed);
+      state = newGame(lib, { decks, settings: { startingLife: s.startingLife, skipFirstDraw: s.skipFirstDraw ?? g.seats.length <= 2, ...(s.freeMulligans !== undefined ? { freeMulligans: s.freeMulligans } : {}) }, startingPlayer: null }, seed);
     } catch {
       throw new Refused('The rules engine could not set up this game.');
     }
@@ -266,6 +270,12 @@ export class RulesRoom implements RulesHost {
     const msg: RulesServerMsg = { t: 'rulesUndone', seat, v: game.state.v };
     this.g.seats.forEach((_, i) => send(this.g, i, msg));
     this.spectatorOut.push(msg);
+  }
+
+  why(seat: number, m: Record<string, unknown>): void {
+    const game = this.game;
+    if (!game || typeof m.obj !== 'string') return;
+    send(this.g, seat, { t: 'rulesWhy', obj: m.obj, reasons: whyNot(game.state, game.lib, seat, m.obj), v: game.state.v });
   }
 
   actFor(seat: number, m: Record<string, unknown>): void {
@@ -342,8 +352,8 @@ export class RulesRoom implements RulesHost {
       if (events.length > 0 || lines.length > 0) send(this.g, seat, { t: 'rulesEvents', events, lines });
       const count = game.counts[seat];
       if (count) {
-        countEvents(count, seat, events, byHand);
-        countView(count, this.viewMsg(seat).view);
+        countEvents(count, seat, events, byHand, this.now());
+        countView(count, this.viewMsg(seat).view, seat);
       }
     });
     if (game.result === 'no' && viewFor(game.state, game.lib, null).result) game.result = 'waiting';
@@ -468,7 +478,8 @@ export class RulesRoom implements RulesHost {
       })),
       seats: game.counts.map((count, seat) => ({
         seat,
-        stats: finalStats(count, seat, view.turn.number),
+        stats: finalStats(count, seat, view.turn.number, this.now()),
+        mvp: mvpOf(count, seat, view.turn.number),
         won: over.winners.includes(seat),
         draw: over.draw,
         players: game.counts.length,

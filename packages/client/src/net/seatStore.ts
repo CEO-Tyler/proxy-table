@@ -18,7 +18,16 @@ export interface SavedSession {
   commanders: CardRef[];
 }
 
+/** A room this tab is watching, and the side it watches from (left out: the default; null: the whole table). */
+export interface SavedWatch {
+  room: string;
+  side?: number | null;
+}
+
 export interface SeatStore {
+  watching(): SavedWatch | null;
+  saveWatch(watch: SavedWatch): void;
+  clearWatch(): void;
   seatKey(room: string): string | undefined;
   setSeatKey(room: string, seatKey: string): void;
   /** The seat was given up. */
@@ -105,6 +114,21 @@ function parseSession(text: string | null): SavedSession | null {
   };
 }
 
+const WATCH_KEY = 'proxytable:watch';
+
+function parseWatch(text: string | null): SavedWatch | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text ?? 'null');
+  } catch {
+    return null;
+  }
+  if (typeof value !== 'object' || value === null) return null;
+  const { room, side } = value as Record<string, unknown>;
+  if (typeof room !== 'string' || !/^[A-Z]{4}$/.test(room)) return null;
+  return side === null || (typeof side === 'number' && Number.isInteger(side) && side >= 0) ? { room, side } : { room };
+}
+
 export function createSeatStore(storage: StringStore = browserStrings('sessionStorage')): SeatStore {
   const store = safely(storage);
   return {
@@ -114,5 +138,8 @@ export function createSeatStore(storage: StringStore = browserStrings('sessionSt
     session: () => parseSession(store.getItem(SESSION_KEY)),
     saveSession: (session) => store.setItem(SESSION_KEY, JSON.stringify(session)),
     clearSession: () => store.removeItem(SESSION_KEY),
+    watching: () => parseWatch(store.getItem(WATCH_KEY)),
+    saveWatch: (watch) => store.setItem(WATCH_KEY, JSON.stringify(watch)),
+    clearWatch: () => store.removeItem(WATCH_KEY),
   };
 }

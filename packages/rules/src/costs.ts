@@ -371,6 +371,8 @@ export const payCost: CostsModule['payCost'] = (state, lib, seat, cost, source, 
   const moves = [] as ReturnType<typeof makeMoveRequest>[];
   for (const { part, objs } of parts.objects) {
     if (part.k === 'tapOther') {
+      // Only crew asks for a total power (CR 702.122a); its own line says who tapped for what.
+      if (part.totalPower !== undefined && source !== null) emit(state, 'public', { k: 'crew', seat, obj: source, crew: [...objs] });
       for (const id of objs) { getObject(state, id).status.tapped = true; emit(state, 'public', { k: 'tap', obj: id }); paid.tapped.push(id); }
       continue;
     }

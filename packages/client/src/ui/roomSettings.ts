@@ -59,6 +59,11 @@ export function createRoomSettings(onChange: (change: Partial<GameSettings>) => 
     input.addEventListener('change', () => onChange({ [key]: input.checked }));
     return { key, input, row: h('label.check', null, input, label) };
   });
+  // -1 is the usual rule, which the server keeps by forgetting the choice.
+  const mulligans = h('select.free-mulligans');
+  setChildren(mulligans, [-1, 0, 1, 2, 3].map((n) => h('option', { value: String(n) }, n === -1 ? 'usual rule' : n === 0 ? 'none' : String(n))));
+  mulligans.addEventListener('change', () => onChange({ freeMulligans: Number(mulligans.value) }));
+  const mulliganRow = h('label.life-row', { title: 'A free mulligan puts no card on the bottom. The usual rule: none at a free table; with the rules, the first one for three or more players.' }, h('span', null, 'Free mulligans'), mulligans);
   const absent = secondsSelect(ABSENT, 'never', (n) => onChange({ absentSeconds: n }));
   const turnTimer = secondsSelect(TURN_TIMER, 'off', (n) => onChange({ turnTimerSeconds: n }));
   const rulesRows = [
@@ -77,6 +82,7 @@ export function createRoomSettings(onChange: (change: Partial<GameSettings>) => 
     null,
     heading('Game settings', 'anyone here can change these until the start'),
     h('div.ptl-set-group', null, h('h4', null, 'Life'), h('label.life-row', null, h('span', null, 'Starting life'), life)),
+    h('div.ptl-set-group', null, h('h4', null, 'Opening hand'), mulliganRow),
     h('div.ptl-set-group', null, h('h4', null, 'Each turn'), ...boxes.map((box) => box.row)),
     timers,
   );
@@ -89,6 +95,8 @@ export function createRoomSettings(onChange: (change: Partial<GameSettings>) => 
       // Written only when different, so an update from someone else leaves an open list alone.
       if (life.value !== String(settings.startingLife)) life.value = String(settings.startingLife);
       life.disabled = !enabled;
+      mulligans.value = String(settings.freeMulligans ?? -1);
+      mulligans.disabled = !enabled;
       // A rules room untaps and draws by the rules; it has timers for away and slow players instead.
       const rules = settings.mode === 'rules';
       for (const { key, input, row } of boxes) {
