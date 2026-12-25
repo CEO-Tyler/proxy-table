@@ -53,4 +53,12 @@ describe('a deck of his own', () => {
     expect(b === null || names(b).every((n) => !n.includes('Bolt'))).toBe(true);
     expect(brew(library.slice(0, 20), { dice: dice(3) })).toBeNull();
   });
+
+  it('leaves out cards that were never printed on paper', () => {
+    const digital = library.map((c) => (c.name.includes('Soldier 1') || c.name.includes('Chief 2') ? { ...c, printings: [{ set: 'YTST', num: '1' }] } : c)) as Card[];
+    for (let seed = 1; seed <= 6; seed++) {
+      const b = brew(digital, { dice: dice(seed) })!;
+      expect([b.commander.name, ...names(b)].filter((n) => n.includes('Soldier 1') || n.includes('Chief 2'))).toEqual([]);
+    }
+  });
 });

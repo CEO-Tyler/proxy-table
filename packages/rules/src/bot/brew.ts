@@ -43,7 +43,7 @@ const BANNED = new Set([
   'Tinker', 'Tolarian Academy', "Trade Secrets", 'Upheaval', "Yawgmoth's Bargain", 'Armageddon', 'Ravages of War', 'Jokulhaups', 'Obliterate', 'Decree of Annihilation', 'Stasis', 'Winter Orb', 'Static Orb',
 ]);
 /** Joke sets, and the printings of digital-only cards. */
-const JOKES = /^(?:UGL|UNH|UST|UND|UNF|SUNF|CMB\d|MB2|HHO|H17|HTR\d*|PUST|PCEL|UNK)$/i;
+const JOKES = /^(?:UGL|UNH|UST|UND|UNF|SUNF|CMB\d|MB2|HHO|H17|HTR\d*|PUST|PCEL|O?UNK|PUNK|PUNH|ULST|PMOA|PVAN|PSDG|PAST|PH\d\d|PHTR|HBG|Y[A-Z0-9]{3})$/i;
 const ODD = /\b(?:Conspiracy|Plane|Phenomenon|Scheme|Vanguard|Dungeon|Stickers|Attraction|Contraption|Token|Emblem|Hero|Card|Battle)\b/;
 
 const THEMES: readonly [name: string, wants: RegExp, gives: RegExp][] = [
