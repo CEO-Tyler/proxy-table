@@ -311,15 +311,31 @@ If something goes wrong:
 ## Playing against the computer (J.A.R.V.I.S.)
 
 Nobody online, and a deck to try? Press **Play against J.A.R.V.I.S.** on the first screen. That opens
-a **Rules table** with him in the second seat. Pick your deck and press **Start game**: he plays a
-copy of it, unless you choose another for him.
+a **Rules table** with him in the second seat. He brings his own deck. Pick yours and press **Start
+game**.
+
+**Only two or three of you tonight?** Open a **Rules table** as usual, let your friends join, and press
+**Play against J.A.R.V.I.S.** in the waiting room before the start. He takes the empty seat.
 
 In the waiting room the host has a **Computer player** box:
 
-- **Choose another deck** gives him any deck in your list. **Copy my deck** goes back to yours.
+- **His deck.** Most often he builds a new one from your card library, and now and then he plays a
+  preconstructed deck. The box says which, and who leads it. **Another of his own** makes him pick
+  again. **Copy my deck** gives him yours, and **Choose another deck** any deck in your list.
+  If your deck folder has files whose names start with `J.A.R.V.I.S. plays ` (for example
+  `J.A.R.V.I.S. plays Goblins.cod`), he often picks one of those.
+- **His playmat** is a built-in one. To give him others, make a folder called `playmats` beside `decks`
+  in your card folder and put pictures there whose names start with `J.A.R.V.I.S. ` (for example
+  `J.A.R.V.I.S. city.png`). He takes one of them each time he sits down. Everyone at the table sees it.
 - **Plays:** **Gentle** misses things and takes his time; **Steady** plays as well as he can.
 - **Makes remarks:** untick it if you would rather he kept quiet.
-- **Add another** seats one more, to test a deck in a pod. **Remove** frees the seat.
+- **Watchers see his hand:** off unless the host ticks it. Then anyone who presses **Watch** on the room
+  sits behind him: they see the table from his side, with the cards in his hand. It never shows them
+  anyone else's hand. His plate says **Open hand**, so the whole table knows. Leave it off when it
+  matters: a player could watch in a second window.
+- **Add another computer player** seats one of his colleagues as well (Veronica,
+  E.D.I.T.H. or F.R.I.D.A.Y.), to test a deck in a pod. They play as he does, and each can have her own
+  decks and mats: `Veronica plays Faeries.cod`, `Veronica roses.png`. **Remove** frees the seat.
 
 Friends can still join a free seat before the start, or watch.
 
