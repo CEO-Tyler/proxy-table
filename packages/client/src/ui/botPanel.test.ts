@@ -1,0 +1,118 @@
+// The host's controls for the computer player: seating it, the deck it is given, its level and its
+// remarks, and the button on the home screen.
+import { DEFAULT_SETTINGS, type BotInfo, type BotMsg, type PlayerView } from '@proxytable/shared';
+import { describe, expect, it } from 'vitest';
+import { asFake, type FakeElement } from '../testing/fakeDom.js';
+import { deckIndex, makeView, playerSummary, settle, SOLDIERS, useFakeDom } from '../testing/tableKit.js';
+import { BOT_NAME, createBotPanel } from './botPanel.js';
+import { selectDeck, type DeckSelection } from './lobbyModel.js';
+import { createRoomList } from './roomList.js';
+
+useFakeDom();
+
+const byClass = (root: FakeElement, name: string): FakeElement => root.find(name, (el) => el.className.split(' ').includes(name));
+
+const index = deckIndex(async () => SOLDIERS);
+
+function view(names: string[], seat = 0): PlayerView {
+  return makeView({ seat, started: false, turn: null, settings: DEFAULT_SETTINGS, players: names.map((name, i) => playerSummary(i, {}, { name, hasDeck: false, connected: true })) });
+}
+const bot = (seat: number, more: Partial<BotInfo> = {}): BotInfo => ({ seat, level: 'steady', quiet: false, ...more });
+
+function panel(mine: DeckSelection | null = null) {
+  const sent: BotMsg[] = [];
+  const state = { mine };
+  const p = createBotPanel({ index, mine: () => state.mine, send: (m) => void sent.push(m) });
+  return { p, root: asFake(p.element), sent, state };
+}
+const given = (sent: BotMsg[]) => sent.filter((m) => m.op === 'give');
+
+describe('the computer player box', () => {
+  it('is for the host of a rules room on a server that has one', () => {
+    const { p, root } = panel();
+    p.update(view(['Ann']), undefined, true);
+    expect(root.hidden).toBe(true);
+    p.update(view(['Bob', 'Ann'], 1), [], true);
+    expect(root.hidden).toBe(true);
+    p.update(view(['Ann']), [], true);
+    expect(root.hidden).toBe(false);
+  });
+
+  it('asks for one, up to a full table, and only with a connection', () => {
+    const { p, root, sent } = panel();
+    const add = (): FakeElement => byClass(root, 'ptl-bot-add');
+    p.update(view(['Ann']), [], false);
+    expect(add().disabled).toBe(true);
+    p.update(view(['Ann']), [], true);
+    add().click();
+    expect(sent).toEqual([{ t: 'bot', op: 'add' }]);
+    p.update(view(['Ann', 'Bob', 'Cat', BOT_NAME]), [bot(3)], true);
+    expect(add().hidden).toBe(true);
+  });
+
+  it('gives it a copy of the host\'s deck once, and again when the host changes deck', async () => {
+    const deck = await selectDeck(index, 'Soldiers.cod');
+    const { p, sent, state } = panel();
+    const v = view(['Ann', BOT_NAME]);
+    p.update(v, [bot(1)], true);
+    expect(sent).toEqual([]);
+    state.mine = deck;
+    p.update(v, [bot(1)], true);
+    p.update(v, [bot(1)], true);
+    const first = given(sent);
+    expect(first[0]).toMatchObject({ seat: 1, msg: { t: 'rulesCards', reset: true } });
+    expect(first.at(-1)).toMatchObject({ seat: 1, msg: { t: 'deck' } });
+    expect(first.filter((m) => m.op === 'give' && m.msg.t === 'deck')).toHaveLength(1);
+    // Nothing of the player's own goes with it.
+    expect(JSON.stringify(first)).not.toMatch(/looks/);
+    state.mine = { ...deck };
+    p.update(v, [bot(1)], true);
+    expect(given(sent)).toHaveLength(first.length * 2);
+  });
+
+  it('keeps a deck chosen for it when the host changes theirs, until "Copy my deck"', async () => {
+    const deck = await selectDeck(index, 'Soldiers.cod');
+    const { p, root, sent, state } = panel(deck);
+    const v = view(['Ann', BOT_NAME]);
+    p.update(v, [bot(1)], true);
+    const box = root.find('decks', (el) => el.tagName === 'details');
+    (box as unknown as { open: boolean }).open = true;
+    box.dispatch('toggle');
+    await settle();
+    root.find('a deck', (el) => el.tagName === 'button' && el.dataset.file === 'Soldiers.cod').click();
+    await settle();
+    const n = given(sent).length;
+    state.mine = { ...deck };
+    p.update(v, [bot(1)], true);
+    expect(given(sent)).toHaveLength(n);
+    byClass(root, 'ptl-bot-copy').click();
+    expect(given(sent).length).toBeGreaterThan(n);
+  });
+
+  it('changes level and remarks, and removes it, at the seat it has now', () => {
+    const { p, root, sent } = panel();
+    p.update(view(['Ann', 'Bob', BOT_NAME]), [bot(2)], true);
+    p.update(view(['Ann', BOT_NAME]), [bot(1, { quiet: true })], true);
+    const level = root.find('level', (el) => el.tagName === 'select');
+    level.value = 'gentle';
+    level.dispatch('change');
+    byClass(root, 'ptl-bot-remove').click();
+    expect(sent).toEqual([{ t: 'bot', op: 'set', seat: 1, level: 'gentle' }, { t: 'bot', op: 'remove', seat: 1 }]);
+    p.update(view(['Ann']), [], true);
+    expect(root.elements().some((el) => el.className === 'ptl-bot')).toBe(false);
+  });
+});
+
+it('the home screen offers a game against it once there is a name', () => {
+  const asked: string[] = [];
+  const screen = createRoomList({ cardsReady: 1, name: '', hasSeatKey: () => false, onCreate: () => {}, onJoin: () => {}, onWatch: () => {}, onVersus: (name) => asked.push(name) });
+  const root = asFake(screen.element);
+  const button = byClass(root, 'ptl-versus');
+  expect(button.disabled).toBe(true);
+  const name = root.find('name', (el) => el.className === 'name-input');
+  name.value = 'Ann';
+  name.dispatch('input');
+  button.click();
+  expect(asked).toEqual(['Ann']);
+  screen.destroy();
+});

@@ -1,6 +1,6 @@
 // From "cards loaded" to playing: the room list, the waiting room, the table, and back. All game
 // state comes from the server; this only decides which screen shows the latest view.
-import { ROOM_GONE, type RoomSummary } from '@proxytable/shared';
+import { LIMITS, ROOM_GONE, type RoomSummary } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
 import type { Rescan, RescanResult } from '../data/rescan.js';
 import { connect } from '../net/connection.js';
@@ -17,6 +17,7 @@ import { RulesController } from './rules/controller.js';
 import { noteSend } from '../net/serverBus.js';
 import { browserStrings, createSeatStore, type SavedSession } from '../net/seatStore.js';
 import { povBar } from './povBar.js';
+import { BOT_NAME } from './botPanel.js';
 import { showGameOver } from './gameOver.js';
 import { askConfirm, closeConfirm } from './confirm.js';
 import { h } from './dom.js';
@@ -64,7 +65,7 @@ export interface Lobby {
 }
 
 /** How a room is entered. */
-type Entry = { how: 'create'; mode: RoomSummary['mode']; roomName: string } | { how: 'join'; room: string; roomName: string } | { how: 'watch'; room: string; roomName: string };
+type Entry = { how: 'create'; mode: RoomSummary['mode']; roomName: string; versus?: boolean } | { how: 'join'; room: string; roomName: string } | { how: 'watch'; room: string; roomName: string };
 
 export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEditor, onStore, progression, desktop = isDesktopApp(), hosts, homeExtra }: LobbyServices): Lobby {
   /** The cards in use; a re-scan replaces them. Only from the home screen, so never under a room. */
@@ -167,6 +168,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
       },
       onJoin: (room, name) => void enter({ how: 'join', room: room.id, roomName: room.name }, name),
       onWatch: (room) => void enter({ how: 'watch', room: room.id, roomName: room.name }, ''),
+      onVersus: (name) => void enter({ how: 'create', mode: 'rules', roomName: `${name} vs. ${BOT_NAME}`.slice(0, LIMITS.maxRoomName), versus: true }, name),
       onDeckEditor,
       onStore,
       ...(rescan ? { onRescan: () => openRescan(rescan, index, rescanned) } : {}),
@@ -291,6 +293,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
       deck,
       spectator: client?.spectator === true,
       onOverrides: (file) => void client?.send({ t: 'rulesOverrides', file: file as OverrideFile | null }),
+      onBot: (m) => void client?.send(m),
       onStart: () => client?.send({ t: 'start' }),
       onDeck: (selection) => {
         deck = selection;
@@ -305,6 +308,8 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
   }
 
   let enteringText = '';
+  /** The room being entered was made to play the computer in, and it has not been asked for yet. */
+  let versus = false;
 
   function render(): void {
     if (!client) return;
@@ -388,6 +393,11 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     if (!waiting) showWaitingRoom(enteringText);
     waiting!.update(view, status.state === 'joined', client.rules, info);
     if (client.notice !== null) waiting!.showNotice(client.notice);
+    if (versus && view && info) {
+      versus = false;
+      if (info.bots?.length === 0) client.send({ t: 'bot', op: 'add' });
+      else if (!info.bots) waiting!.showNotice('This game server is an older version without a computer player. Ask whoever is hosting to update.');
+    }
   }
 
   /** Into a room: a new one, a seat in one from the list, or watching one. */
@@ -397,6 +407,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     closeHome();
     drop();
     side = undefined;
+    versus = entry.how === 'create' && entry.versus === true;
     playerName = name;
     if (entry.how === 'watch') deck = null;
     else if (selection !== undefined) deck = selection;
