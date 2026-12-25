@@ -67,6 +67,7 @@ function cardView(card: CardState, viewer: number, worn = false): CardView {
   };
   if (card.pos) view.pos = { ...card.pos };
   if (card.attachedTo !== undefined) view.attachedTo = card.attachedTo;
+  if (card.attacking !== undefined) view.attacking = card.attacking;
   if (card.front && !hidden) view.transformed = true;
   if (worn && card.look && !hidden) view.look = { ...card.look };
   return view;

@@ -18,6 +18,8 @@ export interface CardState {
   commander: boolean;
   /** The permanent this card was put on; only while both are on the battlefield. */
   attachedTo?: string;
+  /** The seat it is attacking, until the turn passes. */
+  attacking?: number;
   /** What the card wears; sent only as view.ts says. */
   look?: Look;
 }

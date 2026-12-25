@@ -62,7 +62,7 @@ export class Room {
     timers: Timers = realTimers,
     now: () => number = Date.now,
   ) {
-    this.playmats = new RoomPlaymats(playmatBudget, this.peers);
+    this.playmats = new RoomPlaymats(playmatBudget, this.peers, this.spectators);
     this.backs = new RoomBacks(this.peers, this.spectators);
     this.rulesClock = new RulesClock(timers, now, (seat, v, present) => {
       if (this.game.rulesTimeout(seat, v, present)) this.broadcast();

@@ -4,8 +4,14 @@
 import type { Card, CardRef, CardView, Zone } from '@proxytable/shared';
 import { cardArt, cardBack } from './cardFace.js';
 import { h, manaCostEl, setChildren, setText } from './dom.js';
+import { keywordsIn } from './keywords.js';
+import { getPref, setPref } from '../prefs.js';
+import { loadPrefs, savePrefs } from './layout/sizes.js';
 import type { Ui } from './uiTypes.js';
 import { flipRef, flipTarget, lookup, transformChoice } from './viewModel.js';
+
+/** How wide the card art is drawn, in pixels: the default, and how far the bar under it goes. */
+const ART = { pref: 'zoomArt', usual: 232, min: 140, max: 536, margin: 24 } as const;
 
 export class ZoomPanel {
   readonly element: HTMLElement;
@@ -20,6 +26,11 @@ export class ZoomPanel {
   private readonly info = h('div.zoom-info');
   /** The shown card was gone at the last refresh; draw it again if it comes back. */
   private stale = false;
+  /** The bar between the art and the text: dragged down, the art grows. */
+  private readonly split = h('div.zoom-split', { title: 'Drag to make the card bigger or smaller; double-click to reset' });
+  private artWidth = 0;
+  /** The keyword whose explanation is showing under the card's text. */
+  private word: string | null = null;
 
   constructor(private readonly ui: () => Ui) {
     this.element = h('section.zoom', null, h('div.zoom-empty', null, 'Point at a card to see it here.'));
@@ -31,6 +42,76 @@ export class ZoomPanel {
       if (this.shown) this.shown.flipped = !this.shown.flipped;
       this.draw();
     });
+    this.resizeArt(getPref<number>(ART.pref, ART.usual));
+    this.wireSplit();
+  }
+
+  private resizeArt(width: number): void {
+    this.artWidth = Math.round(Math.min(ART.max, Math.max(ART.min, width)));
+    this.element.dataset.art = String(this.artWidth);
+    this.element.style.setProperty?.('--zoom-art-w', `${this.artWidth}px`);
+  }
+
+  private wireSplit(): void {
+    const split = this.split;
+    split.tabIndex = 0;
+    split.setAttribute('role', 'separator');
+    split.setAttribute('aria-label', 'Card art size');
+    const keep = (): void => setPref(ART.pref, this.artWidth);
+    let drag: { id: number; at: number; from: number } | null = null;
+    split.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      split.setPointerCapture?.(e.pointerId);
+      drag = { id: e.pointerId, at: e.clientY, from: this.artWidth };
+    });
+    split.addEventListener('pointermove', (e) => {
+      // A card is 5 wide for 7 tall: the bar follows the pointer.
+      if (drag?.id !== e.pointerId) return;
+      this.resizeArt(drag.from + ((e.clientY - drag.at) * 5) / 7);
+      this.makeRoom();
+    });
+    const end = (e: PointerEvent): void => {
+      if (drag?.id !== e.pointerId) return;
+      drag = null;
+      keep();
+    };
+    split.addEventListener('pointerup', end);
+    split.addEventListener('pointercancel', end);
+    split.addEventListener('dblclick', () => {
+      this.resizeArt(ART.usual);
+      keep();
+    });
+    split.addEventListener('keydown', (e) => {
+      const step = e.key === 'ArrowDown' ? 20 : e.key === 'ArrowUp' ? -20 : 0;
+      if (step === 0) return;
+      e.preventDefault();
+      this.resizeArt(this.artWidth + step);
+      this.makeRoom();
+      keep();
+    });
+  }
+
+  /** Art dragged wider than the side panel takes the panel with it (layout/sizes.ts keeps it in bounds). */
+  private makeRoom(): void {
+    const need = this.artWidth + ART.margin;
+    if (this.element.clientWidth > 0 && need > this.element.clientWidth) savePrefs({ ...loadPrefs(), side: need });
+  }
+
+  /** The card's keywords, each a button that opens what it means. */
+  private keywordList(text: string): HTMLElement[] {
+    const found = keywordsIn(text);
+    if (found.length === 0) return [];
+    const open = found.find((k) => k.name === this.word);
+    const chips = found.map((k) => {
+      const chip = h('button.kw-chip', { type: 'button', title: 'What it means', onclick: () => {
+        this.word = this.word === k.name ? null : k.name;
+        this.draw();
+      } }, k.name);
+      chip.setAttribute('aria-expanded', String(k === open));
+      return chip;
+    });
+    return [h('div.kw-chips', null, ...chips), ...(open ? [h('p.kw-said', null, open.text)] : [])];
   }
 
   show(card: CardView, zone: Zone): void {
@@ -40,6 +121,7 @@ export class ZoomPanel {
     this.stale = false;
     this.last = { card, zone };
     this.shown = { iid: card.iid, flipped };
+    if (!same) this.word = null;
     this.draw();
   }
 
@@ -99,6 +181,7 @@ export class ZoomPanel {
       h('div.zoom-type', null, data?.typeLine ?? 'Not in your card database'),
       ...(data?.text ? [h('div.zoom-text', null, data.text)] : []),
       ...(stats ? [h('div.zoom-stats', null, stats)] : []),
+      ...this.keywordList(`${data?.typeLine ?? ''}\n${data?.text ?? ''}`),
       ...(card.faceDown ? [h('div.zoom-note', null, 'Face-down: others see only the back.')] : []),
       ...(card.tapped ? [h('div.zoom-note', null, 'Tapped')] : []),
       ...(counters.length > 0 ? [h('div.zoom-note', null, counters.map(([k, n]) => `${k}: ${n}`).join(' · '))] : []),
@@ -106,7 +189,7 @@ export class ZoomPanel {
       ...(zone === 'hand' && info ? [h('div.zoom-hint', null, 'Summoning sickness is ignored for mana. Cost changes from rules text are not counted.')] : []),
       ...(action ? [action] : []),
     ]);
-    setChildren(this.element, [this.art, this.info]);
+    setChildren(this.element, [this.art, this.split, this.info]);
   }
 }
 

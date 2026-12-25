@@ -318,8 +318,9 @@ nobody hosting.
 - **In a game,** you see your borders and auras in your hand and command zone. Other players see them
   once the card is on the battlefield. Entrances play when the card arrives.
 - **Attacks** play when the card attacks in a rules game. At a free table, right-click your card on
-  the battlefield on your turn and choose **Attack (player) with this**. It only announces the
-  attack; nothing on the table changes.
+  the battlefield on your turn and choose **Attack (player) with this**. The card is
+  marked **⚔ (player)** for everyone until the turn passes, so different creatures can attack different
+  players. **Stop attacking** takes it back. Nothing else happens by itself: tap and do damage yourself.
 - **Emojis and sounds:** each has a wheel of up to 6. Set them up in your Inventory, where you can
   also change the keys. In a game, **V** opens emojis and **C** opens sounds.
 - **UI themes and card backs** are equipped from the Inventory. A theme changes only your screen. A
@@ -387,7 +388,10 @@ nobody hosting.
 - A card with no picture is drawn as a card: a frame in its colour, its name and cost, its type, its
   text and its power and toughness. A card that is not in your card database says so quietly
   ("Not in your card database").
-- The right side of the screen has three tabs: **Log** (with chat), **Card** and **Mana** (a rules game
+- **Keywords:** the **Card** tab lists the shown card's keywords; click one to read what it means. The
+  **Keywords** tab has them all, with a search box. Drag the bar under the card art to make the art
+  bigger or smaller (double-click it to reset), and drag the panel's left edge for a wider panel.
+- The right side of the screen has tabs: **Log** (with chat), **Card**, **Keywords** and **Mana** (a rules game
   has no **Mana** tab: the game works out your mana itself). The turn bar sits under them. The **▸** button
   folds the side panel away; the turn bar (in a rules game, the dock and the stack) then floats in the
   bottom right corner, and **◂ Log** brings the panel back.
@@ -528,7 +532,9 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
   what you have picked but not confirmed yet.
 - **The stack** appears above the dock whenever something is waiting to happen, newest on top (the top
   one happens first), with who controls each spell or ability and what it targets. Point at one to light
-  up its targets on the table; click it to read the card in the **Card** tab.
+  up its targets on the table; click it to read the card in the **Card** tab. A trigger has a **Skip**
+  button, for one that shouldn't happen or has got stuck: it leaves the stack and does nothing more.
+  Anything it had already done stays; anyone at the table can press it.
 
 **Keys** (they do nothing while you are typing in a box)
 

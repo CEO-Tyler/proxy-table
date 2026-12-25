@@ -72,11 +72,11 @@ describe('seats by player count', () => {
 });
 
 describe('the right rail', () => {
-  it('holds the log, the card and the mana panels as tabs, and the turn bar docked at the bottom', () => {
+  it('holds the log, the card, the mana and the keyword panels as tabs, and the turn bar docked at the bottom', () => {
     setPref(RAIL_PREF, undefined);
     const t = mountTable();
     const rail = one(t.root, 'side');
-    expect(all(rail, 'rail-tab').map((b) => b.textContent)).toEqual(['Log', 'Card', 'Mana']);
+    expect(all(rail, 'rail-tab').map((b) => b.textContent)).toEqual(['Log', 'Card', 'Mana', 'Keywords']);
     expect(rail.childNodes.map((n) => (n as FakeElement).className.split(' ')[0])).toEqual(['brand', 'rail-tabs', 'rail-body', 'turn-dock']);
     expect(all(one(rail, 'turn-dock'), 'turnbar').length).toBe(1);
     // The turn bar is nowhere else.

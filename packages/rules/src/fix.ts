@@ -28,9 +28,9 @@ import type { CardLibrary } from './library.js';
 import { findDef } from './library.js';
 import { newId } from './rng.js';
 import { removeFromStack } from './stack.js';
+import { givePriority } from './priority.js';
 import type {
-  ContinuousEffect, EffectDuration, GameObject, GameState, Layer, ManaType, Modification, ObjId, Seat, Step, Target, TokenDef,
-} from './state.js';
+  ContinuousEffect, EffectDuration, GameObject, GameState, Layer, ManaType, Modification, ObjId, Seat, Step, Target, TokenDef, ZoneName } from './state.js';
 import { MANA_TYPES, STEPS, ZONE_NAMES, findObject, isPlaying, makeCombat, makeMoveRequest, phaseOf, stamp, zoneList } from './state.js';
 import { canSee } from './view.js';
 import { completeTokenDef } from './tokenDefs.js';
@@ -104,6 +104,23 @@ function tokenProblem(lib: CardLibrary, def: unknown): string | null {
   // player's own database entry, which the room may never have been sent): completeTokenDef drops it.
   if (d.def !== null && (typeof d.def !== 'string' || d.def.length > 300)) return bad;
   return null;
+}
+
+/**
+ * Takes a spell or ability off the stack. A trigger is skipped even in the middle of resolving:
+ * whatever it was still asking or doing goes with it, and the active player gets priority again
+ * (CR 117.3b). What it had already done stays.
+ */
+function takeOffStack(state: GameState, lib: CardLibrary, obj: ObjId, to: ZoneName): void {
+  const trigger = findObject(state, obj)?.stack?.kind === 'triggered';
+  const at = trigger ? state.agenda.findIndex((t) => t.k === 'resolveTop' && t.memo.obj === obj) : -1;
+  if (at >= 0) {
+    // Everything queued above the resolution is part of it, the open question included.
+    state.pending = null;
+    state.agenda.length = at;
+  }
+  removeFromStack(state, lib, obj, 'fix', to);
+  if (at >= 0) givePriority(state, state.turn.active);
 }
 
 /** Everything wrong with a fix for this seat, before anything is changed. */
@@ -496,7 +513,7 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
     case 'removeFromCombat': removeFromCombat(state, op.obj); return;
     case 'addAttacker': addAttacker(state, lib, op); return;
     case 'addBlocker': addBlocker(state, op); return;
-    case 'removeStackItem': removeFromStack(state, lib, op.obj, 'fix', op.to); return;
+    case 'removeStackItem': takeOffStack(state, lib, op.obj, op.to); return;
     case 'addStackItem':
       createStackAbility(state, lib, {
         kind: 'manual', controller: seat, source: op.source, ability: null, abilityIndex: null, text: op.text, confidence: 'none', bindings: {}, sourceLki: null,

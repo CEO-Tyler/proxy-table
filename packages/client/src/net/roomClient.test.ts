@@ -2,7 +2,7 @@ import type { CardRef, ClientMsg, PlayerSummary, PlayerView, ServerMsg } from '@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeConnection } from '../testing/netKit.js';
 import { createRoomClient, type DeckChoice } from './roomClient.js';
-import { lastSendWent } from './serverBus.js';
+import { lastSendWent, onServerMessage } from './serverBus.js';
 
 const ref = (name: string): CardRef => ({ name, set: 'T', num: '1' });
 const DECK: DeckChoice = { cards: [ref('A'), ref('B')], commanders: [] };
@@ -229,5 +229,17 @@ describe('leaving the seat', () => {
     expect(forgotten).toEqual([]);
     expect(fake.sent).toEqual(asked ? [{ t: 'leave' }] : []);
     expect(fake.isClosed()).toBe(true);
+  });
+});
+
+describe('watching a room', () => {
+  it('tells the add-ons, which have no seat to be told of', () => {
+    const fake = fakeConnection();
+    const heard: string[] = [];
+    const off = onServerMessage((m) => void heard.push(m.t));
+    createRoomClient(fake.conn, null);
+    fake.receive({ t: 'spectator', room: 'ABCD' } as unknown as ServerMsg);
+    off();
+    expect(heard).toEqual(['spectator']);
   });
 });

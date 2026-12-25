@@ -66,3 +66,19 @@ describe('a card put on another', () => {
     expect(chainPairs(root as unknown as HTMLElement)).toEqual([]);
   });
 });
+
+describe('attacking on the free table', () => {
+  const players = [{ seat: 0, name: 'Ann' }, { seat: 1, name: 'Luke' }, { seat: 2, name: 'Zoe' }].map((p) => ({ ...p, zones: { battlefield: [] } }));
+
+  it('offers each opponent for any card of yours on your turn, and says whom it attacks', () => {
+    const { ui, cards } = table();
+    Object.assign(ui.view, { turn: { activeSeat: 0 }, players });
+    const idle = cardView('Dawn Recruit');
+    entry(cardMenu(ui as unknown as Ui, idle, 'battlefield'), 'Attack Zoe with this')!.action();
+    expect(ui.send).toHaveBeenCalledWith({ t: 'attack', seat: 2, iid: idle.iid });
+    const charging = cardView('Dawn Recruit', { attacking: 1 });
+    entry(cardMenu(ui as unknown as Ui, charging, 'battlefield'), 'Stop attacking')!.action();
+    expect(ui.send).toHaveBeenCalledWith({ t: 'attack', seat: null, iid: charging.iid });
+    expect(cards.get('main', charging, 'battlefield').textContent).toContain('⚔ Luke');
+  });
+});

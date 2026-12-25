@@ -79,6 +79,12 @@ export class StackPanel {
           item.x !== null ? h('span.r-tag', null, 'X=' + item.x) : null,
           item.inProgress ? h('span.r-tag.warn', null, 'being cast') : null,
           item.confidence !== 'understood' ? h('span.r-tag.hand', { title: 'The game cannot do all of this by itself: its controller does it with fixes' }, 'by hand') : null,
+          item.kind === 'triggered' && !rules.spectator
+            ? h('button.btn.small.r-stack-skip', { type: 'button', title: 'Take this trigger off the stack; it does nothing more', onclick: (e: MouseEvent) => {
+                e.stopPropagation();
+                void rules.fix({ op: 'removeStackItem', obj: item.id, to: 'graveyard' });
+              } }, 'Skip')
+            : null,
         ),
       ),
     );

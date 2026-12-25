@@ -20,20 +20,20 @@ Being fixed on `bugfix-reports`. Tick an item when its tests pass; remove it whe
   - [x] Goad Auras are unread.
   - [x] Role tokens are never made, and the one-Role rule is missing (CR 111.10, 704.5y).
 
+- [x] Free table: different creatures can attack different opponents.
+- [x] Spectators see the players' playmats.
+- [x] A keyword compendium: a Keywords tab, and each card's keywords under it.
+- [x] The card art on the right can be made bigger.
+- [x] Rules table: a Skip button on triggers.
+
 ## From playtests (20 and 21 December 2026)
 
 Taken from the group's own notes. Priorities are theirs where they gave one. Causes marked "guess"
 have not been looked into yet.
 
-Bugs when watching:
-7. A watcher is sent no playmats at all, in either kind of room: `RoomPlaymats.tell` sends to
-   seats only, and `server.ts` drops a spectator's `playmat` message, so a watcher never
-   subscribes. A server change.
-
 Wanted, in the group's order:
 10. Very high: a bell button to ding another player.
 11. A played card should pop up large enough that nobody skips past it by mistake.
-12. A compendium: hovering a keyword says what it does.
 13. Watchers may see players' hands, at least as a room setting.
 14. Low: make it obvious which card was just drawn.
 15. Low: house rules in the room settings, starting with how many free mulligans.

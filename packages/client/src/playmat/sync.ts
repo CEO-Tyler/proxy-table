@@ -9,7 +9,7 @@ export const SEND_GAP_MS = 2000;
 export interface PlaymatSync {
   /** Another seat's mat. */
   remote(seat: number): Playmat | null;
-  onServerMessage(message: ServerMsg, send: (m: ClientMsg) => boolean): void;
+  onServerMessage(message: ServerMsg | { t: 'spectator'; room?: string }, send: (m: ClientMsg) => boolean): void;
   /** Mats from the room changed. */
   onChange(fn: () => void): () => void;
 }
@@ -73,7 +73,7 @@ export function createPlaymatSync(store: PlaymatStore, now: () => number = Date.
   return {
     remote: (seat) => remote.get(seat) ?? null,
     onServerMessage(message, sender) {
-      if (message.t === 'seat') {
+      if (message.t === 'seat' || message.t === 'spectator') {
         // A new connection (perhaps to a restarted server): start over.
         send = sender;
         sentMat = sentHide = undefined;

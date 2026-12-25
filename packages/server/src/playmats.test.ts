@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { PLAYMAT_LIMITS, type Playmat } from '@proxytable/shared';
 import { pngUrl } from '../../shared/src/playmatSamples.js';
 import { PlaymatBudget } from './playmats.js';
-import { boot, eventually, peer, registry, seated, type TestClient } from './testkit.js';
+import { boot, connect, eventually, peer, registry, seated, type TestClient } from './testkit.js';
 
 const preset: Playmat = { kind: 'preset', id: 'ember', fit: 'cover' };
 const picture = (total = 64): Playmat => ({ kind: 'image', data: pngUrl(100, 100, total), fit: 'contain' });
@@ -179,5 +179,26 @@ describe('playmat memory', () => {
     expect(playmatBudget.used).toBeGreaterThan(0);
     reg.discard(dropped);
     expect(playmatBudget.used).toBe(0);
+  });
+});
+
+describe('playmats and spectators', () => {
+  it('sends a watcher every mat, and the changes after, and never takes one from a watcher', async () => {
+    const server = await boot();
+    const a = await seated(server, 'ABCD', 'Ann');
+    mat(a, preset);
+    await a.sync();
+    const w = await connect(server);
+    await w.watch('ABCD');
+    mat(w, picture());
+    await w.until(() => mats(w).length === 1, 'the mat already there');
+    expect(mats(w)).toEqual([{ t: 'playmat', seat: 0, mat: preset }]);
+    const next = picture(128);
+    mat(a, next);
+    await w.until(() => mats(w).length === 2, 'the new mat');
+    expect(mats(w).at(-1)).toEqual({ t: 'playmat', seat: 0, mat: next });
+    await a.sync();
+    expect(mats(a)).toEqual([]);
+    expect(w.errorsSince()).toEqual([]);
   });
 });

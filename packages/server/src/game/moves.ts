@@ -57,6 +57,7 @@ function move(g: GameState, seat: number, m: Record<string, unknown>): void {
     clearCounters(card);
     delete card.pos;
     delete card.attachedTo;
+    delete card.attacking;
     reattach(g, card.iid, undefined);
     restoreFace(card);
   }

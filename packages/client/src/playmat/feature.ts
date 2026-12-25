@@ -16,6 +16,7 @@ export function createPlaymatFeature(parts: TableParts, store: PlaymatStore, syn
     if (!view) return;
     for (const { seat } of view.players) {
       const below = seat === view.seat;
+      // A spectator of a free table has no seat at all (view.seat is -1).
       const mine = below && !watching();
       const area = below ? parts.own : parts.opponentArea(seat);
       const battlefield = area?.querySelector<HTMLElement>('.bf');

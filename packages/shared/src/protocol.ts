@@ -121,8 +121,11 @@ export type ClientMsg =
   | { t: 'chat'; text: string }
   | { t: 'die'; sides: number }
   /** Announce an attack on another player (active player only). Changes no game state. */
-  /** `iid`: the card of yours whose attack effect to play. */
-  | { t: 'attack'; seat: number; iid?: string }
+  /**
+   * `iid`: the card of yours that is attacking them (free table): it says so until the turn passes,
+   * and its attack effect plays. With `seat` null that card stops attacking.
+   */
+  | { t: 'attack'; seat: number | null; iid?: string }
   /**
    * Your playmat (see playmat.ts), sent after every join and on every change; it is not part of the
    * game. `mat` left out keeps what the server has, null removes it. `hideOthers` false asks for the
@@ -183,6 +186,8 @@ export const LIMITS = {
 } as const;
 
 export interface CardView {
+  /** The seat this creature is attacking (free table); absent when it is not. */
+  attacking?: number;
   /** The permanent this card was put on (free table); absent when it is on nothing. */
   attachedTo?: string;
   /** The border, aura, entrance and attack it wears, when the viewer is told. */

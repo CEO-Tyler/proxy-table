@@ -262,6 +262,10 @@ export class CardElements {
       badges.push(kind === 'tax' ? h('span.badge.tax', { title: 'Commander tax' }, `tax ${n}`) : h('span.badge.counter', { title: `${kind} counters: ${n}` }, counterLabel(kind, n)));
     }
     if (card.token) badges.push(h('span.badge.tok', null, 'token'));
+    if (!ui.rules && zone === 'battlefield' && card.attacking !== undefined) {
+      const whom = ui.view.players.find((p) => p.seat === card.attacking)?.name ?? 'a player';
+      badges.push(h('span.badge.r-attack', { title: `Attacking ${whom}` }, `⚔ ${whom}`));
+    }
     if (card.faceDown && mine) badges.push(h('span.badge.fd', null, card.ref?.name ?? 'face-down'));
     if (ui.rules) {
       badges.push(...rulesBadges(ui.rules, card, zone));
@@ -541,12 +545,13 @@ export function cardMenu(ui: Ui, card: CardView, zone: Zone): MenuEntry[] {
     entries.push({ label: card.tapped ? 'Untap' : 'Tap', action: () => ui.send({ t: 'tap', iid, tapped: !card.tapped }) });
     entries.push({ label: 'Attach to…', action: () => startAttach(iid, card.ref?.name ?? 'the face-down card') });
     if (card.attachedTo !== undefined) entries.push({ label: 'Take it off', action: () => ui.send({ t: 'attach', iid, to: null }) });
-    // A card wearing an attack effect can be the one an attack is announced with.
-    if (card.look?.attack && !card.faceDown && ui.view.turn?.activeSeat === ui.view.seat) {
+    // Each creature says whom it attacks, so two can go at two different players.
+    if (ui.view.turn?.activeSeat === ui.view.seat) {
       for (const p of ui.view.players) {
-        if (p.seat !== ui.view.seat) entries.push({ label: `Attack ${p.name} with this`, action: () => ui.send({ t: 'attack', seat: p.seat, iid }) });
+        if (p.seat !== ui.view.seat && p.seat !== card.attacking) entries.push({ label: `Attack ${p.name} with this`, action: () => ui.send({ t: 'attack', seat: p.seat, iid }) });
       }
     }
+    if (card.attacking !== undefined) entries.push({ label: 'Stop attacking', action: () => ui.send({ t: 'attack', seat: null, iid }) });
   }
   if (zone === 'battlefield' || zone === 'exile') {
     entries.push({ label: card.faceDown ? 'Turn face up' : 'Turn face down', action: () => ui.send({ t: 'faceDown', iid, down: !card.faceDown }) });

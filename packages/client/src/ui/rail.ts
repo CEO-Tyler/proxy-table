@@ -4,13 +4,14 @@
 import { getPref, onPref, setPref } from '../prefs.js';
 import { h } from './dom.js';
 
-export type RailTab = 'log' | 'card' | 'mana';
-export const RAIL_TABS: readonly RailTab[] = ['log', 'card', 'mana'];
-const TAB_LABEL: Readonly<Record<RailTab, string>> = { log: 'Log', card: 'Card', mana: 'Mana' };
+export type RailTab = 'log' | 'card' | 'mana' | 'words';
+export const RAIL_TABS: readonly RailTab[] = ['log', 'card', 'mana', 'words'];
+const TAB_LABEL: Readonly<Record<RailTab, string>> = { log: 'Log', card: 'Card', mana: 'Mana', words: 'Keywords' };
 const TAB_TITLE: Readonly<Record<RailTab, string>> = {
   log: 'What happened at the table, and chat',
   card: 'The card you last pointed at, with its full text',
   mana: 'What your lands and other cards tap for',
+  words: 'What flying, reach, menace and every other keyword mean',
 };
 export const RAIL_PREF = 'rail';
 
@@ -54,7 +55,7 @@ export class Rail {
     this.collapsed = prefs.collapsed;
     const tab = (id: RailTab): HTMLButtonElement =>
       h('button.rail-tab', { type: 'button', role: 'tab', title: TAB_TITLE[id], dataset: { tab: id }, onclick: () => this.select(id) }, TAB_LABEL[id]);
-    this.tabs = { log: tab('log'), card: tab('card'), mana: tab('mana') };
+    this.tabs = { log: tab('log'), card: tab('card'), mana: tab('mana'), words: tab('words') };
     this.toggle = h('button.btn.ghost.small.rail-toggle', { type: 'button', onclick: () => this.setCollapsed(!this.collapsed) });
     parts.brand.append(this.toggle);
     for (const id of RAIL_TABS) parts.panels[id].classList.add('rail-panel');

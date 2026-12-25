@@ -403,10 +403,23 @@ section.me { position: relative; display: flex; flex-direction: column; min-heig
 .seat-plate.compact > .r-pstat { order: 4; margin-left: auto; }
 
 /* ---- rail: the card being looked at ---- */
+/* The art keeps the size the player drags it to (zoom.ts); the text under it scrolls in what is left. */
 .zoom { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px; overflow: hidden auto; }
-.zoom-art { --card-w: min(232px, 100cqw - 60px); position: relative; flex: none; width: var(--card-w); aspect-ratio: 5 / 7; border-radius: calc(var(--card-w) * 0.055); }
+.zoom-split { flex: none; align-self: stretch; height: 9px; cursor: ns-resize; touch-action: none; border-radius: 4px; background: linear-gradient(var(--pt-border), var(--pt-border)) center / 44px 3px no-repeat; }
+.zoom-split:hover, .zoom-split:focus-visible { background-color: var(--pt-surface-2); outline: none; }
+.zoom-art { --card-w: min(var(--zoom-art-w, 232px), 100cqw - 24px); position: relative; flex: none; width: var(--card-w); aspect-ratio: 5 / 7; border-radius: calc(var(--card-w) * 0.055); }
 .zoom-empty { display: grid; place-items: center; width: min(232px, 100%); aspect-ratio: 5 / 7; padding: 16px; text-align: center; color: var(--pt-text-dim); border: 1px dashed var(--pt-border); border-radius: 12px; }
-.zoom-info { width: 100%; }
+.zoom-info { width: 100%; flex: 1 0 auto; }
+.kw-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.kw-chip { padding: 2px 9px; border-radius: 999px; border: 1px solid var(--pt-accent); background: none; color: var(--pt-text); font-size: var(--pt-fs-sm); font-weight: 600; cursor: pointer; }
+.kw-chip[aria-expanded='true'] { background: var(--pt-accent); color: #14101f; }
+.kw-said { margin: 4px 0 8px; padding: 6px 8px; border-left: 3px solid var(--pt-accent); background: var(--pt-surface-2); border-radius: 0 6px 6px 0; font-size: var(--pt-fs-sm); }
+.compendium { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; overflow: hidden; }
+.compendium[hidden] { display: none; }
+.kw-search { flex: none; width: 100%; }
+.kw-list { flex: 1; min-height: 0; overflow-y: auto; }
+.kw-name { display: block; width: 100%; padding: 4px 6px; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--pt-border); color: var(--pt-text); font-weight: 600; cursor: pointer; }
+.kw-name:hover, .kw-name[aria-expanded='true'] { background: var(--pt-surface-2); }
 .zoom-title { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
 .zoom-title h3 { margin: 0; font-size: var(--pt-fs-lg); }
 .zoom-type { color: var(--pt-text-dim); font-style: italic; }

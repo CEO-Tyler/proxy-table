@@ -197,3 +197,15 @@ describe('playmat upload', () => {
     await expect(encodePlaymat(file('image/png'), never.decode)).rejects.toThrow(PlaymatError);
   });
 });
+
+describe('playmats for a spectator', () => {
+  it('are asked for once the room says we are watching', async () => {
+    const { sync, sent, send } = await setup();
+    sync.onServerMessage({ t: 'spectator', room: 'ABCD' }, send);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.hideOthers).toBe(false);
+    sync.onServerMessage({ t: 'playmat', seat: 0, mat: preset }, send);
+    expect(sync.remote(0)).toEqual(preset);
+  });
+});
