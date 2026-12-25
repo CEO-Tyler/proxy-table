@@ -571,6 +571,9 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
   it resolves"): if it should have done something, put it right with **Fix…**.
 - When the game lets you see cards of your library (a search, or a look you asked for), they appear in a
   panel along the bottom of the table. **Done** hides it; it comes back when the cards change.
+- **A step you choose by hand stays put.** Your skip settings do not pass it: the game waits until you
+  press **Move to Next Step**. Going back to before combat
+  lets your creatures attack again; damage already dealt stays.
 - The log folds the steps of each turn under a heading ("Turn 5 · Ann"). Tick **Every step** above the
   log to see every step, every land tapped and every card that left the game.
 - If the game refuses something (for example a second land dragged onto the battlefield in one turn), a

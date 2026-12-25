@@ -544,6 +544,11 @@ export interface TurnState {
   combat: CombatState | null;
   /** Another cleanup step follows this one (CR 514.3a). */
   extraCleanup: boolean;
+  /**
+   * The step was chosen by hand by this seat: it does not pass by itself here, whatever its stops
+   * say, until it moves on with a pass of its own (or the step ends).
+   */
+  held?: Seat;
   /** Seats with extra turns waiting, next first (CR 500.7). */
   extraTurns: Seat[];
   /**

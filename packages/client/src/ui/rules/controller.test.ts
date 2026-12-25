@@ -195,3 +195,14 @@ describe('the rules controller', () => {
     expect(f.sent.at(-1)).toEqual({ t: 'rules', action: { t: 'answer', prompt: 'p1', answer: { k: 'targets', chosen: [[{ obj: 'b1' }]] } }, v: 5 });
   });
 });
+
+describe('a step chosen by hand', () => {
+  it('names the big button "Move to Next Step" for the player it waits for', () => {
+    const held = seatView();
+    held.turn.held = held.viewer as number;
+    expect(fakeRules(held).controller.primaryAction()?.label).toBe('Move to Next Step');
+    const theirs = seatView();
+    theirs.turn.held = (theirs.viewer as number) + 1;
+    expect(fakeRules(theirs).controller.primaryAction()?.label).toBe('Pass');
+  });
+});

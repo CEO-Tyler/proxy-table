@@ -279,6 +279,8 @@ export interface SeatView {
   stage: GameState['stage'];
   result: GameResult | null;
   turn: { number: number; active: Seat; step: Step; priority: Seat | null;
+    /** The seat that chose this step by hand and has not moved on yet. */
+    held?: Seat;
     /** The turn is an extra one (CR 500.7), the phase being played is an extra one (CR 500.8); absent when neither. */
     extra?: { turn?: true; phase?: true } };
   players: PlayerView[];
