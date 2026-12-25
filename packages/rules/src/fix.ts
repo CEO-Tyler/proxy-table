@@ -31,7 +31,7 @@ import { removeFromStack } from './stack.js';
 import { givePriority } from './priority.js';
 import type {
   ContinuousEffect, EffectDuration, GameObject, GameState, Layer, ManaType, Modification, ObjId, Seat, Step, Target, TokenDef, ZoneName } from './state.js';
-import { MANA_TYPES, STEPS, ZONE_NAMES, findObject, isPlaying, makeCombat, makeMoveRequest, phaseOf, stamp, zoneList } from './state.js';
+import { MANA_TYPES, STEPS, ZONE_NAMES, findObject, isPlaying, makeCombat, makeMoveRequest, phaseOf, readTurnLog, stamp, zoneList } from './state.js';
 import { canSee } from './view.js';
 import { completeTokenDef } from './tokenDefs.js';
 import { createStackAbility, createToken, draw, loyaltyAfterTransform, moveObject, moveObjects, shuffleLibrary } from './zones.js';
@@ -317,6 +317,24 @@ const STEP_TASKS: readonly string[] = ['turnBasedAction', 'declareAttackers', 'd
 /** The steps whose beginning does something once a turn: untap (CR 502.3), draw (CR 504.1), a Saga's lore counter (CR 714.3b). */
 const ONCE_A_TURN: readonly Step[] = ['untap', 'draw', 'main1'];
 
+/** The attacks made earlier this turn, outside a combat that is still going on. */
+function forgetAttacks(state: GameState, lib: CardLibrary): void {
+  const log = readTurnLog(state);
+  if (!log) return;
+  const fighting = new Set(state.turn.combat?.attackers.map((a) => a.id) ?? []);
+  for (const id of log.attacked) {
+    const obj = findObject(state, id);
+    // A creature still in combat is dealt with below, with the combat itself.
+    if (fighting.has(id) || !obj || obj.zone !== 'battlefield' || !obj.status.tapped || !tapsToAttack(chars(state, lib, id).keywords)) continue;
+    obj.status.tapped = false;
+    emit(state, 'public', { k: 'untap', obj: id });
+  }
+  log.attacked = [];
+  log.attackedWith = log.attackedWith.map(() => 0);
+  delete log.blocks;
+  delete log.combatBlocks;
+}
+
 /**
  * "Go to a step": to any step of the turn, forwards or backwards, from any state, and to
  * another player's turn when asked. What it does, so that the game really is where the players
@@ -334,6 +352,9 @@ const ONCE_A_TURN: readonly Step[] = ['untap', 'draw', 'main1'];
  *    no vigilance (they tapped to attack, CR 508.1f), since the attack is being taken back; going
  *    forward leaves them tapped, as after a combat. Going to the declare blockers step keeps the attackers and removes the
  *    blockers, who are declared anew. Going to a damage step or the end of combat keeps both.
+ *    Going back to before the attack also takes back one whose combat is already over: what tapped
+ *    to attack is untapped and may attack again. Damage already dealt stays.
+ *  - It stays there: the player who chose it does not pass by itself until they move on (held).
  *  - The new step begins: its turn-based actions run and the active player gets priority
  *    (CR 500.2, 703.4), once whatever was still going on has finished (priority.advance). The
  *    exception is going back to a step this turn has already been through: the untap, the draw
@@ -341,8 +362,9 @@ const ONCE_A_TURN: readonly Step[] = ['untap', 'draw', 'main1'];
  *
  * The log says what was removed, untapped, dropped or not repeated.
  */
-function setStep(state: GameState, lib: CardLibrary, op: FixOf<'setStep'>): void {
+function setStep(state: GameState, lib: CardLibrary, seat: Seat, op: FixOf<'setStep'>): void {
   const turn = state.turn;
+  turn.held = seat;
   const from = turn.step;
   const sameTurn = op.active === null || op.active === turn.active;
   const back = sameTurn && STEPS.indexOf(op.step) <= STEPS.indexOf(from);
@@ -356,6 +378,13 @@ function setStep(state: GameState, lib: CardLibrary, op: FixOf<'setStep'>): void
     notes.push('The question that was open (' + titles.join(', ') + ') is dropped.');
   }
   state.agenda = state.agenda.filter((t) => !STEP_TASKS.includes(t.k));
+
+  // A request to keep passing was made for the turn as it was going; it would run past what follows.
+  for (const p of state.players) p.stops.passUntil = null;
+
+  // Going back to before the attack takes it back, also after the combat is over (CR 508.1f): what
+  // tapped to attack is untapped, and the turn's record of the attack is forgotten.
+  if (back && STEPS.indexOf(op.step) <= STEPS.indexOf('declareAttackers')) forgetAttacks(state, lib);
 
   // Combat (CR 506.1, 506.4).
   const combat = turn.combat;
@@ -574,7 +603,7 @@ function carryOut(state: GameState, lib: CardLibrary, seat: Seat, op: FixOp): vo
       if (ids.length > 0) emit(state, [seat], { k: 'reveal', to: [seat], objs: ids });
       return;
     }
-    case 'setStep': setStep(state, lib, op); return;
+    case 'setStep': setStep(state, lib, seat, op); return;
     case 'setPriority':
       state.turn.priority = op.seat;
       state.turn.passes = [];

@@ -83,13 +83,32 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
     }
   };
   const e = event.e;
+  // The card that did it, when the table may know it and it is not the thing it happened to.
+  const doer = (to?: ObjId): string | null => {
+    if (event.source === undefined || event.source === to) return null;
+    const name = obj(event.source);
+    return name === 'a card' || name === 'an ability' ? null : name;
+  };
+  /** "... (Card)." after a sentence that would not say who. */
+  const because = (sentence: string, to?: ObjId): string => {
+    const name = doer(to);
+    return name === null ? sentence : sentence.slice(0, -1) + ' (' + name + ').';
+  };
+  const list = (items: readonly string[]): string => (items.length < 2 ? items.join('') : items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1]);
   switch (e.k) {
+    case 'crew': return who(e.seat) + ' crews ' + obj(e.obj) + ' with ' + list(e.crew.map(obj)) + '.';
     case 'zone': {
       // These have their own, better line (cast, play, resolve, countered, the draw count).
       if (e.cause === 'cast' || e.cause === 'play' || e.cause === 'countered' || (e.cause === 'draw' && e.to === 'hand')) return null;
       if (e.from === 'stack' && e.lki.kind === 'ability') return null;
       if (e.cause === 'resolve' && e.from === 'stack') return null;
       const name = zoneName(state, lib, e);
+      const by = doer(e.old) === name ? null : doer(e.old);
+      if (by !== null && e.from === 'battlefield' && e.cause !== 'sacrifice' && e.cause !== 'commander') {
+        if (e.cause === 'destroy') return by + ' destroys ' + name + '.';
+        if (e.to === 'exile') return by + ' exiles ' + name + '.';
+        if (e.to === 'hand') return by + ' returns ' + name + ' to ' + zone(e.to, e.seat) + '.';
+      }
       switch (e.cause) {
         case 'discard': return who(e.seat) + ' discards ' + name + '.';
         case 'mill': return who(e.seat) + ' mills ' + name + '.';
@@ -97,12 +116,12 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
         case 'destroy': return name + ' is destroyed.';
         case 'commander': return name + ' goes to the command zone.';
         default:
-          if (e.from === 'battlefield' && e.to === 'graveyard') return name + ' is put into ' + zone(e.to, e.seat) + ' from the battlefield.';
-          return name + ' moves from ' + zone(e.from, e.seat) + ' to ' + zone(e.to, e.seat) + (e.new === null ? ' and ceases to exist' : '') + '.';
+          if (e.from === 'battlefield' && e.to === 'graveyard') return because(name + ' is put into ' + zone(e.to, e.seat) + ' from the battlefield.', e.old);
+          return because(name + ' moves from ' + zone(e.from, e.seat) + ' to ' + zone(e.to, e.seat) + (e.new === null ? ' and ceases to exist' : '') + '.', e.old);
       }
     }
     // On the stack: a copy of a spell (CR 707.10), which is not cast.
-    case 'created': return e.zone === 'stack' ? who(e.controller) + ' copies ' + obj(e.obj) + '.' : who(e.controller) + ' creates ' + obj(e.obj) + '.';
+    case 'created': return e.zone === 'stack' ? who(e.controller) + ' copies ' + obj(e.obj) + '.' : because(who(e.controller) + ' creates ' + obj(e.obj) + '.', e.obj);
     case 'cast': return who(e.controller) + ' casts ' + obj(e.obj) + '.';
     case 'activate': return who(e.controller) + ' activates ' + obj(e.obj) + '.';
     case 'trigger': return capital(obj(e.obj)) + ' triggers.';
@@ -113,21 +132,24 @@ export const describe: LogModule['describe'] = (state, lib, event, names) => {
     case 'life': {
       if (e.cause === 'fix') return whose(e.seat) + ' life is set to ' + (state.players[e.seat]?.life ?? '?') + '.';
       if (e.cause === 'payment') return who(e.seat) + ' pays ' + Math.abs(e.delta) + ' life.';
-      if (e.delta >= 0) return who(e.seat) + ' gains ' + e.delta + ' life.';
-      return who(e.seat) + ' loses ' + -e.delta + ' life.';
+      const change = e.delta >= 0 ? who(e.seat) + ' gains ' + e.delta + ' life.' : who(e.seat) + ' loses ' + -e.delta + ' life.';
+      // The damage line before it has already named its source.
+      return e.cause === 'damage' ? change : because(change);
     }
     case 'draw': return e.n === 0 ? null : who(e.seat) + ' draws ' + count(e.n, 'card') + '.';
-    case 'tap': return capital(obj(e.obj)) + ' becomes tapped.';
-    case 'untap': return capital(obj(e.obj)) + ' becomes untapped.';
+    case 'tap': { const by = doer(e.obj); return by === null ? capital(obj(e.obj)) + ' becomes tapped.' : by + ' taps ' + obj(e.obj) + '.'; }
+    case 'untap': { const by = doer(e.obj); return by === null ? capital(obj(e.obj)) + ' becomes untapped.' : by + ' untaps ' + obj(e.obj) + '.'; }
     case 'counters': {
       const what = count(Math.abs(e.delta), e.kind + ' counter');
-      return e.delta >= 0 ? capital(target(e.on)) + ' gets ' + what + '.' : capital(what) + (Math.abs(e.delta) === 1 ? ' is' : ' are') + ' removed from ' + target(e.on) + '.';
+      const by = doer('obj' in e.on ? e.on.obj : undefined);
+      const from = by === null ? '' : (e.delta >= 0 ? ' from ' : ' by ') + by;
+      return (e.delta >= 0 ? capital(target(e.on)) + ' gets ' + what : capital(what) + (Math.abs(e.delta) === 1 ? ' is' : ' are') + ' removed from ' + target(e.on)) + from + '.';
     }
     case 'mana': return e.added.length === 0 ? null : who(e.seat) + ' adds ' + e.added.map((m) => (m.startsWith('{') ? m : '{' + m + '}')).join('') + '.';
     case 'attack': return capital(obj(e.obj)) + ' attacks ' + target(e.target) + '.';
     case 'block': return capital(obj(e.obj)) + ' blocks ' + obj(e.attacker) + '.';
     case 'prevented': return e.n + ' damage to ' + target(e.to) + ' is prevented.';
-    case 'attach': return e.to === null ? capital(obj(e.obj)) + ' becomes unattached.' : capital(obj(e.obj)) + ' is attached to ' + target(e.to) + '.';
+    case 'attach': return e.to === null ? capital(obj(e.obj)) + ' becomes unattached.' : because(capital(obj(e.obj)) + ' is attached to ' + target(e.to) + '.', e.obj);
     case 'control': return who(e.to) + ' gains control of ' + obj(e.obj) + ' from ' + who(e.from) + '.';
     case 'step': return 'Turn ' + e.turn + ' (' + who(e.active) + '): ' + STEP_NAMES[e.step] + '.';
     case 'priority': case 'pass': return null;

@@ -126,8 +126,8 @@ describe('the keyword table (CR 702)', () => {
     expect(keywords.keywordByName(name)).toBe(id);
   });
 
-  it('cites a rule in 702 for every keyword', () => {
-    for (const id of KEYWORD_IDS) expect(keywords.KEYWORDS[id].cr).toMatch(/^702\.\d+$/);
+  it('cites a rule in 702 for every keyword but the group\'s own', () => {
+    for (const id of KEYWORD_IDS) expect(keywords.KEYWORDS[id].cr).toMatch(id === 'syphon' ? /^custom$/ : /^702\.\d+$/);
   });
 });
 

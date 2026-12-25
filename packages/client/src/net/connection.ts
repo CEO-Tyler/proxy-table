@@ -184,7 +184,7 @@ export function connect(url: string, initialRoom: string, name: string, deps: Co
     ws.onopen = () => {
       if (ws !== socket) return;
       if (spectate) {
-        ws.send(JSON.stringify({ t: 'join', room, name: '', spectate: true } satisfies ClientMsg));
+        ws.send(JSON.stringify({ t: 'join', room, name: '', spectate: true, } satisfies ClientMsg));
         return;
       }
       if (room === '' && deps.create) {

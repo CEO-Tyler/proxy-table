@@ -300,6 +300,7 @@ export const viewFor: ViewModule['viewFor'] = (state, lib, seat) => {
     result: state.result ? clone(state.result) : null,
     turn: {
       number: state.turn.number, active: state.turn.active, step: state.turn.step, priority: state.turn.priority,
+      ...(state.turn.held !== undefined ? { held: state.turn.held } : {}),
       ...(state.turn.extra || state.turn.extraPhase ? { extra: { ...(state.turn.extra ? { turn: true as const } : {}), ...(state.turn.extraPhase ? { phase: true as const } : {}) } } : {}),
     },
     players,

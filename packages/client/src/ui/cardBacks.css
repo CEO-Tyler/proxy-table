@@ -4,3 +4,6 @@
 .shuffle-card .card-back { border-radius: calc(var(--w) * 0.06); box-shadow: 0 4px 14px rgb(0 0 0 / 55%); }
 .shuffle-glow { position: absolute; width: calc(var(--w) * 3.4); height: calc(var(--w) * 3.4); left: calc(var(--w) * -1.7); top: calc(var(--w) * -1.7); border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--edge) 55%, transparent) 0, transparent 68%); animation: shuffle-glow 1.9s ease-out both; }
 @keyframes shuffle-glow { 0%, 100% { opacity: 0; transform: scale(0.4); } 25%, 68% { opacity: 0.6; transform: scale(1); } 80% { opacity: 1; transform: scale(1.25); } }
+/* The lobby plate shows the back its player has equipped. */
+.ptl-back { position: relative; flex: none; width: 34px; height: 48px; border-radius: 4px; }
+.ptl-back .card-back { border-radius: 4px; font-size: 11px; }

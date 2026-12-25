@@ -23,6 +23,8 @@ export interface MatchRecord {
   xp: number;
   rolls: number;
   stats: MatchStats;
+  /** The card of the match; absent in games saved before there was one. */
+  mvp?: { name: string; headline: string };
 }
 
 const record = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -65,6 +67,7 @@ function matchOf(v: unknown): MatchRecord[] {
     xp: count(m.xp),
     rolls: count(m.rolls),
     stats: statsOf(m.stats),
+    ...(text(record(m.mvp).name) ? { mvp: { name: text(record(m.mvp).name), headline: text(record(m.mvp).headline) } } : {}),
   }];
 }
 

@@ -123,6 +123,11 @@ export interface PileInfo {
 
 const piles = new WeakMap<HTMLElement, PileInfo>();
 
+/** Says which card an element drawn outside the table stands for (a name in the log), so that it can be enlarged. */
+export function setCardInfo(el: HTMLElement, info: { card: CardView; zone: Zone; mine: boolean }): void {
+  meta.set(el, info as CardMeta);
+}
+
 /** Marks a card element as the face of a pile of identical cards (null: it stands alone). */
 export function setPile(el: HTMLElement, pile: PileInfo | null): void {
   if (pile && pile.cards.length > 1) piles.set(el, pile);
@@ -237,7 +242,8 @@ export class CardElements {
     const { el } = entry;
     this.meta.set(el, { card: shown, zone, mine, slot });
     el.dataset.iid = card.iid;
-    el.draggable = mine;
+    el.dataset.owner = String(card.owner);
+    el.draggable = mine && !ui.spectating;
     el.classList.toggle('small', opts.small === true);
     el.classList.toggle('tapped', card.tapped);
     el.classList.toggle('facedown', card.faceDown);
@@ -336,6 +342,7 @@ export class CardElements {
       }
       // The Card tab shows the card last pointed at or clicked.
       if (m) ui.showDetails(m.card, m.zone);
+      if (ui.spectating) return;
       if (m && ui.rules) {
         // A rules game: the card's action, or a pick for the question being answered.
         if (rulesClick(ui, m.card, e, el)) e.stopPropagation();
@@ -346,6 +353,7 @@ export class CardElements {
       this.ui().send({ t: 'tap', iid: m.card.iid, tapped: !m.card.tapped });
     });
     el.addEventListener('dblclick', (e) => {
+      if (this.ui().spectating) return;
       if (this.ui().rules) {
         // A rules game: double-click plays a card from hand or the command zone, as a drag would.
         const m = this.meta.get(el);
@@ -367,6 +375,7 @@ export class CardElements {
       const ui = this.ui();
       clearTimeout(this.hover);
       ui.showDetails(m.card, m.zone);
+      if (ui.spectating) return;
       // In a rules game every card has a menu: its actions and the fixes, whoever owns it.
       if (ui.rules) openMenu(e.clientX, e.clientY, rulesCardMenu(ui, m.card, m.zone));
       else if (m.mine) {
@@ -396,7 +405,7 @@ export class CardElements {
    */
   private shiftDrag(el: HTMLElement, down: MouseEvent): void {
     const m = this.meta.get(el);
-    if (!down.shiftKey || down.button !== 0 || !m?.mine) return;
+    if (!down.shiftKey || down.button !== 0 || !m?.mine || this.ui().spectating) return;
     down.preventDefault();
     let ghost: HTMLElement | null = null;
     let over: HTMLElement | null = null;
@@ -442,7 +451,7 @@ export class CardElements {
     const cancel = (): void => clearTimeout(timer);
     el.addEventListener('pointerdown', (e) => {
       const ui = this.ui();
-      if (!ui.rules || e.pointerType !== 'touch') return;
+      if (!ui.rules || ui.spectating || e.pointerType !== 'touch') return;
       cancel();
       timer = setTimeout(() => {
         const m = this.meta.get(el);

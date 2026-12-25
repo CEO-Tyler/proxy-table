@@ -411,10 +411,32 @@ section.me { position: relative; display: flex; flex-direction: column; min-heig
 .zoom-empty { display: grid; place-items: center; width: min(232px, 100%); aspect-ratio: 5 / 7; padding: 16px; text-align: center; color: var(--pt-text-dim); border: 1px dashed var(--pt-border); border-radius: 12px; }
 .zoom-info { width: 100%; flex: 1 0 auto; }
 /* A watcher's choice of side, and the card the watched player points at. */
-.pov-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--pt-border); }
+.pov-bar { display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--pt-border); }
+.pov-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.pick-seat { cursor: pointer; }
+.pick-seat:hover { text-decoration: underline; }
+.p-counters.watching button { display: none; }
+main.table.spectating ~ aside.side .phases { pointer-events: none; }
+
+/* The players' pointers, drawn over a watcher's table. */
+.ghosts { position: fixed; inset: 0; pointer-events: none; z-index: 40; overflow: hidden; }
+.ghost-cursor { position: absolute; left: 0; top: 0; --ghost: #7b6be0; transition: transform 0.12s linear; }
+body.pt-motion-off .ghost-cursor, body.pt-motion-minimal .ghost-cursor { transition: none; }
+[data-ghost='1'] { --ghost: #2f9db3; }
+[data-ghost='2'] { --ghost: #c9792f; }
+[data-ghost='3'] { --ghost: #3f9d68; }
+[data-ghost='4'] { --ghost: #c2527d; }
+[data-ghost='5'] { --ghost: #8a8f3a; }
+.ghost-arrow { position: absolute; width: 18px; height: 24px; background: var(--ghost); opacity: 0.75; clip-path: polygon(0 0, 0 100%, 30% 75%, 52% 100%, 70% 90%, 50% 66%, 100% 62%); filter: drop-shadow(0 0 2px #000); }
+.ghost-name { position: absolute; left: 14px; top: 18px; white-space: nowrap; padding: 1px 6px; border-radius: 8px; background: var(--ghost); color: #fff; font-size: 12px; font-weight: 600; opacity: 0.8; }
+.ghost-preview.card { position: absolute; left: 22px; top: 40px; width: 150px; height: auto; aspect-ratio: 5 / 7; opacity: 0.92; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6); animation: ghost-look 0.2s 0.5s both; }
+.ghost-preview[hidden] { display: none; }
+.ghost-cursor.near-bottom .ghost-preview { top: -218px; }
+.ghost-cursor.near-right .ghost-preview { left: -158px; }
+@keyframes ghost-look { from { opacity: 0; } }
 .pov-slot:empty { display: none; }
 .pov-choice[aria-pressed='true'] { background: var(--pt-accent); color: #14101f; }
-.pov-point { outline: 3px solid var(--pt-accent-2); outline-offset: 2px; box-shadow: 0 0 14px 4px var(--pt-accent-2); }
+.pov-point { outline: 3px solid var(--ghost, var(--pt-accent-2)); outline-offset: 2px; box-shadow: 0 0 14px 4px var(--ghost, var(--pt-accent-2)); }
 .kw-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .kw-chip { padding: 2px 9px; border-radius: 999px; border: 1px solid var(--pt-accent); background: none; color: var(--pt-text); font-size: var(--pt-fs-sm); font-weight: 600; cursor: pointer; }
 .kw-chip[aria-expanded='true'] { background: var(--pt-accent); color: #14101f; }
@@ -556,3 +578,6 @@ input[type='text'].room-code-input { width: 8ch; text-transform: uppercase; lett
 .your-deck summary { cursor: pointer; font-weight: 700; }
 .recent { margin: 8px 0; font-size: 12px; }
 .net-banner { position: fixed; z-index: 200; top: 8px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; width: max-content; max-width: 92vw; padding: 6px 12px; background: var(--panel-2); border: 1px solid var(--warn); border-radius: 8px; box-shadow: 0 8px 24px #000a; }
+.log-card { cursor: help; text-decoration: underline dotted; text-underline-offset: 2px; }
+
+.zoom-why { margin: 4px 0 0; padding-left: 18px; }

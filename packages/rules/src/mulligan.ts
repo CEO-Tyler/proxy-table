@@ -22,9 +22,11 @@ type MulliganTask = TaskOf<'mulligan'>;
 /** CR 103.5, 103.5c: one card per mulligan taken, less the free first one in a multiplayer game. */
 export const cardsToBottom: MulliganModule['cardsToBottom'] = (state, seat) => {
   const p = playerOf(state, seat);
-  const free = state.settings.freeFirstMulligan && p.mulligans > 0 ? 1 : 0;
-  return Math.max(0, p.mulligans - free);
+  return Math.max(0, p.mulligans - freeMulligans(state));
 };
+
+/** How many mulligans cost nothing: the room's choice, else the free first one of CR 103.5c. */
+const freeMulligans = (state: GameState): number => state.settings.freeMulligans ?? (state.settings.freeFirstMulligan ? 1 : 0);
 
 /** Seats from the memo, which holds plain JSON. */
 function seatsIn(memo: Record<string, Json>, key: string): Seat[] {
@@ -81,7 +83,7 @@ function declare(state: GameState, t: MulliganTask): void {
       body: {
         k: 'mulligan',
         handSize: handOf(state, seat).length,
-        free: state.settings.freeFirstMulligan && playerOf(state, seat).mulligans === 0,
+        free: playerOf(state, seat).mulligans < freeMulligans(state),
       },
       default: { k: 'mulligan', keep: true },
     }));

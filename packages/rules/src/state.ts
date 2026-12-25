@@ -544,6 +544,11 @@ export interface TurnState {
   combat: CombatState | null;
   /** Another cleanup step follows this one (CR 514.3a). */
   extraCleanup: boolean;
+  /**
+   * The step was chosen by hand by this seat: it does not pass by itself here, whatever its stops
+   * say, until it moves on with a pass of its own (or the step ends).
+   */
+  held?: Seat;
   /** Seats with extra turns waiting, next first (CR 500.7). */
   extraTurns: Seat[];
   /**
@@ -1036,6 +1041,8 @@ export interface RulesSettings {
   startingHandSize: number;
   /** CR 103.5c: on in games of three or more. */
   freeFirstMulligan: boolean;
+  /** The room's own number of free mulligans; absent: freeFirstMulligan decides. */
+  freeMulligans?: number;
   /** CR 103.8a: on in two-player games. */
   skipFirstDraw: boolean;
   /** CR 704.6c: 21. */

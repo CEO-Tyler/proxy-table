@@ -3,6 +3,7 @@
 import { LIMITS, type BotInfo, type BotMsg, type GameSettings, type PlayerView } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
 import { createBotPanel } from './botPanel.js';
+import { cardBack } from './cardFace.js';
 import { DeckPicker } from './deckPicker.js';
 import { h, setChildren, setText } from './dom.js';
 import { brand, heading } from './lobbyKit.js';
@@ -75,6 +76,8 @@ export function seatPlate(row: SeatRow, rules: boolean, bot?: BotInfo): HTMLElem
       ),
       row.commanders.length > 0 ? h('span.ptl-plate-cmdr', { title: row.commanders.join(' & ') }, row.commanders.join(' & ')) : null,
     ),
+    // The player's own card back (cardBacks.ts paints it), where everyone sees it before the game.
+    h('span.ptl-back', { 'aria-hidden': 'true' }, cardBack()),
     h('span.ptl-seat-no', { title: `Seat ${row.seat + 1}` }, String(row.seat + 1)),
   );
 }

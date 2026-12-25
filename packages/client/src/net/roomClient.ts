@@ -2,7 +2,7 @@
 // the seat has the chosen deck. The deck travels as card names, set codes and collector numbers
 // only, and only while the game has not started, so rejoining can never disturb a game.
 import { profile, type GameResultMsg } from '../progress/profile.js';
-import { lookOf, type Look, type PovMsg } from '@proxytable/shared';
+import { lookOf, type CursorsMsg, type Look, type PovMsg } from '@proxytable/shared';
 import type { BotInfo, CardRef, PlayerView, RulesCard, RulesServerMsg, ServerMsg } from '@proxytable/shared';
 import type { SeatView } from '@proxytable/rules';
 import { chunkCards } from './rulesCards.js';
@@ -90,6 +90,9 @@ export interface RoomClient {
   leave(): void;
   /** A watcher's chosen side: what the server last sent about it, or null. */
   readonly pov: PovMsg | null;
+  /** Where the players' mice are (watchers only). They move often, so they have their own listener. */
+  readonly cursors: CursorsMsg['cursors'];
+  onCursors(cb: () => void): () => void;
   /** Follows a seat (null: none). Saying the same again sends nothing. */
   follow(seat: number | null): void;
 }
@@ -108,6 +111,8 @@ export function createRoomClient(
   let view: PlayerView | null = null;
   let info: RoomInfo | null = null;
   let pov: PovMsg | null = null;
+  let cursors: CursorsMsg['cursors'] = [];
+  const cursorListeners = new Set<() => void>();
   /** What the server was last told on this connection. */
   let following: number | null = null;
   let deck = initialDeck;
@@ -174,6 +179,7 @@ export function createRoomClient(
         offered = false;
         following = null;
         pov = null;
+        cursors = [];
         // Add-ons (playmats) start from this where a player would get a seat.
         emitServerMessage(message as unknown as ServerMsg, (m) => conn.send(m));
       }
@@ -191,7 +197,11 @@ export function createRoomClient(
       }
     } else if (message.t === 'gameResult') options.onGameResult?.(message);
     else if (message.t === 'error') failed(message.text);
-    else if (message.t === 'pov') {
+    else if (message.t === 'cursors') {
+      cursors = message.cursors;
+      for (const cb of cursorListeners) cb();
+      return;
+    } else if (message.t === 'pov') {
       pov = message;
       changed();
     } else if (message.t === 'room') {
@@ -213,6 +223,13 @@ export function createRoomClient(
     },
     get pov() {
       return pov;
+    },
+    get cursors() {
+      return cursors;
+    },
+    onCursors(cb) {
+      cursorListeners.add(cb);
+      return () => void cursorListeners.delete(cb);
     },
     follow(seat) {
       if (seat === following || !conn.send({ t: 'pov', seat })) return;

@@ -24,13 +24,17 @@ export type {
   PlayerSummary,
   PlayerView,
   PovMsg,
+  Aim,
+  AimZone,
+  CursorsMsg,
+  ResultPlayer,
   PublicZone,
   RoomSummary,
   ServerMsg,
   TurnInfo,
   Zone,
 } from './protocol.js';
-export { DEFAULT_SETTINGS, LIMITS, PHASES, PUBLIC_ZONES, ROOM_GONE, ZONES } from './protocol.js';
+export { AIM_ZONES, DEFAULT_SETTINGS, LIMITS, PHASES, PUBLIC_ZONES, ROOM_GONE, ZONES } from './protocol.js';
 export type {
   AbilityConfidence,
   AnyClientMsg,

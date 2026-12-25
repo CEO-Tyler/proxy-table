@@ -122,7 +122,9 @@ export type RulesClientMsg<Action = unknown, Overrides = unknown> =
   | { t: 'rules'; action: Action; v: number }
   /** Give the default answer now for a disconnected seat the game is waiting on. */
   | { t: 'rulesActFor'; seat: number }
-  | BotMsg;
+  | BotMsg
+  /** Why can't I play this card? Only about your own hand or commander. */
+  | { t: 'rulesWhy'; obj: string };
 
 /**
  * Server to client, rules rooms only. `View` is the engine's SeatView, `Event` its GameEvent,
@@ -168,7 +170,9 @@ export type RulesServerMsg<View = unknown, Event = unknown, Action = unknown> =
       overrides: { cards: number; keywords: number; typos: number } | null;
     }
   /** The answer to rulesOverrides: accepted (with warnings) or rejected (with the errors). */
-  | { t: 'rulesOverridesResult'; ok: boolean; messages: string[] };
+  | { t: 'rulesOverridesResult'; ok: boolean; messages: string[] }
+  /** The answer to rulesWhy. reasons: empty when the card can be played. v: the view it was worked out on. */
+  | { t: 'rulesWhy'; obj: string; reasons: string[]; v: number };
 
 /** Every message a client may send, either mode. */
 export type AnyClientMsg = ClientMsg | RulesClientMsg;

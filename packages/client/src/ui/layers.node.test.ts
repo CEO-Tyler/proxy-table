@@ -66,3 +66,11 @@ describe('a stack of cards in the deck editor', () => {
     expect(lifting).toEqual([]);
   });
 });
+
+describe('the watcher\'s cursors', () => {
+  it('keep their styles off the see-through buttons, which are called ghost too', () => {
+    const themes = readFileSync(new URL('./theme.css', import.meta.url), 'utf8');
+    expect(selectorsOf(themes)).toContain('.btn.ghost');
+    expect(selectorsOf(styles).filter((s) => /(^|\s)\.ghost(?![\w-])/.test(s))).toEqual([]);
+  });
+});

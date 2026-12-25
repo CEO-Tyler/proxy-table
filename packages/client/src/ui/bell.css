@@ -1,0 +1,7 @@
+.seat-plate .bell { flex: none; padding: 2px 6px; line-height: 1; }
+.seat-plate.dinged { animation: dinged 0.4s ease-out 4; }
+@keyframes dinged {
+  0% { box-shadow: 0 0 0 0 rgb(255 209 102 / 90%); background-color: rgb(255 209 102 / 35%); }
+  100% { box-shadow: 0 0 0 10px rgb(255 209 102 / 0%); background-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) { .seat-plate.dinged { animation: none; outline: 2px solid #ffd166; } }

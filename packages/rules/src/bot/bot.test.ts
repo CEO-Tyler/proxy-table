@@ -74,7 +74,7 @@ describe('a decision', () => {
   it('leaves the view as it was and does not act out of turn', () => {
     const sc = scenario({ players: 2, battlefield: [[creature('Oak Bear', '{1}{G}', 2, 2)], []] });
     const view = viewFor(sc.state, sc.lib, 0);
-    const copy = structuredClone(view);
+    const copy = JSON.parse(JSON.stringify(view)) as typeof view;
     decide(view, newMemory(), { level: 'steady', own: () => undefined, dice: () => 0 });
     expect(view).toEqual(copy);
     expect(ask(sc, 1)).toBeNull();

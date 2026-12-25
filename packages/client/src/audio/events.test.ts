@@ -35,6 +35,12 @@ describe('diffEvents', () => {
     expect(events(view({ started: false, turn: null }), at(0, 1))).toEqual(['yourTurn']);
   });
 
+  it('marks a new phase within a turn, and not on top of the turn sound', () => {
+    const at = (phase: 'Main1' | 'Combat', number: number) => view({ turn: { activeSeat: 0, phase, number } });
+    expect(events(at('Main1', 2), at('Combat', 2))).toEqual(['phase']);
+    expect(events(at('Combat', 2), at('Main1', 3))).toEqual(['yourTurn']);
+  });
+
   it('reports your own life changes only', () => {
     const life = (mine: number, theirs: number) => view({ players: [player(0, { life: mine }), player(1, { life: theirs })] });
     expect(events(life(40, 40), life(37, 30))).toEqual(['damage']);
@@ -84,7 +90,7 @@ describe('diffEvents', () => {
     const tap = (name: string) => events(board([card('1', name)]), board([card('1', name, { tapped: true })]));
     expect(tap('Forest')).toEqual(['tapG']);
     expect(tap('Prism')).toEqual(['tapC']);
-    expect(tap('Bear')).toEqual([]);
+    expect(tap('Bear')).toEqual(['cardTap']);
     expect(events(board([card('1', 'Forest', { tapped: true })]), board([card('1', 'Forest')]))).toEqual([]);
   });
 

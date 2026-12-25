@@ -208,6 +208,7 @@ export const KEYWORDS: readonly Keyword[] = [
   kw('Suspend', 'Pay to exile it with time counters; when the last is removed you cast it free.'),
   kw('Threshold', 'A bonus while there are seven or more cards in your graveyard.'),
   kw('Totem armor', 'If the enchanted permanent would be destroyed, destroy this Aura instead.', ['umbra armor']),
+  kw('Syphon', 'Whenever this creature deals combat damage, put a +1/+1 counter on it. For each creature dealt combat damage by this creature this way, put a -1/-1 counter on that creature.'),
   kw('Toxic', 'Combat damage to a player also gives that many poison counters.'),
   kw('Training', 'When it attacks with a creature of greater power, it gets a +1/+1 counter.'),
   kw('Trample', 'Combat damage beyond what destroys its blockers goes on to the player or planeswalker.'),

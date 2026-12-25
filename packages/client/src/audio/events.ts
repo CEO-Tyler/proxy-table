@@ -88,6 +88,7 @@ export function diffEvents(prev: PlayerView | null, next: PlayerView, ctx: DiffC
 
   const events: SlotId[] = [];
   if (prev.turn && next.turn && next.turn.number > prev.turn.number) events.push(myTurn ? 'yourTurn' : 'turnEnd');
+  else if (prev.turn && next.turn && next.turn.number === prev.turn.number && next.turn.phase !== prev.turn.phase) events.push('phase');
   for (const line of lines) {
     if (next.players.some((p) => line === `${p.name} shuffles their library` || line.startsWith(`${p.name} mulligans (`))) events.push('shuffle');
   }
@@ -117,8 +118,7 @@ function playerEvents(events: SlotId[], view: PlayerView, before: PlayerSummary,
     const old = was.get(card.iid);
     if (old?.where === 'battlefield') {
       if (card.tapped && !old.card.tapped) {
-        const mana = manaSlot(view, p.seat, card, ctx);
-        if (mana) events.push(mana);
+        events.push(manaSlot(view, p.seat, card, ctx) ?? 'cardTap');
       }
       if (countersRose(old.card.counters, card.counters)) events.push('counter');
       continue;

@@ -184,6 +184,8 @@ export const givePriority: PriorityModule['givePriority'] = (state, seat) => {
 };
 
 export const pass: PriorityModule['pass'] = (state, _lib, seat) => {
+  // Moving on from a step chosen by hand. A pass with something on the stack only lets it resolve.
+  if (state.turn.held === seat && state.zones.stack.length === 0) delete state.turn.held;
   emit(state, 'public', { k: 'pass', seat });
   passQuietly(state, seat);
 };
@@ -235,6 +237,8 @@ function autoPass(state: GameState, lib: CardLibrary, seat: Seat): boolean {
   const stops = player.stops;
   const t = state.turn;
   const top = stackTop(state);
+  // A step chosen by hand waits for its player to move on: no stop setting passes it.
+  if (top === null && t.held === seat) return false;
   let stop: boolean;
 
   if (top !== null) {

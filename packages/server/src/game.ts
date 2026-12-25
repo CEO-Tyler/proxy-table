@@ -36,9 +36,9 @@ export interface GameOptions {
 /** Messages a seat may send in the lobby as well as in the game. */
 type AnytimeMsg = 'chat' | 'die' | 'undo' | 'join' | 'deck' | 'start' | 'settings';
 /** Answered by the transport (server.ts); one that reaches the game is an unknown message. */
-type TransportMsg = 'leave' | 'playmat' | 'back' | 'create' | 'rooms' | 'share' | 'point' | 'pov' | 'bot';
+type TransportMsg = 'leave' | 'playmat' | 'back' | 'create' | 'rooms' | 'share' | 'point' | 'pov' | 'ding' | 'bot';
 /** Rules rooms only; routed to the room's RulesHost. */
-type RulesMsg = 'rulesCards' | 'rulesOverrides' | 'rules' | 'rulesActFor';
+type RulesMsg = 'rulesCards' | 'rulesOverrides' | 'rules' | 'rulesActFor' | 'rulesWhy';
 type InGameMsg = Exclude<AnyClientMsg['t'], AnytimeMsg | TransportMsg | RulesMsg>;
 
 // Every message type has a handler in one of these two tables, or the file does not compile.
@@ -71,7 +71,7 @@ const ANYTIME: Record<AnytimeMsg, Handler> = {
 };
 
 /** The manual protocol's server messages (protocol.ts ServerMsg). */
-const MANUAL_MESSAGES: Record<ServerMsg['t'], true> = { state: true, log: true, error: true, seat: true, cue: true, playmat: true, seatBack: true, roomList: true, room: true, gameResult: true, pov: true };
+const MANUAL_MESSAGES: Record<ServerMsg['t'], true> = { state: true, log: true, error: true, seat: true, cue: true, playmat: true, seatBack: true, roomList: true, room: true, gameResult: true, pov: true, cursors: true };
 
 /** Messages refused until the game has started. */
 const IN_GAME: Record<InGameMsg, Handler> = {
@@ -243,6 +243,9 @@ export class Game {
         return false;
       case 'rules':
         rules.act(seat, m);
+        return false;
+      case 'rulesWhy':
+        rules.why(seat, m);
         return false;
       case 'rulesActFor':
         rules.actFor(seat, m);

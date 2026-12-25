@@ -1,13 +1,13 @@
 /* An opponent's hand on their seat plate: the count, then card backs that overlap more as the hand
    grows, so the plate never widens. */
 .plate-hand { display: inline-flex; min-width: 0; }
-.opp-hand { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 150px; height: 24px; }
+.opp-hand { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 170px; height: 32px; }
 .opp-hand-count { flex: none; min-width: 20px; padding: 0 5px; border-radius: 10px; background: var(--pt-surface-3); border: 1px solid var(--pt-border); text-align: center; font-size: var(--pt-fs-sm); font-weight: 800; line-height: 17px; font-variant-numeric: tabular-nums; }
 .opp-hand-fan { flex: 0 1 auto; display: flex; min-width: 0; }
 /* A slot is as wide as the part of its card that shows; the card itself spills over the next. */
-.opp-hand-slot { position: relative; flex: 0 1 9px; min-width: 2px; height: 22px; }
-.opp-hand-slot:last-child { flex: 0 0 16px; }
-.opp-hand-slot .card-back { right: auto; width: 16px; border-width: 1px; border-radius: 3px; font-size: 0; background: repeating-linear-gradient(45deg, #241d49 0 3px, #2d2560 3px 6px); box-shadow: -1px 0 2px #0009; }
+.opp-hand-slot { position: relative; flex: 0 1 12px; min-width: 2px; height: 30px; }
+.opp-hand-slot:last-child { flex: 0 0 22px; }
+.opp-hand-slot .card-back { right: auto; width: 22px; border-width: 1px; border-radius: 3px; font-size: 0; background: repeating-linear-gradient(45deg, #241d49 0 3px, #2d2560 3px 6px); box-shadow: -1px 0 2px #0009; }
 .opp-hand-slot.entering { animation: opp-hand-in 0.25s ease-out; }
 .opp-hand-slot.leaving { animation: opp-hand-out 0.22s ease-in forwards; }
 @keyframes opp-hand-in { from { opacity: 0; transform: translateY(-12px); } }

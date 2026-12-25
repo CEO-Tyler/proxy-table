@@ -1,5 +1,6 @@
 import type { Look } from './progress/catalog.js';
 import type { DeckProfile } from './progress/challenges.js';
+import type { Mvp } from './progress/mvp.js';
 import type { MatchStats } from './progress/stats.js';
 // Wire protocol between the Proxy Table client and server. Types and constants only, so it is
 // safe to import in the browser as well as in Node.
@@ -121,6 +122,8 @@ export type ClientMsg =
   | { t: 'undo' }
   | { t: 'chat'; text: string }
   | { t: 'die'; sides: number }
+  /** Ring another player's bell, to get their attention. */
+  | { t: 'ding'; seat: number }
   /** Announce an attack on another player (active player only). Changes no game state. */
   /**
    * `iid`: the card of yours that is attacking them (free table): it says so until the turn passes,
@@ -137,8 +140,8 @@ export type ClientMsg =
   | { t: 'back'; id: string | null }
   /** A player lets watchers see their hand, or stops. Off until said. */
   | { t: 'share'; on: boolean }
-  /** The card the player is pointing at; null: none. */
-  | { t: 'point'; iid: string | null }
+  /** Where the player's mouse is, sent only while somebody watches; null: nowhere on the table. */
+  | { t: 'point'; aim: Aim | null }
   /** A watcher follows a seat; null: none. */
   | { t: 'pov'; seat: number | null };
 
@@ -150,6 +153,8 @@ export interface GameSettings {
   autoDraw: boolean;
   /** The first player skips the draw of turn 1. The default below is the two-player one. */
   skipFirstDraw: boolean;
+  /** Mulligans that cost no card. Absent: none at a free table; in a rules game the first one with three or more players. */
+  freeMulligans?: number;
   /** 'rules' in a room played with the rules engine; absent in a manual room. Set when the room is created. */
   mode?: 'manual' | 'rules';
   /**
@@ -289,6 +294,8 @@ export interface GameResultMsg {
   seconds: number;
   gameId: string;
   stats: MatchStats;
+  /** The standout card of this seat's own; null when none did anything. */
+  mvp?: Mvp | null;
   won: boolean;
   draw: boolean;
   /** How many played, and where this seat finished (1 won). */
@@ -307,13 +314,39 @@ export interface PovMsg {
   hand: CardView[];
   /** The hand in a rules game: the engine's object views (rulesProtocol.ts). */
   objects: { id: string }[];
-  /** The card the player points at, when the watcher may see it. */
-  pointing: string | null;
+}
+
+/** The places on the table a pointer can be over (see Aim). */
+export const AIM_ZONES = ['battlefield', 'hand', 'library', 'graveyard', 'exile', 'command', 'plate', 'stack', 'table'] as const;
+export type AimZone = (typeof AIM_ZONES)[number];
+
+/**
+ * Where a player's mouse is, said in terms of the table rather than of their screen, so that it
+ * lands on the same thing however a watcher's screen is laid out.
+ */
+export interface Aim {
+  /** Whose part of the table. */
+  seat: number;
+  zone: AimZone;
+  /** The card under the pointer. A watcher is told only of a card they may see. */
+  iid?: string;
+  /** In a hand: which card from the left. */
+  index?: number;
+  /** 0 to 1 across the card, or across the zone when there is no card. On a battlefield y 0 is the far edge, towards the opponents. */
+  x: number;
+  y: number;
+}
+
+/** Sent to every watcher: where each player is pointing. */
+export interface CursorsMsg {
+  t: 'cursors';
+  cursors: { seat: number; aim: Aim }[];
 }
 
 export type ServerMsg =
   | GameResultMsg
   | PovMsg
+  | CursorsMsg
   | { t: 'state'; view: PlayerView }
   | { t: 'log'; text: string }
   | { t: 'error'; text: string; /** 'outdated': the client is older than the server and must update. */ code?: 'outdated' }
@@ -334,6 +367,8 @@ export type ServerMsg =
   | { t: 'cue'; cue: 'attack'; from: number; to: number; iid?: string }
   /** A library was just shuffled (a rules room says so in its events instead). */
   | { t: 'cue'; cue: 'shuffle'; seat: number }
+  /** A player rang another's bell. */
+  | { t: 'cue'; cue: 'ding'; from: number; to: number }
   /** A seat's card back. `removed`: the seat was freed before the start, so later seats move down one. */
   | { t: 'seatBack'; seat: number; id: string | null; removed?: true }
   /**

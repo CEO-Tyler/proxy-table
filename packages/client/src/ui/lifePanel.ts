@@ -20,6 +20,8 @@ export class LifePanel {
   private readonly handCount = h('span.plate-hand-val');
   private readonly libraryCount = h('span.plate-lib-val');
   private shownLife: number | null = null;
+  /** The seat the plate shows. */
+  private shownSeat = -1;
   private lifeTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly value = h('span.life-val');
   private readonly counters = h('div.p-counters');
@@ -44,6 +46,7 @@ export class LifePanel {
     const lose = h('button.life-btn', { type: 'button', onclick: step(-1), title: 'Lose 1 life (Shift: 5)', ariaLabel: 'Lose 1 life' }, '−');
     const gain = h('button.life-btn', { type: 'button', onclick: step(1), title: 'Gain 1 life (Shift: 5)', ariaLabel: 'Gain 1 life' }, '+');
     this.controls = [lose, gain, more];
+    this.name.addEventListener('click', () => this.ui().pickSeat?.(this.shownSeat));
     this.life = h('div.life', { title: 'Life. Shift-click for 5.' }, lose, this.value, gain);
     this.parts = [
       h('div.me-name', null, this.avatar, this.name, h('span.plate-mat', { hidden: true, title: 'Your playmat' }), this.turn, this.seat),
@@ -65,6 +68,8 @@ export class LifePanel {
     this.avatar.dataset.seat = String(me.seat % 6);
     this.life.dataset.lifeSeat = String(me.seat);
     setText(this.name, me.name);
+    this.shownSeat = me.seat;
+    this.name.classList.toggle('pick-seat', this.ui().pickSeat !== undefined);
     setText(this.seat, `Seat ${me.seat + 1}`);
     // Someone watching a rules game sees a player's seat from below: it is that player's turn, not theirs.
     const watching = this.ui().rules?.spectator === true || this.ui().pov !== undefined;
@@ -80,6 +85,7 @@ export class LifePanel {
     setText(this.handCount, String(me.handCount));
     setText(this.libraryCount, String(me.libraryCount));
     this.renderCounters(me);
+    this.counters.classList.toggle('watching', watching);
     setChildren(this.element, this.parts);
   }
 

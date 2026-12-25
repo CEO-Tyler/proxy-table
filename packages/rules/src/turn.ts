@@ -41,7 +41,8 @@ export const stepTurnBasedActions: TurnModule['stepTurnBasedActions'] = (state, 
   // The step's actions are done. No player receives priority in the untap step (CR 502.4); a
   // cleanup step is ended, or given a round of priority, by its own task (CR 514.3), so
   // arriving here in one means that round is over.
-  if (t.step === 'untap' || t.step === 'cleanup') pushTask(state, task({ k: 'endStep' }));
+  // A step chosen by hand is held open even where nobody would get priority.
+  if ((t.step === 'untap' || t.step === 'cleanup') && t.held === undefined) pushTask(state, task({ k: 'endStep' }));
   else givePriority(state, t.active);
 };
 
@@ -248,6 +249,7 @@ function goTo(state: GameState, lib: CardLibrary, step: Step): void {
 function enterStep(state: GameState, step: Step): void {
   const t = state.turn;
   t.step = step;
+  delete t.held;
   t.tbaDone = false;
   t.priority = null;
   t.passes = [];
@@ -481,6 +483,8 @@ function cleanup(state: GameState, lib: CardLibrary, t: TaskOf<'cleanup'>): void
   const triggered = collect(state, lib);
   if (acted || triggered > 0 || state.pendingTriggers.length > 0) {
     state.turn.extraCleanup = true;
+    givePriority(state, active);
+  } else if (state.turn.held !== undefined) {
     givePriority(state, active);
   } else {
     pushTask(state, task({ k: 'endStep' }));
