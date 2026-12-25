@@ -241,6 +241,10 @@ people are watching, whether it is **Waiting to start** or **In progress**, and 
    sees what every player at the table can see: no hands, no library cards, no face-down cards. A
    watcher cannot move anything or write in the chat. Up to 8 people can watch a room, and the players
    see "2 watching" at the top.
+
+   At the top of the side panel a watcher can choose **View**: press a player's name to see the table
+   from their side, with the card they point at lit up. On a free table **Whole table** goes back.
+   You see that player's hand only if they allow it (below).
 5. In the waiting room, pick your deck. Each player has a plate that shows **Deck chosen** or
    **Choosing a deck…**, whether they are connected, and their commander; the line beside
    **Start game** says whom it is waiting for. The top of the waiting room names the room and its host.
@@ -254,6 +258,11 @@ people are watching, whether it is **Waiting to start** or **In progress**, and 
 7. When everyone has a deck, anyone presses **Start game**. Rooms hold up to 4 players, and nobody new
    can take a seat after the start (they can still watch). The room stays in the list as
    **In progress**. You can start alone to try things out.
+
+**Letting watchers see your hand.** It is off unless you turn it on: **Settings**, **Board**,
+**Watchers**, then tick **Let watchers see my hand**. Untick it to hide your hand again at once.
+Anyone can watch a room without a name, so an opponent who opens a second window could read your hand
+while it is ticked. Watchers can always see which card on the table you are pointing at.
 
 **Leave room** (in a game: **Leave**) always brings you back to the list of rooms.
 
@@ -372,8 +381,7 @@ nobody hosting.
 - **Undo** takes back your last action, only while nobody else has done anything since. It can't undo the
   start, a shuffle, a mulligan, a draw, looking at or searching your library, a mill, a reveal, or a pass
   or phase change that drew you a card. Those would take back something another player has already seen, or roll the dice again.
-- Point at any card to see it large. Under the large copy are the notes about it, such as why it
-  can't be cast. The **Card** tab on the right shows the card you last pointed at or clicked, with its
+- Point at any card to see it large: just the card, with nothing written under it. The **Card** tab on the right shows the card you last pointed at or clicked, with its
   full text.
 
 **Finding your way around the table**
@@ -599,7 +607,8 @@ plays with the rules engine" in the waiting room. With **Free table** you get th
 - **Concede** (under **More**) leaves the game: you lose and the others play on. Your cards leave the game with you.
 - If a player disconnects and the game waits for them, **Answer for …** gives their usual answer so the
   game can go on. They press **Rejoin** on the room in the list to come back.
-- **Watch** in the list of rooms lets someone follow a rules game without a seat; they see no hands. The
+- **Watch** in the list of rooms lets someone follow a rules game without a seat; they see a hand only
+  if its player allows it (see **Let watchers see my hand**). The
   dock then only says whom the game is waiting for: there is nothing to press, and a watcher is never
   called with a sound or a flashing tab.
 

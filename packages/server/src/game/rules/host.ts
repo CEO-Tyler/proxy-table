@@ -438,6 +438,16 @@ export class RulesRoom implements RulesHost {
     return profileOf(deck.commanders.map((c) => c.name).join(' & ') || 'Your deck', named, { byName: { get: (n) => cards.get(nameKey(n)) } });
   }
 
+  hand(seat: number): ViewMsg['view']['hand'] {
+    return this.game ? this.viewMsg(seat).view.hand : [];
+  }
+
+  shownIds(): Set<string> {
+    if (!this.game) return new Set();
+    const view = this.viewMsg(null).view;
+    return new Set([...view.battlefield, ...view.exile, ...view.command, ...view.graveyards.flat(), ...view.revealed, ...view.stack].map((o) => o.id));
+  }
+
   over(): boolean {
     return this.game?.state.stage === 'over';
   }

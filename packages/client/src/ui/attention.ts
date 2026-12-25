@@ -91,7 +91,7 @@ export function createAttention(parts: Pick<TableParts, 'own' | 'side'>, ui: Ui,
     update(view, previous) {
       const rules = ui.rules !== undefined;
       // Someone watching a rules game sees a player's seat as their own: the game never needs them.
-      const now = ui.rules?.spectator !== true && needsViewer(view, parts.own, rules);
+      const now = ui.rules?.spectator !== true && ui.pov === undefined && needsViewer(view, parts.own, rules);
       // The first drawing of a table (a reload, a rejoin) is not news.
       const rose = now && !needed && previous !== null;
       needed = now;

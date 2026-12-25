@@ -38,6 +38,8 @@ export function deckRefs(seat: number | null, refs: readonly CardRef[]): RefBook
 }
 
 export interface AdaptOptions {
+  /** A watcher's chosen side; default the viewer's own, or the first seat. */
+  seat?: number;
   refs?: RefBook;
   /** The name of the viewer's own card-database entry for a token, when it has one (tokenEntries). */
   tokenEntry?: (obj: ObjectView) => string | null;
@@ -210,7 +212,7 @@ export function drawnSeat(view: SeatView): number {
  */
 export function adaptView(room: PlayerView, view: SeatView, opts: AdaptOptions = {}): PlayerView {
   const viewer = view.viewer;
-  const seat = drawnSeat(view);
+  const seat = opts.seat ?? drawnSeat(view);
   const card = (o: ObjectView): CardView => cardOf(o, opts);
   const cmdrSeats = opts.commanderSeats ?? commanderSeatsOf(view);
   const players: PlayerSummary[] = room.players.map((p) => {

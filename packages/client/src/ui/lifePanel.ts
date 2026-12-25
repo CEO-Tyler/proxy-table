@@ -67,7 +67,7 @@ export class LifePanel {
     setText(this.name, me.name);
     setText(this.seat, `Seat ${me.seat + 1}`);
     // Someone watching a rules game sees a player's seat from below: it is that player's turn, not theirs.
-    const watching = this.ui().rules?.spectator === true;
+    const watching = this.ui().rules?.spectator === true || this.ui().pov !== undefined;
     setText(this.turn, watching ? 'active' : 'your turn');
     this.turn.title = watching ? 'It is their turn' : 'It is your turn';
     for (const control of this.controls) control.hidden = watching;

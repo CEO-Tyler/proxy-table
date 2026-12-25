@@ -526,6 +526,9 @@ main.table.watching { grid-template-rows: minmax(0, 1fr); }
 main.table.watching > section.me,
 main.table.watching > .resize-opp { display: none; }
 main.table.watching > .opponents { padding-bottom: 8px; }
+/* A free table watched from one side has that player's area, and still nothing to press. */
+main.table.pov .me > .bf.empty > .others::after { content: 'No cards on this battlefield'; }
+.pov-slot:not(:empty) ~ .turn-dock .turn-actions, .pov-slot:not(:empty) ~ .turn-dock .tools, .pov-slot:not(:empty) ~ .rail-body .chat-form { display: none; }
 main.table.watching ~ aside.side .chat-form,
 main.table.watching ~ aside.side .turn-actions,
 main.table.watching ~ aside.side .tools { display: none; }

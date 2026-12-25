@@ -3,7 +3,7 @@ import { asElement, asFake, FakeElement } from '../testing/fakeDom.js';
 import { cardView, indexCard, lookup, useFakeDom } from '../testing/tableKit.js';
 import { setPref } from '../prefs.js';
 import { ImageCache } from './cardFace.js';
-import { buildPreview, canMagnify, hoverZoomPref, placePreview, previewNotes, previewSize, takeTooltips } from './hoverZoom.js';
+import { buildPreview, canMagnify, hoverZoomPref, placePreview, previewSize, takeTooltips } from './hoverZoom.js';
 import type { Ui } from './uiTypes.js';
 
 function card(classes: string, art = 'card-art'): HTMLElement {
@@ -117,11 +117,9 @@ describe('the enlarged card', () => {
     expect(hidden.textContent).not.toContain('x');
   });
 
-  it('notes what the table has put on the card', () => {
-    expect(previewNotes(cardView('Lantern Moth'))).toEqual([]);
-    expect(previewNotes(cardView('Lantern Moth', { tapped: true, token: true, counters: { '+1/+1': 2, charge: 0, tax: 4 } }))).toEqual(['+1/+1 ×2', 'commander tax 4', 'token', 'tapped']);
-    const el = asFake(buildPreview(ui(null), cardView('Lantern Moth', { tapped: true }), size));
-    expect(el.find('notes', (e) => e.className === 'hover-notes').textContent).toBe('tapped');
+  it('is the card and nothing else: no rules text, notes or hints under it', () => {
+    const el = asFake(buildPreview(ui(null), cardView('Lantern Moth', { tapped: true, token: true, counters: { '+1/+1': 2 } }), size));
+    expect(el.childNodes.map((n) => (n as FakeElement).className)).toEqual(['card hover-card']);
   });
 });
 
@@ -138,43 +136,19 @@ describe('the card\'s tooltips while it is enlarged', () => {
 
   it('are taken off the card and its badges, so nothing pops up over the preview', () => {
     const sick = element('badge r-sick', 'Summoning sick: it cannot attack');
-    const card = element('card mine', 'Lantern Moth\nflying\n[by hand] Do a thing.\nClick: Cast', sick);
+    const card = element('card mine', 'Lantern Moth: castable', sick);
     element('pile', 'Graveyard: click to look through it', card);
-    const taken = takeTooltips(asElement(card), 'Lantern Moth');
+    takeTooltips(asElement(card));
     expect([card.title, sick.title]).toEqual(['', '']);
-    // The name is on the card already; the pile around it gave its own hint.
-    expect(taken.lines).toEqual(['flying', '[by hand] Do a thing.', 'Click: Cast', 'Summoning sick: it cannot attack', 'Graveyard: click to look through it']);
-  });
-
-  it('do not take the page\'s own title for a tooltip', () => {
-    const card = element('card', 'Lantern Moth');
-    // The walk up from a card ends at the document, whose "title" names the page.
-    Object.assign(card, { parentNode: { title: 'Proxy Table', parentNode: null } });
-    expect(takeTooltips(asElement(card), 'Lantern Moth').lines).toEqual([]);
-  });
-
-  it('say why a card cannot be cast, without repeating its name or the counters noted under it', () => {
-    const tax = element('badge tax', 'Commander tax');
-    const counter = element('badge counter', 'charge counters: 2');
-    const card = element('card mine', 'Lantern Moth: needs one more {U}', tax, counter);
-    expect(takeTooltips(asElement(card), 'Lantern Moth').lines).toEqual(['Needs one more {U}']);
-    expect(takeTooltips(asElement(element('card', 'Lantern Moth (face-down)')), 'Lantern Moth').lines).toEqual([]);
   });
 
   it('come back when the preview goes, unless the table has written new ones meanwhile', () => {
     const badge = element('badge', 'Loyalty');
     const card = element('card', 'Lantern Moth: castable', badge);
-    const taken = takeTooltips(asElement(card), 'Lantern Moth');
+    const restore = takeTooltips(asElement(card));
     card.title = 'Lantern Moth: needs {U}';
-    taken.restore();
+    restore();
     expect([card.title, badge.title]).toEqual(['Lantern Moth: needs {U}', 'Loyalty']);
-  });
-
-  it('are written under the enlarged card', () => {
-    const ui = { index: lookup([]), images: new ImageCache(async () => null) } as unknown as Pick<Ui, 'index' | 'images'>;
-    const el = asFake(buildPreview(ui, cardView('Lantern Moth'), { width: 300, height: 420 }, ['Needs {U}', 'Click: Cast']));
-    const tips = el.find('tips', (e) => e.className === 'hover-tips');
-    expect(tips.elements().filter((e) => e.className === 'hover-tip').map((e) => e.textContent)).toEqual(['Needs {U}', 'Click: Cast']);
   });
 });
 

@@ -9,6 +9,14 @@ import type { RulesController } from './rules/controller.js';
 /** Where a card is shown; the same card can be shown in two places (a pile top and its viewer). */
 export type Slot = 'main' | 'pile' | 'viewer' | 'look' | 'reveal' | 'opp';
 
+export interface Pov {
+  name: string;
+  /** They let watchers see their hand. */
+  shared: boolean;
+  /** The card they point at. */
+  pointing: string | null;
+}
+
 export interface Ui {
   readonly view: PlayerView;
   readonly index: CardIndex;
@@ -18,6 +26,8 @@ export interface Ui {
   readonly casts: Map<string, CastInfo>;
   /** The rules game, in a room played with the rules engine; undefined at a manual table. */
   readonly rules?: RulesController | undefined;
+  /** Watching from a player's side. */
+  readonly pov?: Pov | undefined;
   send(msg: ClientMsg): void;
   /** A card element for this card in this place, reused across renders. */
   card(slot: Slot, card: CardView, zone: Zone, opts?: { small?: boolean }): HTMLElement;

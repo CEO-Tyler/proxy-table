@@ -15,6 +15,9 @@ export interface RulesWaiting {
   turnMs: number;
 }
 
+/** The cards of a hand, as a rules game's view shows them. */
+export type HandObjects = Extract<AnyServerMsg, { t: 'pov' }>['objects'];
+
 /** One row of a result's table (protocol.ts ResultPlayer). */
 export type ResultPlayer = Extract<AnyServerMsg, { t: 'gameResult' }>['table'][number];
 
@@ -65,6 +68,10 @@ export interface RulesHost {
   waiting(): RulesWaiting | null;
   /** A timer fired: give the seat's default answer if the table is still at v. True when something was applied. */
   timeout(seat: number, v: number, present: boolean): boolean;
+  /** The objects in the seat's hand, as that seat sees them. */
+  hand(seat: number): HandObjects;
+  /** The ids of everything a spectator sees. */
+  shownIds(): Set<string>;
   /** The game has a result now. A correction by the players can take it away again. */
   over(): boolean;
   /** The finished game, once; null otherwise. */

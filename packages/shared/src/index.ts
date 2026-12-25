@@ -23,6 +23,7 @@ export type {
   Phase,
   PlayerSummary,
   PlayerView,
+  PovMsg,
   PublicZone,
   RoomSummary,
   ServerMsg,

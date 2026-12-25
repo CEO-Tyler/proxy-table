@@ -81,7 +81,9 @@ export class TurnBar {
       return;
     }
 
-    const mine = turn.activeSeat === view.seat;
+    // A watcher looking from a player's side has no turn and passes nobody's.
+    const watched = this.ui().pov !== undefined;
+    const mine = !watched && turn.activeSeat === view.seat;
     setText(this.number, `Turn ${turn.number}`);
     setText(this.who, mine ? 'Your turn' : `${playerName(view, turn.activeSeat)}'s turn`);
     this.who.classList.toggle('me', mine);
@@ -96,7 +98,7 @@ export class TurnBar {
       button.title = mine ? `Go to ${PHASE_LABEL[phase]}` : 'Only the active player changes the phase';
     });
     this.next.disabled = !mine || nextPhase(turn.phase) === null;
-    const can = mayPass(view);
+    const can = !watched && mayPass(view);
     this.pass.disabled = !can;
     this.pass.title = mine
       ? 'End your turn'

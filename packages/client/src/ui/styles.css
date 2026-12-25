@@ -410,6 +410,11 @@ section.me { position: relative; display: flex; flex-direction: column; min-heig
 .zoom-art { --card-w: min(var(--zoom-art-w, 232px), 100cqw - 24px); position: relative; flex: none; width: var(--card-w); aspect-ratio: 5 / 7; border-radius: calc(var(--card-w) * 0.055); }
 .zoom-empty { display: grid; place-items: center; width: min(232px, 100%); aspect-ratio: 5 / 7; padding: 16px; text-align: center; color: var(--pt-text-dim); border: 1px dashed var(--pt-border); border-radius: 12px; }
 .zoom-info { width: 100%; flex: 1 0 auto; }
+/* A watcher's choice of side, and the card the watched player points at. */
+.pov-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--pt-border); }
+.pov-slot:empty { display: none; }
+.pov-choice[aria-pressed='true'] { background: var(--pt-accent); color: #14101f; }
+.pov-point { outline: 3px solid var(--pt-accent-2); outline-offset: 2px; box-shadow: 0 0 14px 4px var(--pt-accent-2); }
 .kw-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .kw-chip { padding: 2px 9px; border-radius: 999px; border: 1px solid var(--pt-accent); background: none; color: var(--pt-text); font-size: var(--pt-fs-sm); font-weight: 600; cursor: pointer; }
 .kw-chip[aria-expanded='true'] { background: var(--pt-accent); color: #14101f; }

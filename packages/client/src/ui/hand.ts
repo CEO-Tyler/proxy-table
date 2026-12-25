@@ -74,16 +74,21 @@ export class Hand {
     for (const iid of this.slots.keys()) if (!kept.has(iid)) this.slots.delete(iid);
     cards.dataset.count = String(count);
     cards.classList.toggle('empty', view.hand.length === 0);
-    const watching = ui.rules?.spectator === true;
+    const { pov } = ui;
+    const watching = ui.rules?.spectator === true || pov !== undefined;
     cards.dataset.empty = watching
-      ? 'You are watching this game: every hand stays hidden.'
+      ? !pov
+        ? 'You are watching this game: every hand stays hidden.'
+        : pov.shared
+          ? `${pov.name} has no cards in hand.`
+          : `${pov.name} keeps their hand private.`
       : view.started
         ? 'Your hand is empty'
         : 'Your hand appears here when the game starts';
 
     const castable = view.hand.filter((c) => ui.casts.get(c.iid)?.verdict.status === 'castable').length;
     const owed = me?.owedBottom ?? 0;
-    setText(this.title, watching ? 'Watching' : `Hand · ${view.hand.length}`);
+    setText(this.title, pov?.shared ? `${pov.name}'s hand · ${view.hand.length}` : watching ? 'Watching' : `Hand · ${view.hand.length}`);
     setText(this.summary, castable > 0 ? `${castable} castable` : '');
     setText(this.owed, `Put ${owed} card${owed === 1 ? '' : 's'} on the bottom of your library (drag onto the library)`);
     setText(this.mulligan, me && me.mulligans > 0 ? `Mulligan (${me.mulligans})` : 'Mulligan');
