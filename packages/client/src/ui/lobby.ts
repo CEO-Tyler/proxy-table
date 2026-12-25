@@ -272,7 +272,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     seats.saveSession({ room, name: playerName, deckFile: deck?.file ?? null, commanders: deck?.commanders ?? [] });
   }
 
-  /** A watcher's chosen side; undefined: the default (the whole free table, the first seat of a rules game). */
+  /** A watcher's chosen side; undefined: the default (the whole free table; in a rules game an open-handed computer player, else the first seat). */
   let side: number | null | undefined;
   /** The turn auto-follow last moved for: a side picked by hand holds until the next one. */
   let followedTurn = '';
@@ -380,7 +380,8 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
             side = turn.active;
           }
         }
-        seat = side === undefined ? (rulesRoom ? 0 : null) : side;
+        // Someone who has picked nobody looks over the computer player's shoulder when its hand is open.
+        seat = side === undefined ? (rulesRoom ? (info?.bots?.find((b) => b.open)?.seat ?? 0) : null) : side;
         if (seat !== null && seat >= view.players.length) seat = null;
         client.follow(seat);
         if (room !== '') seats.saveWatch({ room, ...(side === undefined ? {} : { side }) });

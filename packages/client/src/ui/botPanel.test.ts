@@ -4,7 +4,8 @@ import { DEFAULT_SETTINGS, type BotInfo, type BotMsg, type PlayerView } from '@p
 import { describe, expect, it } from 'vitest';
 import { asFake, type FakeElement } from '../testing/fakeDom.js';
 import { deckIndex, makeView, playerSummary, settle, SOLDIERS, useFakeDom } from '../testing/tableKit.js';
-import { BOT_NAME, createBotPanel } from './botPanel.js';
+import type { OwnDeck } from './botDecks.js';
+import { BOT_NAME, createBotPanel, type BotMatMsg } from './botPanel.js';
 import { selectDeck, type DeckSelection } from './lobbyModel.js';
 import { createRoomList } from './roomList.js';
 
@@ -19,12 +20,18 @@ function view(names: string[], seat = 0): PlayerView {
 }
 const bot = (seat: number, more: Partial<BotInfo> = {}): BotInfo => ({ seat, level: 'steady', quiet: false, ...more });
 
-function panel(mine: DeckSelection | null = null) {
+function panel(mine: DeckSelection | null = null, own: () => Promise<OwnDeck | null> = async () => null) {
   const sent: BotMsg[] = [];
+  const mats: BotMatMsg[] = [];
   const state = { mine };
-  const p = createBotPanel({ index, mine: () => state.mine, send: (m) => void sent.push(m) });
-  return { p, root: asFake(p.element), sent, state };
+  const p = createBotPanel({ index, mine: () => state.mine, send: (m) => void (m.t === 'bot' ? sent.push(m) : mats.push(m)), own, mat: async () => ({ kind: 'preset', id: 'ocean', fit: 'cover' }) });
+  return { mats, p, root: asFake(p.element), sent, state };
 }
+/** Until his search for a deck is over: it lets the page draw first. */
+const searched = async (): Promise<void> => {
+  await new Promise((done) => setTimeout(done, 40));
+  await settle();
+};
 const given = (sent: BotMsg[]) => sent.filter((m) => m.op === 'give');
 
 describe('the computer player box', () => {
@@ -50,11 +57,72 @@ describe('the computer player box', () => {
     expect(add().hidden).toBe(true);
   });
 
-  it('gives it a copy of the host\'s deck once, and again when the host changes deck', async () => {
+  it('has him bring his own deck, says which, and finds another when asked', async () => {
     const deck = await selectDeck(index, 'Soldiers.cod');
-    const { p, sent, state } = panel();
+    let n = 0;
+    const { p, root, sent } = panel(deck, async () => ({ selection: { ...deck }, about: `deck number ${++n}`, key: String(n) }));
+    const v = view(['Ann', BOT_NAME]);
+    const say = (): string => root.textContent;
+    p.update(v, [bot(1)], true);
+    expect(say()).toContain('Choosing his deck');
+    expect(given(sent)).toEqual([]);
+    await searched();
+    expect(say()).toContain('Playing deck number 1');
+    const first = given(sent).length;
+    expect(first).toBeGreaterThan(1);
+    p.update(v, [bot(1)], true);
+    expect(given(sent)).toHaveLength(first);
+    byClass(root, 'ptl-bot-own').click();
+    await searched();
+    expect(say()).toContain('Playing deck number 2');
+    expect(given(sent)).toHaveLength(first * 2);
+  });
+
+  it('says so when he can make no deck, and leaves one he already has alone', async () => {
+    const a = panel();
+    a.p.update(view(['Ann', BOT_NAME]), [bot(1)], true);
+    await searched();
+    expect(a.root.textContent).toContain('Choose one for him');
+    let asked = 0;
+    const b = panel(null, async () => (asked++, null));
+    const v = makeView({ seat: 0, started: false, turn: null, settings: DEFAULT_SETTINGS, players: [playerSummary(0, {}, { name: 'Ann' }), playerSummary(1, {}, { name: BOT_NAME, hasDeck: true })] });
+    b.p.update(v, [bot(1)], true);
+    await searched();
+    expect(asked).toBe(0);
+    expect(b.sent).toEqual([]);
+  });
+
+  it('lays him a mat once, where the server can', async () => {
+    const { p, mats } = panel();
     const v = view(['Ann', BOT_NAME]);
     p.update(v, [bot(1)], true);
+    await settle();
+    expect(mats).toEqual([]);
+    for (let i = 0; i < 2; i++) p.update(v, [bot(1, { open: false })], true);
+    await settle();
+    expect(mats).toEqual([{ t: 'playmat', seat: 1, mat: { kind: 'preset', id: 'ocean', fit: 'cover' } }]);
+  });
+
+  it('opens his hand to watchers, where the server can', () => {
+    const { p, root, sent } = panel();
+    const v = view(['Ann', BOT_NAME]);
+    p.update(v, [bot(1)], true);
+    expect(byClass(root, 'ptl-bot-open').hidden).toBe(true);
+    p.update(v, [bot(1, { open: false })], true);
+    const label = byClass(root, 'ptl-bot-open');
+    expect(label.hidden).toBe(false);
+    const box = label.find('box', (el) => el.tagName === 'input');
+    (box as unknown as { checked: boolean }).checked = true;
+    box.dispatch('change');
+    expect(sent.at(-1)).toEqual({ t: 'bot', op: 'set', seat: 1, open: true });
+  });
+
+  it('gives it a copy of the host\'s deck when asked, and again when the host changes deck', async () => {
+    const deck = await selectDeck(index, 'Soldiers.cod');
+    const { p, root, sent, state } = panel();
+    const v = view(['Ann', BOT_NAME]);
+    p.update(v, [bot(1)], true);
+    byClass(root, 'ptl-bot-copy').click();
     expect(sent).toEqual([]);
     state.mine = deck;
     p.update(v, [bot(1)], true);
