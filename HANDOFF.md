@@ -15,7 +15,7 @@ any existing product.
    `ProxyTable.exe` needs Windows and Node 25.5 or newer.
 2. Clone and check:
    ```
-   git clone https://github.com/CEO-Tyler/proxy-table
+   git clone https://github.com/domesoft-inc/proxy-table
    cd proxy-table
    npm ci
    npm test
