@@ -91,6 +91,23 @@ export interface RulesSeatSummary {
   warnings?: number;
 }
 
+/** How well the computer player plays. */
+export type BotLevel = 'gentle' | 'steady';
+
+/**
+ * The computer player (docs/COMPUTER-PLAYER.md): rules rooms, seat 0 (the host) and the lobby only.
+ * Its cards and deck are sent for its seat, in the same messages a player sends for their own.
+ */
+export type BotMsg =
+  | { t: 'bot'; op: 'add'; level?: BotLevel }
+  /** quiet: it keeps its remarks to itself. */
+  | { t: 'bot'; op: 'set'; seat: number; level?: BotLevel; quiet?: boolean }
+  | { t: 'bot'; op: 'give'; seat: number; msg: Extract<RulesClientMsg, { t: 'rulesCards' }> | Extract<ClientMsg, { t: 'deck' }> }
+  | { t: 'bot'; op: 'remove'; seat: number };
+
+/** A computer player as everyone in the room is told of it. */
+export interface BotInfo { seat: number; level: BotLevel; quiet: boolean }
+
 /** Client to server, rules rooms only. `Action` is the engine's Action; `Overrides` its OverrideFile. */
 export type RulesClientMsg<Action = unknown, Overrides = unknown> =
   /**
@@ -104,7 +121,8 @@ export type RulesClientMsg<Action = unknown, Overrides = unknown> =
   /** One engine action. v: the `v` of the last rulesView you got. */
   | { t: 'rules'; action: Action; v: number }
   /** Give the default answer now for a disconnected seat the game is waiting on. */
-  | { t: 'rulesActFor'; seat: number };
+  | { t: 'rulesActFor'; seat: number }
+  | BotMsg;
 
 /**
  * Server to client, rules rooms only. `View` is the engine's SeatView, `Event` its GameEvent,
