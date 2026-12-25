@@ -121,8 +121,11 @@ export function viewTax(view: SeatView | null): Map<string, number> | null {
   return out;
 }
 
-export function soundFor(e: GameEvent): 'destroyed' | 'exiled' | 'instant' | 'sorcery' | null {
-  const b = e.e as { k: string; from?: string; to?: string; lki?: { types?: string[] } | null };
+export function soundFor(e: GameEvent): 'destroyed' | 'exiled' | 'instant' | 'sorcery' | 'combat' | 'phase' | null {
+  const b = e.e as { k: string; from?: string; to?: string; step?: string; combat?: boolean; n?: number; lki?: { types?: string[] } | null };
+  if (b.k === 'damage') return b.combat && (b.n ?? 0) > 0 ? 'combat' : null;
+  // The steps a player would call a new phase; the turn's own sound covers its beginning.
+  if (b.k === 'step') return b.step === 'beginCombat' || b.step === 'main2' || b.step === 'end' ? 'phase' : null;
   if (b.k !== 'zone') return null;
   if (b.from === 'battlefield' && b.to === 'graveyard') return 'destroyed';
   if (b.from === 'battlefield' && b.to === 'exile') return 'exiled';

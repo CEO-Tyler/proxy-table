@@ -1,15 +1,31 @@
 // The few sounds the effects ask for, made in the browser so there are no files to ship.
+import { env, filter, Mix, noise, RATE } from '../../store/sound/dsp.js';
+import * as F from '../../store/sound/foley.js';
 
 export type FxSound = 'clank' | 'ping' | 'anvil' | 'snap';
 
-/** [start frequency, end frequency, seconds, wave] for each partial. */
-const VOICES: Record<FxSound, [number, number, number, OscillatorType][]> = {
-  clank: [[320, 180, 0.18, 'square'], [870, 600, 0.12, 'triangle']],
-  ping: [[1400, 2600, 0.22, 'sine']],
-  anvil: [[1050, 1040, 0.5, 'triangle'], [2630, 2600, 0.35, 'sine']],
-  snap: [[900, 90, 0.12, 'sawtooth']],
+const BUILD: Record<FxSound, (m: Mix) => void> = {
+  clank: (m) => {
+    F.iron(m, 0, 340, 1, 0.6);
+    F.thud(m, 0, 0.8, 80);
+  },
+  ping: (m) => {
+    F.chime(m, 0, 93, 1, 0.9);
+    F.chime(m, 0.04, 100, 0.6, 0.7, 0.4);
+    F.thud(m, 0, 0.3, 130);
+  },
+  anvil: (m) => {
+    F.anvil(m, 0, 1);
+    F.boom(m, 0, 0.8, 55, 0.6);
+  },
+  snap: (m) => {
+    m.add(env(filter(noise(0.06, 'white', 501), 'high', 1500), 0.0005, 6), 0, 1.2);
+    F.wood(m, 0, 420, 0.9);
+    F.boom(m, 0, 0.6, 65, 0.35);
+  },
 };
 
+const takes = new Map<FxSound, [Float32Array, Float32Array]>();
 let context: AudioContext | null = null;
 
 export function fxSound(sound: FxSound, volume: number): void {
@@ -17,17 +33,20 @@ export function fxSound(sound: FxSound, volume: number): void {
   context ??= new AudioContext();
   // Before the first click a browser keeps the context asleep: stay silent instead of queueing.
   if (context.state !== 'running') return void context.resume().catch(() => undefined);
-  const t = context.currentTime;
-  for (const [from, to, seconds, wave] of VOICES[sound]) {
-    const osc = context.createOscillator();
-    const gain = context.createGain();
-    osc.type = wave;
-    osc.frequency.setValueAtTime(from, t);
-    osc.frequency.exponentialRampToValueAtTime(to, t + seconds);
-    gain.gain.setValueAtTime(0.18 * Math.min(1, volume), t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + seconds);
-    osc.connect(gain).connect(context.destination);
-    osc.start(t);
-    osc.stop(t + seconds);
+  let take = takes.get(sound);
+  if (!take) {
+    const mix = new Mix();
+    BUILD[sound](mix);
+    mix.reverb(0.5, 0.25);
+    takes.set(sound, (take = mix.render()));
   }
+  const buffer = context.createBuffer(2, take[0].length, RATE);
+  buffer.getChannelData(0).set(take[0]);
+  buffer.getChannelData(1).set(take[1]);
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  const gain = context.createGain();
+  gain.gain.value = 0.45 * Math.min(1, volume);
+  source.connect(gain).connect(context.destination);
+  source.start();
 }

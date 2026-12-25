@@ -256,8 +256,8 @@ export class Room {
     if (!own) return;
     const { gameId, seconds } = this.result!;
     const table: ResultPlayer[] = this.result!.table.map((p, i) => ({ ...p, you: i === seat }));
-    const { stats, won, draw, players, place, deck } = own;
-    peer.send({ t: 'gameResult', gameId, table, seconds, stats, won, draw, players, place, deck });
+    const { stats, mvp, won, draw, players, place, deck } = own;
+    peer.send({ t: 'gameResult', gameId, table, seconds, stats, mvp, won, draw, players, place, deck });
   }
 
   /**

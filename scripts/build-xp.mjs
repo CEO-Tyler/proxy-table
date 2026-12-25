@@ -1,31 +1,14 @@
 // Writes release/xp.html: the XP testing screen as one file that opens by double click.
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build, runnerImport } from 'vite';
+import { build } from 'vite';
+// So a deck list can be read on the page: every card's name, colours and types, taken from this
+// computer's Cockatrice database. No art or rules text. Without one, the page says so.
+import { cardTable } from './card-data.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const client = path.join(root, 'packages', 'client');
-
-// So a deck list can be read on the page: every card's name, colours and types, taken from this
-// computer's Cockatrice database. No art or rules text. Without one, the page says so.
-async function cardTable() {
-  const folder = process.env.COCKATRICE_DATA ?? path.join(process.env.LOCALAPPDATA ?? '', 'Cockatrice', 'Cockatrice');
-  const sets = path.join(folder, 'customsets');
-  const files = [path.join(folder, 'cards.xml'), ...(existsSync(sets) ? readdirSync(sets).filter((f) => f.endsWith('.xml')).map((f) => path.join(sets, f)) : [])].filter((f) => existsSync(f));
-  const { module: shared } = await runnerImport(path.join(root, 'packages', 'shared', 'src', 'index.ts'), { configFile: false, root });
-  const lines = new Map();
-  for (const file of files) {
-    for (const card of shared.parseCardDatabase(readFileSync(file, 'utf8'))) {
-      if (card.isToken) continue;
-      const type = card.typeLine.toLowerCase();
-      const kinds = ['creature', 'instant', 'sorcery', 'artifact', 'enchantment', 'planeswalker', 'land'].filter((k) => type.includes(k)).map((k) => k[0]);
-      lines.set(card.name, `${card.name}\t${shared.colorIdentityOf(card).join('')}\t${kinds.join('')}`);
-    }
-  }
-  console.log(`cards: ${lines.size}`);
-  return [...lines.values()].join('\n').replaceAll('<', '');
-}
 
 const result = await build({
   configFile: false,

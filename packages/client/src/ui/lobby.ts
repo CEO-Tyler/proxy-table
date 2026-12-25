@@ -47,7 +47,7 @@ export interface LobbyServices {
   /** Reads the card folder again; the home screen shows "Re-scan cards" only when this is given. */
   rescan?: Rescan;
   /** Progression, when the app has it: the store's lock, the XP card, the deck in use and where a finished game is paid. */
-  progression?: { storeLocked(): boolean; card(): HTMLElement; deck(deck: DeckProfile): void; paid(result: GameResultMsg, done: () => void): void; onChange(fn: () => void): void };
+  progression?: { storeLocked(): boolean; card(): HTMLElement; deck(deck: DeckProfile): void; paid(result: GameResultMsg, done: () => void, index: CardIndex): void; onChange(fn: () => void): void };
   /** Whether this is the desktop app, which must ask where the game server is. Default: found out from the page. */
   desktop?: boolean;
   /** The desktop app: the group's game servers, in the order to try them (each as an address a player could type). */
@@ -421,7 +421,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
         // Closing the rewards screen is the end of the game, unless the verdict has been taken back since.
         progression?.paid(result, () => {
           if (client === at && at?.rules.view?.result) leave();
-        });
+        }, index);
       } },
     );
     client.onChange(render);

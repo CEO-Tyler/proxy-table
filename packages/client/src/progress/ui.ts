@@ -1,4 +1,5 @@
-// The pieces of the progress screens: XP bar, level-up party, receipt, drafts, chests and the board.
+// The pieces of the progress screens: XP bar, level-up party, drafts, chests and the board. The
+// screen after a game is scoreboard.ts.
 import '../store/store.css';
 import './progress.css';
 import { TIERS, tierOf } from '../cosmetics/rarity.js';
@@ -6,7 +7,7 @@ import { playSound } from '../store/audio.js';
 import { drawChest } from '../store/chests/art.js';
 import { openOverlay } from '../store/chests/opening.js';
 import { CHESTS, type Chest } from '../store/chests/types.js';
-import { BOARD_LEVEL, costOf, dividers, dividerStep, refreshesLeft, templateOf, textOf, type LevelUp, type Receipt } from '@proxytable/shared';
+import { BOARD_LEVEL, costOf, dividers, dividerStep, refreshesLeft, templateOf, textOf, type LevelUp } from '@proxytable/shared';
 import { isDesktopApp } from '../net/serverAddress.js';
 import { act, onProfile, parseBackup, profile, profileState, replaceProfile } from './profile.js';
 
@@ -320,43 +321,4 @@ export function backupCard(): HTMLElement {
   const off = onProfile(() => (root.isConnected ? say() : off()));
   root.append(make('h2', '', 'Your profile'), make('p', 'pg-dim', 'It is kept on this computer only. A backup carries it to another one.'), row, message);
   return root;
-}
-
-/** The post-game tally, over everything until closed. */
-const ordinal = (place: number): string => `${place}${['th', 'st', 'nd', 'rd'][place % 100 > 10 && place % 100 < 14 ? 0 : place % 10] ?? 'th'}`;
-
-export function showReceipt(r: Receipt, onClose: () => void = () => {}): void {
-  const root = make('div', 'pg-over');
-  const sheet = make('div', 'pg-receipt');
-  const line = (label: string, value: string, className = ''): HTMLElement => {
-    const row = make('div', `pg-line ${className}`);
-    row.append(make('span', '', label), make('b', '', value));
-    return row;
-  };
-  sheet.append(make('h2', '', r.draw ? 'Draw' : r.won ? 'Victory!' : 'Defeat'), xpBar(), make('h3', '', `Match score ${n(r.score)}`));
-  for (const f of r.factors) sheet.append(line(`${f.label} (${n(f.count)})`, `+${f.points}`, f.points ? '' : 'none'));
-  sheet.append(make('h3', '', 'Experience'));
-  const p = r.placement;
-  const finish = r.draw ? 'Draw' : `Finished ${ordinal(p.place)}`;
-  sheet.append(line(`${finish} of ${p.players} · table ×${p.table} · ${p.rounds} rounds ×${p.length.toFixed(1)}`, `${n(p.xp)} XP`), line('Match score', `+${n(r.score)} XP`));
-  if (r.multiplier > 1) sheet.append(line(`${r.streak} wins in a row`, `× ${r.multiplier}`, 'hot'), line('Match XP', `${n(r.matchXp)} XP`));
-  for (const c of r.challenges) sheet.append(line(`Challenge: ${c.text}`, `+${n(c.xp)} XP`, 'hot'));
-  if (r.welcomeXp) sheet.append(line('First game bonus', `+${n(r.welcomeXp)} XP`, 'hot'));
-  sheet.append(line('Total XP', `${n(r.totalXp)} XP`, 'total'));
-  sheet.append(line(`Pizza Rolls (${n(p.rolls)} for placing + ${n(r.score)} score)`, `+${n(r.rolls)} 🍕`, 'total'));
-  // A huge challenge can be worth a hundred levels: sum them up instead of listing each.
-  const many = r.levels.length > 6;
-  if (many) sheet.append(line(`${n(r.levels.length)} levels, up to level ${n(r.levels[r.levels.length - 1]!.level)}`, '⬆', 'hot'), line(`${n(r.levels.filter((l) => l.draft).length)} new chest picks`, '🎁', 'hot'));
-  for (const up of many ? r.levels.filter((l) => l.storeKey) : r.levels) {
-    if (up.storeKey) sheet.append(line('Level 1: Store Key unlocked, plus a Rare Chest', '🔑', 'hot'));
-    else sheet.append(line(`Level ${up.level}${up.draft ? ': pick 1 of 3 chests' : ''}`, '⬆', 'hot'));
-  }
-  if (r.levels.some((l) => l.draft || l.chest)) sheet.append(make('p', 'pg-dim', 'Your chests are waiting under XP & Challenges on the main screen.'));
-  sheet.append(button('st-btn primary', 'Continue', () => {
-    root.remove();
-    onClose();
-  }));
-  root.append(sheet);
-  document.body.append(root);
-  celebrateAll(r.levels);
 }

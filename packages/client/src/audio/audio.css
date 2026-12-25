@@ -5,3 +5,7 @@
 .audio-files { flex: 1; min-width: 100px; overflow-wrap: anywhere; }
 .audio-problem { width: 100%; color: var(--bad); }
 .audio-problem:empty { display: none; }
+/* The sound check page (audition.ts). */
+.audition { max-width: 620px; height: 100%; margin: 0 auto; padding: 20px; overflow: auto; box-sizing: border-box; color: var(--pt-text); }
+.audition-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.audition-row > span:first-child { flex: 1; }

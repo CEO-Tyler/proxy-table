@@ -1,0 +1,295 @@
+// The screen after a game: the verdict, the card of the match, the XP receipt tallying up and
+// everything that happened, over everything until closed.
+import './scoreboard.css';
+import { MANA, manaTotal, type MatchStats, type Mvp, type Receipt, type ResultPlayer } from '@proxytable/shared';
+import { backUrl } from '../store/apply.js';
+import type { BACKS } from '../store/content/backs.js';
+import { motionLevel } from '../ui/motion.js';
+import { button, celebrateAll, make, xpBar } from './ui.js';
+
+/** What the game itself was like, when there was one to tell of (the testing screen may have none). */
+export interface MatchReport {
+  stats: MatchStats;
+  mvp?: Mvp | null;
+  /** How long it lasted, in seconds; 0 when unknown. */
+  seconds?: number;
+  table?: ResultPlayer[];
+  /** Draws the MVP card: its picture and frame. Without it the card is drawn by name alone. */
+  card?: (name: string) => HTMLElement;
+  /** Each player's card back, in the table's order; a player without one gets the stock back. */
+  backs?: ((typeof BACKS)[number] | undefined)[];
+}
+
+function cardBack(back: (typeof BACKS)[number] | undefined, className: string): HTMLElement {
+  const el = make('i', `sb-back ${className}`, back ? '' : 'PT');
+  el.setAttribute('aria-hidden', 'true');
+  if (back) {
+    el.style.background = `${backUrl(back.svg)} center/100% 100%`;
+    el.style.borderColor = back.edge;
+  }
+  return el;
+}
+
+const n = (x: number): string => x.toLocaleString('en-US');
+const ordinal = (place: number): string => `${place}${['th', 'st', 'nd', 'rd'][place % 100 > 10 && place % 100 < 14 ? 0 : place % 10] ?? 'th'}`;
+const clock = (seconds: number): string => (seconds >= 3600 ? `${Math.floor(seconds / 3600)} h ${Math.floor((seconds % 3600) / 60)} min` : seconds >= 60 ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : `${seconds} s`);
+
+/** Counts a number up from nothing, starting after `delay` ms. Returns the element. */
+function rolling(el: HTMLElement, to: number, delay: number, still: boolean, say: (x: number) => string): HTMLElement {
+  el.textContent = say(still ? to : 0);
+  if (still || to === 0) {
+    el.textContent = say(to);
+    return el;
+  }
+  const length = Math.min(1100, 350 + Math.sqrt(to) * 40);
+  let from: number | null = null;
+  const tick = (now: number): void => {
+    if (!el.isConnected) return;
+    from ??= now + delay;
+    const share = Math.min(1, Math.max(0, (now - from) / length));
+    el.textContent = say(Math.round(to * (1 - (1 - share) ** 3)));
+    if (share < 1) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return el;
+}
+
+/** Gold motes drifting up behind the screen, until it closes. */
+function motes(canvas: HTMLCanvasElement, won: boolean): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const colors = won ? ['#ffd76a', '#fff3c4', '#ff9d3f', '#8ef7ff'] : ['#8fa0ff', '#c9d2ff', '#7a5cff', '#5ad1ff'];
+  const bits = Array.from({ length: 90 }, () => ({ x: Math.random(), y: Math.random(), r: 0.6 + Math.random() * 2.6, up: 0.015 + Math.random() * 0.05, sway: Math.random() * 6.3, color: colors[Math.floor(Math.random() * colors.length)]! }));
+  let last = performance.now();
+  let seen = false;
+  const tick = (now: number): void => {
+    if (canvas.isConnected) seen = true;
+    else if (seen) return;
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    const width = (canvas.width = canvas.clientWidth);
+    const height = (canvas.height = canvas.clientHeight);
+    for (const b of bits) {
+      b.y = (b.y - b.up * dt + 1) % 1;
+      b.sway += dt;
+      ctx.globalAlpha = 0.25 + 0.55 * Math.abs(Math.sin(b.sway * 1.6));
+      ctx.fillStyle = ctx.shadowColor = b.color;
+      ctx.shadowBlur = b.r * 5;
+      ctx.beginPath();
+      ctx.arc(b.x * width + Math.sin(b.sway) * 14, b.y * height, b.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+function panel(className: string, title: string, ...children: (Node | null)[]): HTMLElement {
+  const root = make('section', `sb-panel ${className}`);
+  root.append(make('h3', 'sb-title', title), ...children.filter((c): c is Node => c !== null));
+  return root;
+}
+
+function mvpPanel(match: MatchReport): HTMLElement {
+  const mvp = match.mvp;
+  if (!mvp) return panel('sb-mvp none', 'Match MVP', make('p', 'sb-dim', 'No card stood out this game.'));
+  const stage = make('div', 'sb-stage');
+  const rays = make('i', 'sb-rays');
+  const holder = make('div', 'sb-card');
+  holder.append(match.card ? match.card(mvp.name) : make('div', 'sb-plain', mvp.name));
+  stage.append(rays);
+  // Your own back, tucked behind your card.
+  const you = match.table?.findIndex((seat) => seat.you) ?? -1;
+  if (you >= 0) stage.append(cardBack(match.backs?.[you], 'behind'));
+  stage.append(holder);
+  const ribbon = make('div', 'sb-ribbon');
+  ribbon.append(make('small', '', 'MATCH MVP'), make('b', '', mvp.headline));
+  const feats = make('ul', 'sb-feats');
+  feats.append(...mvp.feats.map((f) => make('li', '', f)));
+  return panel('sb-mvp', mvp.token ? 'Your standout token' : 'Your standout card', stage, ribbon, make('div', 'sb-name', mvp.name), mvp.title ? make('div', 'sb-badge', mvp.title) : null, feats);
+}
+
+function xpPanel(r: Receipt, still: boolean): HTMLElement {
+  let row = 0;
+  const delay = (): number => 500 + row * 120;
+  const root = panel('sb-receipt', 'Experience receipt');
+  const line = (label: string, amount: number, say: (x: number) => string, className = ''): HTMLElement => {
+    const el = make('div', `sb-line ${className}`);
+    el.style.animationDelay = `${delay()}ms`;
+    el.append(make('span', '', label), rolling(make('b'), amount, delay(), still, say));
+    root.append(el);
+    row += 1;
+    return el;
+  };
+  const note = (label: string, value: string): void => {
+    const el = make('div', 'sb-line hot');
+    el.style.animationDelay = `${delay()}ms`;
+    el.append(make('span', '', label), make('b', '', value));
+    root.append(el);
+    row += 1;
+  };
+  const p = r.placement;
+  const finish = r.draw ? 'Draw' : `Finished ${ordinal(p.place)}`;
+  line(`${finish} of ${p.players} · table ×${p.table} · ${p.rounds} rounds ×${p.length.toFixed(1)}`, p.xp, (x) => `${n(x)} XP`);
+  line('Match score (from the statistics below)', r.score, (x) => `+${n(x)} XP`);
+  if (r.multiplier > 1) {
+    const stamp = make('div', 'sb-streak');
+    stamp.style.animationDelay = `${delay()}ms`;
+    stamp.append(make('b', '', `×${r.multiplier}`), make('span', '', `${r.streak} wins in a row`));
+    root.append(stamp);
+    row += 1;
+    line('Match XP after the streak', r.matchXp, (x) => `${n(x)} XP`);
+  }
+  for (const c of r.challenges) line(`Challenge: ${c.text}`, c.xp, (x) => `+${n(x)} XP`, 'hot');
+  if (r.welcomeXp) line('First game bonus', r.welcomeXp, (x) => `+${n(x)} XP`, 'hot');
+  line('Total XP', r.totalXp, (x) => `${n(x)} XP`, 'total');
+  const rolls = line(`${n(p.rolls)} for placing + ${n(r.score)} score`, r.rolls, (x) => `+${n(x)} 🍕`, 'rolls');
+  rolls.prepend(make('em', '', 'Pizza Roll payout'));
+  // A huge challenge can be worth a hundred levels: sum them up instead of listing each.
+  const many = r.levels.length > 6;
+  if (many) {
+    note(`${n(r.levels.length)} levels, up to level ${n(r.levels[r.levels.length - 1]!.level)}`, '⬆');
+    note(`${n(r.levels.filter((l) => l.draft).length)} new chest picks`, '🎁');
+  }
+  for (const up of many ? r.levels.filter((l) => l.storeKey) : r.levels) {
+    if (up.storeKey) note('Level 1: Store Key unlocked, plus a Rare Chest', '🔑');
+    else note(`Level ${up.level}${up.draft ? ': pick 1 of 3 chests' : ''}`, '⬆');
+  }
+  if (r.levels.some((l) => l.draft || l.chest)) root.append(make('p', 'sb-dim', 'Your chests are waiting under XP & Challenges on the main screen.'));
+  return root;
+}
+
+/** One statistic: its name, the number, and what it added to the match score. */
+type Stat = [label: string, value: number | string, points?: number];
+
+function statGroups(s: MatchStats, r: Receipt, seconds: number): [string, Stat[]][] {
+  const paid = (key: Receipt['factors'][number]['key']): number => r.factors.find((f) => f.key === key)?.points ?? 0;
+  return [
+    ['Damage', [
+      ['Damage dealt', s.damage, paid('damage')],
+      ['… in combat', s.combatDamage],
+      ['… from spells and abilities', s.damage - s.combatDamage],
+      ['Times you dealt damage', s.hits, paid('hits')],
+      ['Biggest single hit', s.biggestHit],
+      ['Damage you took', s.damageTaken],
+      ['Damage your permanents took', s.soaked],
+      ['Life gained', s.lifeGained],
+      ['Life lost', s.lifeLost],
+    ]],
+    ['Spells', [
+      ['Spells cast', s.spells, paid('spells')],
+      ['Creatures', s.creature],
+      ['Instants', s.instant],
+      ['Sorceries', s.sorcery],
+      ['Artifacts', s.artifact],
+      ['Enchantments', s.enchantment],
+      ['Planeswalkers', s.planeswalker],
+      ['Abilities activated', s.activations],
+    ]],
+    ['Creatures and combat', [
+      ['Attacks', s.attacks],
+      ['Blocks', s.blocks],
+      ['Opposing creatures that died', s.foesDestroyed],
+      ['Opposing creatures exiled', s.foesExiled],
+      ['Your creatures that died', s.creaturesLost],
+      ['Tokens made', s.tokens],
+      ['Counters you placed', s.counters],
+    ]],
+    ['Cards', [
+      ['Cards drawn', s.draws, paid('draws')],
+      ['Lands played', s.lands, paid('lands')],
+      ['Your cards sent to the graveyard', s.graveyard, paid('graveyard')],
+      ['Your cards exiled', s.exiled, paid('exiled')],
+      ['Brought back from the graveyard', s.recurred, paid('recurred')],
+    ]],
+    ['Tempo', [
+      ['Turns played at the table', s.turns],
+      ['Your turns', s.ownTurns],
+      ['Your longest turn', s.longestTurn ? clock(s.longestTurn) : '–'],
+      ['Match length', seconds ? clock(seconds) : '–'],
+    ]],
+  ];
+}
+
+const MANA_NAME = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' } as const;
+
+function statsPanel(match: MatchReport, r: Receipt): HTMLElement {
+  const grid = make('div', 'sb-groups');
+  for (const [title, stats] of statGroups(match.stats, r, match.seconds ?? 0)) {
+    const group = make('div', 'sb-group');
+    group.append(make('h4', '', title));
+    for (const [label, value, points] of stats) {
+      const row = make('div', `sb-stat${value === 0 ? ' zero' : ''}`);
+      row.append(make('span', '', label));
+      if (points) row.append(make('em', '', `+${points} XP`));
+      row.append(make('b', '', typeof value === 'number' ? n(value) : value));
+      group.append(row);
+    }
+    grid.append(group);
+  }
+  const mana = make('div', 'sb-group');
+  mana.append(make('h4', '', `Mana made · ${n(manaTotal(match.stats))}`));
+  const most = Math.max(1, ...MANA.map((c) => match.stats.mana[c]));
+  for (const c of MANA) {
+    const count = match.stats.mana[c];
+    const row = make('div', `sb-stat bar mana-${c}${count ? '' : ' zero'}`);
+    const track = make('i');
+    const fill = make('u');
+    fill.style.width = `${(count / most) * 100}%`;
+    track.append(fill);
+    row.append(make('span', '', MANA_NAME[c]), track, make('b', '', n(count)));
+    mana.append(row);
+  }
+  grid.append(mana);
+  return panel('sb-stats', 'Match statistics', grid);
+}
+
+export function showScoreboard(r: Receipt, onClose: () => void = () => {}, match?: MatchReport): void {
+  const still = motionLevel() !== 'full';
+  const root = make('div', `sb-over ${r.draw ? 'draw' : r.won ? 'win' : 'loss'}${still ? ' still' : ''}`);
+  root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-modal', 'true');
+  root.setAttribute('aria-label', 'Match results');
+  const sky = make('canvas', 'sb-motes');
+  const scroll = make('div', 'sb-scroll');
+  const sheet = make('div', 'sb-sheet');
+
+  const head = make('header', 'sb-head');
+  const p = r.placement;
+  const facts = [r.draw ? 'A draw' : `${ordinal(p.place)} of ${p.players}`, `${p.rounds} rounds`, match?.seconds ? clock(match.seconds) : ''].filter(Boolean);
+  head.append(make('h2', 'sb-verdict', r.draw ? 'Draw' : r.won ? 'Victory' : 'Defeat'), make('p', 'sb-facts', facts.join('  ◆  ')));
+  if (match?.table?.length) {
+    const seats = make('div', 'sb-table');
+    for (const [index, player] of match.table.entries()) {
+      const seat = make('div', `sb-seat${player.won ? ' won' : ''}${player.you ? ' you' : ''}`);
+      const words = make('div', 'sb-who');
+      words.append(make('b', '', `${player.won ? '♛ ' : ''}${player.name}`), make('small', '', player.deck || 'No commander'), make('span', '', `${n(player.life)} life`));
+      seat.append(cardBack(match.backs?.[index], 'small'), words);
+      seats.append(seat);
+    }
+    head.append(seats);
+  }
+
+  const bar = make('div', 'sb-level');
+  bar.append(xpBar());
+  const main = make('div', `sb-main${match ? '' : ' solo'}`);
+  if (match) main.append(mvpPanel(match));
+  main.append(xpPanel(r, still));
+
+  const close = (): void => {
+    root.remove();
+    onClose();
+  };
+  const foot = make('footer', 'sb-foot');
+  const go = button('sb-continue', 'Continue', close);
+  foot.append(go);
+
+  sheet.append(head, bar, main);
+  if (match) sheet.append(statsPanel(match, r));
+  scroll.append(sheet);
+  root.append(sky, scroll, foot);
+  document.body.append(root);
+  go.focus({ preventScroll: true });
+  if (!still) motes(sky, r.won);
+  celebrateAll(r.levels);
+}

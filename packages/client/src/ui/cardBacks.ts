@@ -19,6 +19,9 @@ let style: HTMLStyleElement | undefined;
 
 const mine = (): string | null => profile().equipped.back?.[0] ?? null;
 
+/** The back the player in this seat has on, if any. */
+export const backOf = (seat: number): (typeof BACKS)[number] | undefined => art.get(seats.get(seat) ?? '');
+
 /** One rule per seat that has a back; the others keep the stock one. */
 export function backCss(bySeat: ReadonlyMap<number, string>): string {
   return [...bySeat]

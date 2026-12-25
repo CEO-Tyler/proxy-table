@@ -159,6 +159,7 @@ export function payGame(result: GameResultMsg): Receipt | null {
       xp: receipt.totalXp,
       rolls: receipt.rolls,
       stats: result.stats,
+      ...(result.mvp ? { mvp: result.mvp } : {}),
     }])].slice(-HISTORY_KEPT);
     return receipt;
   });

@@ -24,6 +24,7 @@ export type {
   PlayerSummary,
   PlayerView,
   PovMsg,
+  ResultPlayer,
   PublicZone,
   RoomSummary,
   ServerMsg,

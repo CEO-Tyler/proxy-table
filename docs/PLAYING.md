@@ -305,6 +305,23 @@ Your level, XP, win streak, Pizza Rolls, challenges, chests and everything you h
 there. The main screen shows your level and Pizza Rolls, and you can use the Store, your
 **Inventory** and your chests whether or not anybody is hosting.
 
+**When a rules game ends** you get your own results screen. Scroll down to see all of it, then press
+**Continue**.
+
+- **Victory or Defeat**, how long the game ran, and everyone's final life.
+- **Card backs:** each player's card back is shown beside their name, and yours is tucked behind your
+  MVP card.
+- **Match MVP:** the one card of yours that stood out, with its picture and why it won, for example
+  "Dealt 18 total damage" or "Survived 7 turns & resurrected 3 times". It weighs damage dealt, damage
+  survived, turns on the battlefield, casts, abilities used and returns from the graveyard. A land only
+  counts if it fought. Everyone sees their own MVP, never anybody else's.
+- **Experience receipt:** your XP added up line by line, any win streak, and your Pizza Roll payout.
+- **Match statistics:** damage, spells, creatures, cards, turns and mana. A gold **+XP** tag marks the
+  numbers that add to your match score. The other numbers are just for bragging.
+
+"Mana made" counts mana your cards produced. "Your longest turn" includes the time others spent
+answering during it. A free table has no end and no rules to count with, so it has no results screen.
+
 - **Only games played with rules count,** with at least two players.
 - **Match History** on the main screen lists those games: who played, with which commanders, final life,
   how long it took and what you earned. A free table never ends by itself, so it is not listed.
@@ -413,6 +430,11 @@ nobody hosting.
   there are. From six cards on, a box lets you filter them by name or type (for example "creature").
 - **Menus work with the keyboard:** the arrow keys move, **Enter** picks, **Esc** closes. Your library,
   graveyard and exile piles can be reached with **Tab** and opened with **Enter**.
+- Nearly everything makes a sound: drawing, playing a card, turning it sideways, tapping for mana (each
+  colour sounds different), attacks, combat damage, life going up or down, phases and turns. Buttons give a soft thud. If it
+  gets on your nerves, tick **Mute** under **Button sounds** in the same Settings tab (that only
+  changes it for you). Set the
+  volumes, or use your own sound files, in **Settings** > **Display and Sound**.
 - When it becomes your turn you hear a sound. If you are in another tab or window at that moment, the
   tab's title flashes **Your move — Room …** until you come back. In a rules game the same happens
   whenever the game waits for you, also on someone else's turn (with a softer chime).

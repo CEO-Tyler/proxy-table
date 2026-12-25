@@ -1,5 +1,6 @@
 import type { Look } from './progress/catalog.js';
 import type { DeckProfile } from './progress/challenges.js';
+import type { Mvp } from './progress/mvp.js';
 import type { MatchStats } from './progress/stats.js';
 // Wire protocol between the Proxy Table client and server. Types and constants only, so it is
 // safe to import in the browser as well as in Node.
@@ -288,6 +289,8 @@ export interface GameResultMsg {
   seconds: number;
   gameId: string;
   stats: MatchStats;
+  /** The standout card of this seat's own; null when none did anything. */
+  mvp?: Mvp | null;
   won: boolean;
   draw: boolean;
   /** How many played, and where this seat finished (1 won). */
