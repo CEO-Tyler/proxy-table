@@ -245,6 +245,9 @@ export function createRoomClient(
       rulesListeners.clear();
       // Without a state or a connection the seat cannot be given up here; the server frees an
       // abandoned lobby seat by itself, and the kept key gets it back if the player is quick.
+      // A free game keeps the seat, but the server is told, so that a game everyone has left is closed.
+      // (In a rules game the same message would concede.)
+      if (view?.started && view.settings.mode !== 'rules') conn.send({ t: 'leave' });
       if (!view || view.started || !conn.send({ t: 'leave' })) return conn.close();
       // The server frees the seat and then closes the socket with 1000. Only that proves the seat is
       // gone, so only then is the key forgotten; if the word never comes the key stays.

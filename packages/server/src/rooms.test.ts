@@ -2,7 +2,7 @@
 // that frees a lobby seat nobody is on. Fake connections, on a ManualClock.
 import { describe, expect, it, vi } from 'vitest';
 import type { AnyServerMsg, CardRef } from '@proxytable/shared';
-import { act, drop, MIN, namedDeck, peer, registry, sit } from './testkit.js';
+import { act, drop, MIN, namedDeck, peer, registry, sit, spectate } from './testkit.js';
 import type { Peer, Room, RoomRegistry } from './rooms.js';
 
 /** A new room with `n` seated players, all connected. */
@@ -251,5 +251,82 @@ describe('a lobby seat nobody is on', () => {
     drop(room, bob);
     reg.release(room);
     expect(clock.pending).toBe(0);
+  });
+});
+
+describe('RoomRegistry dead rooms', () => {
+  const listed = (reg: RoomRegistry) => reg.list().map((r) => r.id);
+
+  it('lists a room only while a seated player is connected: a watcher does not count', () => {
+    const onChange = vi.fn();
+    const { reg } = registry({ onChange });
+    const lobby = open(reg, 'LOBB');
+    const game = open(reg, 'GAME', 2);
+    start(game.room);
+    spectate(game.room);
+    expect(listed(reg)).toEqual(['LOBB', 'GAME']);
+    onChange.mockClear();
+    for (const p of game.peers) drop(game.room, p);
+    drop(lobby.room, lobby.peers[0]!);
+    expect(listed(reg)).toEqual([]);
+    expect(onChange).toHaveBeenCalled();
+    expect(reg.size).toBe(2); // unlisted, but still there to come back to
+    game.room.attach(0, peer());
+    expect(listed(reg)).toEqual(['GAME']);
+  });
+
+  it('discards a lobby at once when its last player leaves it', () => {
+    const { reg, clock } = registry();
+    const { room, peers } = open(reg, 'LOBB');
+    room.vacate(peers[0]!);
+    reg.release(room);
+    expect([reg.size, clock.pending]).toEqual([0, 0]);
+  });
+
+  it('discards a lobby at once when the countdown frees its last seat', () => {
+    const { reg, clock } = registry({ unstartedTtlMs: 10 * MIN });
+    const { room, peers } = open(reg, 'LOBB');
+    drop(room, peers[0]!);
+    reg.release(room);
+    clock.advance(MIN - 1);
+    expect(reg.size).toBe(1);
+    clock.advance(1);
+    expect([reg.size, clock.pending]).toEqual([0, 0]);
+  });
+
+  it('discards a started game at once when every seat has left it, not when one only dropped', () => {
+    const { reg } = registry();
+    const gone = open(reg, 'GONE', 2);
+    const kept = open(reg, 'KEPT', 2);
+    for (const { room } of [gone, kept]) start(room);
+    const leave = (room: Room, p: Peer) => {
+      room.markLeft(room.seatOf(p));
+      drop(room, p);
+      reg.release(room);
+    };
+    leave(gone.room, gone.peers[0]!);
+    expect(reg.get('GONE')).toBe(gone.room);
+    leave(gone.room, gone.peers[1]!);
+    expect(reg.get('GONE')).toBeUndefined();
+
+    leave(kept.room, kept.peers[0]!);
+    drop(kept.room, kept.peers[1]!);
+    reg.release(kept.room);
+    expect(reg.get('KEPT')).toBe(kept.room);
+  });
+
+  it('forgets that a seat left once its player is back', () => {
+    const { reg } = registry();
+    const { room, peers } = open(reg, 'GAME', 2);
+    start(room);
+    room.markLeft(0);
+    drop(room, peers[0]!);
+    const back = peer();
+    room.attach(0, back); // back again
+    room.markLeft(1);
+    drop(room, peers[1]!);
+    room.detach(0, back); // and only dropped this time
+    reg.release(room);
+    expect(reg.get('GAME')).toBe(room);
   });
 });

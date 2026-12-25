@@ -85,11 +85,11 @@ describe('server timers', () => {
 
     for (const c of [b, lobby, solo]) c.ws.close();
     await eventually(() => server.stats().emptyRooms === 3, 'every room to be empty');
-    clock.advance(2 * MIN - 1);
+    clock.advance(MIN - 1);
     expect(server.roomCount()).toBe(3);
     clock.advance(1);
-    expect(server.roomCount()).toBe(2); // the lobby went
-    clock.advance(3 * MIN);
+    expect(server.roomCount()).toBe(2); // the lobby went: its seat's countdown left it with nobody
+    clock.advance(4 * MIN);
     expect(server.roomCount()).toBe(1); // the one-seat game went
 
     // The game is still there: a player who comes back stops its clock.
@@ -139,5 +139,33 @@ describe('server timers', () => {
     expect((await a.closed()).code).toBe(1001);
     await expect(request(server.port, '/')).rejects.toThrow();
     await server.close();
+  });
+});
+
+describe('rooms nobody is left in', () => {
+  it('discards a started free-table game at once when every player leaves', async () => {
+    const { server, clock } = await bootClocked();
+    const { a, b } = await startedPair(server);
+    for (const c of [a, b]) {
+      c.send({ t: 'leave' });
+      expect((await c.closed()).code).toBe(1000);
+    }
+    expect(server.roomCount()).toBe(0);
+    clock.advance(0);
+  });
+
+  it('by default keeps a game everyone only dropped from for 30 seconds, one seat or more', async () => {
+    const { server, clock } = await bootClocked();
+    const { a, b } = await startedPair(server, 'GAME');
+    const solo = await seated(server, 'SOLO', 'Di');
+    solo.send(deck('DELTA'));
+    solo.send({ t: 'start' });
+    await solo.until(() => solo.view.started, 'the solo start');
+    for (const c of [a, b, solo]) c.ws.terminate();
+    await eventually(() => server.stats().emptyRooms === 2, 'both rooms to be empty');
+    clock.advance(29_999);
+    expect(server.roomCount()).toBe(2);
+    clock.advance(1);
+    expect(server.roomCount()).toBe(0);
   });
 });

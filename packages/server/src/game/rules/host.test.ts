@@ -196,3 +196,48 @@ describe('the rules room on a manual clock', () => {
     expect(errorsOf(ann.got)).toEqual([]);
   });
 });
+
+describe('a finished rules game in its room', () => {
+  /** Ann and Bob in a started rules game. */
+  function started() {
+    const { reg, clock } = rulesRegistry(5);
+    const room = reg.create('OVER', 'rules')!;
+    const [ann, bob] = [sit(room, 'Ann'), sit(room, 'Bob')];
+    for (const [s, p] of [ann, bob].entries()) {
+      act(room, p, { t: 'rulesCards', cards: rulesCards('S' + s), reset: true } as never);
+      act(room, p, rulesDeck('S' + s));
+    }
+    act(room, ann, { t: 'start' });
+    const end = () => act(room, ann, { t: 'rules', action: { t: 'fix', op: { op: 'endGame', winners: [0] } }, v: lastView(ann.got)!.v } as never);
+    return { reg, clock, room, ann, bob, end };
+  }
+
+  it('is unlisted at once, listed again when the verdict is undone, and discarded when the last player goes', () => {
+    const { reg, room, ann, bob, end } = started();
+    end();
+    expect(reg.list()).toEqual([]);
+    expect(reg.get('OVER')).toBe(room); // both are still looking at the result
+    act(room, ann, { t: 'undo' });
+    expect(reg.list().map((r) => r.id)).toEqual(['OVER']);
+    end();
+    drop(room, bob);
+    reg.release(room);
+    expect(reg.get('OVER')).toBe(room);
+    drop(room, ann);
+    reg.release(room);
+    expect(reg.size).toBe(0);
+  });
+
+  it('tells each player the whole table and how long the game took', () => {
+    const { clock, ann, bob, end } = started();
+    clock.advance(95_000);
+    end();
+    const rows = [
+      { name: 'Ann', deck: 'S0K000', life: 40, won: true },
+      { name: 'Bob', deck: 'S1K000', life: 40, won: false },
+    ];
+    for (const [s, p] of [ann, bob].entries()) {
+      expect(p.of('gameResult' as never)).toEqual([expect.objectContaining({ seconds: 95, table: rows.map((r, i) => ({ ...r, you: i === s })) })]);
+    }
+  });
+});

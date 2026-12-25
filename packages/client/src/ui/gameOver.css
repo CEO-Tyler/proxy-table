@@ -1,0 +1,2 @@
+/* The bar over a decided game (gameOver.ts): top middle, over nothing that is needed for a fix. */
+.pt-over { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 12px; padding: 8px 14px; border: 1px solid var(--pt-accent); border-radius: 10px; background: var(--pt-surface-2); color: var(--pt-text); white-space: nowrap; box-shadow: 0 6px 24px rgb(0 0 0 / 0.5); }

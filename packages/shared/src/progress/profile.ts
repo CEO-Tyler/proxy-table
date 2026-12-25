@@ -1,6 +1,7 @@
 // The whole of what is saved for one player, and everything a player may ask to have done to it.
 // Pure: the player's own app keeps the profile and applies these to it.
 import { CARD_KINDS, CATEGORY_IDS, CHESTS, chestId, SLOTS, TIERS, WHEEL_KINDS, isCardKind, isWheelKind, itemEntry, rollChest, type LookKind, type Category, type Look, type WheelKind } from './catalog.js';
+import { normalizeMatches, type MatchRecord } from './history.js';
 import { templateOf, type Challenge, type DeckProfile } from './challenges.js';
 import { BOARD_SIZE } from './challenges.js';
 import { REFRESHES, capBoard, freshProgress, pickDraft, refreshChallenge, takeChest, type Progress } from './state.js';
@@ -18,6 +19,8 @@ export interface Profile extends Progress {
   keys: Record<WheelKind, WheelKeys>;
   /** The last games paid into this profile, so one is never paid twice. */
   paidGames: string[];
+  /** The finished games, oldest first. */
+  matches: MatchRecord[];
 }
 
 export interface WheelKeys {
@@ -38,6 +41,7 @@ export const freshProfile = (): Profile => ({
   owned: [],
   equipped: {},
   paidGames: [],
+  matches: [],
   copies: {},
   worn: {},
   keys: freshKeys(),
@@ -186,6 +190,7 @@ export function normalizeProfile(raw: unknown): Profile {
     owned: strings(r.owned),
     equipped,
     paidGames: strings(r.paidGames).slice(-PAID_GAMES_KEPT),
+    matches: normalizeMatches(r.matches),
     copies: {},
     worn: {},
     keys: keysOf(r.keys),

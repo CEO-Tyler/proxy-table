@@ -16,6 +16,7 @@ import { adaptView, deckRefs, tokenEntries, withEngineCards } from './rules/adap
 import { RulesController } from './rules/controller.js';
 import { noteSend } from '../net/serverBus.js';
 import { browserStrings, createSeatStore, type SavedSession } from '../net/seatStore.js';
+import { showGameOver } from './gameOver.js';
 import { askConfirm, closeConfirm } from './confirm.js';
 import { h } from './dom.js';
 import { brand } from './lobbyKit.js';
@@ -45,7 +46,7 @@ export interface LobbyServices {
   /** Reads the card folder again; the home screen shows "Re-scan cards" only when this is given. */
   rescan?: Rescan;
   /** Progression, when the app has it: the store's lock, the XP card, the deck in use and where a finished game is paid. */
-  progression?: { storeLocked(): boolean; card(): HTMLElement; deck(deck: DeckProfile): void; paid(result: GameResultMsg): void; onChange(fn: () => void): void };
+  progression?: { storeLocked(): boolean; card(): HTMLElement; deck(deck: DeckProfile): void; paid(result: GameResultMsg, done: () => void): void; onChange(fn: () => void): void };
   /** Whether this is the desktop app, which must ask where the game server is. Default: found out from the page. */
   desktop?: boolean;
   /** The desktop app: the group's game servers, in the order to try them (each as an address a player could type). */
@@ -264,6 +265,17 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     seats.saveSession({ room, name: playerName, deckFile: deck?.file ?? null, commanders: deck?.commanders ?? [] });
   }
 
+  /** Takes the game-over bar down; null while no game is decided. */
+  let over: (() => void) | null = null;
+
+  function showOver(decided: boolean): void {
+    if (decided) over ??= showGameOver(leave);
+    else {
+      over?.();
+      over = null;
+    }
+  }
+
   function showWaitingRoom(entering: string): void {
     closeTable();
     waiting = createWaitingRoom({
@@ -302,6 +314,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     // Once the room is known (a created room's id comes with the seat), a reload comes back to it.
     if (!client.spectator && room !== '' && remembered !== room) remember(room);
     const rulesView = client.rules.view;
+    showOver(!!rulesView?.result);
     // A rules game is drawn once the engine's first view is in (it follows the start's state).
     if (view?.started && (view.settings.mode !== 'rules' || rulesView)) {
       waiting = null;
@@ -336,8 +349,10 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
           const why = client?.spectator
             ? 'Stop watching this game?'
             : rules
-              ? 'Leave this game? Your seat is kept: the room stays in the list, and Rejoin takes you back. While you are away the game answers for you after a while. To give up for good, use Concede.'
-              : 'Leave this game? Your seat is kept: the room stays in the list, and Rejoin takes you back.';
+              ? 'Leave this game? Your seat is kept while someone else is still in the game, and Rejoin takes you back. While you are away the game answers for you after a while. To give up for good, use Concede.'
+              : 'Leave this game? Your seat is kept while someone else is still in the game, and Rejoin takes you back. If everyone leaves, the game is closed.';
+          // A decided game has nothing to come back to.
+          if (rules?.view?.result) return leave();
           askConfirm(why, client?.spectator ? 'Stop watching' : 'Leave', leave);
         },
       });
@@ -374,7 +389,13 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
       connect(url, entry.how === 'create' ? '' : entry.room, name, { seats, ...how }),
       deck ? deckChoice(deck.summary, deck.commanders) : null,
       seats,
-      { cardData: (d) => deckCardData(d, index).cards, onGameResult: (result) => progression?.paid(result) },
+      { cardData: (d) => deckCardData(d, index).cards, onGameResult: (result) => {
+        const at = client;
+        // Closing the rewards screen is the end of the game, unless the verdict has been taken back since.
+        progression?.paid(result, () => {
+          if (client === at && at?.rules.view?.result) leave();
+        });
+      } },
     );
     client.onChange(render);
     noteDeck();
@@ -391,6 +412,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
   /** Forgets the connection and the room to return to. In a game the seat key stays; a lobby seat is given up. */
   function drop(): void {
     closeConfirm();
+    showOver(false);
     rulesGame?.destroy();
     rulesGame = null;
     rulesIndex = null;

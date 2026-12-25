@@ -1,7 +1,7 @@
 // What players are told of a finished rules game, over real WebSocket messages: each seat its own
 // result and nothing of anyone else's, spectators nothing, and again on coming back. Invented cards only.
 import { describe, expect, it } from 'vitest';
-import { rulesCards, rulesDeck } from './game/rules/testkit.js';
+import { NAME_PATTERN, rulesCards, rulesDeck } from './game/rules/testkit.js';
 import { seeded } from './game/testkit.js';
 import { boot, connect, type TestClient } from './testkit.js';
 import type { RunningServer } from './server.js';
@@ -50,11 +50,14 @@ describe('game results', () => {
     expect(results(ann)[0]).toMatchObject({ won: true, draw: false, players: 2, place: 1, deck: { name: 'S0K000' } });
     expect(results(bob)[0]).toMatchObject({ won: false, draw: false, players: 2, place: 2, deck: { name: 'S1K000' } });
     expect(results(ann)[0]!.gameId).toBe(results(bob)[0]!.gameId);
-    expect(Object.keys(results(ann)[0]!).sort()).toEqual(['deck', 'draw', 'gameId', 'place', 'players', 'stats', 't', 'won']);
-    // Commanders are public in the game itself; the result frames carry nothing of the other seat.
+    expect(Object.keys(results(ann)[0]!).sort()).toEqual(['deck', 'draw', 'gameId', 'place', 'players', 'seconds', 'stats', 't', 'table', 'won']);
+    // Commanders are public in the game itself; of the other seat's cards the result frames name nothing else.
     const sent = (c: TestClient) => c.frames.filter((f) => f.includes('"gameResult"')).join();
-    expect(sent(ann)).not.toContain('S1');
-    expect(sent(bob)).not.toContain('S0');
+    const names = (c: TestClient) => [...new Set(sent(c).match(NAME_PATTERN))].sort();
+    const commanderAnd = (c: TestClient, other: string) => names(c).filter((n) => n.startsWith(other));
+    expect(commanderAnd(ann, 'S1')).toEqual(['S1K000']);
+    expect(commanderAnd(bob, 'S0')).toEqual(['S0K000']);
+    expect(results(bob)[0]!.table.map((p) => [p.name, p.deck, p.won, p.you])).toEqual([['Ann', 'S0K000', true, false], ['Bob', 'S1K000', false, true]]);
   });
 
   it('tells spectators nothing', async () => {
@@ -82,6 +85,27 @@ describe('game results', () => {
     const again = await connect(server);
     await again.join(ann.room, 'Ann', ann.seatKey);
     await again.until(() => results(again).length > 0, 'the result again');
-    expect(results(again)[0]).toEqual(results(ann)[0]);
+    const { table, ...rest } = results(ann)[0]!;
+    expect(results(again)[0]).toEqual({ ...rest, table });
+  });
+});
+
+describe('a finished game\'s room', () => {
+  it('leaves the list at once and is discarded when the last player leaves, each leaver told the result', async () => {
+    const server = await boot(fast());
+    const { ann, bob, watcher } = await game(server);
+    const list = await connect(server);
+    await list.listen();
+    expect(list.rooms).toHaveLength(1);
+    // Leaving concedes: the leaver is told its result before the socket closes.
+    bob.send({ t: 'leave' });
+    expect((await bob.closed()).code).toBe(1000);
+    expect(results(bob)).toEqual([expect.objectContaining({ won: false })]);
+    await list.listed((rooms) => rooms.length === 0, 'the finished game unlisted');
+    expect(server.roomCount()).toBe(1); // Ann is still looking at the result
+    ann.send({ t: 'leave' });
+    expect((await ann.closed()).code).toBe(1000);
+    expect((await watcher.closed()).code).toBe(1000);
+    expect(server.roomCount()).toBe(0);
   });
 });

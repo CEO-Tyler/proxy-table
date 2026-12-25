@@ -263,8 +263,23 @@ export interface PlayerView {
  * What one seat did in a finished rules game, sent to that seat only. The player's own app turns it
  * into XP and Pizza Rolls, once per gameId: it may arrive again after a reconnect.
  */
+/** One player of a finished game, as everyone at the table saw it. */
+export interface ResultPlayer {
+  name: string;
+  /** The commanders' names; '' without one. */
+  deck: string;
+  life: number;
+  won: boolean;
+  /** The seat this message is for. */
+  you: boolean;
+}
+
 export interface GameResultMsg {
   t: 'gameResult';
+  /** Everyone at the table, in seat order, for the match history. */
+  table: ResultPlayer[];
+  /** How long the game lasted, in seconds. */
+  seconds: number;
   gameId: string;
   stats: MatchStats;
   won: boolean;

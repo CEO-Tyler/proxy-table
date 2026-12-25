@@ -146,6 +146,11 @@ export class Game {
     return this.g.table.started;
   }
 
+  /** A rules game with a result: it can only be reopened by the players correcting it. */
+  get over(): boolean {
+    return this.g.rules?.over() ?? false;
+  }
+
   /** The seat this key belongs to, or -1. */
   seatOfKey(seatKey: string): number {
     return this.g.seats.findIndex((s) => s.seatKey === seatKey);
