@@ -136,6 +136,8 @@ export type ClientMsg =
    * other players' mats: the server sends them all, then every change.
    */
   | { t: 'playmat'; mat?: Playmat | null; hideOthers: boolean }
+  /** The host lays a mat for the computer player in `seat`, before the start. Only where `BotInfo.open` is sent. */
+  | { t: 'playmat'; seat: number; mat: Playmat | null; hideOthers?: undefined }
   /** Your equipped card back, an item id or null; sent after every join and on change, like the playmat. */
   | { t: 'back'; id: string | null }
   /** A player lets watchers see their hand, or stops. Off until said. */
