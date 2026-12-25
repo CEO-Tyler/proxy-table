@@ -7,15 +7,17 @@ import type { Action, SeatView } from '@proxytable/rules';
 import type { AnyClientMsg, AnyServerMsg, RulesCard } from '@proxytable/shared';
 import type { TimerId, Timers } from './clock.js';
 
-/** Its name at the table; a second one is "J.A.R.V.I.S. II". */
+/** The first computer player at a table. Any more are his colleagues. */
 export const BOT_NAME = 'J.A.R.V.I.S.';
-const NUMERALS = ['', ' II', ' III', ' IV'];
+export const COLLEAGUES = ['Veronica', 'E.D.I.T.H.', 'F.R.I.D.A.Y.'] as const;
 
-/** A name for one more computer player that nobody in `taken` has. */
-export function botName(taken: readonly string[]): string {
+/** A name for one more computer player that nobody in `taken` has; `dice` decides which colleague comes. */
+export function botName(taken: readonly string[], dice: () => number = () => 0): string {
   const used = new Set(taken.map((n) => n.trim().toLowerCase()));
-  const free = NUMERALS.map((n) => BOT_NAME + n).find((n) => !used.has(n.toLowerCase()));
-  return free ?? BOT_NAME + ' ' + (used.size + 1);
+  const free = (names: readonly string[]): string[] => names.filter((n) => !used.has(n.toLowerCase()));
+  if (free([BOT_NAME]).length > 0) return BOT_NAME;
+  const others = free(COLLEAGUES);
+  return others[Math.min(others.length - 1, Math.floor(dice() * others.length))] ?? free(['II', 'III', 'IV', 'V'].map((n) => `${BOT_NAME} ${n}`))[0]!;
 }
 
 /** Milliseconds it takes over a move, so that a person can follow it. */
@@ -47,6 +49,8 @@ export interface BotSeatOptions {
 export class BotSeat {
   level: BotLevel;
   quiet = false;
+  /** Watchers may see its hand (the host's choice). */
+  open = false;
   private readonly cards = new Map<string, OwnCard>();
   private memory = newMemory();
   private talk = newTalk();
