@@ -1,7 +1,8 @@
 // The room before the game starts: its name and kind, who is seated (and who is host) and who has
 // a deck, how many are watching, the game settings, your deck, and Start.
-import { LIMITS, type GameSettings, type PlayerView } from '@proxytable/shared';
+import { LIMITS, type BotInfo, type BotMsg, type GameSettings, type PlayerView } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
+import { createBotPanel } from './botPanel.js';
 import { cardBack } from './cardFace.js';
 import { DeckPicker } from './deckPicker.js';
 import { h, setChildren, setText } from './dom.js';
@@ -34,6 +35,8 @@ export interface WaitingRoomOptions {
   spectator?: boolean;
   /** The host picked a card-reading file for a rules room (null: remove it). */
   onOverrides?(file: unknown | null): void;
+  /** The host's word to or about the computer player. */
+  onBot?(m: BotMsg): void;
 }
 
 export interface WaitingRoom {
@@ -49,8 +52,9 @@ export interface WaitingRoom {
 }
 
 /** One seat as a plate: initial, name, badges, deck state, connection and commanders. */
-export function seatPlate(row: SeatRow, rules: boolean): HTMLElement {
+export function seatPlate(row: SeatRow, rules: boolean, bot?: BotInfo): HTMLElement {
   const badges = [
+    bot ? h('span.ptl-tag.bot', { title: 'Played by the computer' }, 'Computer') : null,
     row.you ? h('span.ptl-tag.you', null, 'You') : null,
     row.host
       ? h('span.ptl-tag.host', { title: rules ? 'The host chose how this room plays and alone can set the card-reading file.' : 'The host chose how this room plays.' }, 'Host')
@@ -100,6 +104,7 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
   });
   const settings = createRoomSettings((change) => options.onSettings(change));
   const rulesSlot = h('div.rules-slot');
+  const bots = createBotPanel({ index, mine: () => picker.inForce, send: (m) => options.onBot?.(m) });
 
   // The room, by name. Nobody has to be sent anything: it is in everyone's list.
   const roomName = h('h2.ptl-room-title');
@@ -137,7 +142,7 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
     h(
       'div.ptl-room-grid',
       null,
-      h('div.ptl-col.left', null, h('section.ptl-card.ptl-players', null, heading('Players', seatCount), seats, startBox), settings.element, activity),
+      h('div.ptl-col.left', null, h('section.ptl-card.ptl-players', null, heading('Players', seatCount), seats, startBox), bots.element, settings.element, activity),
       h('div.ptl-col.right', null, yourDeck, rulesSlot),
     ),
   );
@@ -188,13 +193,14 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
       const rows = seatRows(view);
       const open = Math.max(0, LIMITS.maxPlayers - rows.length);
       setChildren(seats, [
-        ...rows.map((row) => seatPlate(row, rulesRoom)),
+        ...rows.map((row) => seatPlate(row, rulesRoom, info?.bots?.find((b) => b.seat === row.seat))),
         ...Array.from({ length: open }, () => h('li.ptl-plate.open', null, h('span.ptl-avatar', { 'aria-hidden': 'true' }), h('span.ptl-plate-body', null, h('span.ptl-dim', null, 'Open seat')))),
       ]);
       setText(seatCount, `${rows.length} of ${LIMITS.maxPlayers} seats`);
       // Without a connection what the plates say may be out of date.
       seats.classList.toggle('stale', !connected);
       settings.update(view.settings, connected && !options.spectator);
+      bots.update(view, options.spectator ? undefined : info?.bots, connected);
       if (rulesRoom && rules) {
         if (!rulesLobby) {
           rulesLobby = createRulesLobby((file) => options.onOverrides?.(file));

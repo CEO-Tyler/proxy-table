@@ -181,7 +181,7 @@
 .ptl input[type='text'].name-input { max-width: 360px; font-size: 15px; }
 .ptl .ptl-home-top {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: end;
   gap: 10px 18px;
   background: linear-gradient(105deg, color-mix(in srgb, var(--pt-accent, #e9a23b) 13%, var(--pt-surface, #191e28)), var(--pt-surface, #191e28) 60%);
@@ -376,6 +376,15 @@
 .ptl .ptl-plate[data-seat='2'] .ptl-avatar { background: var(--pt-ok, #4fcf8e); }
 .ptl .ptl-plate[data-seat='3'] .ptl-avatar { background: #c99cf2; }
 .ptl .ptl-plate.open .ptl-avatar { background: transparent; border: 2px dashed var(--pt-border, #333c4e); box-shadow: none; }
+.ptl .ptl-tag.bot { color: var(--pt-accent-2, #62b2ea); border-color: currentColor; }
+.ptl .ptl-bots { display: grid; gap: 12px; }
+.ptl .ptl-bot { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--pt-border, #333c4e); border-radius: 10px; }
+.ptl .ptl-bot-top, .ptl .ptl-bot-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.ptl .ptl-bot-deck { margin: 0; }
+.ptl .ptl-bot-settings label { display: inline-flex; align-items: center; gap: 8px; }
+.ptl .ptl-bot-settings select { width: auto; }
+.ptl .ptl-bot summary { cursor: pointer; }
+.ptl .ptl-bot-add { margin-top: 10px; }
 .ptl .ptl-plate-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
 .ptl .ptl-plate-top { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
 .ptl .ptl-plate .seat-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 750; }
@@ -503,7 +512,7 @@
   .ptl h2.ptl-room-title { font-size: 24px; }
   .ptl .ptl-startbox .ptl-start { width: 100%; }
   .ptl .ptl-home-top { grid-template-columns: minmax(0, 1fr); }
-  .ptl .ptl-home-top .ptl-create { width: 100%; }
+  .ptl .ptl-home-top .ptl-create, .ptl .ptl-home-top .ptl-versus { width: 100%; }
   .ptl input[type='text'].name-input { max-width: none; }
   .ptl .ptl-roomrow { grid-template-columns: auto minmax(0, 1fr); }
   .ptl .ptl-room-actions { grid-column: 1 / -1; justify-content: stretch; }

@@ -1,0 +1,546 @@
+// The computer player's decisions: one SeatView in, one Action out. It is a player like any other:
+// it is shown what its seat may see, it chooses among what the engine offers that seat, and the
+// engine checks what it sends. It never types a fix, and it keeps no secret the view did not give it.
+//
+// decide() is pure except for the memory it is handed, which is plain JSON the caller keeps for it
+// (what it tried this turn, what was refused). Chance comes from the caller's dice.
+import type { Action } from '../actions.js';
+import type { ActionHint, ObjectView, SeatView } from '../contracts.js';
+import type { Answer, Prompt } from '../prompts.js';
+import { isAnswerShape } from '../prompts.js';
+import type { ObjId, Seat, StopPrefs, Target } from '../state.js';
+import type { Color } from '@proxytable/shared';
+import { chooseAttacks, chooseBlocks, swing, type Nerve } from './combat.js';
+import { boardOf, boardWorth, creaturesOf, find, has, is, isObj, left, lifeOf, manaValue, name, type OwnCard, plain, power, type Table, tableOf, threat, wordsOn, worthOf } from './table.js';
+import { aimOf, counters, damageIn, endsGame, gainIn, isTrick, ramps, sparesMe, sweeps } from './words.js';
+
+/** gentle overlooks things, steady plays the best it can. */
+export type BotLevel = 'gentle' | 'steady';
+export const BOT_LEVELS: readonly BotLevel[] = ['gentle', 'steady'];
+
+export interface BotOptions {
+  level: BotLevel;
+  /** The printed card of this name in the computer player's own deck. */
+  own(name: string): OwnCard | undefined;
+  /** Uniform [0, 1). */
+  dice(): number;
+}
+
+/** What it remembers between decisions. Plain JSON; start with newMemory(). */
+export interface BotMemory {
+  turn: number;
+  /** Moves the engine refused, or it thought better of, this turn. */
+  shelved: string[];
+  /** How often each ability was used this turn. */
+  used: Record<string, number>;
+  /** Decisions this turn; past MAX_PER_TURN it only passes and takes defaults. */
+  moves: number;
+  stopsSet: boolean;
+  /** It has cast something this turn; it means to do no more in its main phases. */
+  cast: boolean;
+  resting: boolean;
+  /** The move it is in the middle of: a cast or an activation, for a refusal or a cancel to shelve. */
+  doing: string | null;
+  last: Action | null;
+}
+
+export const newMemory = (): BotMemory => ({ turn: -1, shelved: [], used: {}, moves: 0, stopsSet: false, cast: false, resting: false, doing: null, last: null });
+
+const MAX_PER_TURN = 220;
+/** The least an opponent's permanent must matter before a removal spell is spent on it. */
+const WORTH_REMOVAL = 2.4;
+
+/**
+ * What sets the levels apart. Only what was measured to matter over many games is here: bolder attacks,
+ * holding answers back and saving removal each came out no better than steady, so there is no third level.
+ */
+interface Style extends Nerve {
+  /** How often it overlooks a play, an attack or an answer. */
+  lapse: number;
+  /** How often it is content with one play in a turn. */
+  rest: number;
+}
+export const STYLES: Record<BotLevel, Style> = {
+  gentle: { boldness: 0.6, safety: 12, lapse: 0.5, rest: 0.85 },
+  steady: { boldness: 1, safety: 9, lapse: 0, rest: 0 },
+};
+const STOPS: Omit<StopPrefs, 'passUntil'> = {
+  own: ['main1', 'declareBlockers', 'main2'], opponents: ['end'], onOpponentStack: true, whenAttacked: true, skipWhenNothingToDo: false, autoCommanderToCommand: true,
+};
+
+const key = (a: Action): string => (a.t === 'cast' || a.t === 'playLand' ? a.t + ' ' + a.obj + ' ' + a.face : a.t === 'activate' ? a.t + ' ' + a.obj + ' ' + a.ability : a.t);
+
+/** The engine refused the last action: do not try it again this turn. */
+export function refused(memory: BotMemory): void {
+  if (memory.doing) memory.shelved.push(memory.doing);
+  else if (memory.last) memory.shelved.push(memory.last.t === 'answer' ? 'answer ' + memory.last.prompt : key(memory.last));
+}
+
+/** What to do now, or null when nothing is asked of this seat. */
+export function decide(view: SeatView, memory: BotMemory, options: BotOptions): Action | null {
+  if (view.viewer === null || view.stage === 'over') return null;
+  const t = tableOf(view, view.viewer, options.own);
+  if (memory.turn !== view.turn.number) Object.assign(memory, { turn: view.turn.number, shelved: [], used: {}, moves: 0, doing: null, cast: false, resting: false });
+  const action = view.myPrompt ? answerTo(t, view.myPrompt, memory, options) : view.turn.priority === t.me && view.waiting.some((w) => w.seat === t.me) ? play(t, memory, options) : null;
+  if (action) {
+    memory.moves += 1;
+    memory.last = action;
+    if (action.t === 'cast') memory.cast = true;
+    if (action.t === 'cast' || action.t === 'activate') memory.doing = key(action);
+    else if (action.t === 'pass' || action.t === 'cancel') memory.doing = null;
+  }
+  return action;
+}
+
+// ---- with priority -------------------------------------------------------------------------------
+
+interface Idea { action: Action; score: number }
+
+function play(t: Table, memory: BotMemory, o: BotOptions): Action {
+  const v = t.view;
+  const pass: Action = { t: 'pass' };
+  memory.doing = null;
+  if (!memory.stopsSet) {
+    memory.stopsSet = true;
+    return { t: 'setStops', stops: { ...STOPS, passUntil: null } };
+  }
+  if (memory.moves > MAX_PER_TURN) return pass;
+  const mine = v.turn.active === t.me;
+  const main = mine && (v.turn.step === 'main1' || v.turn.step === 'main2') && v.stack.length === 0;
+  const hints = v.myActions.filter((h) => !memory.shelved.includes(key(h.action)));
+
+  if (main) {
+    const land = bestLand(t, hints);
+    if (land) return land;
+  }
+  const ideas: Idea[] = [];
+  for (const h of hints) {
+    const obj = h.obj === null ? undefined : find(t, h.obj);
+    if (!obj) continue;
+    let score = 0;
+    if (h.action.t === 'cast') score = castScore(t, obj, h.action.face, main, o);
+    else if (h.action.t === 'activate') score = abilityScore(t, obj, h, main, memory, o);
+    if (score > 0) ideas.push({ action: h.action, score });
+  }
+  const best = ideas.sort((a, b) => b.score - a.score)[0];
+  if (!best) return pass;
+  if (main && memory.cast && o.dice() < STYLES[o.level].rest) memory.resting = true;
+  if (main && memory.resting) return pass;
+  // A gentle opponent now and then overlooks a play, for the rest of the turn.
+  if (best.score < 50 && o.dice() < STYLES[o.level].lapse) {
+    memory.shelved.push(key(best.action));
+    return play(t, memory, o);
+  }
+  if (best.action.t === 'activate') memory.used[key(best.action)] = (memory.used[key(best.action)] ?? 0) + 1;
+  return best.action;
+}
+
+const BASIC: Record<string, Color> = { plains: 'W', island: 'U', swamp: 'B', mountain: 'R', forest: 'G' };
+
+/** The colours a land's words or types can make. */
+function colorsFrom(text: string, types: string): Set<Color> {
+  const out = new Set<Color>();
+  for (const [word, c] of Object.entries(BASIC)) if (types.toLowerCase().includes(word)) out.add(c);
+  for (const line of plain(text).split('\n')) {
+    if (!/add/.test(line)) continue;
+    if (/any (?:one )?color/.test(line)) return new Set<Color>(['W', 'U', 'B', 'R', 'G']);
+    for (const [, c] of line.matchAll(/\{([wubrg])\}/g)) out.add(c!.toUpperCase() as Color);
+  }
+  return out;
+}
+
+function bestLand(t: Table, hints: ActionHint[]): Action | null {
+  const have = new Set<Color>();
+  for (const l of boardOf(t, t.me).filter((x) => is(x, 'land'))) for (const c of colorsFrom(wordsOn(t, l), l.rules?.subtypes.join(' ') ?? '')) have.add(c);
+  const wants = new Map<Color, number>();
+  for (const c of [...t.view.hand, ...t.view.command.filter((x) => x.owner === t.me)]) {
+    for (const [, s] of (c.def ? t.own(c.def.name)?.manaCost ?? '' : '').matchAll(/([WUBRG])/g)) wants.set(s as Color, (wants.get(s as Color) ?? 0) + 1);
+  }
+  let best: Idea | null = null;
+  for (const h of hints) {
+    if (h.action.t !== 'playLand' || h.obj === null) continue;
+    const card = find(t, h.obj);
+    if (!card) continue;
+    const own = card.def ? t.own(card.def.name) : undefined;
+    const text = plain(own?.text ?? '');
+    let score = 1 - (h.action.face === 'back' || !/land/i.test(own?.typeLine ?? 'land') ? 0.8 : 0);
+    for (const c of colorsFrom(text, own?.typeLine ?? '')) if (wants.has(c)) score += have.has(c) ? 0.3 : 2.5;
+    if (/enters (?:the battlefield )?tapped(?! unless)/.test(text)) score -= 1.2;
+    if (/search your library for [^.]*land/.test(text)) score += wants.size > have.size ? 1.8 : 0.2;
+    if (!best || score > best.score) best = { action: h.action, score };
+  }
+  return best?.action ?? null;
+}
+
+/** The best thing of an opponent's these words could deal with, and what dealing with it is worth. */
+function prey(t: Table, text: string, phrase = text): number {
+  const damage = damageIn(text);
+  const wide = /target (?:nonland )?permanent|any target/.test(plain(phrase));
+  const wants = (o: ObjectView): boolean => {
+    const s = plain(phrase);
+    if (has(o, 'hexproof') || has(o, 'shroud')) return false;
+    return wide ? !is(o, 'land') : (/creature/.test(s) && is(o, 'creature')) || (/artifact/.test(s) && is(o, 'artifact')) || (/enchantment/.test(s) && is(o, 'enchantment')) || (/planeswalker/.test(s) && is(o, 'planeswalker'));
+  };
+  let best = 0;
+  for (const s of t.foes) {
+    for (const o of boardOf(t, s)) if (wants(o) && (damage === null || damage === Infinity || !is(o, 'creature') || left(o) <= damage)) best = Math.max(best, worthOf(o));
+    if (damage !== null && damage !== Infinity && /any target|target player|target opponent/.test(plain(phrase)) && damage >= lifeOf(t, s)) return 100;
+  }
+  return best;
+}
+
+function castScore(t: Table, card: ObjectView, face: 'front' | 'back', main: boolean, o: BotOptions): number {
+  const v = t.view;
+  const own = card.def ? t.own(card.def.name) : undefined;
+  const text = own?.text ?? card.rules?.abilities.map((a) => a.text).join('\n') ?? '';
+  const line = (own?.typeLine ?? card.rules?.types.join(' ') ?? '').toLowerCase();
+  const cost = manaValue(own?.manaCost ?? '');
+  const creature = line.includes('creature');
+  const lasting = creature || /artifact|enchantment|planeswalker|battle/.test(line);
+  const quick = line.includes('instant') || /\bflash\b/.test(plain(text));
+  const top = v.stack[0];
+
+  // In answer to somebody.
+  if (top) {
+    if (top.controller === t.me) return 0;
+    if (counters(text)) {
+      if (top.kind !== 'spell' && /target [^.]*spell/.test(plain(text)) && !/ability/.test(plain(text))) return 0;
+      const matters = gainIn(top.text) + (aimOf(top.text) === 'harm' ? 3 : 0) + (sweeps(top.text) ? 5 : 0) + (top.targets.flat().some((x) => (isObj(x) ? find(t, x.obj)?.controller === t.me : x.player === t.me)) ? 2 : 0) + 1.5;
+      return matters > 1.6 && o.dice() >= STYLES[o.level].lapse ? matters + 5 : 0;
+    }
+    return 0;
+  }
+  if (counters(text) && !lasting) return 0;
+
+  const mine = v.turn.active === t.me;
+  const fighting = v.combat?.blockersDeclared === true && v.turn.step === 'declareBlockers';
+  if (isTrick(text) && !lasting) return fighting ? trickScore(t, text) : 0;
+  if (!main && !quick) return 0;
+
+  // The engine could not read it: a spell like that would ask the table to do everything by hand.
+  if (!lasting && card.rules?.conf === 'none') return 0;
+
+  const aim = aimOf(text);
+  let score = 0;
+  if (sweeps(text) && !lasting) {
+    const theirs = t.foes.reduce((n, s) => n + boardWorth(t, s), 0);
+    score = theirs / Math.max(1, t.foes.length) - (sparesMe(text) ? 0 : boardWorth(t, t.me)) - 3;
+    return score > 0 ? score + 3 : 0;
+  }
+  if (lasting) {
+    const aura = line.includes('aura');
+    if (aura) {
+      score = aim === 'harm' ? prey(t, text, /enchant [^\n]*/.exec(plain(text))?.[0] ?? 'creature') * 0.8 : creaturesOf(t, t.me).some((c) => worthOf(c) > 2) ? 2 + cost * 0.6 : 0;
+      if (score <= 1) return 0;
+    } else {
+      score = 1.5 + cost * 1.1 + Math.max(0, gainIn(text)) * 0.4;
+      if (creature) score += 1;
+      if (line.includes('equipment') && creaturesOf(t, t.me).length === 0) score -= 2;
+      if (line.includes('planeswalker')) score += 2;
+      if (/when(?:ever)? [^.]*enters/.test(plain(text)) && aim === 'harm') score += Math.min(4, prey(t, text) * 0.5);
+      if (card.zone === 'command') score += 2;
+    }
+    if (ramps(text) && t.view.turn.number <= 7 * v.players.length) score += 2.5;
+    // A second copy of a legend only dies.
+    if (line.includes('legendary') && boardOf(t, t.me).some((x) => x.def?.name === card.def?.name)) return 0;
+    if (card.zone !== 'command' && face === 'back') score -= 0.5;
+  } else {
+    if (aim === 'harm') {
+      const got = prey(t, text);
+      if (got >= WORTH_REMOVAL) score = got + 1;
+      const face = damageIn(text);
+      if (face !== null && face !== Infinity && t.foes.some((s) => lifeOf(t, s) <= face) && /any target|player|opponent/.test(plain(text))) score = 100;
+    } else if (aim === 'help' && creaturesOf(t, t.me).length > 0) score = 1.5;
+    score += Math.max(0, gainIn(text));
+    if (score <= 0.8) return 0;
+    score += cost * 0.35;
+    if (ramps(text)) score += t.view.turn.number <= 6 * v.players.length ? 3 : -1.5;
+    if (quick && !main && !mine) score += 0.5;
+  }
+  if (/\{x\}/i.test(own?.manaCost ?? '')) {
+    // X is worth casting only with something left to put in it.
+    const spare = boardOf(t, t.me).filter((l) => is(l, 'land') && !l.tapped).length - cost;
+    if (spare < 3) return 0;
+    score += spare * 0.4;
+  }
+  // Creatures that cannot attack yet can wait until after combat, if there is going to be any.
+  if (main && v.turn.step === 'main1' && creature && !/\bhaste\b/.test(plain(text)) && !ramps(text) && !/creatures you control get|other [^.]* you control/.test(plain(text)) && creaturesOf(t, t.me).some((c) => !c.tapped && !c.rules?.sick && power(c) > 0)) return 0;
+  return score;
+}
+
+/** A pump spell in combat: worth it when it changes a fight, or finishes somebody. */
+function trickScore(t: Table, text: string): number {
+  const up = /gets? \+(\d+)\/\+(\d+)/.exec(plain(text));
+  const [p, q] = [Number(up?.[1] ?? 0), Number(up?.[2] ?? 0)];
+  const c = t.view.combat;
+  if (!c) return 0;
+  for (const a of c.attackers) {
+    const it = find(t, a.id);
+    if (!it) continue;
+    const other = a.blockedBy.flatMap((b) => find(t, b) ?? []);
+    if (it.controller === t.me) {
+      if (!a.blocked && a.target && !isObj(a.target) && swing(it) < lifeOf(t, a.target.player) && swing(it) + p >= lifeOf(t, a.target.player)) return 90;
+      if (other.some((b) => power(b) >= left(it) && power(b) < left(it) + q) || other.some((b) => power(it) < left(b) && power(it) + p >= left(b))) return 5;
+    } else if (other.some((b) => b.controller === t.me && ((power(it) >= left(b) && power(it) < left(b) + q) || (power(b) < left(it) && power(b) + p >= left(it))))) return 5;
+  }
+  return 0;
+}
+
+function abilityScore(t: Table, obj: ObjectView, h: ActionHint, main: boolean, memory: BotMemory, o: BotOptions): number {
+  const v = t.view;
+  const times = memory.used[key(h.action)] ?? 0;
+  const words = plain(h.label);
+  const at = words.indexOf(':');
+  const cost = at > 0 ? words.slice(0, at) : words;
+  const effect = at > 0 ? words.slice(at + 1) : words;
+  const conf = h.action.t === 'activate' ? obj.rules?.abilities.find((a) => h.action.t === 'activate' && a.i === h.action.ability)?.conf : undefined;
+  if (conf === 'none' || v.stack.length > 0) return 0;
+
+  if (/^equip\b/.test(words)) {
+    if (!main || times > 0) return 0;
+    const on = obj.rules?.attachedTo;
+    const now = on && isObj(on) ? find(t, on.obj) : undefined;
+    const best = creaturesOf(t, t.me).filter((c) => !has(c, 'defender')).sort((a, b) => carrier(b) - carrier(a))[0];
+    return best && best.id !== now?.id && (!now || carrier(best) > carrier(now) + 1.5) ? 2.5 : 0;
+  }
+  const crew = Number(/^crew (\d+)/.exec(words)?.[1] ?? 0);
+  if (crew > creaturesOf(t, t.me).filter((c) => !c.tapped && c.id !== obj.id).reduce((n, c) => n + power(c), 0)) return 0;
+  if (/^crew\b/.test(words)) return main && v.turn.step === 'main1' && times === 0 && !obj.tapped && !is(obj, 'creature') ? 2 : 0;
+  if (/^cycling\b|cycling \{/.test(words)) return !main && v.turn.step === 'end' ? (boardOf(t, t.me).filter((l) => is(l, 'land')).length < 5 ? 1.2 : 0.6) : 0;
+
+  const loyal = /^\s*\[?([+-]?\d+|0)\]?$/.exec(cost);
+  let score = Math.max(0, gainIn(effect));
+  const aim = aimOf(effect);
+  if (aim === 'harm') score += prey(t, effect) * 0.8;
+  else if (aim === 'help' && creaturesOf(t, t.me).length > 0) score += 1.2;
+  if (sweeps(effect)) score += t.foes.reduce((n, s) => n + boardWorth(t, s), 0) / Math.max(1, t.foes.length) - (sparesMe(effect) ? 0 : boardWorth(t, t.me));
+  if (is(obj, 'planeswalker') || loyal) {
+    if (!main || times > 0) return 0;
+    const n = Number(loyal?.[1] ?? 0);
+    const has = obj.rules?.loyalty ?? obj.counters.loyalty ?? 0;
+    return Math.max(0.2, score + 0.4 + n * (n > 0 ? 0.5 : 0.35) - (n < 0 && has + n <= 0 && score < 5 ? 4 : 0));
+  }
+
+  if (/sacrifice (?:~|this|it\b)|sacrifice [^,:]*\bthis\b/.test(cost) || (obj.def && cost.includes('sacrifice ' + obj.def.name.toLowerCase()))) score -= is(obj, 'creature') || is(obj, 'planeswalker') ? worthOf(obj) : Math.min(1.8, worthOf(obj) * 0.6);
+  else if (/sacrifice/.test(cost)) {
+    const what = /creature/.test(cost) ? creaturesOf(t, t.me) : boardOf(t, t.me).filter((x) => !is(x, 'land') || /land|permanent/.test(cost));
+    const least = what.filter((x) => x.id !== obj.id).map(worthOf).sort((a, b) => a - b)[0];
+    if (least === undefined) return 0;
+    score -= least + 0.8;
+  }
+  if (/discard/.test(cost)) score -= 1.6;
+  const life = /pay (\d+) life/.exec(cost);
+  if (life) score -= lifeOf(t, t.me) < 12 ? 9 : Number(life[1]) * 0.35;
+  if (/exile [^,]*from your graveyard/.test(cost)) score -= 0.4;
+  if (/until end of turn/.test(effect) && !/draw|each opponent/.test(effect)) {
+    // Pumping and land creatures only while there is a fight it matters in.
+    if (v.turn.step !== 'declareBlockers') return 0;
+    score = Math.min(score, trickScore(t, effect));
+  }
+  // A creature that taps for its ability does not attack or block: use it after combat.
+  if (/\{t\}/.test(cost) && is(obj, 'creature') && power(obj) >= 2 && v.turn.active === t.me && v.turn.step === 'main1') return 0;
+  // Untap-as-it-goes engines stop somewhere.
+  if (times >= (/\{t\}/.test(cost) ? 3 : /\{[\dwubrgx]/.test(cost) ? 5 : 1)) return 0;
+  // At instant speed it waits for the end of the turn before mine, unless it answers something.
+  if (!main && v.turn.active === t.me) return 0;
+  return score > 0.9 ? score : 0;
+}
+
+/** Who should wear the Equipment: something that will attack and live. */
+const carrier = (c: ObjectView): number => power(c) + left(c) * 0.5 + (has(c, 'flying') || has(c, 'menace') ? 2 : 0) + (has(c, 'trample') ? 1 : 0) + (has(c, 'doubleStrike') ? 3 : 0) + (c.rules?.commander ? 1.5 : 0) - (c.rules?.sick ? 1 : 0) - (c.tapped ? 1 : 0);
+
+// ---- answering a question -----------------------------------------------------------------------
+
+function answerTo(t: Table, p: Prompt, memory: BotMemory, o: BotOptions): Action {
+  const give = (answer: Answer): Action => ({ t: 'answer', prompt: p.id, answer });
+  const canCancel = t.view.myActions.some((h) => h.action.t === 'cancel');
+  const back = (): Action => {
+    if (memory.doing) memory.shelved.push(memory.doing);
+    return { t: 'cancel' };
+  };
+  // Refused once, or too long about it: take the answer that is always legal.
+  if (memory.shelved.includes('answer ' + p.id) || memory.moves > MAX_PER_TURN) {
+    return p.body.k === 'pay' && p.body.plan === null && canCancel ? back() : give(p.default);
+  }
+  const answer = think(t, p, o);
+  if (answer === 'back') return canCancel ? back() : give(p.default);
+  return give(answer && isAnswerShape(p.body, answer) ? answer : p.default);
+}
+
+/** The words the question is about: the spell or ability on the stack, else the object's own. */
+function subject(t: Table, p: Prompt): string {
+  const item = (p.for === null ? undefined : t.view.stack.find((s) => s.id === p.for)) ?? t.view.stack.find((s) => s.inProgress && s.controller === t.me);
+  if (item?.text) return item.text;
+  const obj = p.for === null ? undefined : find(t, p.for);
+  return obj ? wordsOn(t, obj) : '';
+}
+
+/** How much I like this card in my hand right now. */
+function keepWorth(t: Table, o: ObjectView): number {
+  const own = o.def ? t.own(o.def.name) : undefined;
+  const lands = boardOf(t, t.me).filter((x) => is(x, 'land')).length;
+  if (is(o, 'land')) return (lands + t.view.hand.filter((x) => is(x, 'land')).length > 6 ? 0.5 : lands < 4 ? 5 : 2.5) + (own && colorsFrom(own.text, own.typeLine).size > 1 ? 0.5 : 0);
+  const cost = manaValue(own?.manaCost ?? '');
+  return 2 + (o.rules ? worthOf({ ...o, zone: 'battlefield' }) * 0.4 : 1) + Math.max(0, gainIn(own?.text ?? '')) * 0.3 - Math.max(0, cost - lands - 2) * 0.8;
+}
+
+const top = <T>(xs: readonly T[], n: number, worth: (x: T) => number): T[] => [...xs].sort((a, b) => worth(b) - worth(a)).slice(0, n);
+
+function think(t: Table, p: Prompt, o: BotOptions): Answer | 'back' | null {
+  const b = p.body;
+  const v = t.view;
+  const nerve = STYLES[o.level];
+  switch (b.k) {
+    case 'mulligan': {
+      const lands = v.hand.filter((c) => is(c, 'land')).length;
+      const cheap = v.hand.filter((c) => !is(c, 'land') && manaValue(c.def ? t.own(c.def.name)?.manaCost ?? '{9}' : '{9}') <= 3).length;
+      const taken = v.players.find((x) => x.seat === t.me)?.mulligans ?? 0;
+      const good = lands >= 3 && lands <= 5 ? true : lands === 2 ? cheap >= 3 : false;
+      return { k: 'mulligan', keep: good || taken >= 3 || (taken >= 2 && lands >= 2 && lands <= 6) };
+    }
+    case 'bottom': {
+      const lands = b.from.filter((id) => { const c = find(t, id); return c !== undefined && is(c, 'land'); }).length;
+      const worst = [...b.from].sort((x, y) => bottomWorth(t, x, lands) - bottomWorth(t, y, lands)).slice(0, b.n);
+      return { k: 'bottom', objs: worst };
+    }
+    case 'targets': return aimAt(t, p, b);
+    case 'modes': {
+      const scores = b.texts.map((text, i) => ({ i, score: gainIn(text) + (aimOf(text) === 'harm' ? prey(t, text) || -4 : aimOf(text) === 'help' ? (creaturesOf(t, t.me).length > 0 ? 1 : -4) : 0.2) - (sweeps(text) ? boardWorth(t, t.me) - Math.max(0, ...t.foes.map((s) => boardWorth(t, s))) : 0) })).sort((x, y) => y.score - x.score);
+      const n = Math.max(b.min, Math.min(b.max, scores.filter((s) => s.score > 0.3).length));
+      return { k: 'modes', modes: scores.slice(0, n).map((s) => s.i).sort((x, y) => x - y) };
+    }
+    case 'x': return { k: 'x', x: b.max ?? 1 };
+    case 'pay': return b.plan === null ? 'back' : { k: 'pay', plan: b.plan };
+    case 'attackers': {
+      const a = chooseAttacks(t, b, nerve);
+      return nerve.lapse > 0 ? { ...a, attacks: a.attacks.filter((x) => b.must.includes(x.id) || o.dice() >= nerve.lapse) } : a;
+    }
+    case 'blockers': return chooseBlocks(t, b, nerve);
+    case 'yesNo': {
+      if (endsGame(b.text)) return null;
+      const s = plain(b.text);
+      const life = /pay (\d+) life|lose (\d+) life/.exec(s);
+      if (life && lifeOf(t, t.me) - Number(life[1] ?? life[2]) < 8) return { k: 'yesNo', yes: false };
+      if (/sacrifice/.test(s)) return { k: 'yesNo', yes: gainIn(s) > 3 };
+      if (/discard/.test(s) && !/opponent|that player/.test(s)) return { k: 'yesNo', yes: v.hand.length > 0 && Math.min(...v.hand.map((c) => keepWorth(t, c))) < 3 };
+      return { k: 'yesNo', yes: true };
+    }
+    case 'chooseObjects': return pick(t, p, b);
+    case 'choosePlayer': {
+      const aim = aimOf(b.text + ' ' + subject(t, p), 'player');
+      const foe = threat(t);
+      if (aim === 'help' && b.options.includes(t.me)) return { k: 'choosePlayer', seat: t.me };
+      return foe !== null && b.options.includes(foe) ? { k: 'choosePlayer', seat: foe } : { k: 'choosePlayer', seat: b.options.find((s) => s !== t.me) ?? b.options[0] ?? t.me };
+    }
+    case 'chooseColor': {
+      const seen = new Map<Color, number>();
+      for (const c of [...v.hand, ...boardOf(t, t.me), ...v.command.filter((x) => x.owner === t.me)]) for (const k of c.rules?.colors ?? []) seen.set(k, (seen.get(k) ?? 0) + 1);
+      const foe = threat(t);
+      if (/protection|prevent/.test(plain(b.text)) && foe !== null) for (const c of [...seen.keys()]) seen.set(c, creaturesOf(t, foe).filter((x) => x.rules?.colors.includes(c)).length);
+      return { k: 'chooseColor', color: top(b.options, 1, (c) => seen.get(c) ?? 0)[0] ?? b.options[0] ?? 'W' };
+    }
+    case 'chooseNumber': return { k: 'chooseNumber', n: /pay|lose|life|damage to you/.test(plain(b.text)) ? b.min : b.max > b.min + 20 ? b.min : b.max };
+    case 'chooseType': {
+      const seen = new Map<string, number>();
+      for (const c of [...v.hand, ...boardOf(t, t.me), ...v.command.filter((x) => x.owner === t.me)]) for (const s of is(c, 'creature') ? c.rules?.subtypes ?? [] : []) seen.set(s.toLowerCase(), (seen.get(s.toLowerCase()) ?? 0) + 1);
+      const best = top(b.options, 1, (x) => seen.get(x.toLowerCase()) ?? 0)[0];
+      return best === undefined ? null : { k: 'chooseType', type: best };
+    }
+    case 'legend': return { k: 'legend', keep: top(b.objs, 1, (id) => { const x = find(t, id); return x ? worthOf(x) - (x.tapped ? 0.2 : 0) : 0; })[0] ?? b.objs[0] ?? '' };
+    case 'commanderToCommand': return { k: 'commanderToCommand', move: b.to !== 'hand' };
+    case 'confirmReading': return { k: 'confirmReading', apply: true };
+    default: return null;
+  }
+}
+
+function bottomWorth(t: Table, id: ObjId, lands: number): number {
+  const c = find(t, id);
+  if (!c) return 0;
+  if (is(c, 'land')) return lands > 4 ? 0.5 : 6;
+  return 5 - manaValue(c.def ? t.own(c.def.name)?.manaCost ?? '' : '') * 0.7;
+}
+
+function aimAt(t: Table, p: Prompt, b: Extract<Prompt['body'], { k: 'targets' }>): Answer | 'back' | null {
+  const text = subject(t, p);
+  const used = new Set<string>();
+  const id = (x: Target): string => (isObj(x) ? x.obj : 'p' + x.player);
+  let worth = 0;
+  const chosen = b.reqs.map((req, i) => {
+    const legal = (b.legal[i] ?? []).filter((x) => !used.has(id(x)));
+    let aim = aimOf(text, req.text);
+    if (aim === 'either') aim = legal.some((x) => isObj(x) && find(t, x.obj)?.controller !== t.me && find(t, x.obj)?.zone === 'battlefield') && !/ you control|your /.test(plain(req.text)) ? 'harm' : 'help';
+    const damage = damageIn(text);
+    const score = (x: Target): number => {
+      if (!isObj(x)) {
+        const foe = x.player !== t.me;
+        if (aim === 'help') return foe ? -5 : 3;
+        const hit = damage !== null && damage !== Infinity ? (damage >= lifeOf(t, x.player) ? 100 : damage * 0.35) : 1.5;
+        return foe ? hit + (x.player === threat(t) ? 0.5 : 0) : -hit - 4;
+      }
+      const item = t.view.stack.find((s) => s.id === x.obj);
+      if (item) return (item.controller === t.me) === (aim === 'help') ? 4 : -8;
+      const o = find(t, x.obj);
+      if (!o) return 0;
+      let w = worthOf(o);
+      if (aim === 'harm' && damage !== null && damage !== Infinity && is(o, 'creature') && (left(o) > damage || has(o, 'indestructible'))) w = 0.3;
+      if (aim === 'help' && o.zone === 'battlefield') w = isTrick(text) ? trickWorth(t, o) : /equip|attach|enchant/.test(plain(text)) ? carrier(o) : w;
+      if (/untap/.test(plain(req.text + text)) && aim === 'help' && !o.tapped) w -= 1;
+      // Cards in graveyards: mine come back, theirs go away.
+      const side = o.zone === 'battlefield' ? o.controller : o.owner;
+      return (side === t.me) === (aim === 'help') ? w : -w;
+    };
+    const ranked = [...legal].map((x) => ({ x, s: score(x) })).sort((a, z) => z.s - a.s);
+    const n = Math.max(req.min, Math.min(req.max, ranked.filter((r) => r.s > 0).length));
+    const got = ranked.slice(0, n);
+    for (const g of got) {
+      used.add(id(g.x));
+      worth += g.s;
+    }
+    return got.map((g) => g.x);
+  });
+  // Nothing worth pointing it at: think again, if this is still being cast.
+  if (worth < -0.5 && t.view.stack.some((s) => s.inProgress && s.controller === t.me)) return 'back';
+  return { k: 'targets', chosen };
+}
+
+const trickWorth = (t: Table, o: ObjectView): number => {
+  const c = t.view.combat;
+  const a = c?.attackers.find((x) => x.id === o.id);
+  const fighting = a ? (a.blocked ? 3 : 2) : c?.blockers.some((x) => x.id === o.id) ? 3 : 0;
+  return fighting * 4 + worthOf(o) * 0.3;
+};
+
+function pick(t: Table, p: Prompt, b: Extract<Prompt['body'], { k: 'chooseObjects' }>): Answer | null {
+  const s = plain(b.text);
+  const seen = b.from.flatMap((id) => find(t, id) ?? []);
+  if (b.totalPower !== undefined) {
+    // Crew with whoever would do the least in this fight (CR 702.122a).
+    const crew: ObjId[] = [];
+    let n = 0;
+    for (const c of [...seen].sort((x, y) => Number(y.rules?.sick ?? false) - Number(x.rules?.sick ?? false) || power(x) - power(y))) {
+      if (n >= b.totalPower) break;
+      crew.push(c.id);
+      n += power(c);
+    }
+    return n >= b.totalPower ? { k: 'chooseObjects', objs: crew } : null;
+  }
+  const worth = (id: ObjId): number => {
+    const o = find(t, id);
+    if (!o) return 0;
+    if (o.zone === 'hand' && o.owner === t.me) return keepWorth(t, o);
+    if (o.zone === 'battlefield') return worthOf(o) + (o.tapped ? -0.1 : 0);
+    // Searching or looking at cards: land while I need it, else the best card.
+    const lands = boardOf(t, t.me).filter((x) => is(x, 'land')).length;
+    return is(o, 'land') ? (lands < 5 ? 4 : 1) + (o.def ? colorsFrom(t.own(o.def.name)?.text ?? '', t.own(o.def.name)?.typeLine ?? '').size * 0.2 : 0) : keepWorth(t, o) + 1;
+  };
+  const about = s + ' ' + plain(p.title);
+  const giving = /sacrifice|discard|(?:on|to) the bottom|into (?:your|their) graveyard|return [^.]* you control|tap (?:an|two|any)/.test(about) || (/exile/.test(about) && seen.every((o) => o.owner === t.me && o.zone !== 'library'));
+  const theirs = seen.length > 0 && seen.every((o) => o.zone === 'battlefield' && o.controller !== t.me);
+  const n = giving && !theirs ? b.min : b.max;
+  const order = [...b.from].sort((x, y) => (giving && !theirs ? worth(x) - worth(y) : worth(y) - worth(x)));
+  return { k: 'chooseObjects', objs: order.slice(0, Math.max(b.min, Math.min(n, b.from.length))) };
+}
+
+/** A few words on what a card is, for whoever writes its lines. */
+export const nameOf = name;
+export type { Seat };

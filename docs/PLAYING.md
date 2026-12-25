@@ -308,6 +308,30 @@ If something goes wrong:
   menu**) takes everyone home: at a press, when you close your rewards, or by itself after a minute.
 - To play another game, everyone leaves and someone creates a new room.
 
+## Playing against the computer (J.A.R.V.I.S.)
+
+Nobody online, and a deck to try? Press **Play against J.A.R.V.I.S.** on the first screen. That opens
+a **Rules table** with him in the second seat. Pick your deck and press **Start game**: he plays a
+copy of it, unless you choose another for him.
+
+In the waiting room the host has a **Computer player** box:
+
+- **Choose another deck** gives him any deck in your list. **Copy my deck** goes back to yours.
+- **Plays:** **Gentle** misses things and takes his time; **Steady** plays as well as he can.
+- **Makes remarks:** untick it if you would rather he kept quiet.
+- **Add another** seats one more, to test a deck in a pod. **Remove** frees the seat.
+
+Friends can still join a free seat before the start, or watch.
+
+Good to know:
+
+- He cannot see your hand or your library. He sees what a person in his seat would.
+- It is practice: no XP, no Pizza Rolls, and nothing in your match history.
+- If one of **his** cards needs something done by hand, he goes without it and says so. Your own cards
+  that need a hand work as they always do.
+- He needs a Rules table. If the first screen has the button but the room says the server is older,
+  whoever hosts needs to update.
+
 ## Your profile: level, Pizza Rolls and chests
 
 Your level, XP, win streak, Pizza Rolls, challenges, chests and everything you have bought are your

@@ -6,6 +6,7 @@ import type { MatchStats } from './progress/stats.js';
 // safe to import in the browser as well as in Node.
 
 import type { Playmat } from './playmat.js';
+import type { BotInfo } from './rulesProtocol.js';
 
 export type Zone = 'library' | 'hand' | 'battlefield' | 'graveyard' | 'exile' | 'command';
 export const ZONES: readonly Zone[] = ['library', 'hand', 'battlefield', 'graveyard', 'exile', 'command'];
@@ -358,9 +359,10 @@ export type ServerMsg =
   | { t: 'roomList'; rooms: RoomSummary[]; now: number }
   /**
    * About the room you are in, for seats and spectators alike: sent after you join and again when
-   * it changes. spectators: how many are watching without a seat.
+   * it changes. spectators: how many are watching without a seat. bots: the computer players, in a
+   * rules room (empty: none, but one may be added); an older server leaves it out.
    */
-  | { t: 'room'; id: string; name: string; mode: 'manual' | 'rules'; spectators: number }
+  | { t: 'room'; id: string; name: string; mode: 'manual' | 'rules'; spectators: number; bots?: BotInfo[] }
   /** A momentary event for sounds and effects, such as an attack declaration. */
   | { t: 'cue'; cue: 'attack'; from: number; to: number; iid?: string }
   /** A library was just shuffled (a rules room says so in its events instead). */
