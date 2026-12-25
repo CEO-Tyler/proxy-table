@@ -1,21 +1,27 @@
 // Plays sound slots: the player's files when there are any, the built-in cue otherwise. Without
 // Web Audio (tests, old browsers) every call does nothing.
-import { playRecipe, recipeLength } from './defaults.js';
+import { renderDefault } from './defaults.js';
 import { SoundLibrary } from './library.js';
 import { pickIndex, Throttle } from './policy.js';
-import { slotInfo, type SlotId } from './slots.js';
+import { slotInfo, SLOTS, type SlotId } from './slots.js';
 import { gainFor } from './volumes.js';
 
 /** Sounds of one change start this far apart, so each can be heard. */
 const STAGGER_S = 0.13;
 /** A file longer than this is cut off. */
 const MAX_PLAY_S = 6;
+/** How long a sound holds one of the voices: its hit, not the whole tail of its room. */
+const VOICE_S = 0.7;
 
 export class AudioManager {
   private context: AudioContext | null = null;
   private readonly throttle = new Throttle();
   private readonly lastPick = new Map<SlotId, number>();
   private readonly decoded = new Map<SlotId, Promise<AudioBuffer[]>>();
+  private readonly builtIn = new Map<SlotId, AudioBuffer>();
+  /** Everything goes through one limiter, so that big sounds landing together do not clip. */
+  private bus: AudioNode | null = null;
+  private warmed = false;
 
   constructor(
     readonly library: SoundLibrary = new SoundLibrary(),
@@ -31,7 +37,51 @@ export class AudioManager {
   unlock(): boolean {
     const ctx = this.ensure();
     if (ctx && ctx.state !== 'running') void ctx.resume().catch(() => {});
+    if (ctx?.state === 'running') this.warm(ctx);
     return ctx?.state === 'running';
+  }
+
+  /** Computes the built-in sounds ahead of time, one in each quiet moment. */
+  private warm(ctx: AudioContext): void {
+    if (this.warmed) return;
+    this.warmed = true;
+    const left = SLOTS.map((s) => s.id);
+    const next = (): void => {
+      const slot = left.shift();
+      if (!slot) return;
+      try {
+        this.own(ctx, slot);
+      } catch {
+        return;
+      }
+      setTimeout(next, 30);
+    };
+    setTimeout(next, 200);
+  }
+
+  private own(ctx: AudioContext, slot: SlotId): AudioBuffer {
+    let buffer = this.builtIn.get(slot);
+    if (!buffer) {
+      const take = renderDefault(slot);
+      buffer = ctx.createBuffer(2, take.left.length, take.rate);
+      buffer.getChannelData(0).set(take.left);
+      buffer.getChannelData(1).set(take.right);
+      this.builtIn.set(slot, buffer);
+    }
+    return buffer;
+  }
+
+  private output(ctx: AudioContext): AudioNode {
+    if (this.bus) return this.bus;
+    if (typeof ctx.createDynamicsCompressor !== 'function') return (this.bus = ctx.destination);
+    const limit = ctx.createDynamicsCompressor();
+    limit.threshold.value = -8;
+    limit.knee.value = 6;
+    limit.ratio.value = 8;
+    limit.attack.value = 0.003;
+    limit.release.value = 0.2;
+    limit.connect(ctx.destination);
+    return (this.bus = limit);
   }
 
   play(slots: readonly SlotId[]): void {
@@ -61,17 +111,17 @@ export class AudioManager {
       if (!forced && ctx.state !== 'running') return;
       const buffers = await this.buffers(ctx, slot);
       const index = pickIndex(buffers.length, this.lastPick.get(slot));
-      const buffer = buffers[index];
-      const seconds = buffer ? Math.min(MAX_PLAY_S, buffer.duration) : recipeLength(slot);
-      if (!forced && !this.throttle.take(slot, Date.now() + delay * 1000, seconds * 1000)) return;
+      const file = buffers[index];
+      const buffer = file ?? this.own(ctx, slot);
+      const seconds = Math.min(MAX_PLAY_S, buffer.duration);
+      if (!forced && !this.throttle.take(slot, Date.now() + delay * 1000, Math.min(VOICE_S, seconds) * 1000)) return;
 
       const out = ctx.createGain();
       // Squared, so the slider sounds even across its range.
       out.gain.value = gain * gain;
-      out.connect(ctx.destination);
+      out.connect(this.output(ctx));
       const at = ctx.currentTime + delay;
-      if (!buffer) return playRecipe(ctx, out, slot, at);
-      this.lastPick.set(slot, index);
+      if (file) this.lastPick.set(slot, index);
       const source = ctx.createBufferSource();
       source.buffer = buffer;
       source.connect(out);

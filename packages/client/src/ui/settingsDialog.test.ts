@@ -25,10 +25,10 @@ describe('the Settings window', () => {
   it('groups the settings into Gameplay, Board, and Display and Sound', () => {
     expect(sectionsIn('gameplay').map((s) => s.id)).toEqual(['rules-stops']);
     expect(sectionsIn('board').map((s) => s.id)).toEqual(['card-size', 'hover-zoom', 'motion', 'cardEffects', 'bigPlays', 'layout', 'playmat', 'watchers']);
-    expect(sectionsIn('display').map((s) => s.id)).toEqual(['fullscreen', 'audio']);
+    expect(sectionsIn('display').map((s) => s.id)).toEqual(['fullscreen', 'audio', 'button-sound']);
     openSettings('board');
     expect(sectionIds('board')).toEqual(['card-size', 'hover-zoom', 'motion', 'cardEffects', 'bigPlays', 'layout', 'playmat', 'watchers']);
-    expect(sectionIds('display')).toEqual(['fullscreen', 'audio']);
+    expect(sectionIds('display')).toEqual(['fullscreen', 'audio', 'button-sound']);
   });
 
   it('shows one tab at a time, moves between them with the arrow keys and reopens on the last one', () => {

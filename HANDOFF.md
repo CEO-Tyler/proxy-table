@@ -104,6 +104,10 @@ docs/RULES-ENGINE.md; what card text still cannot say is listed in
     `game/spectatorHiddenInfo.test.ts` and the socket property test in `server.rooms.test.ts` guard
     it, each with a test that proves the check fails when the filter is broken.
   - `src/clock.ts`: injectable timers (`realTimers`, `ManualClock`).
+- After a rules game: `server/src/profiles/counter.ts` counts each seat's statistics and card feats,
+  `shared/src/progress/mvp.ts` picks the Match MVP, `client/src/progress/scoreboard.ts` is the
+  screen (try it on `xp.html`). The built-in table sounds are `client/src/audio/defaults.ts`; the dev
+  page `sounds.html` plays each beside the sound it replaced (`audio/classic.ts`).
 - `packages/client`: Vite, plain DOM, no framework. `data/` reads the folder (`data/rescan.ts` reads it
   again for "Re-scan cards"), `net/` is the
   connection, `ui/` the screens. New table features register through `ui/features.ts`,
