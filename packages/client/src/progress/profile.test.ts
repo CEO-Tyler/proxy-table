@@ -74,6 +74,46 @@ describe('the profile on this computer', () => {
     expect(profile().games).toBe(1);
   });
 
+  it('takes back what a superseded result paid and pays the real one in its place', async () => {
+    await openProfile(disk().backing);
+    const wrong = payGame({ ...result('a'), stats: { ...noStats(), damage: 9 } })!;
+    expect(profile()).toMatchObject({ games: 1, streak: 1, rolls: wrong.rolls });
+    // The players took that ending back, and the game ended again: this player lost it.
+    const real = payGame({ ...result('b'), supersedes: 'a', won: false, place: 2 })!;
+    expect(real).toMatchObject({ won: false, streak: 0, multiplier: 1 });
+    const p = profile();
+    expect(p).toMatchObject({ games: 1, streak: 0, rolls: real.rolls });
+    expect(p.matches.map((m) => [m.id, m.outcome, m.xp, m.rolls])).toEqual([['b', 'loss', real.totalXp, real.rolls]]);
+    // Neither is ever paid again.
+    expect(payGame(result('a'))).toBeNull();
+    expect(payGame({ ...result('b'), supersedes: 'a' })).toBeNull();
+    expect(profile().games).toBe(1);
+  });
+
+  it('pays a superseding result as a new game when the one it names was never paid here', async () => {
+    await openProfile(disk().backing);
+    expect(payGame({ ...result('b'), supersedes: 'a' })).not.toBeNull();
+    expect(profile()).toMatchObject({ games: 1, streak: 1 });
+    expect(profile().matches.map((m) => m.id)).toEqual(['b']);
+  });
+
+  it('never pays twice when the old payment can no longer be taken back: the history is put right and a lost streak ends', async () => {
+    await openProfile(disk().backing);
+    const wrong = payGame(result('a'))!;
+    payGame(result('x')); // something else happened to the profile since
+    const before = profile();
+    const { rolls, xp, level, games } = before;
+    expect(before.streak).toBe(2);
+    expect(payGame({ ...result('b'), supersedes: 'a', won: false, place: 2, seconds: 99 })).toBeNull();
+    const p = profile();
+    expect([p.rolls, p.xp, p.level, p.games, p.streak]).toEqual([rolls, xp, level, games, 0]);
+    // The entry says how the game really went, and what was in fact paid for it.
+    expect(p.matches.map((m) => [m.id, m.outcome])).toEqual([['b', 'loss'], ['x', 'win']]);
+    expect(p.matches[0]).toMatchObject({ place: 2, seconds: 99, xp: wrong.totalXp, rolls: wrong.rolls });
+    expect(payGame({ ...result('b'), supersedes: 'a' })).toBeNull();
+    expect(payGame(result('a'))).toBeNull();
+  });
+
   it('never writes over a file it cannot read', async () => {
     for (const bad of ['', '{"level": 3, "rol', 'null', '[]', '{}']) {
       const { file, backing } = disk(bad);

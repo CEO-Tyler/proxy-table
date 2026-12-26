@@ -138,10 +138,49 @@ export const act = (action: ProfileAction): Promise<ActionResult> => Promise.res
 /** The challenge board is dealt from the deck in use. */
 export const useDeck = (deck: DeckProfile): void => change((p) => setDeck(p, deck));
 
-/** Pays a finished game into the profile. Null when it has been paid already. */
+/**
+ * The last game paid, with the profile as it was just before and just after: enough to take the
+ * payment back exactly, as long as nothing else has happened to the profile since.
+ */
+let lastPaid: { gameId: string; before: Profile; after: string } | null = null;
+
+/** How the game went and what was counted in it, as the history keeps it. */
+const told = (result: GameResultMsg) => ({
+  seconds: result.seconds,
+  outcome: result.draw ? 'draw' as const : result.won ? 'win' as const : 'loss' as const,
+  players: result.players,
+  place: result.place,
+  table: result.table,
+  stats: result.stats,
+});
+
+/**
+ * Pays a finished game into the profile. Null when it has been paid already.
+ *
+ * A result that replaces one paid before (`supersedes`: the players took that ending back and the
+ * game ended again) is never paid on top of it. If the old game was the last thing to happen to the
+ * profile, its payment is taken back whole and the new result is paid in its place. Otherwise what
+ * it gave (XP, levels and their chests, Pizza Rolls, challenge progress) can no longer be told apart
+ * from what came after, so it stands: the history entry is put right, a streak ends if the game was
+ * in fact not won, and nothing more is paid.
+ */
 export function payGame(result: GameResultMsg): Receipt | null {
   return change((p) => {
     if (p.paidGames.includes(result.gameId)) return null;
+    const old = result.supersedes;
+    if (old !== undefined && p.paidGames.includes(old)) {
+      if (lastPaid?.gameId === old && JSON.stringify(p) === lastPaid.after) {
+        Object.assign(p, structuredClone(lastPaid.before));
+        // Still remembered as paid, should the old result ever arrive again.
+        p.paidGames = [...p.paidGames, old];
+      } else {
+        p.paidGames = [...p.paidGames, result.gameId].slice(-PAID_GAMES_KEPT);
+        p.matches = normalizeMatches(p.matches.map((m) => (m.id === old ? { ...m, ...told(result), id: result.gameId, ...(result.mvp ? { mvp: result.mvp } : {}) } : m)));
+        if (!result.won || result.draw) p.streak = 0;
+        return null;
+      }
+    }
+    const before = structuredClone(p);
     // The app's own reading of the deck, with its name, is better than the server's.
     if (result.deck && !p.deck) setDeck(p, result.deck);
     const receipt = finishGame(p, result.stats, result);
@@ -149,18 +188,14 @@ export function payGame(result: GameResultMsg): Receipt | null {
     p.matches = [...p.matches, ...normalizeMatches([{
       id: result.gameId,
       at: Date.now(),
-      seconds: result.seconds,
-      outcome: result.draw ? 'draw' : result.won ? 'win' : 'loss',
-      players: result.players,
-      place: result.place,
+      ...told(result),
       deck: p.deck?.name ?? '',
-      table: result.table,
       score: receipt.score,
       xp: receipt.totalXp,
       rolls: receipt.rolls,
-      stats: result.stats,
       ...(result.mvp ? { mvp: result.mvp } : {}),
     }])].slice(-HISTORY_KEPT);
+    lastPaid = { gameId: result.gameId, before, after: JSON.stringify(p) };
     return receipt;
   });
 }
