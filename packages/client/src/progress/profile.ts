@@ -172,6 +172,17 @@ function change<T>(edit: (p: Profile) => T): T {
   return out;
 }
 
+/**
+ * A change whose outcome the caller goes on to show. It is made at once, and this resolves when it
+ * has been saved (or could not be), to what it came to on the profile that was saved: what another
+ * open copy saved first can make that different from what it came to here.
+ */
+function settled<T>(edit: (p: Profile) => T): Promise<T> {
+  let last!: T;
+  change((p) => (last = edit(p)));
+  return mine ? writing.then(() => last) : Promise.resolve(last);
+}
+
 /** Testing screen and demos only: changes the test profile, never the player's own. */
 export function changeLocal<T>(edit: (p: Profile) => T): T {
   const p = testProfile();
@@ -189,7 +200,7 @@ export const act = (action: ProfileAction): Promise<ActionResult> => {
   const now = Date.now();
   const draws: number[] = [];
   let on: boolean | null = null;
-  return Promise.resolve(change((p) => {
+  return settled((p) => {
     if (action.k === 'equip') {
       const is = Object.values(p.equipped).some((ids) => ids.includes(action.item));
       if (on === is) return { ok: true };
@@ -197,7 +208,7 @@ export const act = (action: ProfileAction): Promise<ActionResult> => {
     }
     let at = 0;
     return applyAction(p, action, now, () => (draws[at++] ??= Math.random()));
-  }));
+  });
 };
 /** The challenge board is dealt from the deck in use. */
 export const useDeck = (deck: DeckProfile): void => change((p) => setDeck(p, deck));
@@ -228,8 +239,12 @@ const told = (result: GameResultMsg) => ({
  * from what came after, so it stands: the history entry is put right, a streak ends if the game was
  * in fact not won, and nothing more is paid.
  */
-export function payGame(result: GameResultMsg): Receipt | null {
-  return change((p) => {
+export const payGame = (result: GameResultMsg): Receipt | null => change(pay(result));
+/** The same, resolving once it is saved to what was paid in the end: null too when another open copy turns out to have paid it. */
+export const payGameSaved = (result: GameResultMsg): Promise<Receipt | null> => settled(pay(result));
+
+function pay(result: GameResultMsg): (p: Profile) => Receipt | null {
+  return (p) => {
     if (p.paidGames.includes(result.gameId)) return null;
     // The newest of the earlier endings that was paid here: away for more than one correction, that
     // is not the one just before (`supersedes`, all an older server names).
@@ -269,7 +284,7 @@ export function payGame(result: GameResultMsg): Receipt | null {
     }])].slice(-HISTORY_KEPT);
     lastPaid = { gameId: result.gameId, before, after: JSON.stringify(p) };
     return receipt;
-  });
+  };
 }
 
 /** Puts a restored backup in place of the profile. */
