@@ -27,13 +27,25 @@ interface Worn {
   /** The card size the effects were made for; '' before they are made. */
   size: string;
   t: number;
-  canvases: HTMLCanvasElement[];
-  running: { effect: FrameEffect; under: CanvasRenderingContext2D; over: CanvasRenderingContext2D }[];
+  running: { id: string; effect: FrameEffect; canvases: HTMLCanvasElement[]; under: CanvasRenderingContext2D; over: CanvasRenderingContext2D }[];
+}
+
+/** Cosmetics that threw: each is left off until the page is loaded again, and the rest go on. */
+const broken = new Set<string>();
+function fail(id: string, error: unknown): void {
+  if (broken.has(id)) return;
+  broken.add(id);
+  console.error(`The cosmetic ${id} failed and is turned off until Proxy Table is started again.`, error);
 }
 
 const worn = new Map<HTMLElement, Worn>();
-/** Short effects in progress; each returns false when it is done. */
-const passing = new Set<(dt: number) => boolean>();
+/** Short effects in progress; `draw` returns false when it is done. */
+interface Passing {
+  id: string;
+  draw(dt: number): boolean;
+  canvases: HTMLCanvasElement[];
+}
+const passing = new Set<Passing>();
 let ticking = false;
 let last = 0;
 
@@ -71,8 +83,7 @@ function layers(el: HTMLElement, bleed: number) {
 }
 
 function unmake(entry: Worn): void {
-  for (const c of entry.canvases) c.remove();
-  entry.canvases = [];
+  for (const { canvases } of entry.running) for (const c of canvases) c.remove();
   entry.running = [];
   entry.size = '';
 }
@@ -83,21 +94,35 @@ function make(el: HTMLElement, entry: Worn): void {
   entry.t = 0;
   // The aura first, so the border is drawn over it.
   for (const item of [AURAS.find((a) => a.id === entry.look.aura), FRAMES.find((f) => f.id === entry.look.border)]) {
-    if (!item) continue;
+    if (!item || broken.has(item.id)) continue;
     const made = layers(el, FRAME_BLEED);
     if (!made) return;
-    entry.canvases.push(...made.canvases);
-    entry.running.push({ effect: item.create(made.rect), under: made.under, over: made.over });
+    try {
+      entry.running.push({ id: item.id, effect: item.create(made.rect), canvases: made.canvases, under: made.under, over: made.over });
+    } catch (error) {
+      for (const c of made.canvases) c.remove();
+      fail(item.id, error);
+    }
   }
 }
 
 function paint(entry: Worn, dt: number): void {
   entry.t += dt;
-  for (const { effect, under, over } of entry.running) {
+  for (const { id, effect, under, over } of entry.running) {
+    if (broken.has(id)) continue;
     clear(under);
     clear(over);
-    effect.draw(under, over, entry.t, dt);
+    try {
+      effect.draw(under, over, entry.t, dt);
+    } catch (error) {
+      fail(id, error);
+    }
   }
+  if (broken.size === 0) return;
+  entry.running = entry.running.filter(({ id, canvases }) => {
+    if (broken.has(id)) for (const c of canvases) c.remove();
+    return !broken.has(id);
+  });
 }
 
 const onScreen = (el: HTMLElement): boolean => {
@@ -128,7 +153,17 @@ function tick(now: number): void {
       if (entry.size && onScreen(el)) paint(entry, dt);
     }
   }
-  for (const run of passing) if (!run(dt)) passing.delete(run);
+  for (const run of passing) {
+    let going = false;
+    try {
+      going = run.draw(dt);
+    } catch (error) {
+      fail(run.id, error);
+    }
+    if (going) continue;
+    passing.delete(run);
+    for (const c of run.canvases) c.remove();
+  }
   if (busy || passing.size) requestAnimationFrame(tick);
   else ticking = false;
 }
@@ -154,7 +189,7 @@ export function dress(el: HTMLElement, look: Look | undefined, { still = false }
   const flat = still || !moving();
   if (before && before.still === flat && before.look.border === look!.border && before.look.aura === look!.aura) return wake();
   if (before) unmake(before);
-  worn.set(el, { look: look!, still: flat, shown: before?.shown ?? false, size: '', t: 0, canvases: [], running: [] });
+  worn.set(el, { look: look!, still: flat, shown: before?.shown ?? false, size: '', t: 0, running: [] });
   wake();
 }
 
@@ -164,7 +199,7 @@ export function dress(el: HTMLElement, look: Look | undefined, { still = false }
  */
 export function playEntrance(el: HTMLElement, id: string | undefined): void {
   const item = GROUND.find((g) => g.id === id);
-  if (!item || !effectsOn() || !moving() || typeof requestAnimationFrame !== 'function') return;
+  if (!item || broken.has(item.id) || !effectsOn() || !moving() || typeof requestAnimationFrame !== 'function') return;
   requestAnimationFrame(() => {
     if (!el.isConnected || !el.clientWidth) return;
     const under = canvas(window.innerWidth, window.innerHeight, 'worn-aim');
@@ -172,21 +207,24 @@ export function playEntrance(el: HTMLElement, id: string | undefined): void {
     if (!under || !over) return;
     const box = el.getBoundingClientRect();
     const rect: Rect = { x: box.x, y: box.y, width: box.width, height: box.height };
-    const effect = item.create(rect);
+    let effect: ReturnType<typeof item.create>;
+    try {
+      effect = item.create(rect);
+    } catch (error) {
+      return fail(item.id, error);
+    }
     document.body.append(under[0], over[0]);
     let t = 0;
-    passing.add((dt) => {
+    const draw = (dt: number): boolean => {
       t += dt;
       clear(under[1]);
       clear(over[1]);
       const going = el.isConnected && effect.draw(under[1], over[1], t, dt);
       // What belongs under the card is cut away where the card is, so its face stays clear.
       under[1].clearRect(rect.x, rect.y, rect.width, rect.height);
-      if (going) return true;
-      under[0].remove();
-      over[0].remove();
-      return false;
-    });
+      return going;
+    };
+    passing.add({ id: item.id, draw, canvases: [under[0], over[0]] });
     wake();
   });
 }
@@ -199,28 +237,32 @@ const centre = (el: Element) => {
 /** Draws a card's attack from it to its target: the line, then the hit. */
 export function playAttack(from: Element, to: Element, id: string | undefined): void {
   const item = AIM.find((a) => a.id === id);
-  if (!item || !effectsOn() || !moving()) return;
+  if (!item || broken.has(item.id) || !effectsOn() || !moving()) return;
   const made = canvas(window.innerWidth, window.innerHeight, 'worn-aim');
   if (!made) return;
   const [el, ctx] = made;
   // Where they are now: the elements may be redrawn while it plays.
   const a = centre(from);
   const b = centre(to);
-  const effect = item.create(() => a, () => b);
+  let effect: ReturnType<typeof item.create>;
+  try {
+    effect = item.create(() => a, () => b);
+  } catch (error) {
+    return fail(item.id, error);
+  }
   document.body.append(el);
   let t = 0;
   let released = false;
-  passing.add((dt) => {
+  const draw = (dt: number): boolean => {
     t += dt;
     if (!released && t > AIM_MS) {
       released = true;
       effect.release();
     }
     clear(ctx);
-    if (t < AIM_MAX_MS && effect.draw(ctx, t, dt)) return true;
-    el.remove();
-    return false;
-  });
+    return t < AIM_MAX_MS && effect.draw(ctx, t, dt);
+  };
+  passing.add({ id: item.id, draw, canvases: [el] });
   wake();
 }
 
