@@ -292,7 +292,7 @@ function statText(q: Quantity | undefined): string {
 }
 /** An amount of mana that is worked out: X, defined after the instruction. */
 function manaAmount(q: Quantity): string {
-  if (isNum(q) || 'x' in q) return amountText(q);
+  if (isNum(q) || 'x' in q || 'bound' in q) return amountText(q);
   pendingX = q;
   return 'X';
 }
@@ -480,8 +480,8 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       if (s.filter) return one(who(s.who, 'discard', 'discards') + ' ' + (s.n === 1 ? aFilter(s.filter) : amountText(s.n) + ' ' + filterText(s.filter, true)) + (/cards?$/.test(filterText(s.filter)) ? '' : s.n === 1 ? ' card' : ' cards'));
       return one(who(s.who, 'discard', 'discards') + ' ' + cardsText(s.n));
     case 'mill': return one(who(s.who, 'mill', 'mills') + ' ' + cardsText(s.n));
-    case 'scry': return one(who(s.who, 'scry', 'scries') + ' ' + amountText(s.n));
-    case 'surveil': return one(who(s.who, 'surveil', 'surveils') + ' ' + amountText(s.n));
+    case 'scry': return one(who(s.who, 'scry', 'scries') + ' ' + (chanceQuantity(s.n as never) !== null ? amountText(s.n) : manaAmount(s.n)));
+    case 'surveil': return one(who(s.who, 'surveil', 'surveils') + ' ' + (chanceQuantity(s.n as never) !== null ? amountText(s.n) : manaAmount(s.n)));
     case 'gainLife': case 'loseLife': {
       const v = s.op === 'gainLife' ? ['gain', 'gains'] : ['lose', 'loses'];
       const eq = equalTo(s.n);
@@ -747,7 +747,7 @@ const ATTACKED: Record<NonNullable<TriggerIR['defender']>, string> = {
 
 function plainTriggerText(w: TriggerIR): string {
   const f = w.filter;
-  const subject = w.subject === 'attached' ? 'the creature this is attached to' : w.oneOrMore && f ? 'one or more ' + filterText(f, true) : f ? aFilter(f) : '~';
+  const subject = w.subject === 'attached' ? 'the permanent this is attached to' : w.oneOrMore && f ? 'one or more ' + filterText(f, true) : f ? aFilter(f) : '~';
   const whoseP = w.whose === 'opponent' ? 'an opponent' : w.whose === 'each' ? 'a player' : 'you';
   switch (w.ev) {
     case 'enters': return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' enters';
@@ -1213,7 +1213,12 @@ export function explainAbility(a: AbilityIR): string {
       return head + (a.effect.steps[0]?.op === 'manual' ? body : body.charAt(0).toLowerCase() + body.slice(1)) + limitSentence(a.limit);
     }
     case 'static': {
-      const body = staticText(a.mods);
+      // "+X/+0, where X is ...": what X is follows the sentence (ptText leaves it in pendingX).
+      pendingX = null;
+      const said = staticText(a.mods);
+      const x = pendingX as Quantity | null;
+      pendingX = null;
+      const body = x === null ? said : said + ', where X is ' + quantityText(x);
       if (a.zone === 'stack') return 'As long as ~ is on the stack, ' + body.charAt(0).toLowerCase() + body.slice(1) + '.';
       if (a.zone === 'command' && a.alsoIn?.includes('battlefield')) return 'As long as ~ is in the command zone or on the battlefield, ' + body.charAt(0).toLowerCase() + body.slice(1) + (a.cond ? ' as long as ' + conditionText(a.cond) : '') + '.';
       return (a.cond ? body + ' as long as ' + conditionText(a.cond) : body) + '.';
