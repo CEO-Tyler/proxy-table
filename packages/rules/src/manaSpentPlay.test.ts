@@ -77,3 +77,13 @@ describe('when that mana is spent (CR 106.6a, 603.7)', () => {
     expect(t.sc.state.players[0]!.pool).toStrictEqual([]);
   });
 });
+
+describe('what the spell must be is read only when the spell alone tells it', () => {
+  const idol = (what: string): CardSpec => written('Test Idol', 'Artifact', '{2}', 'As Test Idol enters, choose a creature type.\n{T}: Add {G}. When that mana is spent to cast ' + what + ', scry 1.');
+  it('"a creature spell of the chosen type" is left by hand; "a Dragon creature spell" is read', () => {
+    expect(idol('a creature spell of the chosen type').extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true], ['none', false]]);
+    const read = idol('a Dragon creature spell').extra[1];
+    expect([read?.conf, isAutomatic(read!)]).toStrictEqual(['understood', true]);
+    expect(read).toMatchObject({ effect: { steps: [{ op: 'addMana', whenSpent: { on: { types: ['creature'], subtypes: ['Dragon'] } } }] } });
+  });
+});
