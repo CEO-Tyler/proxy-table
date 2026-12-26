@@ -149,6 +149,16 @@ describe('class 2: a trigger event is read to its comma or not at all', () => {
     expect(steps(read[1] as AbilityIR)).toMatchObject([{ op: 'modal' }]);
   });
 
+  it('abilities that stay apart: the one by hand shows its own sentence with the modes and the rider under it', () => {
+    const second = 'Whenever a creature dies, choose one —\n• Draw a card.\n• Frobnicate the widget.';
+    const all = compileText('{T}: Add {G}. ' + second);
+    expect(all.map((x) => [x.kind, x.conf])).toStrictEqual([['activated', 'understood'], ['triggered', 'none']]);
+    byHand(all[1] as AbilityIR, second);
+    expect([all[0]?.span.text, all[1]?.span.text]).toStrictEqual(['{T}: Add {G}.', second]);
+    const rider = 'Whenever a creature dies, choose one —\n• Draw a card.\n• Frobnicate the widget.\nIf you control a Plains, you may choose both.';
+    byHand(compileText('{T}: Add {G}. ' + rider)[1] as AbilityIR, rider);
+  });
+
   it('an event with words the reader has no place for never triggers by itself', () => {
     for (const text of [
       'When ~ enters untapped, create a Food token.',

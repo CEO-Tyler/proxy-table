@@ -428,8 +428,11 @@ function insteadText(s: Extract<StepIR, { op: 'if' }>): string | null {
     if (k !== 'whoRef' && k !== 'underRef' && JSON.stringify(v) === key) {
       found = true;
       // The target as the source of damage ("that creature deals ..."): by its noun, since "it deals" is the card itself (grammar/instead.ts).
-      const types = k === 'from' ? (acted as Extract<Ref, { t: 'target' }>).req.filter?.types ?? [] : [];
-      const noun = types.length === 1 ? ['creature', 'artifact', 'enchantment', 'land', 'planeswalker'].find((n) => n === types[0]) : undefined;
+      // A target of two types at once, of either of two, or of any: "that permanent" (CR 110.1), where it is on the battlefield.
+      const req = (acted as Extract<Ref, { t: 'target' }>).req;
+      const types = req.filter?.allTypes === undefined ? req.filter?.types ?? [] : [];
+      const one = types.length === 1 ? (['creature', 'artifact', 'enchantment', 'land', 'planeswalker'] as const).find((n) => n === types[0]) : undefined;
+      const noun = k !== 'from' ? undefined : one ?? (req.what === 'object' && req.filter !== undefined && (req.filter.zone ?? 'battlefield') === 'battlefield' ? 'permanent' as const : undefined);
       return noun ? { t: 'it', noun } : { t: 'it' };
     }
     return Object.fromEntries(Object.entries(v).map(([kk, e]) => [kk, put(e, kk)]));
