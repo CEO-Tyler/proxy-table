@@ -1212,10 +1212,15 @@ export function whyNot(state: GameState, lib: CardLibrary, seat: Seat, id: ObjId
     return { mana, parts: [...base.parts, ...costs.changedParts(state, lib, seat, chars(state, lib, id))] };
   });
   const [first] = costsOf;
-  if (first && !costsOf.some((cost) => costs.canPay(state, lib, seat, cost, id))) {
+  // A cost that is no mana (CR 118.8, 119.4: life the player does not have) is said by itself: the mana may well be there.
+  const life = first ? first.parts.reduce((sum, part) => sum + (part.k === 'life' && typeof part.n === 'number' ? part.n : 0), 0) : 0;
+  const short = life > playerOf(state, seat).life;
+  if (short) add('Not enough life: it costs ' + life + ' life and you have ' + playerOf(state, seat).life + '.');
+  const manaOnly = (cost: (typeof costsOf)[number]): (typeof costsOf)[number] => (short ? { ...cost, parts: cost.parts.filter((part) => part.k !== 'life') } : cost);
+  if (first && !costsOf.some((cost) => costs.canPay(state, lib, seat, manaOnly(cost), id))) {
     const total = manaValueOf(first.mana);
     // The same amount of any mana at all: if that could be paid, only the colours are missing.
-    if (costs.canPay(state, lib, seat, { mana: [{ kind: 'generic', n: total }], parts: first.parts }, id)) {
+    if (costs.canPay(state, lib, seat, { mana: [{ kind: 'generic', n: total }], parts: manaOnly(first).parts }, id)) {
       add('Wrong colours: you can make enough mana, but not the colours it needs.');
     } else add('Not enough mana: it costs ' + total + ' and you cannot make that much now.');
     if (tax > 0) add('That includes ' + tax + ' commander tax.');

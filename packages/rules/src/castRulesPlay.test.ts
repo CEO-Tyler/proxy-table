@@ -3,6 +3,7 @@
 //  - "Spells your opponents cast that target this creature cost an additional 3 life to cast.";
 //  - a colored-only reduction as the spell is really paid for.
 import { describe, expect, it } from 'vitest';
+import { whyNot } from './casting.js';
 import { isAutomatic } from './effects.js';
 import { legalActions } from './engine.js';
 import type { GameState, Seat } from './state.js';
@@ -154,6 +155,17 @@ describe('"Spells you cast cost an additional 3 life to cast." (CR 118.8, 601.2f
     t.sc.state.players[0]!.life = 5;
     t.cast(0, 'My Bolt', aimAt([1]));
     expect([t.life(0), t.life(1)]).toStrictEqual([2, 39]);
+  });
+
+  it('the reason said for a spell that cannot be cast is the life, not the mana that is there (CR 119.4)', () => {
+    const t = playTable({ hands: [[bolt('My Bolt')], [bolt('Their Bolt')]], battlefield: [[toll], []], libraries: [deck(), deck()] });
+    t.sc.state.players[0]!.life = 2;
+    expect(whyNot(t.sc.state, t.sc.lib, 0, t.sc.id('My Bolt'))).toStrictEqual(['Not enough life: it costs 3 life and you have 2.']);
+    // With neither the life nor the mana, both are said.
+    t.sc.state.players[0]!.pool = [];
+    expect(whyNot(t.sc.state, t.sc.lib, 0, t.sc.id('My Bolt'))).toStrictEqual(['Not enough life: it costs 3 life and you have 2.', 'Not enough mana: it costs 1 and you cannot make that much now.']);
+    t.sc.state.players[0]!.life = 3;
+    expect(whyNot(t.sc.state, t.sc.lib, 0, t.sc.id('My Bolt'))).toStrictEqual(['Not enough mana: it costs 1 and you cannot make that much now.']);
   });
 
   it('the back face of a modal double-faced card is offered by the same count (CR 712.8b, 601.2f)', () => {
