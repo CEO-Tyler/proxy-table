@@ -100,3 +100,17 @@ describe('Escape with two things open', () => {
     expect(t.panel('pile-viewer').hidden).toBe(true);
   });
 });
+
+describe('leaving the table', () => {
+  it('gives up an unfinished "Attach to…": the note goes, and the next table\'s first click is an ordinary one', () => {
+    const t = attachTable();
+    t.startAttach();
+    expect(attaching()).toBe(true);
+    t.close();
+    expect(attaching()).toBe(false);
+    const next = kept(mountTable());
+    const other = next.me().zones.battlefield.at(-1);
+    next.root.find('own permanent', (el) => el.dataset.iid === other!.iid && el.classList.contains('card')).click();
+    expect(next.sent.map((m) => m.t)).toEqual(['tap']);
+  });
+});
