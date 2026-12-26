@@ -179,6 +179,9 @@ export const totalCost: CostsModule['totalCost'] = (state, lib, id) => {
     for (const s of changes.reduce) reduceBy(sum, s);
     // "Spells you cast this way cost {2} less to cast": said by the permission it is cast with.
     for (const s of sd.way?.less ?? []) reduceBy(sum, s);
+    reduceColored(sum, changes.colored ?? []);
+    // "Spells that target ~ cost an additional 3 life to cast": a cost that is not mana (CR 118.8, 601.2f).
+    if (changes.parts && changes.parts.length > 0) base = { ...base, parts: [...base.parts, ...clone(changes.parts)] };
   }
   const mana: CostSymbol[] = [...(sum.generic > 0 ? [{ kind: 'generic', n: sum.generic } as CostSymbol] : []), ...sum.rest];
   return costOf(hasMana || sd.kind === 'spell' || mana.length > 0 ? mana : null, base.tap === true, base.untap === true, clone(base.parts));

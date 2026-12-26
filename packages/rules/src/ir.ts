@@ -966,6 +966,10 @@ export type RuleModIR =
       per?: Quantity;
       /** Only that player's nth spell of the turn ("the first spell you cast each turn"). */
       nth?: number;
+      /** "Spells your opponents cast that target ~": only spells with the source of the rule among their targets (CR 601.2c). */
+      targetsSelf?: true;
+      /** "cost an additional 3 life to cast": life paid on top of the rest (CR 118.8, 119.4); delta is then empty. */
+      life?: number;
       /** "This effect reduces only the amount of colored mana you pay": a colored symbol taken off never takes generic mana off in its place (CR 118.7c). */
       coloredOnly?: true;
       /** On the spell itself: it changes only what that spell costs, from the stack (CR 113.6d). */

@@ -17,7 +17,7 @@ import { chosenFor } from './chosen.js';
 import { clone } from './clone.js';
 import type { GameEvent } from './events.js';
 import { emit } from './events.js';
-import type { ObjectFilter, Quantity, RuleModIR } from './ir.js';
+import type { CostPart, ObjectFilter, Quantity, RuleModIR } from './ir.js';
 import { matchesObjectFilter } from './layers.js';
 import type { CardLibrary } from './library.js';
 import { ruleBoard } from './rules.js';
@@ -340,6 +340,8 @@ function targetsChosen(state: GameState, spell: ObjId, source: ObjId | null): bo
 
 /** What changes the cost of a spell: the mana added, the mana taken off, and each change in words for the pay prompt. */
 export interface CostChanges { add: CostSymbol[]; reduce: CostSymbol[]; notes: string[];
+  /** Additional costs that are not mana ("cost an additional 3 life to cast"). */
+  parts?: CostPart[];
   /** Reductions that take off colored mana only ("this effect reduces only the amount of colored mana you pay"). */
   colored?: CostSymbol[] }
 
@@ -364,6 +366,11 @@ export function spellCostChanges(state: GameState, lib: CardLibrary, d: Derived,
       times = Math.max(0, Math.floor(n));
     }
     if (times === 0) return;
+    if (rule.life !== undefined) {
+      (found.parts ??= []).push({ k: 'life', n: rule.life * times });
+      found.notes.push(rule.life * times + ' life more' + (name === '' ? '' : ' (' + name + ')'));
+      return;
+    }
     const into = rule.reduce ? (rule.coloredOnly ? (found.colored ??= []) : found.reduce) : found.add;
     let generic = 0;
     for (const s of rule.delta) {
@@ -381,6 +388,8 @@ export function spellCostChanges(state: GameState, lib: CardLibrary, d: Derived,
     if (!who || !fits(state, rule.spells, { ...d, controller: caster }, f)) continue;
     // "Spells you cast that target the chosen player": the player chosen for the source is among the spell's targets (CR 601.2c, 614.12).
     if (rule.targetsChosenPlayer && !targetsChosen(state, d.id, f.source)) continue;
+    // "Spells that target ~": the source of the rule is among the spell's targets.
+    if (rule.targetsSelf && !(f.source !== null && (findObject(state, d.id)?.stack?.targets ?? []).some((list) => list.some((t) => 'obj' in t && t.obj === f.source)))) continue;
     if (rule.nth !== undefined) {
       const before = castThisTurn(state, caster, rule.spells);
       if (before === null || before !== rule.nth - 1) continue;
