@@ -4,6 +4,7 @@
 // number chosen earlier in the same effect (effects/chance.ts). Anywhere else the words are not
 // read, and the line is left to the players.
 import type { EffectIR, StepIR, TriggerIR } from '../ir.js';
+import { ownWords } from './settleCast.js';
 import type { AbilityBody } from './templates/table.js';
 
 /** Trigger events whose facts carry an amount. */
@@ -16,11 +17,14 @@ const laterCarries = (w: TriggerIR): boolean => [w, ...(w.or ?? [])].every((x) =
 
 const INNER = ['body', 'ifYouDo', 'whenYouDo', 'ifYouDont', 'win', 'lose', 'then', 'otherwise'] as const;
 
-/** Whether these steps use "that many" in any way before one of them, at their own level, has rolled a die or had a number chosen. */
+/**
+ * Whether these steps use "that many" in any way before one of them, at their own level, has rolled a die or had a number chosen.
+ * Not in an ability they hand to something else (CR 113.3): that one is read on its own, with its own event.
+ */
 function usesBeforeMaking(steps: readonly StepIR[]): boolean {
   for (const s of steps) {
     if (s.op === 'roll' || s.op === 'chooseValue') return false;
-    if (JSON.stringify(s).includes('"bound":"amount"')) return true;
+    if (ownWords(s).includes('"bound":"amount"')) return true;
   }
   return false;
 }

@@ -109,6 +109,24 @@ describe('"that many" in what an effect sets up for later (CR 603.12, 603.7)', (
     expect(reads('Whenever Test Card deals damage to a player, at the beginning of the next end step, draw that many cards.', 'Creature — Ogre')).toStrictEqual([false]);
   });
 
+  it('"that many" in an ability a delayed trigger hands out is that ability\'s own: the damage its creature deals (CR 113.3)', () => {
+    const QUOTED = '"Whenever this creature deals damage to a player, draw that many cards"';
+    const oath = () => written('Test Oath', 'Sorcery', '{R}', 'At the beginning of your next upkeep, creatures you control gain ' + QUOTED + ' until end of turn.');
+    expect(oath().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const reads = (text: string) => written('Test Card', 'Sorcery', '{R}', text).extra.map((a) => isAutomatic(a));
+    expect(reads('At the beginning of the next end step, target creature gains ' + QUOTED + ' until end of turn.')).toStrictEqual([true]);
+    // The delayed trigger's own "that many" still has no number, and neither has a quoted trigger whose event has none.
+    expect(reads('At the beginning of your next upkeep, draw that many cards and creatures you control gain ' + QUOTED + ' until end of turn.')).toStrictEqual([false]);
+    expect(reads('At the beginning of your next upkeep, creatures you control gain "Whenever this creature attacks, draw that many cards" until end of turn.')).toStrictEqual([false]);
+    const t = playTable({ hands: [[oath()], []], battlefield: [[ogre(), ...lands()], []], libraries: [deck(), deck()] });
+    t.cast(0, 'Test Oath');
+    const turn = t.sc.state.turn.number;
+    advance(t, (s) => s.turn.active === 0 && s.turn.number > turn && s.turn.step === 'main1' && s.turn.priority === 0 && !s.pending && s.zones.stack.length === 0);
+    const held = t.hand(0).length;
+    fight(t, [['Test Ogre', 1]]);
+    expect(t.hand(0)).toHaveLength(held + 3);
+  });
+
   it('a delayed trigger whose event has no number draws the number its own body chooses or rolls first', () => {
     const pact = () => written('Test Pact', 'Sorcery', '{R}', 'At the beginning of the next end step, choose a number between 1 and 3, then draw that many cards.');
     expect(pact().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
