@@ -55,6 +55,7 @@ import { chosenAmong, chosenHowMany } from './library.js';
 import { how } from './zoneMove.js';
 import { linkClauses } from './linked.js';
 import { eachWhoseClauses } from './eachWhose.js';
+import { ownWords } from '../settleCast.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -905,11 +906,12 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
     // "When that mana is spent to cast a creature spell ..., scry 1": said of the mana just added (manaSpentOn.ts).
     // Its instructions must read whole and name no target: the mana ability has none (CR 605.1a). What
     // they say about the spell itself ("it gains haste") is not carried out, so such a line stays by hand.
-    // So does "that many": the mana's ability has no event that carries a number (spentRiders.ts).
+    // So does "that many": the mana's ability has no event that carries a number (spentRiders.ts). Not in an
+    // ability a token it makes is given (CR 113.3): that one has its own event, and is read on its own.
     const spentOn = last && last.op === 'addMana' && !last.whenSpent ? whenManaSpent(t, s, c) : null;
     if (spentOn && spentOn.i < e && last && last.op === 'addMana') {
       const then = body(spentOn.i);
-      if (then.steps.length > 0 && !/"op":"manual"|"t":"target"|"targetPlayer"|"targetOpponent"|"t":"it"|"thatPlayer"|"OfIt"|"bound":"amount"/.test(JSON.stringify(then))) {
+      if (then.steps.length > 0 && !/"op":"manual"|"t":"target"|"targetPlayer"|"targetOpponent"|"t":"it"|"thatPlayer"|"OfIt"/.test(JSON.stringify(then)) && !ownWords(then).includes('"bound":"amount"')) {
         out.steps[out.steps.length - 1] = { ...last, whenSpent: { ...spentOn.v, effect: then, text: sliceText(text, toks, s, e) } };
         return;
       }

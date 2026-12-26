@@ -116,6 +116,22 @@ describe('what the mana\'s ability does must stand on its own', () => {
     expect(rock('scry 1')).toStrictEqual([true]);
     expect(rock('draw a card')).toStrictEqual([true]);
   });
+
+  it('"that many" in an ability of a token it makes is that ability\'s own, with its own event (CR 113.3): the line is read and the token has it', () => {
+    const rock = (quoted: string) => written('Test Rock', 'Artifact', '{2}', '{T}: Add {G}. When that mana is spent to cast a creature spell, create a 1/1 red Goblin creature token with "' + quoted + '"');
+    const own = 'Whenever this creature deals damage to a player, draw that many cards.';
+    expect(rock(own).extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    // A quoted trigger whose event has no number still leaves the line by hand.
+    expect(rock('Whenever this creature attacks, draw that many cards.').extra.map((a) => isAutomatic(a))).toStrictEqual([false]);
+    const sprout = written('Test Sprout', 'Creature — Plant', '{G}', '', { pt: '1/1' });
+    const t = table([sprout], [rock(own)]);
+    t.cast(0, 'Test Sprout');
+    const goblins = Object.values(t.sc.state.objects).filter((o) => o.kind === 'token' && o.zone === 'battlefield');
+    expect(goblins).toHaveLength(1);
+    const has = chars(t.sc.state, t.sc.lib, goblins[0]!.id).abilities.map((a) => a.ir);
+    expect(has).toMatchObject([{ kind: 'triggered', when: { ev: 'dealsDamage' }, effect: { steps: [{ op: 'draw', n: { bound: 'amount' } }] } }]);
+    expect(has.map((a) => isAutomatic(a))).toStrictEqual([true]);
+  });
 });
 
 describe('what the spell must be is read only when the spell alone tells it', () => {
