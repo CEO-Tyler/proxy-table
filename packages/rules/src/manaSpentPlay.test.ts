@@ -80,6 +80,24 @@ describe('when that mana is spent (CR 106.6a, 603.7)', () => {
   });
 });
 
+describe('a commander that is no creature', () => {
+  it('a planeswalker commander has no creature type to share, not even with a spell that is every creature type (CR 205.3m)', () => {
+    const walker = asCommander(colored(written('Test Tinker', 'Legendary Planeswalker — Tinker', '{R}', '[+1]: Draw a card.', { loyalty: '3' }), 'R'));
+    const shifter = colored(written('Test Shifter', 'Creature — Shapeshifter', '{R}', 'Changeling', { pt: '1/1' }), 'R');
+    const t = table([shifter], [path()], [walker]);
+    const events = t.cast(0, 'Test Shifter');
+    expect(t.sc.find('Test Shifter').zone).toBe('battlefield');
+    expect([triggers(events), scries(t)]).toStrictEqual([0, 0]);
+  });
+
+  it('a creature commander still shares with that spell', () => {
+    const shifter = colored(written('Test Shifter', 'Creature — Shapeshifter', '{R}', 'Changeling', { pt: '1/1' }), 'R');
+    const t = table([shifter]);
+    const events = t.cast(0, 'Test Shifter');
+    expect([triggers(events), scries(t)]).toStrictEqual([1, 1]);
+  });
+});
+
 describe('an ability of which only part of the mana carries it', () => {
   it('is not activated by the engine, so that no mana gets the rider that should not have it: the players add the mana', () => {
     const twin = written('Twin Road', 'Land', '', '{T}: Add {R}. Add {G}. When that mana is spent to cast a creature spell, scry 1.');
