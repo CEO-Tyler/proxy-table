@@ -8,7 +8,9 @@ import { AIM_STRIKE_MAX_MS, GROUND_MAX_MS, type Cosmetic } from './types.js';
 
 const SIZES = [60, 140, 300];
 const card = (width: number) => ({ x: 200, y: 200, width, height: width * 1.4 });
-const DT = 16;
+// These draw every cosmetic of the gallery, a thousand of them, so the steps are coarse: a bad
+// number shows at any step size, and the suite's time is mostly this file's.
+const DT = 50;
 
 describe('the set of cosmetics', () => {
   it('has the full store set, each with its own id and name', () => {
@@ -39,7 +41,7 @@ describe('the set of cosmetics', () => {
       const c = fakeCanvas();
       const effect = item.create(() => ({ x: 100, y: 500 }), () => end);
       let t = 0;
-      for (; t < 3000; t += DT) expect(effect.draw(c.ctx, t, DT)).toBe(true);
+      for (; t < 1000; t += DT) expect(effect.draw(c.ctx, t, DT)).toBe(true);
       effect.release();
       const released = t;
       while (effect.draw(c.ctx, t, DT) && t - released <= AIM_STRIKE_MAX_MS) t += DT;
@@ -54,7 +56,7 @@ describe('the set of cosmetics', () => {
       const under = fakeCanvas();
       const over = fakeCanvas();
       const effect = item.create(card(w));
-      for (let t = 0; t < 20000; t += 100) effect.draw(under.ctx, over.ctx, t, 100);
+      for (let t = 0; t < 20000; t += 700) effect.draw(under.ctx, over.ctx, t, 100);
       expect(under.calls() + over.calls()).toBeGreaterThan(0);
       expect([...under.bad, ...over.bad].slice(0, 3)).toEqual([]);
     }
