@@ -381,6 +381,11 @@ function noteForTurn(state: GameState, e: GameEvent, find: (id: ObjId) => Derive
       return;
     }
     case 'damage': {
+      if ('player' in b.to && b.combat) {
+        // "whose controller was dealt combat damage by ~ this turn" (filterMore.ts).
+        const seats = ((turnLog(state).combatDamagedPlayers ??= {})[b.src] ??= []);
+        if (!seats.includes(b.to.player)) seats.push(b.to.player);
+      }
       if (!('obj' in b.to)) return;
       const log = turnLog(state);
       const by = (log.damagedBy[b.to.obj] ??= []);

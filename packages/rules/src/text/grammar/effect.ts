@@ -51,6 +51,7 @@ import { copyClauses, foldCopies } from './copies.js';
 import { chosenAmong, chosenHowMany } from './library.js';
 import { how } from './zoneMove.js';
 import { linkClauses } from './linked.js';
+import { eachWhoseClauses } from './eachWhose.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -404,6 +405,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   ...controlClauses,
   ...castClauses,
   ...copyClauses,   // "copy that spell", a token copy "except ..." (copies.ts)
+  ...eachWhoseClauses,   // "destroy each nonland permanent with mana value X whose controller was dealt combat damage by ~ this turn" (eachWhose.ts)
   ...laterClauses,
   // "~ also gains ...", "They gain ..." (subjects.ts).
   lazy(() => longest(...subjectClauses)),

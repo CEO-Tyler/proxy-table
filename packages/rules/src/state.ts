@@ -605,6 +605,8 @@ export interface TurnLog {
   damagedBy: Record<ObjId, ObjId[]>;
   /** The same for combat damage only (CR 510.2); absent until combat damage is dealt to an object. */
   combatDamagedBy?: Record<ObjId, ObjId[]>;
+  /** For each object that dealt combat damage to players this turn, those players (CR 510.2); absent until it happens. */
+  combatDamagedPlayers?: Record<ObjId, Seat[]>;
   // What turnFacts.ts keeps besides; each is absent until it first happens in the turn.
   /** Cards each seat drew (CR 121.1). */
   cardsDrawn?: number[];
