@@ -343,6 +343,29 @@ describe('a finished rules game in its room', () => {
     expect(back.of('gameResult' as never)).toEqual([expect.objectContaining({ won: true, supersedes: first })]);
   });
 
+  it('names every earlier ending when the game is corrected more than once, for a player who saw only the first', () => {
+    const { room, ann, bob, end } = started();
+    const results = (p: { of: typeof ann.of }) => p.of('gameResult' as never) as unknown as { gameId: string; supersedes?: string; replaces?: string[] }[];
+    end();
+    const first = results(bob)[0]!.gameId;
+    expect(results(bob)[0]).not.toHaveProperty('replaces');
+    // Bob has been told the first ending, and is away for both corrections.
+    drop(room, bob);
+    act(room, ann, { t: 'undo' });
+    act(room, ann, { t: 'rules', action: { t: 'fix', op: { op: 'endGame', winners: [1] } }, v: lastView(ann.got)!.v } as never);
+    const second = results(ann)[1]!.gameId;
+    expect(results(ann)[1]).toMatchObject({ supersedes: first, replaces: [first] });
+    act(room, ann, { t: 'undo' });
+    end();
+    const third = results(ann)[2]!;
+    expect(new Set([first, second, third.gameId]).size).toBe(3);
+    expect(third).toMatchObject({ supersedes: second, replaces: [first, second] });
+    const back = peer();
+    room.attach(1, back);
+    room.sendResult(1, back);
+    expect(results(back)).toEqual([expect.objectContaining({ gameId: third.gameId, supersedes: second, replaces: [first, second] })]);
+  });
+
   it('still owes a player the result that could not be sent on a closing connection', () => {
     const { reg, room, ann, bob, end } = started();
     // Bob's connection is on its way out: nothing can be sent on it, and the room has not heard yet.

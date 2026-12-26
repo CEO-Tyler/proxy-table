@@ -221,8 +221,8 @@ const told = (result: GameResultMsg) => ({
 /**
  * Pays a finished game into the profile. Null when it has been paid already.
  *
- * A result that replaces one paid before (`supersedes`: the players took that ending back and the
- * game ended again) is never paid on top of it. If the old game was the last thing to happen to the
+ * A result that replaces one paid before (`supersedes`, `replaces`: the players took that ending
+ * back and the game ended again) is never paid on top of it. If the old game was the last thing to happen to the
  * profile, its payment is taken back whole and the new result is paid in its place. Otherwise what
  * it gave (XP, levels and their chests, Pizza Rolls, challenge progress) can no longer be told apart
  * from what came after, so it stands: the history entry is put right, a streak ends if the game was
@@ -231,8 +231,11 @@ const told = (result: GameResultMsg) => ({
 export function payGame(result: GameResultMsg): Receipt | null {
   return change((p) => {
     if (p.paidGames.includes(result.gameId)) return null;
-    const old = result.supersedes;
-    if (old !== undefined && p.paidGames.includes(old)) {
+    // The newest of the earlier endings that was paid here: away for more than one correction, that
+    // is not the one just before (`supersedes`, all an older server names).
+    const earlier = [...(result.replaces ?? []), ...(result.supersedes === undefined ? [] : [result.supersedes])];
+    const old = earlier.reverse().find((id) => p.paidGames.includes(id));
+    if (old !== undefined) {
       if (lastPaid?.gameId === old && JSON.stringify(p) === lastPaid.after) {
         Object.assign(p, structuredClone(lastPaid.before));
         // Still remembered as paid, should the old result ever arrive again.
