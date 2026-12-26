@@ -758,6 +758,8 @@ function readAbility(written: string, modes: readonly string[], f: FaceCtx, c: P
   }
   const toks = lex(text);
   if (toks.length === 0) return null;
+  // "Choose a Background" (CR 702.124k): a rule of deck construction, with nothing to do during play.
+  if (/^choose a background\.?$/i.test(text.trim())) return { bodies: [{ kind: 'deckRule', rule: 'chooseBackground' }] };
   // Rules about casting the card itself (additional costs, CR 601.2b; "can't be countered"): read
   // whole or not at all, so a cost is never mistaken for an effect.
   const casting = whole(spellRule)(toks, 0, c);
@@ -1168,6 +1170,8 @@ export function compileFace(printed: Card, file?: OverrideFile | null, opts: Com
   const rewritten = new Set<number>();
   /** The piece before, when it gave exactly one triggered or activated ability (the last of abilities). */
   let open: Piece | null = null;
+  /** On an instant or sorcery: the piece before, when it gave exactly one instruction list read whole. */
+  let openSpell: Piece | null = null;
   for (const p of pieces) {
     const lo = over?.lines?.[String(p.line)];
     // A line the override rewrites is read once, however many abilities the printed line held.
@@ -1195,13 +1199,28 @@ export function compileFace(printed: Card, file?: OverrideFile | null, opts: Com
           continue;
         }
       }
+      // On an instant or sorcery the lines are followed in order as one text (CR 608.2c). A line
+      // "If ..., ... instead" that reads as nothing alone changes the instruction on the line above:
+      // the two are read as one text, and kept only when that reads whole.
+      if (f.isSpell && !lo && openSpell && made.length === 1 && made[0] && (made[0].kind === 'unread' || made[0].conf === 'none') && p.modes.length === 0 && /^if\b.*\binstead\.?$/i.test(p.text.trim())) {
+        const both: Piece = { ...openSpell, text: openSpell.text.replace(/[.;,]?\s*$/, '.') + ' ' + p.text, raw: openSpell.raw + '\n' + p.raw, reminders: [...openSpell.reminders, ...p.reminders], notes: [] };
+        const joined = compilePiece(both, f);
+        const one = joined.length === 1 ? joined[0] : undefined;
+        if (one && one.kind === 'spell' && one.conf === 'understood' && readWholeOrByHand(one)) {
+          abilities[abilities.length - 1] = one;
+          openSpell = null;
+          continue;
+        }
+      }
       abilities.push(...made);
       const only = made.length === 1 ? made[0] : undefined;
+      openSpell = f.isSpell && !lo && only && only.kind === 'spell' && only.conf === 'understood' && p.modes.length === 0 ? p : null;
       open = !lo && only && (only.kind === 'triggered' || only.kind === 'activated') && p.modes.length === 0 ? p : null;
     } catch (e) {
       // The compiler must never take a card down with it: anything unexpected is read by hand.
       abilities.push(unread(p.text, spanOf(p), 'compiler error: ' + (e instanceof Error ? e.message : String(e))));
       open = null;
+      openSpell = null;
     }
   }
   // What speaks of a choice made as the card enters is kept only where that choice is made and followed (enterChoice.ts).

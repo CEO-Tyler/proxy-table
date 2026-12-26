@@ -550,7 +550,7 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     case 'addMana': return one(addManaText(s));
     case 'attach': return one('attach ' + refText(s.what) + ' to ' + refText(s.to));
     case 'manual': return one(s.text);
-    case 'may': return one((s.who !== 'you' ? PLAYER_WORDS[s.who] + ' may ' : IMPERATIVE.test(chainText(s.body.steps)) ? 'you may ' : 'you may have ') + (s.who === 'you' ? bareVerb(chainText(s.body.steps)) : chainText(s.body.steps)) + (s.ifYouDo ? '. If you do, ' + chainText(s.ifYouDo.steps) : '') + (s.whenYouDo ? '. When you do, ' + chainText(s.whenYouDo.steps) : '') + (s.ifYouDont ? ". If you don't, " + chainText(s.ifYouDont.steps) : ''));
+    case 'may': return one(((s.who !== 'you' ? PLAYER_WORDS[s.who] + ' may ' : IMPERATIVE.test(chainText(s.body.steps)) ? 'you may ' : 'you may have ') + (s.who === 'you' ? bareVerb(chainText(s.body.steps)) : chainText(s.body.steps)) + (s.ifYouDo ? '. If you do, ' + chainText(s.ifYouDo.steps) : '') + (s.whenYouDo ? '. When you do, ' + chainText(s.whenYouDo.steps) : '') + (s.ifYouDont ? ". If you don't, " + chainText(s.ifYouDont.steps) : '')).replace(/^you may have (it|~|that creature) fights /, 'you may have $1 fight '));
     case 'modal': return one(modalHead(s) + '\n' + s.modes.map((m, i) => '• ' + (s.costs ? (s.costs[i] ? costText(s.costs[i] as CostIR) : '{0}') + ' — ' : '') + cap(effectText(m)) + '.').join('\n')
       + (s.maxIf ? '\nIf ' + conditionText(s.maxIf.cond) + ', you may choose ' + (s.maxIf.max === 2 ? 'both' : 'up to ' + s.maxIf.max) : ''));
     case 'delayed':
@@ -742,6 +742,14 @@ const STEP_WORDS: Partial<Record<Step, string>> = { upkeep: 'upkeep', draw: 'dra
 
 /** A trigger in words: lists of events and the events of grammar/triggerEvents.ts are worded in explainTrigger.ts. */
 function triggerText(w: TriggerIR): string {
+  // "At the beginning of each of your main phases" (grammar/trigger.ts stepEvent).
+  const second = w.or?.length === 1 ? w.or[0] : undefined;
+  if (w.ev === 'step' && w.step === 'main1' && w.whose === 'your' && second && second.ev === 'step' && second.step === 'main2' && second.whose === 'your') return 'At the beginning of each of your main phases';
+  // "Whenever ~ or another Dragon you control enters" (grammar/trigger.ts selfOrAnother).
+  if (second && second.ev === w.ev && second.filter?.other === true && JSON.stringify(w.filter) === '{"nameIsSelf":true}' && JSON.stringify({ ...w, filter: undefined, or: undefined }) === JSON.stringify({ ...second, filter: undefined })) {
+    const other = triggerText(second);
+    if (/\banother\b/.test(other)) return other.replace(/\banother\b/, '~ or another');
+  }
   const words = triggerWords(w, plainTriggerText, { filterText, aFilter, article });
   // "enchanted player", "the monarch" in place of "a player" (TriggerIR.player).
   if (w.player === undefined) return words;
@@ -1243,7 +1251,7 @@ export function explainAbility(a: AbilityIR): string {
       return (a.cond ? body + ' as long as ' + conditionText(a.cond) : body) + '.';
     }
     case 'replacement': return replacementText(a.rep) + '.';
-    case 'deckRule': return a.rule === 'partnerWith' ? 'Partner with ' + (a.arg ?? '') : a.rule;
+    case 'deckRule': return a.rule === 'partnerWith' ? 'Partner with ' + (a.arg ?? '') : a.rule === 'chooseBackground' ? 'Choose a Background' : a.rule;
     case 'unread': return a.text;
   }
 }

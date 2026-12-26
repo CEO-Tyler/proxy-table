@@ -133,7 +133,8 @@ export type AbilityIR = { conf: Confidence; span: Span; why?: string;
   /** A static ability that makes a replacement effect: enters tapped, with counters, "instead" (CR 614). */
   | { kind: 'replacement'; rep: ReplacementIR }
   /** A deck-building rule the card carries (CR 903.3, 702.124, 100.2a). */
-  | { kind: 'deckRule'; rule: 'partner' | 'partnerWith' | 'anyNumber' | 'canBeCommander'; arg?: string }
+  // (chooseBackground: CR 702.124k, about which cards may be commanders together; nothing during play.)
+  | { kind: 'deckRule'; rule: 'partner' | 'partnerWith' | 'anyNumber' | 'canBeCommander' | 'chooseBackground'; arg?: string }
   /** Text the engine could not read; conf is always 'none'. */
   | { kind: 'unread'; text: string }
 );
