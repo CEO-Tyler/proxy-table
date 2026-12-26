@@ -733,7 +733,13 @@ export type Happening = 'spell' | 'noncreatureSpell' | 'lifeLost' | 'lifeGained'
 export type TurnFactIR =
   | { k: 'dealtDamage'; by: Ref | { filter: ObjectFilter }; combat?: true; to?: 'player' | 'opponent' }
   | { k: 'inCombat'; what: Ref; as?: 'blocker' | 'blocked' }
-  | { k: 'resolved'; nth: number };
+  | { k: 'resolved'; nth: number }
+  /**
+   * "a creature or planeswalker an opponent controlled was dealt excess damage this turn" (CR 120.10):
+   * a permanent of one of these types, controlled so as the damage was dealt, was dealt more than
+   * lethal damage, or more than its loyalty. Where it is now, and who controls it now, does not matter.
+   */
+  | { k: 'excessDamage'; types?: CardType[]; controller?: 'you' | 'opponent' };
 
 export type ConditionIR =
   | { c: 'controls'; filter: ObjectFilter; n?: [Comparison, number] }     // "if you control ..." (at least one when n is absent)
