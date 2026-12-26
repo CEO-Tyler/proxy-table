@@ -270,3 +270,22 @@ describe('the guard: an ability with unread words has no automatic instruction',
     expect([mixed, whole, nested, cond].map(readWholeOrByHand)).toStrictEqual([false, true, false, false]);
   });
 });
+
+describe('a quoted ability is judged as the line it is, not as words of the ability that hands it out (CR 113.3)', () => {
+  const ENTERS = '"When this creature enters, if you cast it, draw a card."';
+  it.each([
+    ['Creatures you control have ' + ENTERS, {}],
+    ['Create a 1/1 white Soldier creature token with ' + ENTERS, { isSpell: true }],
+    ['Target creature gains ' + ENTERS + ' until end of turn.', { isSpell: true }],
+  ] as const)('"if you cast it" in the quoted trigger: %s', (text, opts) => {
+    const a = one(text, opts);
+    expect([a.conf, isAutomatic(a)]).toStrictEqual(['understood', true]);
+    expect(JSON.stringify(a)).toContain('"ifCond":{"c":"youCast"}');
+  });
+
+  it('said where it is not read, in the quotes or outside them, the line is by hand', () => {
+    const quoted = one('Creatures you control have "Whenever this creature attacks, if you cast it, draw a card."');
+    expect([quoted.conf, isAutomatic(quoted)]).toStrictEqual(['none', false]);
+    expect(one('Whenever ~ attacks, if you cast it, create a 1/1 white Soldier creature token with ' + ENTERS).conf).toBe('none');
+  });
+});

@@ -78,3 +78,17 @@ describe('"exile the top X cards ... you may play those cards until your next en
     expect(t.life(1)).toBe(40);
   });
 });
+
+describe('"for each of those cards that are still exiled" in a quoted ability', () => {
+  const QUOTED = '"Whenever this creature attacks, exile the top two cards of your library. You may play them this turn. At the beginning of the next end step, draw a card for each of those cards that are still exiled."';
+  it('the ability that hands the trigger out reads whole when the trigger does', () => {
+    const banner = written('Test Banner', 'Enchantment', '{2}{R}', 'Creatures you control have ' + QUOTED);
+    expect(banner.extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    expect(JSON.stringify(banner.extra)).toContain('"stillExiled"');
+  });
+
+  it('with no cards exiled before it in the quoted trigger, the line stays by hand', () => {
+    const odd = written('Odd Banner', 'Enchantment', '{2}{R}', 'Creatures you control have "Whenever this creature attacks, draw a card for each of those cards that are still exiled."');
+    expect(odd.extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['none', false]]);
+  });
+});
