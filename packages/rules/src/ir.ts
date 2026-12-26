@@ -403,6 +403,15 @@ export type StepIR =
       split?: { to: 'hand' | 'battlefield'; n: number; tapped?: true }[] }
   | { op: 'shuffle'; who: PlayerRef }                                                     // CR 701.24
   /**
+   * "~ becomes a copy of that card until end of turn" (CR 707.2, 613.1a): a copy effect of layer 1
+   * gives what the copiable values of of, with the exceptions said (CR 707.9): except as for a
+   * token copy; keepName: "except its name is ~" (it keeps the name it has by itself). When of
+   * names nothing (the search before found no card), nothing happens.
+   */
+  | { op: 'becomeCopy'; what: Ref; of: Ref; dur: 'untilEOT' | 'permanent'; keepName?: true; except?: { mods: Modification[] };
+      /** Written "If you do, ..." after the search for the card it copies. */
+      ifFound?: true }
+  /**
    * "The owner of target permanent shuffles it into their library" (CR 701.24, 400.3): it goes to
    * its owner's library, which is then shuffled; also when it never arrives (a token, CR 111.7, 701.24c).
    * That owner is "its owner" for the instructions after it.

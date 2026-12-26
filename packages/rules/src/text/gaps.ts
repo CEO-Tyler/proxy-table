@@ -183,8 +183,8 @@ export const IR_GAPS: readonly IrGap[] = [
   {
     id: 'copy',
     spell: true,
-    what: 'Copies still without a reading: "becomes a copy of" and "enters as a copy of" (CR 707.2, 613.2a), a copy of an activated or triggered ability, a copy with a stated new target ("the copy targets that opponent", CR 707.10e), and exceptions that are not plain ("except it\'s a Food artifact and loses all creature types"). (Read and carried out: copying a spell with or without new targets, storm, cascade, a copy another player may make, token copies with the exceptions "isn\'t legendary", "is a 1/1", "is a Spirit in addition to its other types", "has haste": grammar/copies.ts, copies.ts, effects/copies.ts.)',
-    example: 'Target creature you control becomes a copy of another target creature until end of turn.',
+    what: 'Copies still without a reading: "enters as a copy of" (CR 707.2, 614.1c), several permanents that become copies at once, a copy of an activated or triggered ability, a copy with a stated new target ("the copy targets that opponent", CR 707.10e), and exceptions that are not plain ("except it\'s a Food artifact and loses all creature types"). (Read and carried out: copying a spell with or without new targets, storm, cascade, a copy another player may make, token copies with the exceptions "isn\'t legendary", "is a 1/1", "is a Spirit in addition to its other types", "has haste": grammar/copies.ts, copies.ts, effects/copies.ts; one permanent that "becomes a copy of" one object, until end of turn or for good, with those exceptions and "its name is ~": grammar/becomeCopy.ts, effects/becomeCopy.ts.)',
+    example: 'You may have ~ enter as a copy of any creature on the battlefield.',
     survey: 14,
     compiledAs: 'unread or partial',
   },

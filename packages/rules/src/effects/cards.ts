@@ -294,6 +294,8 @@ export function search(run: Run, step: Extract<StepIR, { op: 'search' }>, answer
 export function dropShuffle(run: Run): void {
   const next = run.memo.q[1];
   if (next && next.op === 'shuffle') run.memo.q.splice(1, 1);
+  // "Search ... If you do, ~ becomes a copy of that card until end of turn. Then shuffle.": that shuffle too.
+  else if (next && next.op === 'becomeCopy' && run.memo.q[2]?.op === 'shuffle') run.memo.q.splice(2, 1);
 }
 
 export function dig(run: Run, step: Extract<StepIR, { op: 'dig' }>, answers: Answer[] | null): Out {

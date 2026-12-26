@@ -23,6 +23,7 @@ import { damageRecipient, eachRef, itRef, objectRef, target } from './target.js'
 import { carriedSubject, discardsHand, playerSacrifices, search, shuffle } from './thirdPerson.js';
 import { otherMay, toldTo } from './otherMay.js';
 import { shuffleIntoClauses } from './shuffleInto.js';
+import { becomeCopyClauses, copyIfFound, foundOne } from './becomeCopy.js';
 import { poolToken, tokenPhrase } from './token.js';
 import { ifYouDid, joinTokenFollowers } from './namedTokens.js';
 import { zoneMoves } from './zoneMove.js';
@@ -413,6 +414,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   ...castClauses,
   ...copyClauses,   // "copy that spell", a token copy "except ..." (copies.ts)
   ...laterClauses,
+  ...becomeCopyClauses,   // "~ becomes a copy of that card until end of turn" (becomeCopy.ts)
   ...shuffleIntoClauses,   // "the owner of target permanent shuffles it into their library" (shuffleInto.ts)
   // "~ also gains ...", "They gain ..." (subjects.ts).
   lazy(() => longest(...subjectClauses)),
@@ -710,6 +712,9 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
       skipTo = halves;
       return;
     }
+    // "Search ... put it into your graveyard. If you do, ~ becomes a copy of that card until end of turn." (becomeCopy.ts)
+    const copied = foundOne(out.steps[out.steps.length - 1]) ? copyIfFound(t, s, c) : null;
+    if (copied && copied.i === e) { out.steps.push(...copied.v); return; }
     // "If you search your library this way, shuffle": the search of several zones before it does that itself (library.ts).
     if (whole(shuffleIfSearched) && endsInWideSearch(out.steps)) return;
     // Instructions of several sentences: looking at the top cards, exiling them to play.

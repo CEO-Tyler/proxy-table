@@ -47,7 +47,7 @@ export function wideSearchText(s: Extract<StepIR, { op: 'search' }>, w: Words): 
   const zones = s.zones ?? ['library'];
   const where = 'your ' + (zones.length === 1 ? zones[0] : zones.length === 2 ? zones.join(' and/or ') : zones.slice(0, -1).join(', ') + ', and/or ' + zones[zones.length - 1]);
   const it = many ? 'them' : 'it';
-  const place = (to: string, tapped?: true): string => (to === 'battlefield' ? 'onto the battlefield' + (tapped ? ' tapped' : '') : 'into your hand');
+  const place = (to: string, tapped?: true): string => (to === 'battlefield' ? 'onto the battlefield' + (tapped ? ' tapped' : '') : to === 'graveyard' ? 'into your graveyard' : 'into your hand');
   const reveal = s.reveal ? ', reveal ' + it : '';
   let end: string;
   if (s.to === 'library') end = reveal + ', then shuffle and put ' + (many ? 'those cards' : 'that card') + ' on top';
