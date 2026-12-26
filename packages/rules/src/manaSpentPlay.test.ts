@@ -109,6 +109,15 @@ describe('an ability of which only part of the mana carries it', () => {
   });
 });
 
+describe('what the mana\'s ability does must stand on its own', () => {
+  it('"draw that many cards" has no number there, so the line is left by hand; "scry 1" and "draw a card" are read', () => {
+    const rock = (then: string) => written('Test Rock', 'Artifact', '{2}', '{T}: Add {G}. When that mana is spent to cast a creature spell, ' + then + '.').extra.map((a) => isAutomatic(a));
+    expect(rock('draw that many cards')).toStrictEqual([false]);
+    expect(rock('scry 1')).toStrictEqual([true]);
+    expect(rock('draw a card')).toStrictEqual([true]);
+  });
+});
+
 describe('what the spell must be is read only when the spell alone tells it', () => {
   const idol = (what: string): CardSpec => written('Test Idol', 'Artifact', '{2}', 'As Test Idol enters, choose a creature type.\n{T}: Add {G}. When that mana is spent to cast ' + what + ', scry 1.');
   it('"a creature spell of the chosen type" is left by hand; "a Dragon creature spell" is read', () => {
