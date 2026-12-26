@@ -10,7 +10,7 @@ import type { Game } from './game.js';
 import type { GameResult, ResultPlayer } from './game/rulesApi.js';
 import { LobbyGrace } from './lobbyGrace.js';
 import { RoomBacks } from './backs.js';
-import { BotSeat, botName } from './bot.js';
+import { BOT_NAME, BotSeat, botName } from './bot.js';
 import { RoomPov } from './pov.js';
 import { PlaymatBudget, RoomPlaymats, type PlaymatPeer } from './playmats.js';
 import { RulesClock } from './rulesClock.js';
@@ -187,7 +187,12 @@ export class Room {
       rng: this.rng,
       act,
       giveUp: (v) => {
-        if (this.game.rulesTimeout(this.seatOf(bot), v, true)) this.broadcast();
+        const seat = this.seatOf(bot);
+        // Its seat counts as connected, so nobody can answer for it: a table left waiting on it is told why.
+        if (!this.game.rulesTimeout(seat, v, true) && !this.game.over) {
+          this.game.note(`${this.game.roster()[seat]?.name ?? BOT_NAME} is stuck: the game accepts nothing it tries and has no default answer for it. Move the game on with a fix.`);
+        }
+        this.broadcast();
       },
       company: () => this.connected > 0,
     });

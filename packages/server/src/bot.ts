@@ -40,7 +40,7 @@ export interface BotSeatOptions {
   rng(): number;
   /** Sends a message from its seat, as a person's client would. */
   act(msg: AnyClientMsg): void;
-  /** Gives the game's default answer for its seat; the last resort when its own are refused. */
+  /** Gives the game's default answer for its seat; the last resort when its own are refused. Should that fail too, the room says so in the log. */
   giveUp(v: number): void;
   /** Whether anyone is there to play with: it does nothing at an empty table. */
   company(): boolean;
