@@ -124,8 +124,12 @@ export function readManaAbility(state: GameState, lib: CardLibrary, d: Derived, 
   }
   let options: ManaType[][] = [[]];
   let steps = 0;
+  // What each instruction's mana carries when it is spent: one ability's mana is kept as one lot here,
+  // so an ability of which only part of the mana carries it is left to the players (CR 106.6a).
+  const riders = new Set<string>();
   for (const step of ir.effect.steps) {
     if (step.op !== 'addMana') { bad('it does more than add mana'); continue; }
+    riders.add(JSON.stringify(step.whenSpent ?? null));
     // "Add {R} for each charge counter on ~": counted as the ability is activated, before its cost is paid (CR 605.3b, 608.2h).
     const counted = typeof step.n === 'object' && 'countersOn' in step.n && step.n.countersOn.t === 'self' ? countersOf(d.counters, step.n.kind) : null;
     const n = num(step.n) ?? counted;
@@ -151,6 +155,7 @@ export function readManaAbility(state: GameState, lib: CardLibrary, d: Derived, 
     steps++;
   }
   if (steps === 0) bad('it adds no mana');
+  if (riders.size > 1) bad('only part of its mana does something when it is spent');
   info.options = options;
   return info;
 }
