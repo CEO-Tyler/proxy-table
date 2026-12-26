@@ -1082,7 +1082,8 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
           const payable = waysOf(state, lib, seat, card, face, info).some(({ way }) => {
             const base = wayCost(way, info.manaCost);
             const mana: CostSymbol[] = costs.changedMana(state, lib, seat, face === card.face ? chars(state, lib, card.id) : null, tax > 0 ? [...(base.mana ?? []), { kind: 'generic', n: tax }] : [...(base.mana ?? [])], way?.less ?? []);
-            return costs.canPay(state, lib, seat, { mana, parts: base.parts }, card.id);
+            // Mana that may only be spent on some spells counts for the card it could pay for (CR 106.6).
+            return costs.canPayFor(state, lib, seat, { mana, parts: base.parts }, card.id, face === card.face ? card.id : null, null);
           });
           const asSpell: GameObject = { ...card, face, controller: seat, stack: makeStackData({ kind: 'spell', text: info.text, confidence: info.confidence, castFrom: card.zone }) };
           if (payable && (face === 'back' || targetsThere(state, lib, seat, asSpell))) {
