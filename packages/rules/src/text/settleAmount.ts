@@ -16,6 +16,15 @@ const laterCarries = (w: TriggerIR): boolean => [w, ...(w.or ?? [])].every((x) =
 
 const INNER = ['body', 'ifYouDo', 'whenYouDo', 'ifYouDont', 'win', 'lose', 'then', 'otherwise'] as const;
 
+/** Whether these steps use "that many" in any way before one of them, at their own level, has rolled a die or had a number chosen. */
+function usesBeforeMaking(steps: readonly StepIR[]): boolean {
+  for (const s of steps) {
+    if (s.op === 'roll' || s.op === 'chooseValue') return false;
+    if (JSON.stringify(s).includes('"bound":"amount"')) return true;
+  }
+  return false;
+}
+
 /** null when a "draw that many" of this ability has no number to stand on. */
 export function settleAmount(body: AbilityBody): AbilityBody | null {
   if (body.kind !== 'spell' && body.kind !== 'activated' && body.kind !== 'triggered') return body;
@@ -29,8 +38,9 @@ export function settleAmount(body: AbilityBody): AbilityBody | null {
       if (s.op === 'roll' || s.op === 'chooseValue') have = true;
       // A delayed trigger has its own event (CR 603.7): "that many" in it is that event's number or none.
       if (s.op === 'delayed') {
-        if (laterCarries(s.when)) visit(s.body.steps, true);
-        else if (JSON.stringify(s.body).includes('"bound":"amount"')) ok = false;
+        // Without one, its body may still make its own before the words: a die rolled, a number chosen.
+        if (!laterCarries(s.when) && usesBeforeMaking(s.body.steps)) ok = false;
+        visit(s.body.steps, laterCarries(s.when));
         continue;
       }
       const rec = s as unknown as Record<string, unknown>;

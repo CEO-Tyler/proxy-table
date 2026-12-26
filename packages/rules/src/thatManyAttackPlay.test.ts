@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { isAutomatic } from './effects.js';
 import { explainAbility } from './text/explain.js';
 import { aimAt, both, fight, pick, playTable, say, written, type Chooser, type PlayTable } from './testing/play.js';
+import { advance } from './testing/advance.js';
 import { basic, type CardSpec } from './testing/scenario.js';
 
 const elder = () => written('Test Elder', 'Legendary Creature — Dragon Avatar', '{4}{W}{U}{B}{R}{G}',
@@ -106,5 +107,21 @@ describe('"that many" in what an effect sets up for later (CR 603.12, 603.7)', (
     expect(reads('Whenever Test Card enters, you may discard a card. When you do, draw that many cards.', 'Creature — Ogre')).toStrictEqual([false]);
     expect(reads('Until end of turn, whenever a creature dies, draw that many cards.')).toStrictEqual([false]);
     expect(reads('Whenever Test Card deals damage to a player, at the beginning of the next end step, draw that many cards.', 'Creature — Ogre')).toStrictEqual([false]);
+  });
+
+  it('a delayed trigger whose event has no number draws the number its own body chooses or rolls first', () => {
+    const pact = () => written('Test Pact', 'Sorcery', '{R}', 'At the beginning of the next end step, choose a number between 1 and 3, then draw that many cards.');
+    expect(pact().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const reads = (text: string) => written('Test Card', 'Sorcery', '{R}', text).extra.map((a) => isAutomatic(a));
+    expect(reads('Until end of turn, whenever a creature dies, roll a d6, then draw that many cards.')).toStrictEqual([true]);
+    // The number must come first, and from the body itself (CR 603.7).
+    expect(reads('Until end of turn, whenever a creature dies, draw that many cards, then roll a d6.')).toStrictEqual([false]);
+    expect(reads('Choose a number between 1 and 3. At the beginning of the next end step, draw that many cards.')).toStrictEqual([false]);
+    const t = playTable({ hands: [[pact()], []], battlefield: [lands(), []], libraries: [deck(), deck()] });
+    t.cast(0, 'Test Pact');
+    expect(t.hand(0)).toHaveLength(0);
+    advance(t, (s) => s.turn.active === 1, (p) => (p.body.k === 'chooseNumber' ? { k: 'chooseNumber', n: 2 } : undefined));
+    expect(t.asked.filter((p) => p.body.k === 'chooseNumber')).toHaveLength(1);
+    expect(t.hand(0)).toHaveLength(2);
   });
 });
