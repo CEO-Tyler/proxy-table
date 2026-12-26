@@ -1,4 +1,6 @@
-# Typecheck and the test suite, on every push and pull request. Free on a public repository.
+# Typecheck and the test suite, on every push. Free on a public repository. A pull request is
+# checked through the push of its branch, so there is one `test` check per commit and not a
+# second, skipped one that a required check could be satisfied by.
 # Once a night the random-game tests of the rules engine play many more games than the everyday
 # run does (RULES_PROPERTY_RUNS; see packages/rules/src/properties.node.test.ts).
 name: tests
@@ -6,7 +8,6 @@ name: tests
 on:
   push:
     branches: ['**']
-  pull_request:
   schedule:
     - cron: '23 9 * * *'
   workflow_dispatch:
@@ -20,8 +21,6 @@ concurrency:
 
 jobs:
   test:
-    # A pull request from a branch of this repository is already tested by its push.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
