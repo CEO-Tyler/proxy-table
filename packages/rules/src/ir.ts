@@ -118,10 +118,16 @@ export type AbilityIR = { conf: Confidence; span: Span; why?: string;
        * triggers only once each turn"), CR 603.2h. Counted in the turn's log (TurnLog.counts).
        */
       limit?: 'oncePerTurn' | TriggerLimitIR;
-      /** Where it triggers from, like an activated ability's zone (CR 113.6): the battlefield when absent; 'graveyard' for "return ~ from your graveyard" on an event that is not about the card itself. */
-      zone?: ZoneName }
-  /** A static ability (CR 113.3d, 604). zone: where it works; the battlefield when absent. */
-  | { kind: 'static'; mods: StaticIR[]; cond?: ConditionIR; zone?: ZoneName }
+      /** Where it triggers from, like an activated ability's zone (CR 113.6): the battlefield when absent; 'graveyard' for "return ~ from your graveyard" on an event that is not about the card itself; 'command' for a commander's ability that works from the command zone (CR 903). */
+      zone?: ZoneName;
+      /** The zones it works in besides zone: "if ~ is in the command zone or on the battlefield" is zone 'command' with alsoIn ['battlefield'] (worksIn). */
+      alsoIn?: ZoneName[] }
+  /**
+   * A static ability (CR 113.3d, 604). zone: where it works; the battlefield when absent. alsoIn: the
+   * zones it works in besides ("As long as ~ is in the command zone or on the battlefield": zone
+   * 'command', alsoIn ['battlefield']; CR 113.6).
+   */
+  | { kind: 'static'; mods: StaticIR[]; cond?: ConditionIR; zone?: ZoneName; alsoIn?: ZoneName[] }
   /** A static ability that makes a replacement effect: enters tapped, with counters, "instead" (CR 614). */
   | { kind: 'replacement'; rep: ReplacementIR }
   /** A deck-building rule the card carries (CR 903.3, 702.124, 100.2a). */
@@ -130,6 +136,11 @@ export type AbilityIR = { conf: Confidence; span: Span; why?: string;
   | { kind: 'unread'; text: string }
 );
 export type AbilityKind = AbilityIR['kind'];
+
+/** Whether an ability that says where it works (zone, alsoIn) works in this zone (CR 113.6); the battlefield when it says nothing. */
+export function worksIn(a: { zone?: ZoneName; alsoIn?: ZoneName[] }, zone: ZoneName): boolean {
+  return (a.zone ?? 'battlefield') === zone || (a.alsoIn !== undefined && a.alsoIn.includes(zone));
+}
 export type AbilityOf<K extends AbilityKind> = Extract<AbilityIR, { kind: K }>;
 
 // ---------------------------------------------------------------------------------------------
@@ -1108,6 +1119,13 @@ export interface TargetReq {
   players?: 'any' | 'opponent' | 'you';
   min: number;
   max: number;
+  /**
+   * "another target creature", "up to two other target players", said after an earlier "target" of
+   * the same spell or ability: none of the targets chosen for the requirements before this one
+   * (CR 601.2c, 115.3; targetChoice.ts). Not "another" meaning "other than this permanent": that is
+   * filter.other.
+   */
+  apart?: true;
   /** The phrase as written, for the prompt. */
   text: string;
 }
