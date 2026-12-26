@@ -27,8 +27,25 @@ const LATER: ReadonlySet<string> = new Set(['whenYouDo', 'atEndStep']);
 const isEffect = (x: unknown): x is EffectIR => typeof x === 'object' && x !== null && Array.isArray((x as Rec).steps);
 const isAbility = (x: unknown): boolean => typeof x === 'object' && x !== null && typeof (x as Rec).kind === 'string' && ('effect' in (x as Rec) || 'mods' in (x as Rec) || 'rep' in (x as Rec) || 'text' in (x as Rec));
 
+/** What a thing of these kinds can be called once it "becomes" something (CR 205.1): the types it is given are added or take the place of its own. */
+function become(kinds: Kinds, s: Extract<StepIR, { op: 'become' }>): Kinds {
+  let now: Set<string> | null = kinds === null ? null : new Set(kinds);
+  for (const { modify: m } of s.mods) {
+    if (m.k === 'setTypes' && m.types !== null) now = new Set([...m.types, 'permanent', ...(now?.has('token') ? ['token'] : [])]);
+    else if (m.k === 'addTypes') for (const t of m.types) now?.add(t);
+    // Types taken away: the words no longer say what it is.
+    else if (m.k === 'removeTypes' && m.types.length > 0) now = null;
+  }
+  return now;
+}
+
 /** The object an instruction acts on, as the engine will remember it. */
 function touched(s: StepIR): Ante | 'same' {
+  const t = touchedAs(s);
+  return s.op === 'become' && t !== 'same' && !t.unknown && !t.self ? { ...t, kinds: become(t.kinds, s) } : t;
+}
+
+function touchedAs(s: StepIR): Ante | 'same' {
   if (NO_OBJECT.has(s.op)) return 'same';
   if (s.op === 'token') return { ref: null, kinds: new Set(['token', 'permanent', 'creature', 'artifact', 'enchantment', 'land']) };
   const rec = s as unknown as Rec;

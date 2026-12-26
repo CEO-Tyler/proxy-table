@@ -18,6 +18,16 @@ describe('"that creature" after another target was destroyed', () => {
   });
 });
 
+describe('"that creature" after an artifact became a creature', () => {
+  it('is the artifact that became one, not a creature named earlier', () => {
+    const animate = written('Test Animate', 'Sorcery', '{1}', 'Target creature gets +1/+1 until end of turn. Target artifact becomes a 2/2 Golem artifact creature until end of turn. Destroy that creature.');
+    expect(readings(animate)).toStrictEqual(['understood']);
+    const t = playTable({ battlefield: [[bear()], [relic()]], hands: [[animate], []] });
+    t.cast(0, 'Test Animate', aimAt(['Test Bear'], ['Test Relic']));
+    expect([t.sc.find('Test Bear').zone, t.sc.find('Test Relic').zone]).toStrictEqual(['battlefield', 'graveyard']);
+  });
+});
+
 describe('"that artifact" of the trigger event after damage to a target', () => {
   it('the artifact that entered is looked at, not the creature that was dealt damage', () => {
     const forge = written('Test Forge', 'Enchantment', '{2}', 'Whenever an artifact you control enters, ~ deals 1 damage to any target. If that artifact is a Relic, ~ deals 2 damage instead.');
