@@ -235,7 +235,9 @@ export function players(run: Run, who: PlayerRef, whoRef?: Ref): Seat[] {
       const id = run.memo.them.find((x) => findObject(state, x) !== undefined);
       if (id !== undefined) {
         const o = getObject(state, id);
-        return alive([who === 'ownerOfIt' ? o.owner : controllerOf(state, run.lib, o)]);
+        // What an earlier instruction took off the battlefield had the controller it last had there (CR 608.2h).
+        const left = who === 'controllerOfIt' && o.zone !== 'battlefield' && o.zone !== 'stack' ? leftAs(state, id) : null;
+        return alive([who === 'ownerOfIt' ? o.owner : left ? left.controller : controllerOf(state, run.lib, o)]);
       }
       const lki = run.st.bindings.itLki;
       return lki && 'lki' in lki ? alive([who === 'ownerOfIt' ? lki.lki.owner : lki.lki.controller]) : [];

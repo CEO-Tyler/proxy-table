@@ -21,6 +21,7 @@ import { player } from './player.js';
 import { amount, count, equalTo, forEach, thatMany, whereX, withForEach } from './quantity.js';
 import { damageRecipient, eachRef, itRef, objectRef, target } from './target.js';
 import { carriedSubject, discardsHand, playerSacrifices, search, shuffle } from './thirdPerson.js';
+import { otherMay, toldTo } from './otherMay.js';
 import { poolToken, tokenPhrase } from './token.js';
 import { ifYouDid, joinTokenFollowers } from './namedTokens.js';
 import { zoneMoves } from './zoneMove.js';
@@ -513,6 +514,13 @@ function chain(text: string, toks: readonly Token[], from: number, to: number, c
     // "You may play an additional land this turn": a permission for the turn, not an optional instruction (CR 305.2).
     const land = landPermission(t, i, c) ?? castPermission(t, i, c);   // and "you may cast that card this turn" (grammar/casts.ts)
     if (land && (land.i === to || at(t, land.i, joiner, c) !== null || at(t, land.i, end, c) !== null)) { steps.push(...land.v); i = land.i; continue; }
+    // "Its controller may search their library ..., put that card ..., then shuffle": the rest of the
+    // sentence is what that player may do, all of it or none (CR 608.2d; grammar/otherMay.ts).
+    const theirs = otherMay(t, i, c);
+    if (theirs) {
+      const told = toldTo(chain(text, toks, theirs.i, to, c), theirs.v);
+      if (told) { steps.push({ op: 'may', who: theirs.v, body: { steps: told } }); return steps; }
+    }
     const may = at(t, i, alt(lit('you may have'), lit('you may'), word('may')), c);
     if (may !== null) {
       steps.push({ op: 'may', who: 'you', body: { steps: chain(text, toks, may, to, c) } });
