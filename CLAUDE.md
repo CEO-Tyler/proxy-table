@@ -11,6 +11,8 @@ are in `docs/DESKTOP.md`.
 - `npm test` and `npm run typecheck` from the root; both must pass before a commit.
   `npm test -w <package>` does not work. One file: `npx vitest run <path>`.
 - `COCKATRICE_DIR=<folder> npm test` also runs the tests that read a real Cockatrice folder.
+- The `tests` GitHub workflow runs typecheck and the suite on every push. `RULES_PROPERTY_RUNS=30
+  npm test` plays many more random games, as that workflow does once a night.
 - `npm run server` and `npm run client`; open the Vite address with `?fixtures` or `?demo`.
   For automated checks start the server with `HOST=127.0.0.1`.
 - The desktop app is compiled by the `desktop` GitHub workflow on every push to a branch that

@@ -56,15 +56,21 @@ function play(sc: Table, levels: BotLevel[], seed: number): { moves: string[]; r
 const table = (n: number, seed: number): Table => newTable(['Ash', 'Birch', 'Cedar', 'Dogwood'].slice(0, n).map(deck), seed);
 
 describe('whole games', () => {
+  const game = (n: number, seed: number) => play(table(n, seed), Array.from({ length: n }, (_, i) => BOT_LEVELS[i % 2]!), seed);
+  /** The first game's moves, kept for the test that plays it again. */
+  let first: string[] | undefined;
+
   it.each([[2, 1], [2, 2], [3, 3], [4, 4]])('%i copies of it finish a game (seed %i) without a fix or a trap', (n, seed) => {
-    const { moves, refusals, winners } = play(table(n, seed), Array.from({ length: n }, (_, i) => BOT_LEVELS[i % 2]!), seed);
+    const { moves, refusals, winners } = game(n, seed);
+    first ??= moves;
     expect(winners).toHaveLength(1);
     expect(refusals).toBeLessThan(5);
     expect(moves.filter((m) => m.includes('"t":"fix"') || m.includes('"t":"concede"'))).toEqual([]);
   });
 
   it('is the same game with the same dice', () => {
-    expect(play(table(2, 9), ['gentle', 'steady'], 5).moves).toEqual(play(table(2, 9), ['gentle', 'steady'], 5).moves);
+    // Against the first game above when it ran, so that only one more game is played here.
+    expect(game(2, 1).moves).toEqual(first ?? game(2, 1).moves);
   });
 });
 
