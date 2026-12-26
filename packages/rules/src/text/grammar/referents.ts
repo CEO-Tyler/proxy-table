@@ -55,3 +55,8 @@ export function kindsOfRef(r: Ref): Kinds | undefined {
   if (r.t === 'each') return kindsOfFilter(r.filter);
   return undefined;
 }
+
+/** "enchanted creature", "enchanted land": what the Aura is attached to, with the card's word for it kept when it is not a creature. */
+export function enchantedRef(...nouns: ('creature' | 'permanent' | 'land' | 'artifact' | 'planeswalker')[]): P<{ t: 'enchanted'; noun?: 'permanent' | 'land' | 'artifact' | 'planeswalker' }> {
+  return map(seq(word('enchanted'), word(...nouns)), ([, n]) => (n === 'creature' ? { t: 'enchanted' as const } : { t: 'enchanted' as const, noun: n as 'permanent' | 'land' | 'artifact' | 'planeswalker' }));
+}

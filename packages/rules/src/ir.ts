@@ -548,7 +548,8 @@ export type Ref =
   | { t: 'it'; noun?: 'creature' | 'artifact' | 'enchantment' | 'land' | 'planeswalker' | 'permanent' | 'card' | 'spell' | 'token' }
   | { t: 'bound'; name: string }               // a StackData binding by name
   | { t: 'each'; filter: ObjectFilter }        // every object that matches when the instruction runs
-  | { t: 'enchanted' | 'equipped' }            // what the source is attached to
+  /** What the source is attached to. noun: the card's word for it when that is not "creature" ("enchanted land"), for the explanation; the engine takes whatever it is attached to. */
+  | { t: 'enchanted' | 'equipped'; noun?: 'permanent' | 'land' | 'artifact' | 'planeswalker' }
   /** "one of them", "one of those cards": the controller picks one of what of names as the instruction runs (CR 608.2d); not a target. */
   | { t: 'oneOf'; of: Ref }
   | { t: 'player'; p: PlayerRef }

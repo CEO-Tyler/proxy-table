@@ -77,7 +77,12 @@ export function foldInstead(prev: readonly StepIR[], cond: ConditionIR, then: re
   const first = typeof acted === 'object' && acted !== null && refs.some((r) => r === acted) ? (acted as Ref) : refs[0];
   const one = first !== undefined && (first === acted || refs.every((r) => same(r, first))) ? first : undefined;
   let c = cond;
-  let y = [...then];
+  // "~ deals 1 damage to each creature. If ..., it deals 4 damage to each creature instead": "it" that deals is the same source, not what is dealt damage.
+  let y = then.map((s) => {
+    if (s.op !== 'damage' || s.from?.t !== 'it' || head.op !== 'damage' || head.from !== undefined) return s;
+    const { from: _f, ...rest } = s;
+    return rest as StepIR;
+  });
   const saysIt = (v: unknown): boolean => /"t":"it"|"controllerOfIt"|"ownerOfIt"/.test(JSON.stringify(v));
   if (one && one.t !== 'it') {
     // "Its controller", "its owner" cannot be told before the instruction ran: not read.

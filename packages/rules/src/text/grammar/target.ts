@@ -1,6 +1,6 @@
 // Targets and object references (CR 115). A target phrase is never guessed: when it cannot be
 // read, the clause fails, and compile.ts marks the ability 'none' (docs section 3.1).
-import { thatRef } from './referents.js';
+import { enchantedRef, thatRef } from './referents.js';
 import type { ObjectFilter, Ref, TargetReq } from '../../ir.js';
 import type { Token } from '../lexer.js';
 import type { P } from './kit.js';
@@ -84,7 +84,7 @@ const oneOfThem: P<Ref> = map(seq(lit('one of'), alt(word('them'), seq(word('tho
 /** Any reference to objects an instruction can act on. */
 export const objectRef: P<Ref> = alt<P<Ref>[]>(
   map(lit('~'), () => ({ t: 'self' as const })),
-  map(lit('enchanted (creature|permanent|land|artifact|planeswalker)'), () => ({ t: 'enchanted' as const })),
+  enchantedRef('creature', 'permanent', 'land', 'artifact', 'planeswalker'),
   map(lit('equipped creature'), () => ({ t: 'equipped' as const })),
   target,
   // "each of up to three target creatures": every one of the targets (CR 115.1).
