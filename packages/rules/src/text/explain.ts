@@ -1166,7 +1166,7 @@ export function explainAbility(a: AbilityIR): string {
     }
     case 'triggered': {
       if (a.when.ev === 'chapter') return triggerText(a.when) + ' — ' + effectText(a.effect);
-      const head = triggerText(a.when) + ', ' + (a.ifCond ? 'if ' + conditionText(a.ifCond) + ', ' : '');
+      const head = triggerText(a.when) + ', ' + (a.zone === 'command' && a.alsoIn?.includes('battlefield') ? 'if ~ is in the command zone or on the battlefield, ' : '') + (a.ifCond ? 'if ' + conditionText(a.ifCond) + ', ' : '');
       // A condition that opens the effect is written after its instruction, since "When ..., if ..." at
       // the front is an intervening "if" (CR 603.4), which is also checked when the event happens.
       const first = a.effect.steps[0];
@@ -1182,6 +1182,7 @@ export function explainAbility(a: AbilityIR): string {
     case 'static': {
       const body = staticText(a.mods);
       if (a.zone === 'stack') return 'As long as ~ is on the stack, ' + body.charAt(0).toLowerCase() + body.slice(1) + '.';
+      if (a.zone === 'command' && a.alsoIn?.includes('battlefield')) return 'As long as ~ is in the command zone or on the battlefield, ' + body.charAt(0).toLowerCase() + body.slice(1) + (a.cond ? ' as long as ' + conditionText(a.cond) : '') + '.';
       return (a.cond ? body + ' as long as ' + conditionText(a.cond) : body) + '.';
     }
     case 'replacement': return replacementText(a.rep) + '.';

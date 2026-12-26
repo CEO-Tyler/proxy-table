@@ -6,7 +6,7 @@
 // reads is an 'unread' ability with its words kept.
 import { anchoredTo, chosenSentences, enterChoiceLine, expandAnchors, settleChoices } from './enterChoice.js';
 import type { Card } from '@proxytable/shared';
-import type { AbilityIR, CompiledCard, CompiledFace, Confidence, CostIR, CostPart, EffectIR, PlayerRef, Ref, Span, StepIR } from '../ir.js';
+import type { AbilityIR, CompiledCard, CompiledFace, Confidence, CostIR, CostPart, EffectIR, PlayerRef, Ref, Span, StepIR, TargetReq } from '../ir.js';
 import { minConfidence } from '../ir.js';
 import { defKey } from '../library.js';
 import type { Seat } from '../state.js';
@@ -329,7 +329,14 @@ function numberTargets(body: AbilityBody): AbilityBody {
 function numberEffect(effect: EffectIR): EffectIR {
   let next = 0;
   const later = (e: EffectIR | undefined): EffectIR | undefined => (e === undefined ? undefined : numberEffect(e));
-  const ref = (r: Ref): Ref => (r.t === 'target' ? { ...r, i: next++ } : numberOthers(r, () => next++));
+  // "Another target creature" after an earlier target of the same effect: not what was chosen for
+  // those (CR 115.3, TargetReq.apart). With no target before it, "another" is "other than this permanent".
+  const apart = (req: TargetReq): TargetReq => {
+    if (next === 0 || req.filter?.other !== true || !/\b(?:another|other) target\b|\btarget (?:another|other)\b/i.test(req.text)) return req;
+    const { other: _o, ...filter } = req.filter;
+    return { ...req, filter, apart: true };
+  };
+  const ref = (r: Ref): Ref => (r.t === 'target' ? { ...r, req: apart(r.req), i: next++ } : numberOthers(r, () => next++));
   const steps = (e: EffectIR): EffectIR => ({ steps: e.steps.map(step) });
   const opt = (e: EffectIR | undefined): EffectIR | undefined => (e === undefined ? undefined : steps(e));
   // "Target player draws ...", "target opponent discards ...": the player is a target like any
@@ -738,6 +745,14 @@ const triggerHead = map(seq(alt(thisWayTrigger(trigger), trigger, stateTrigger),
 /** Reads one ability's text (no reminder text) into IR bodies. Never throws. */
 function readAbility(written: string, modes: readonly string[], f: FaceCtx, c: ParseCtx): { bodies: AbilityBody[]; why?: string; loose?: boolean } | null {
   const text = mendOffer(written);
+  // "As long as ~ is in the command zone or on the battlefield, ..." and the same words as the
+  // condition of a trigger: where the ability works (CR 113.6, ir.worksIn), not a condition to check.
+  const fromCommand = /^as long as ~ is in the command zone or on the battlefield, |(?<=^(?:when|whenever|at) [^.]*?,) if ~ is in the command zone or on the battlefield,/i.exec(text);
+  if (fromCommand) {
+    const r = readAbility(text.slice(0, fromCommand.index) + text.slice(fromCommand.index + fromCommand[0].length), modes, f, c);
+    if (!r || r.loose || r.bodies.length === 0 || !r.bodies.every((b) => (b.kind === 'static' || b.kind === 'triggered') && b.zone === undefined)) return null;
+    return { ...r, bodies: r.bodies.map((b) => ({ ...b, zone: 'command', alsoIn: ['battlefield'] }) as AbilityBody) };
+  }
   const toks = lex(text);
   if (toks.length === 0) return null;
   // Rules about casting the card itself (additional costs, CR 601.2b; "can't be countered"): read
