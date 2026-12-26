@@ -71,6 +71,11 @@ describe('"that <noun>" after an instruction about something the noun does not f
     expect(settleThat(body('creature', loses)).unclear).toContain('creature');
     expect(settleThat(body('artifact', loses)).unclear).not.toBeNull();
     expect(settleThat(body('artifact', made)).unclear).toBeNull();
+    // The same when the words are "it becomes ..." about a target named before.
+    const pump = steps(one('Target artifact creature gets +1/+1 until end of turn.', true))[0];
+    const three = (second: unknown) => ({ kind: 'spell', effect: { steps: [pump, second, { op: 'destroy', what: { t: 'it', noun: 'creature' } }] } }) as never;
+    expect(settleThat(three({ ...loses, what: { t: 'it' } })).unclear).toContain('creature');
+    expect(settleThat(three({ ...made, what: { t: 'it' } })).unclear).toBeNull();
   });
 
   it('"that creature deals damage ... instead" is the creature, not the card (grammar/instead.ts)', () => {

@@ -42,10 +42,13 @@ function become(kinds: Kinds, s: Extract<StepIR, { op: 'become' }>): Kinds {
 /** The object an instruction acts on, as the engine will remember it. */
 function touched(s: StepIR): Ante | 'same' {
   const t = touchedAs(s);
-  if (s.op !== 'become' || t === 'same' || t.unknown || t.self) return t;
-  const kinds = become(t.kinds, s);
-  // Types were taken from it: what it may still be called is not in the words.
-  return kinds === null && t.kinds !== null ? { ...t, kinds, lost: true } : { ...t, kinds };
+  return s.op !== 'become' || t === 'same' || t.unknown || t.self ? t : became(t, s);
+}
+
+/** The same thing after it "becomes" something. Types taken from it: what it may still be called is not in the words. */
+function became(a: Ante, s: Extract<StepIR, { op: 'become' }>): Ante {
+  const kinds = become(a.kinds, s);
+  return kinds === null && a.kinds !== null ? { ...a, kinds, lost: true } : { ...a, kinds };
 }
 
 function touchedAs(s: StepIR): Ante | 'same' {
@@ -134,6 +137,13 @@ export function settleThat(body: Body): Settled {
     const inner: State = apart ? { cur: st.cur, seen: [...st.seen] } : st;
     const out = runNested(mine, inner, later || apart, BRANCHES.has(s.op)) as StepIR;
     const t = touched(out);
+    // "It becomes ...": the thing spoken of stays, what it can be called changes.
+    if (t === 'same' && out.op === 'become' && out.what.t === 'it' && st.cur !== null && !st.cur.unknown && !st.cur.self) {
+      const next = became(st.cur, out);
+      const at = st.seen.indexOf(st.cur);
+      if (at >= 0) st.seen[at] = next;
+      st.cur = next;
+    }
     if (t !== 'same') {
       st.cur = t;
       if (!t.unknown) st.seen.push(t);
