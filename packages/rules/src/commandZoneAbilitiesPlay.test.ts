@@ -8,7 +8,7 @@ import { chars } from './characteristics.js';
 import { legalActions } from './engine.js';
 import type { AbilityIR } from './ir.js';
 import type { ZoneName } from './state.js';
-import { playTable, written, type PlayTable } from './testing/play.js';
+import { aimAt, playTable, written, type PlayTable } from './testing/play.js';
 import { asCommander, type CardSpec } from './testing/scenario.js';
 
 type Zone = { zone?: ZoneName; alsoIn?: ZoneName[] };
@@ -130,5 +130,20 @@ describe('other abilities that name the command zone (CR 113.6)', () => {
     const silent = playTable({ command: [[elder(GAIN, {})], []], hands: [[whelp()], []] });
     silent.cast(0, 'Test Whelp');
     expect(silent.life(0)).toBe(40);
+  });
+
+  it('"if ~ is in the command zone or on the battlefield" is looked at again as the ability resolves (CR 603.4)', () => {
+    const WARDEN = 'Whenever you cast a Dragon spell, if ~ is in the command zone or on the battlefield, you gain 1 life.';
+    const warden = () => written('Test Warden', 'Legendary Creature — Dragon', '{4}', WARDEN, { pt: '5/5' });
+    expect(warden().extra).toMatchObject([{ kind: 'triggered', conf: 'understood', zone: 'command', alsoIn: ['battlefield'] }]);
+    const banish = () => written('Test Banish', 'Instant', '{1}', 'Exile target creature.');
+    const stays = playTable({ battlefield: [[warden()], []], hands: [[whelp(), banish()], []] });
+    stays.cast(0, 'Test Whelp');
+    expect(stays.life(0)).toBe(41);
+    // Exiled with the ability on the stack: it is in neither zone, and the ability does nothing.
+    const gone = playTable({ battlefield: [[warden()], []], hands: [[whelp(), banish()], []] });
+    gone.put(0, 'Test Whelp');
+    gone.cast(0, 'Test Banish', aimAt(['Test Warden']));
+    expect([gone.sc.find('Test Warden').zone, gone.sc.find('Test Whelp').zone, gone.life(0)]).toStrictEqual(['exile', 'battlefield', 40]);
   });
 });

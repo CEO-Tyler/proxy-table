@@ -99,7 +99,8 @@ function adjectives(f: ObjectFilter): string[] {
   out.push(...moreAdjectives(f));
   const n = f.not;
   if (n) {
-    for (const t of n.types ?? []) if (!(permanentCard(f) && (t === 'instant' || t === 'sorcery'))) out.push('non' + t);
+    // ("Permanent card" says both for a card or a permanent, nounOf; a spell keeps them: "noninstant, nonsorcery spells".)
+    for (const t of n.types ?? []) if (!(permanentCard(f) && f.zone !== 'stack' && (t === 'instant' || t === 'sorcery'))) out.push('non' + t);
     for (const s of n.supertypes ?? []) out.push('non' + s);
     for (const c of n.colors ?? []) out.push('non' + COLOR_NAMES[c]);
     for (const s of n.subtypes ?? []) out.push('non-' + s);
@@ -146,7 +147,7 @@ function aFilter(f: ObjectFilter): string {
 function refText(r: Ref): string {
   switch (r.t) {
     case 'self': return '~';
-    case 'it': return 'it';
+    case 'it': return r.noun ? 'that ' + r.noun : 'it';
     case 'target': return r.req.text;
     case 'each': return 'each ' + filterText(r.filter);
     case 'enchanted': return 'enchanted ' + (r.noun ?? 'creature');
@@ -414,7 +415,13 @@ function insteadText(s: Extract<StepIR, { op: 'if' }>): string | null {
   const put = (v: unknown, k?: string): unknown => {
     if (typeof v !== 'object' || v === null || k === 'abilities') return v;
     if (Array.isArray(v)) return v.map((e) => put(e));
-    if (k !== 'whoRef' && k !== 'underRef' && JSON.stringify(v) === key) { found = true; return { t: 'it' }; }
+    if (k !== 'whoRef' && k !== 'underRef' && JSON.stringify(v) === key) {
+      found = true;
+      // The target as the source of damage ("that creature deals ..."): by its noun, since "it deals" is the card itself (grammar/instead.ts).
+      const types = k === 'from' ? (acted as Extract<Ref, { t: 'target' }>).req.filter?.types ?? [] : [];
+      const noun = types.length === 1 ? ['creature', 'artifact', 'enchantment', 'land', 'planeswalker'].find((n) => n === types[0]) : undefined;
+      return noun ? { t: 'it', noun } : { t: 'it' };
+    }
     return Object.fromEntries(Object.entries(v).map(([kk, e]) => [kk, put(e, kk)]));
   };
   const cond = put(s.cond) as ConditionIR;

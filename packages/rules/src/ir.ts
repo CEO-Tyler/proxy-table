@@ -120,7 +120,7 @@ export type AbilityIR = { conf: Confidence; span: Span; why?: string;
       limit?: 'oncePerTurn' | TriggerLimitIR;
       /** Where it triggers from, like an activated ability's zone (CR 113.6): the battlefield when absent; 'graveyard' for "return ~ from your graveyard" on an event that is not about the card itself; 'command' for a commander's ability that works from the command zone (CR 903). */
       zone?: ZoneName;
-      /** The zones it works in besides zone: "if ~ is in the command zone or on the battlefield" is zone 'command' with alsoIn ['battlefield'] (worksIn). */
+      /** The zones it works in besides zone: "if ~ is in the command zone or on the battlefield" is zone 'command' with alsoIn ['battlefield'] (worksIn); being an intervening "if", it is looked at again as the ability resolves (stack.ts, CR 603.4). */
       alsoIn?: ZoneName[] }
   /**
    * A static ability (CR 113.3d, 604). zone: where it works; the battlefield when absent. alsoIn: the
@@ -848,7 +848,8 @@ export interface TriggerIR {
   /**
    * Only the nth such event of the turn for that player (CR 603.2h): for a cast, their nth spell
    * ("your second spell each turn"); for draws, their nth card ("you draw your first card each
-   * turn"); for losesLife, the nth time they lost life ("loses life for the first time each turn").
+   * turn"); for losesLife, the nth time they lost life ("loses life for the first time each turn");
+   * for gainsLife, 1 only: the first time they gained life.
    */
   nth?: number;
   /** For dies: only a creature dealt damage this turn by the source, or by what the source is attached to. */

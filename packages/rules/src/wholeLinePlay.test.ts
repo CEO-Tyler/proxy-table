@@ -95,6 +95,17 @@ describe('class 2: a trigger fires on its whole event only', () => {
     expect([t.life(0), t.hand(0).length]).toStrictEqual([44, 1]);
   });
 
+  it('"for the first time each turn": not for a card that arrived after the first time', () => {
+    const font = written('Test Font', 'Enchantment', '{U}{U}', 'Whenever you gain life for the first time each turn, draw a card.');
+    const balm = (name: string) => written(name, 'Instant', '{W}', 'You gain 2 life.');
+    const t = playTable({ players: 2, hands: [[balm('Test Balm'), font, balm('Other Balm')], []], libraries: [library(), []] });
+    t.cast(0, 'Test Balm');
+    t.cast(0, 'Test Font');
+    expect(t.sc.find('Test Font').zone).toBe('battlefield');
+    expect(triggersOf(t.cast(0, 'Other Balm'))).toBe(0);
+    expect([t.life(0), t.hand(0).length]).toStrictEqual([44, 0]);
+  });
+
   it('an event that was not read whole never fires by itself', () => {
     const cabin = written('Test Watcher', 'Enchantment', '{1}{W}', 'Whenever a creature attacks the frobnicated player, you gain 1 life.');
     expect(cabin.extra.map((a) => a.kind)).toStrictEqual(['unread']);

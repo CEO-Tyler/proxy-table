@@ -53,6 +53,23 @@ describe('"that <noun>" after an instruction about something the noun does not f
     expect(token.conf).toBe('none');
   });
 
+  it('a thing that "becomes a creature" is that creature from then on (CR 205.1b)', () => {
+    const a = one('Target creature gets +1/+1 until end of turn. Target artifact becomes a 2/2 Golem artifact creature until end of turn. Destroy that creature.', true);
+    expect(a.conf).toBe('understood');
+    expect(steps(a)[2]).toStrictEqual({ op: 'destroy', what: { t: 'it' } });
+    // What it is no longer cannot be told from the words: the earlier creature is not taken for it.
+    const b = one('Target creature gets +1/+1 until end of turn. Target artifact creature becomes a 0/1 Wall until end of turn. Destroy that artifact.', true);
+    expect(JSON.stringify(steps(b)[2] ?? null)).not.toContain('"i":0');
+  });
+
+  it('"that creature deals damage ... instead" is the creature, not the card (grammar/instead.ts)', () => {
+    const a = one('~ deals 1 damage to target creature. If you control a Forest, that creature deals 2 damage to each opponent instead.', true);
+    expect(a.conf).toBe('understood');
+    expect(steps(a)[0]).toMatchObject({ op: 'if', then: { steps: [{ op: 'damage', n: 2, from: { t: 'target', i: 0 } }] }, otherwise: { steps: [{ op: 'damage', n: 1 }] } });
+    const it2 = one('~ deals 1 damage to target creature. If you control a Forest, it deals 2 damage to each opponent instead.', true);
+    expect(JSON.stringify(steps(it2))).not.toContain('"from"');
+  });
+
   it('no finished ability carries the noun', () => {
     for (const text of [DRAIN, 'Creatures you control have "Whenever this creature attacks, destroy target artifact. You gain life equal to that artifact\'s mana value."', "Whenever you cast a creature spell, you gain life equal to that spell's mana value."]) {
       expect(JSON.stringify(compileText(text, { isSpell: text === DRAIN }))).not.toContain('"noun"');

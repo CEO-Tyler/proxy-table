@@ -10,6 +10,7 @@ import { endCast, isLegalTarget, effectSteps, isPermanentSpell, targetReqs } fro
 import { fingerprint, fullyAutomatic, runEffects } from './effects.js';
 import { condition, itOf } from './triggers.js';
 import { noteResolving } from './turnFacts.js';
+import { worksIn } from './ir.js';
 import { chars } from './characteristics.js';
 import type { StackModule } from './contracts.js';
 import { emit } from './events.js';
@@ -64,6 +65,13 @@ export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
       // CR 603.4: an intervening "if" is checked again; when it is false the ability does nothing.
       if (st.ability?.kind === 'triggered' && st.ability.ifCond
         && condition(state, lib, st.ability.ifCond, { controller: obj.controller, source: st.source, lki: st.sourceLki, it: itOf(state, lib, st.bindings), ...(st.bindings.defender && 'player' in st.bindings.defender ? { defender: st.bindings.defender.player } : {}) }) === false) return go('finish');
+      // "..., if ~ is in the command zone or on the battlefield, ..." is read as where the ability
+      // works (alsoIn, set by nothing else on a trigger), and it is an intervening "if" too: looked
+      // at again here. Its source moved is a new object (CR 400.7), so the source must still be there.
+      if (st.ability?.kind === 'triggered' && st.ability.alsoIn !== undefined) {
+        const source = st.source === null ? undefined : findObject(state, st.source);
+        if (!source || !worksIn(st.ability, source.zone)) return go('finish');
+      }
       // "if this is the second time this ability has resolved this turn": counted as it starts to resolve (turnFacts.ts).
       noteResolving(state, st);
       // CR 702.131a: a spell with ascend looks as it resolves.
