@@ -9,7 +9,7 @@
 // life and removing counters from the source; the effect is "add mana" steps with a fixed
 // number. Anything else (a mana cost, "deals damage to you", "for each ...") is reported as
 // unsupported and never offered or planned: the players use a fix for it.
-import { manaOfChosen } from './chosen.js';
+import { chosenOf, manaOfChosen, type Chosen } from './chosen.js';
 import type { Color } from '@proxytable/shared';
 import { countersOf } from './filterMore.js';
 import { allChars, chars, controllerOf } from './characteristics.js';
@@ -115,7 +115,7 @@ export function readManaAbility(state: GameState, lib: CardLibrary, d: Derived, 
     if (n === null) { bad('the amount of mana depends on the game'); continue; }
     // More ways than a list of choices can show: the players add it with a fix.
     if (step.combination && n > MAX_COMBINATION) { bad('it adds ' + n + ' mana in any combination'); continue; }
-    if (step.restriction) info.restriction = step.restriction;
+    if (step.restriction) info.restriction = restrictionWith(step.restriction, chosenOf(d));
     if (step.keep) info.keep = true;
     const here = stepOptions(state, lib, d.controller, step.choices === 'chosenColor' ? manaOfChosen(d) : step.choices, n, step.combination === true);
     const next = new Map<string, ManaType[]>();
@@ -144,6 +144,8 @@ const compare = (cmp: string, a: number, b: number): boolean =>
 export function matchesFilter(f: ObjectFilter, d: Derived, ctx: { controller?: Seat; source?: ObjId | null } = {}): boolean {
   if (f.types && !f.types.some((t) => d.types.includes(t))) return false;
   if (f.subtypes && !f.subtypes.some((s) => d.subtypes.some((x) => x.toLowerCase() === s.toLowerCase()))) return false;
+  if (f.allTypes && !f.allTypes.every((t) => d.types.includes(t))) return false;
+  if (f.allSubtypes && !f.allSubtypes.every((s) => d.subtypes.some((x) => x.toLowerCase() === s.toLowerCase()))) return false;
   if (f.supertypes && !f.supertypes.some((s) => d.supertypes.includes(s))) return false;
   if (f.colors && !f.colors.some((c) => d.colors.includes(c))) return false;
   if (f.colorless && d.colors.length > 0) return false;
@@ -169,6 +171,44 @@ export function matchesFilter(f: ObjectFilter, d: Derived, ctx: { controller?: S
   return true;
 }
 
+/**
+ * The fields of a description that maySpend can tell of a spell, or of an ability's source, with
+ * nothing but its values. Any other field (one that needs the source, the battlefield or the turn)
+ * is not understood there.
+ */
+const SPEND_FIELDS: ReadonlySet<string> = new Set([
+  'types', 'subtypes', 'allTypes', 'allSubtypes', 'supertypes', 'colors', 'colorless', 'colorCount', 'not', 'token', 'commander',
+  'keyword', 'power', 'toughness', 'manaValue', 'name',
+]);
+
+/** Whether every field of f (and of what it excludes) is one maySpend can tell. */
+function spendUnderstood(f: ObjectFilter): boolean {
+  for (const [key, value] of Object.entries(f)) {
+    if (value === undefined) continue;
+    if (!SPEND_FIELDS.has(key)) return false;
+  }
+  return f.not === undefined || spendUnderstood(f.not);
+}
+
+/**
+ * A spending restriction as the mana carries it (CR 106.6): "of the chosen type" (color, name) is
+ * what was chosen for the source as the mana was made (CR 607.2d, chosen.ts), written into the
+ * description, so that the mana keeps it when its source leaves or its choice is changed. With no
+ * such choice the field stays, and maySpend then lets the mana pay for nothing it describes.
+ */
+export function restrictionWith(r: SpendRestrictionIR, c: Chosen): SpendRestrictionIR {
+  if (r.k === 'manual' || r.filter === undefined) return r;
+  const fill = (f: ObjectFilter): ObjectFilter => {
+    const out: ObjectFilter = { ...f };
+    if (out.chosenType && out.subtypes === undefined && c.types !== undefined && c.types.length > 0) { delete out.chosenType; out.subtypes = [...c.types]; }
+    if (out.chosenColor && out.colors === undefined && c.color !== undefined) { delete out.chosenColor; out.colors = [c.color]; }
+    if (out.chosenName && out.name === undefined && c.name !== undefined) { delete out.chosenName; out.name = c.name; }
+    if (out.not) out.not = fill(out.not);
+    return out;
+  };
+  return { ...r, filter: fill(r.filter) };
+}
+
 /** What a payment is for: the object on the stack and the thing it counts as for a restriction. */
 export interface PayTarget { kind: 'spell' | 'ability'; d: Derived | null }
 
@@ -190,7 +230,9 @@ export function maySpend(unit: ManaUnit, target: PayTarget | null): boolean {
   const r = unit.restriction;
   if (r === null || r.k === 'manual') return true;
   if (target === null) return false;
-  const fits = (filter: ObjectFilter | undefined): boolean => filter === undefined || (target.d !== null && matchesFilter(filter, target.d));
+  // A description with a part that cannot be told here fits nothing: what the engine cannot check must
+  // not let the mana pay for more than its text allows (CR 106.6). The players can add mana with a fix.
+  const fits = (filter: ObjectFilter | undefined): boolean => filter === undefined || (target.d !== null && spendUnderstood(filter) && matchesFilter(filter, target.d));
   if (r.k === 'spells') return target.kind === 'spell' && fits(r.filter);
   if (r.k === 'abilities') return target.kind === 'ability' && fits(r.filter);
   // "to cast artifact spells or activate abilities": the abilities may be anything's.
