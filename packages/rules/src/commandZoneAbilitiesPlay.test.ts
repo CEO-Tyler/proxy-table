@@ -146,4 +146,22 @@ describe('other abilities that name the command zone (CR 113.6)', () => {
     gone.cast(0, 'Test Banish', aimAt(['Test Warden']));
     expect([gone.sc.find('Test Warden').zone, gone.sc.find('Test Whelp').zone, gone.life(0)]).toStrictEqual(['exile', 'battlefield', 40]);
   });
+
+  it('a commander that triggers from there does not lend its other, battlefield-only abilities: no "additional time" for a creature (CR 603.2d, 113.6)', () => {
+    const twice = (): CardSpec => {
+      const card = written('Test Elder', 'Legendary Creature — Dragon', '{4}', 'Whenever you cast a Dragon spell, you gain 1 life.\nIf a triggered ability of a creature you control triggers, that ability triggers an additional time.', { pt: '5/5' });
+      expect(card.extra.map((a) => a.conf)).toStrictEqual(['understood', 'understood']);
+      // Only the first ability says it works from the command zone.
+      card.extra = card.extra.map((a, i) => (i === 0 ? ({ ...a, ...BOTH }) as AbilityIR : a));
+      return asCommander(card);
+    };
+    const seer = () => written('Test Seer', 'Creature — Goblin', '{2}', 'Whenever you cast a Dragon spell, you gain 2 life.', { pt: '1/1' });
+    const away = playTable({ command: [[twice()], []], battlefield: [[seer()], []], hands: [[whelp()], []] });
+    away.cast(0, 'Test Whelp');
+    expect(away.life(0)).toBe(43);
+    // On the battlefield the same card does double the creature's trigger, and its own.
+    const here = playTable({ battlefield: [[twice(), seer()], []], hands: [[whelp()], []] });
+    here.cast(0, 'Test Whelp');
+    expect(here.life(0)).toBe(46);
+  });
 });
