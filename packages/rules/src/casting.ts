@@ -27,6 +27,7 @@ import { manaSources, xManaSources } from './mana.js';
 import { activateForbidden, castForbidden, landDropsFromEffects, playLandForbidden, targetForbidden } from './playerRules.js';
 import { givePriority } from './priority.js';
 import { activationLimitProblem, castOnlyProblem, mayActivate } from './restrictions.js';
+import { manaSpentTriggers } from './spentRiders.js';
 import { extraLandDrops, untargetable } from './rules.js';
 import type { CardType, CastStage, Derived, GameObject, GameState, ObjId, Seat, Target, Task } from './state.js';
 import {
@@ -549,7 +550,9 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
         const card = cardOf(state, obj);
         // CR 903.8: each cast from the command zone raises the tax of that commander.
         if (card && card.commander && st.castFrom === 'command') card.castsFromCommand += 1;
-        emit(state, 'public', { k: 'cast', obj: obj.id, controller: seat });
+        const cast = emit(state, 'public', { k: 'cast', obj: obj.id, controller: seat });
+        // "When that mana is spent to cast ...": what the mana that paid for it carries (spentRiders.ts).
+        manaSpentTriggers(state, lib, obj, seat, cast.seq);
       } else {
         const source = st.source === null ? undefined : findObject(state, st.source);
         const limited = st.ability?.kind === 'activated' && (st.ability.limit === 'oncePerTurn' || st.ability.loyalty !== undefined);

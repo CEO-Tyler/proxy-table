@@ -17,6 +17,7 @@ import { filterPhrase } from './filter.js';
 import type { KeywordRead } from './keyword.js';
 import { keywordItems } from './keyword.js';
 import { addMana, restriction } from './mana.js';
+import { whenManaSpent } from './manaSpentOn.js';
 import { player } from './player.js';
 import { amount, count, equalTo, forEach, thatMany, whereX, withForEach } from './quantity.js';
 import { damageRecipient, eachRef, itRef, objectRef, target } from './target.js';
@@ -844,6 +845,17 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
       if (comma > s) out.steps.push(...chain(text, toks, s, comma, c));
       out.steps.push({ op: 'delayed', when: r.v, body: { steps: chain(text, toks, after, u, c) } });
       return;
+    }
+    // "When that mana is spent to cast a creature spell ..., scry 1": said of the mana just added (manaSpentOn.ts).
+    // Its instructions must read whole and name no target: the mana ability has none (CR 605.1a). What
+    // they say about the spell itself ("it gains haste") is not carried out, so such a line stays by hand.
+    const spentOn = last && last.op === 'addMana' && !last.whenSpent ? whenManaSpent(t, s, c) : null;
+    if (spentOn && spentOn.i < e && last && last.op === 'addMana') {
+      const then = body(spentOn.i);
+      if (then.steps.length > 0 && !/"op":"manual"|"t":"target"|"targetPlayer"|"targetOpponent"|"t":"it"|"thatPlayer"|"OfIt"/.test(JSON.stringify(then))) {
+        out.steps[out.steps.length - 1] = { ...last, whenSpent: { ...spentOn.v, effect: then, text: sliceText(text, toks, s, e) } };
+        return;
+      }
     }
     const kept = keepMana(t, s, c);
     if (kept && kept.i === e && last && last.op === 'addMana' && !last.keep) {

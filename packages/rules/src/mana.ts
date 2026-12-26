@@ -19,7 +19,7 @@ import { clone } from './clone.js';
 import { identity } from './commander.js';
 import type { ManaSource, Outcome, Refusal } from './contracts.js';
 import { emit } from './events.js';
-import type { AbilityOf, LandsMana, ObjectFilter, Quantity, SpendRestrictionIR } from './ir.js';
+import type { AbilityOf, LandsMana, ManaSpentIR, ObjectFilter, Quantity, SpendRestrictionIR } from './ir.js';
 import type { CardLibrary, DefKey } from './library.js';
 import type { Derived, GameObject, GameState, ManaType, ManaUnit, ObjId, Seat, Task } from './state.js';
 import { ask, makePrompt, pushTask, takeAnswers } from './agenda.js';
@@ -51,6 +51,8 @@ export interface ManaAbilityInfo {
   restriction: SpendRestrictionIR | null;
   /** The mana stays in the pool as steps and phases end, until end of turn (CR 500.5). */
   keep?: true;
+  /** What the mana does when it is spent on a spell (spentRiders.ts). */
+  whenSpent?: ManaSpentIR;
   oncePerTurn: boolean;
   /** null when this module can carry the ability out; otherwise why not. */
   unsupported: string | null;
@@ -130,6 +132,7 @@ export function readManaAbility(state: GameState, lib: CardLibrary, d: Derived, 
       // "Add X mana": X is the X of the cost (CR 107.3a). What it comes to is asked when X is known.
       if (step.restriction) info.restriction = restrictionWith(step.restriction, chosenOf(d));
       if (step.keep) info.keep = true;
+      if (step.whenSpent) info.whenSpent = step.whenSpent;
       info.x.made = { choices: stepOptions(state, lib, d.controller, step.choices === 'chosenColor' ? manaOfChosen(d) : step.choices, 1), combination: step.combination === true };
       steps++;
       continue;
@@ -139,6 +142,7 @@ export function readManaAbility(state: GameState, lib: CardLibrary, d: Derived, 
     if (step.combination && n > MAX_COMBINATION) { bad('it adds ' + n + ' mana in any combination'); continue; }
     if (step.restriction) info.restriction = restrictionWith(step.restriction, chosenOf(d));
     if (step.keep) info.keep = true;
+    if (step.whenSpent) info.whenSpent = step.whenSpent;
     const here = stepOptions(state, lib, d.controller, step.choices === 'chosenColor' ? manaOfChosen(d) : step.choices, n, step.combination === true);
     const next = new Map<string, ManaType[]>();
     for (const a of options) for (const b of here) next.set([...a, ...b].join(','), [...a, ...b]);
@@ -331,6 +335,7 @@ export function unitsOf(d: Derived, info: ManaAbilityInfo, option: number): Mana
   const snow = d.supertypes.includes('snow');
   return (info.options[option] as ManaType[]).map((type) => ({
     type, snow, source: d.id, restriction: info.restriction === null ? null : clone(info.restriction), ...(info.keep ? { keep: true as const } : {}),
+    ...(info.whenSpent ? { whenSpent: clone(info.whenSpent) } : {}),
   }));
 }
 
@@ -451,7 +456,7 @@ export function runTask(state: GameState, lib: CardLibrary, t: Task): void {
     produce = [...(info.options[0] ?? [])];
   }
   const snow = d.supertypes.includes('snow');
-  const units: ManaUnit[] = produce.map((type) => ({ type, snow, source: d.id, restriction: info.restriction === null ? null : clone(info.restriction), ...(info.keep ? { keep: true as const } : {}) }));
+  const units: ManaUnit[] = produce.map((type) => ({ type, snow, source: d.id, restriction: info.restriction === null ? null : clone(info.restriction), ...(info.keep ? { keep: true as const } : {}), ...(info.whenSpent ? { whenSpent: clone(info.whenSpent) } : {}) }));
   carryOut(state, lib, memo.seat, obj, d, info, memo.ability, units, x);
 }
 
@@ -534,7 +539,7 @@ export function manaSources(state: GameState, lib: CardLibrary, seat: Seat): Man
 
 export function addMana(state: GameState, seat: Seat, units: readonly ManaUnit[]): void {
   const pool = playerOf(state, seat).pool;
-  for (const u of units) pool.push({ type: u.type, snow: u.snow, source: u.source, restriction: u.restriction === null ? null : clone(u.restriction), ...(u.keep ? { keep: true as const } : {}) });
+  for (const u of units) pool.push({ type: u.type, snow: u.snow, source: u.source, restriction: u.restriction === null ? null : clone(u.restriction), ...(u.keep ? { keep: true as const } : {}), ...(u.whenSpent ? { whenSpent: clone(u.whenSpent) } : {}) });
 }
 
 export function emptyPools(state: GameState, all = true): void {

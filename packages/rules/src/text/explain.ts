@@ -340,6 +340,10 @@ function addManaText(s: Extract<StepIR, { op: 'addMana' }>): string {
     else if (r.k === 'manual') out += '. ' + r.text;
   }
   if (s.keep) out += ". You don't lose this mana until end of turn";
+  if (s.whenSpent) {
+    const w = s.whenSpent;
+    out += '. When that mana is spent to cast ' + article(w.on ? filterText({ ...w.on, zone: 'stack' }) : 'spell') + (w.sharesCommanderType ? ' that shares a creature type with your commander' : '') + ', ' + ((x: string): string => x.charAt(0).toLowerCase() + x.slice(1))(effectText(w.effect));
+  }
   return out;
 }
 

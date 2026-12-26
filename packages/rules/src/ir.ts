@@ -410,6 +410,13 @@ export type StepIR =
   | { op: 'addMana';
       /** chosenColor: "one mana of the chosen color", the colour chosen for the source as it entered (CR 614.12); no mana while none was (CR 106.5). */
       choices: ManaChoice[] | 'anyColor' | 'commanderIdentity' | 'chosenColor' | LandsMana; n: Quantity; restriction?: SpendRestrictionIR;
+      /**
+       * "When that mana is spent to cast a creature spell that shares a creature type with your
+       * commander, scry 1" (CR 106.6a, 603.7): each unit of this mana carries a delayed trigger for the
+       * spell it is spent on. on: what that spell must be; sharesCommanderType: it must also share a
+       * creature type with a commander of its caster, looked at as it is cast. text: the sentence, for the stack.
+       */
+      whenSpent?: ManaSpentIR;
       /** "n mana in any combination of colors": each of the n is chosen on its own among the choices (CR 106.1). */
       combination?: true;
       /** "You don't lose this mana as steps and phases end" for the rest of the turn (CR 500.5). */
@@ -1039,6 +1046,9 @@ export type CombatRuleIR =
  * every type (colourless too). Worked out as the mana is made (couldProduce.ts).
  */
 export interface LandsMana { lands: 'you' | 'opponent'; of: 'color' | 'type' }
+
+/** What mana does when it is spent on a spell (StepIR addMana whenSpent). */
+export interface ManaSpentIR { on?: ObjectFilter; sharesCommanderType?: true; effect: EffectIR; text: string }
 
 /** What mana may be spent on (CR 106.6); manual is shown to the player and not enforced. */
 export type SpendRestrictionIR =

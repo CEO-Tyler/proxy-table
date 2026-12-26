@@ -30,6 +30,7 @@ import type {
   SkipWhat,
   SpendRestrictionIR,
   TriggerIR,
+  ManaSpentIR,
 } from './ir.js';
 import type { CardLibrary, DefKey } from './library.js';
 import type { PromptGroup } from './prompts.js';
@@ -404,6 +405,8 @@ export interface ManaUnit {
   restriction: SpendRestrictionIR | null;
   /** Stays in the pool as steps and phases end, until the turn does (CR 500.5). */
   keep?: true;
+  /** "When that mana is spent to cast ...": the delayed trigger this unit carries (spentRiders.ts). */
+  whenSpent?: ManaSpentIR;
 }
 
 /**
