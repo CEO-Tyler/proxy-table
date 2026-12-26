@@ -11,7 +11,7 @@ import { cardView, makeView, playerSummary, useFakeDom } from '../testing/tableK
 import './attackControl.js';
 import { enterLobby } from './lobby.js';
 import { Overrides } from './overrides.js';
-import { createWatchShare, SHARE_PREF } from './watchShare.js';
+import { createWatchShare, setSharing, SHARE_PREF } from './watchShare.js';
 
 class FakeWebSocket {
   static all: FakeWebSocket[] = [];
@@ -215,10 +215,45 @@ describe('being watched', () => {
 
   it('says whether the hand may be seen: no until the player ticks it', () => {
     const share = createWatchShare();
-    share.onServerMessage({ t: 'seat', seatKey: 'k', seat: 0 }, send);
+    share.onServerMessage({ t: 'seat', seatKey: 'k', seat: 0, room: 'QWER' }, send);
     expect(sent).toEqual([{ t: 'share', on: false }]);
-    setPref(SHARE_PREF, true);
+    setSharing(true);
     expect(sent.at(-1)).toEqual({ t: 'share', on: true });
+    setSharing(false);
+    expect(sent.at(-1)).toEqual({ t: 'share', on: false });
+    share.destroy();
+  });
+
+  it('shares for the room it was ticked in and no later one', () => {
+    const share = createWatchShare();
+    const sit = (id: string): unknown => {
+      share.onServerMessage({ t: 'seat', seatKey: 'k', seat: 0, room: id }, send);
+      return sent.at(-1);
+    };
+    sit('QWER');
+    setSharing(true);
+    // A reload of the same room goes on sharing; the next room starts private.
+    expect(sit('QWER')).toEqual({ t: 'share', on: true });
+    expect(sit('ASDF')).toEqual({ t: 'share', on: false });
+    // What an older version saved for good is no room at all.
+    setPref(SHARE_PREF, true);
+    expect(sent.at(-1)).toEqual({ t: 'share', on: false });
+    expect(sit('ZXCV')).toEqual({ t: 'share', on: false });
+    share.destroy();
+  });
+
+  it('says on the hand that watchers can see it, only while it is shared and somebody watches', () => {
+    const shown: boolean[] = [];
+    const share = createWatchShare(Date.now, (seen) => void (shown.at(-1) === seen || shown.push(seen)));
+    share.onServerMessage({ t: 'seat', seatKey: 'k', seat: 0, room: 'QWER' }, send);
+    share.onServerMessage(room(1), send);
+    expect(shown).toEqual([false]);
+    setSharing(true);
+    expect(shown).toEqual([false, true]);
+    share.onServerMessage(room(0), send);
+    share.onServerMessage(room(2), send);
+    setSharing(false);
+    expect(shown).toEqual([false, true, false, true, false]);
     share.destroy();
   });
 

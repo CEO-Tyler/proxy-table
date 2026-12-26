@@ -25,6 +25,8 @@ export class RoomPov {
   private readonly following = new Map<Peer, number>();
   /** Seats whose player lets watchers see the hand. */
   private readonly allowed = new Map<number, true>();
+  /** Seats the log last said show their hand. It outlives a lost connection, so a reload is not announced again. */
+  private readonly announced = new Map<number, true>();
   private readonly pointing = new Map<number, Aim>();
   /** Watchers who have been sent a cursor, and so must be told when there is none. */
   private readonly told = new WeakSet<Peer>();
@@ -46,10 +48,21 @@ export class RoomPov {
     this.sendCursors();
   }
 
-  share(seat: number, on: boolean): void {
+  /**
+   * The seat's player allows or stops allowing it. The table is told of a change in the log, so
+   * nobody shows a hand without the others knowing. True when a line was written: follow it with
+   * the room's broadcast().
+   */
+  share(seat: number, on: boolean): boolean {
     if (on) this.allowed.set(seat, true);
     else this.allowed.delete(seat);
     this.sync();
+    const name = this.game.roster()[seat]?.name;
+    if (name === undefined || this.announced.has(seat) === on) return false;
+    if (on) this.announced.set(seat, true);
+    else this.announced.delete(seat);
+    this.game.note(name + (on ? ' shows their hand to watchers' : ' no longer shows their hand to watchers'));
+    return true;
   }
 
   point(seat: number, aim: Aim | null): void {
@@ -66,6 +79,7 @@ export class RoomPov {
 
   removeSeat(seat: number): void {
     closeGap(this.allowed, seat);
+    closeGap(this.announced, seat);
     closeGap(this.pointing, seat);
   }
 

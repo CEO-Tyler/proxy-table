@@ -268,8 +268,10 @@ people are watching, whether it is **Waiting to start** or **In progress**, and 
    can take a seat after the start (they can still watch). The room stays in the list as
    **In progress**. You can start alone to try things out.
 
-**Letting watchers see your hand.** It is off unless you turn it on: **Settings**, **Board**,
-**Watchers**, then tick **Let watchers see my hand**. Untick it to hide your hand again at once.
+**Letting watchers see your hand.** It is off unless you turn it on, once you are in the room:
+**Settings**, **Board**, **Watchers**, then tick **Let watchers see my hand in this room**. Untick it
+to hide your hand again at once. The log tells the table when you turn it on or off, your hand says
+**Watchers can see your hand** while somebody is watching, and in your next room it is off again.
 Anyone can watch a room without a name, so an opponent who opens a second window could read your hand
 while it is ticked. Watchers can always see where your mouse is on the table and which table card it
 is on, but not which card in your hand unless the box is ticked.
@@ -302,10 +304,12 @@ If something goes wrong:
 - If the player whose turn it is has disconnected, anyone can press **Pass turn** for them. The log says it
   was done for a disconnected player.
 - A room with no player connected disappears from the list at once. If everyone pressed **Leave**, it is
-  closed there and then. If the connections just dropped, it waits 30 seconds so that reloading the page
-  still gets you back.
-- A rules game that has been decided leaves the list at once. A bar at the top (**Back to the main
-  menu**) takes everyone home: at a press, when you close your rewards, or by itself after a minute.
+  closed there and then. If the connections just dropped, it waits five minutes so that reloading the page,
+  or a computer that went to sleep for a moment, still gets you back.
+- A rules game that has been decided leaves the list at once. Closing your rewards (**Continue**) shows
+  the table again, with a bar at the top that takes you home: press **Back to the main menu**, or it
+  goes by itself after a minute. If the result is wrong, press **Stay at the table** and put it right
+  with a fix.
 - To play another game, everyone leaves and someone creates a new room.
 
 ## Playing against the computer (J.A.R.V.I.S.)
@@ -822,7 +826,7 @@ whole number, except `HOST`; a wrong number stops the program with a message.
 | `PORT` | Port to listen on | 8787 |
 | `HOST` | The one network address to listen on; `127.0.0.1` means this computer only | every address |
 | `MAX_ROOMS` | Rooms open at once. When full, a room nobody is connected to is removed to make space | 500 |
-| `ROOM_TTL_MS` | How long a started game whose connections all dropped waits for someone to come back, in milliseconds. It is not listed meanwhile | 30000 (30 seconds) |
+| `ROOM_TTL_MS` | How long a started game whose connections all dropped waits for someone to come back, in milliseconds. It is not listed meanwhile | 300000 (5 minutes) |
 | `MAX_SOCKETS_PER_ADDRESS` | Connections at once from one address | 20 |
 | `MAX_ROOM_CREATES_PER_MINUTE` | New rooms one address may make per minute | 10 |
 

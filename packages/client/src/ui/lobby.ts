@@ -478,13 +478,8 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
       connect(url, entry.how === 'create' ? '' : entry.room, name, { seats, ...how }),
       deck ? deckChoice(deck.summary, deck.commanders) : null,
       seats,
-      { cardData: (d) => deckCardData(d, index).cards, onGameResult: (result) => {
-        const at = client;
-        // Closing the rewards screen is the end of the game, unless the verdict has been taken back since.
-        progression?.paid(result, () => {
-          if (client === at && at?.rules.view?.result) leave();
-        }, index);
-      } },
+      // Closing the rewards screen shows the table again, where a wrong verdict can still be put right; the bar over it is the way out.
+      { cardData: (d) => deckCardData(d, index).cards, onGameResult: (result) => progression?.paid(result, () => {}, index) },
     );
     client.onChange(render);
     client.onCursors(() => atTable && showGhosts(ghosts(), root));
