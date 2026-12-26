@@ -159,8 +159,10 @@ export function remark(before: SeatView | null, now: SeatView, talk: TalkMemory,
   return null;
 }
 
-/** The most of a card's words a line quotes: the whole line must fit a chat message. */
+/** The most of a card's words a line quotes, and the most a chat message holds: the whole line must fit one. */
 const MAX_QUOTED = 300;
+const MAX_LINE = 500;
+const cut = (s: string, most: number): string => (s.length > most ? s.slice(0, Math.max(0, most - 1)) + '\u2026' : s);
 
 /**
  * It was asked to carry something out by hand and answered "done" without doing it (it never types
@@ -170,7 +172,11 @@ const MAX_QUOTED = 300;
  */
 export function notDoneRemark(card: string | null, text: string): string {
   const words = text.replace(/\s+/g, ' ').trim();
-  const quoted = words.length > MAX_QUOTED ? words.slice(0, MAX_QUOTED - 1) + '\u2026' : words;
+  const line = LINES.notDone[0];
+  const around = line.replaceAll('{card}', '').replaceAll('{text}', '').length;
+  // The name in full where it can be (a very long one leaves room for some of the words), the words in what is left.
+  const name = cut(card ?? 'an effect', MAX_LINE - around - 40);
+  const quoted = cut(words, Math.min(MAX_QUOTED, MAX_LINE - around - name.length));
   // As functions, so that a "$&" in a name or a text is only that.
-  return LINES.notDone[0].replaceAll('{card}', () => card ?? 'an effect').replaceAll('{text}', () => quoted);
+  return line.replaceAll('{card}', () => name).replaceAll('{text}', () => quoted);
 }
