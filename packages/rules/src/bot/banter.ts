@@ -178,5 +178,6 @@ export function notDoneRemark(card: string | null, text: string): string {
   const name = cut(card ?? 'an effect', MAX_LINE - around - 40);
   const quoted = cut(words, Math.min(MAX_QUOTED, MAX_LINE - around - name.length));
   // As functions, so that a "$&" in a name or a text is only that.
-  return line.replaceAll('{card}', () => name).replaceAll('{text}', () => quoted);
+  // In one pass, so that a name which is itself "{text}" stays a name.
+  return line.replace(/\{card\}|\{text\}/g, (slot) => (slot === '{card}' ? name : quoted));
 }
