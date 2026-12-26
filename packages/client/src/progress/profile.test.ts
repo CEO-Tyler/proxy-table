@@ -139,6 +139,20 @@ describe('the profile on this computer', () => {
     expect(profile().matches.map((m) => [m.id, m.outcome])).toEqual([['c', 'loss'], ['x', 'win']]);
   });
 
+  it('drops the standout card of a superseded game when the real ending has none', async () => {
+    await openProfile(disk().backing);
+    const mvp = { name: 'Invented Card', headline: 'did the most' } as NonNullable<GameResultMsg['mvp']>;
+    payGame({ ...result('a'), mvp });
+    payGame({ ...result('k'), mvp });
+    payGame(result('x'));
+    expect(profile().matches[0]!.mvp).toMatchObject({ name: 'Invented Card' });
+    payGame({ ...result('b'), supersedes: 'a', mvp: null });
+    expect(profile().matches.map((m) => [m.id, m.mvp?.name])).toEqual([['b', undefined], ['k', 'Invented Card'], ['x', undefined]]);
+    // One that has a new standout card shows that one.
+    payGame({ ...result('l'), supersedes: 'k', mvp: { ...mvp, name: 'Another Card' } });
+    expect(profile().matches.map((m) => [m.id, m.mvp?.name])).toEqual([['b', undefined], ['l', 'Another Card'], ['x', undefined]]);
+  });
+
   it('never writes over a file it cannot read', async () => {
     for (const bad of ['', '{"level": 3, "rol', 'null', '[]', '{}']) {
       const { file, backing } = disk(bad);

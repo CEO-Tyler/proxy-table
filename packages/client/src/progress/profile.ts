@@ -242,7 +242,12 @@ export function payGame(result: GameResultMsg): Receipt | null {
         p.paidGames = [...p.paidGames, old];
       } else {
         p.paidGames = [...p.paidGames, result.gameId].slice(-PAID_GAMES_KEPT);
-        p.matches = normalizeMatches(p.matches.map((m) => (m.id === old ? { ...m, ...told(result), id: result.gameId, ...(result.mvp ? { mvp: result.mvp } : {}) } : m)));
+        // The old entry's standout card goes with the old ending, also when the real one has none.
+        p.matches = normalizeMatches(p.matches.map((m) => {
+          if (m.id !== old) return m;
+          const { mvp: _gone, ...rest } = m;
+          return { ...rest, ...told(result), id: result.gameId, ...(result.mvp ? { mvp: result.mvp } : {}) };
+        }));
         if (!result.won || result.draw) p.streak = 0;
         return null;
       }
