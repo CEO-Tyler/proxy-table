@@ -92,3 +92,35 @@ describe('playing a soundboard sound', () => {
     expect(played[1]!.at - played[0]!.at).toBeCloseTo(0.42);
   });
 });
+
+describe('sounds that arrive before the first click', () => {
+  it('are dropped, not saved up for the click', async () => {
+    const { played, unlock } = fakeAudio({ locked: true });
+    vi.stubGlobal('Worker', undefined);
+    const { playSound, built } = await load();
+    for (const id of ['voice-smug', 'voice-shock', 'voice-rage']) {
+      playSound(id);
+      await pass(2000);
+    }
+    unlock();
+    await pass();
+    expect(played).toHaveLength(0);
+    expect(built).not.toHaveBeenCalled();
+
+    playSound('voice-smug');
+    await pass();
+    expect(played).toHaveLength(1);
+  });
+
+  it('come down to the newest one when the click follows at once', async () => {
+    const { played, unlock } = fakeAudio({ locked: true });
+    vi.stubGlobal('Worker', undefined);
+    const { playSound, take } = await load();
+    playSound('voice-smug');
+    playSound('voice-shock');
+    await pass(100);
+    unlock();
+    await pass();
+    expect(played.map((p) => print(p.buffer.channels))).toEqual([print(take('voice-shock'))]);
+  });
+});

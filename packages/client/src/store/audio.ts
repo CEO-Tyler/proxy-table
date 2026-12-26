@@ -29,11 +29,29 @@ async function make(ctx: AudioContext, id: string): Promise<AudioBuffer | null> 
   return buffer;
 }
 
+/** A sound that had to wait longer than this for the browser to allow audio is old news. */
+const FRESH_MS = 1000;
+let asleep = 0;
+
+/**
+ * Whether a sound asked for now may be heard. A browser keeps audio off until the first click, and
+ * whatever was started before it would all sound at once on that click: so only the newest sound
+ * waits, and not for long. It has to wait a little: a new context is never running straight away,
+ * not even after a click.
+ */
+async function awake(ctx: AudioContext): Promise<boolean> {
+  if (ctx.state === 'running') return true;
+  const mine = ++asleep;
+  const asked = performance.now();
+  await ctx.resume();
+  return mine === asleep && performance.now() - asked < FRESH_MS;
+}
+
 async function start(id: string): Promise<void> {
   if (gainFor('cards') <= 0) return;
   context ??= new AudioContext();
   const ctx = context;
-  if (ctx.state === 'suspended') void ctx.resume();
+  if (!(await awake(ctx))) return;
   let buffer = ready.get(id) ?? null;
   let delay = 0;
   if (!buffer) {
