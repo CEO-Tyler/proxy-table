@@ -78,7 +78,7 @@ export const RULES_WORDS: ReadonlySet<string> = new Set([
   'reach', 'menace', 'deathtouch', 'lifelink', 'indestructible', 'defender', 'hexproof', 'shroud', 'flash', 'prowess',
   'first', 'double', 'strike', 'undying', 'persist', 'cascade', 'there', 'where', 'equal', 'number', 'turn', 'end',
   'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'infect', 'wither', 'devoid', 'exalted', 'toxic', 'cycling', 'flashback',
-  'riot', 'melee', 'rampage', 'renown', 'renowned', 'vanishing', 'syphon', 'kicker', 'kicked', 'connive', 'connives', 'detain',
+  'riot', 'melee', 'rampage', 'renown', 'renowned', 'vanishing', 'syphon', 'kicker', 'kicked', 'connive', 'connives', 'detain', 'myriad',
 ]);
 
 /**
@@ -120,5 +120,5 @@ export const PLAIN_KEYWORDS: ReadonlySet<KeywordId> = new Set<KeywordId>([
   'flying', 'reach', 'haste', 'vigilance', 'firstStrike', 'doubleStrike', 'deathtouch', 'lifelink', 'trample', 'menace',
   'defender', 'indestructible', 'hexproof', 'shroud', 'flash', 'prowess', 'undying', 'persist', 'cascade',
   'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'infect', 'wither', 'devoid', 'exalted',
-  'riot', 'melee', 'storm', 'syphon',
+  'riot', 'melee', 'storm', 'syphon', 'myriad',
 ]);

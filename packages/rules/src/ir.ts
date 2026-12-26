@@ -60,7 +60,9 @@ export const MORE_KEYWORDS = ['riot', 'melee', 'rampage', 'renown', 'vanishing',
   // Suspend N—cost (suspend.ts): n and a cost; neither on a card that was given suspend in exile (CR 702.62).
   'suspend',
   // The group's own keyword (keywordAbilities.ts).
-  'syphon'] as const;
+  'syphon',
+  // Token copies attacking each other opponent (effects/myriad.ts, CR 702.116).
+  'myriad'] as const;
 export const KEYWORD_IDS: readonly KeywordId[] = [...STAGE1_KEYWORDS, ...STAGE4_KEYWORDS, ...MORE_KEYWORDS];
 export type Stage1Keyword = (typeof STAGE1_KEYWORDS)[number];
 export type Stage4Keyword = (typeof STAGE4_KEYWORDS)[number];
@@ -533,6 +535,8 @@ export type StepIR =
    * effect says after it is carried out first; ending is the last thing the effect does.
    */
   | { op: 'endTurn' | 'endCombat' }
+  /** What a myriad trigger does (CR 702.116a, effects/myriad.ts); only the keyword's own ability has it. */
+  | { op: 'myriad' }
   /**
    * "Target player skips their next turn", "skip your next draw step" (CR 500.11, 614.10): the next
    * n (1 when absent) such turns, steps or phases of each player of who do not happen. thisTurn:

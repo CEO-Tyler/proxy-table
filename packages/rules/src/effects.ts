@@ -35,6 +35,7 @@ import { byHand } from './effects/byHand.js';
 import { draw, mill, shuffle, impulse, discard, scry, search, dig } from './effects/cards.js';
 import { shuffleInto } from './effects/shuffleInto.js';
 import { becomeCopy } from './effects/becomeCopy.js';
+import { myriad, myriadExile, myriadToken } from './effects/myriad.js';
 import { destroy, exile, sacrifice, playerSacrifices, returnToHand, move } from './effects/zones.js';
 import { tapOrUntap, pump, grant, goad, rule, transform, attachStep } from './effects/permanents.js';
 import { control, exchangeControl } from './effects/control.js';
@@ -219,6 +220,7 @@ const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   shuffle,
   shuffleInto,
   becomeCopy,
+  myriad, _myriadToken: myriadToken, _myriadExile: myriadExile,
   addMana: mana,
   modal,
   choosePlayer,

@@ -54,6 +54,7 @@ export const KEYWORDS: KeywordsModule['KEYWORDS'] = {
   // Carried out through keywordAbilities.ts, keywordEnters.ts and kicker.ts.
   riot: info('riot', 'Riot', '702.136', 4),
   melee: info('melee', 'Melee', '702.121', 4),
+  myriad: info('myriad', 'Myriad', '702.116', 4),
   rampage: info('rampage', 'Rampage', '702.23', 4, 'number'),
   renown: info('renown', 'Renown', '702.112', 4, 'number'),
   vanishing: info('vanishing', 'Vanishing', '702.63', 4, 'number'),
