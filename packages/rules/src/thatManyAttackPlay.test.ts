@@ -112,8 +112,8 @@ describe('"that many" in what an effect sets up for later (CR 603.12, 603.7)', (
     const rolled = t.cast(0, 'Test Gamble', say(true)).flatMap((ev) => (ev.e.k === 'roll' ? [ev.e] : []));
     expect(rolled).toHaveLength(1);
     expect(t.asked.filter((p) => p.body.k === 'resolveByHand')).toStrictEqual([]);
-    expect(t.hand(0).length).toBeGreaterThanOrEqual(1);
-    expect(JSON.stringify(rolled[0])).toContain(String(t.hand(0).length));
+    // The result itself, not any number the event has (its sides are a number too).
+    expect(t.hand(0)).toHaveLength(rolled[0]!.result);
     const no = playTable({ hands: [[gamble()], []], battlefield: [lands(), []], libraries: [deck(), deck()] });
     no.cast(0, 'Test Gamble', say(false));
     expect(no.hand(0)).toHaveLength(0);
