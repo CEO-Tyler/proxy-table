@@ -30,17 +30,17 @@ import { activationLimitProblem, castOnlyProblem, mayActivate } from './restrict
 import { extraLandDrops, untargetable } from './rules.js';
 import type { CardType, CastStage, Derived, GameObject, GameState, ObjId, Seat, Target, Task } from './state.js';
 import {
-  cardOf, findObject, getObject, isCommander, isPlaying, isSummoningSick, livingSeats, makeMoveRequest, makeStackData, objectsIn,
+  cardOf, castTaskOf, findObject, getObject, isCommander, isPlaying, isSummoningSick, livingSeats, makeMoveRequest, makeStackData, objectsIn,
   permanentsOf, sameTarget, task,
 } from './state.js';
 import { effectText } from './text/explain.js';
 import { collect, condition } from './triggers.js';
 import { chosenModes, noModeLeft, noteModes } from './turnFacts.js';
 import * as zones from './zones.js';
-import { isKickerTask, kickerTask, runKicker, settleKicked, withKicker } from './kicker.js';
+import { kickerTask, runKicker, settleKicked, withKicker } from './kicker.js';
 import type { WayOption } from './castWays.js';
 import { finishSpecial, suspendProblem } from './suspend.js';
-import { castWays, castableElsewhere, extraTask, flashPermitted, isWayTask, mayPlayLandFrom, runExtra, runWay, wayCost, wayTask, zonePermits } from './castWays.js';
+import { castWays, castableElsewhere, extraTask, flashPermitted, mayPlayLandFrom, runExtra, runWay, wayCost, wayTask, zonePermits } from './castWays.js';
 
 const no = (reason: string): Refusal => ({ ok: false, reason, fix: null });
 
@@ -373,7 +373,7 @@ export function castDuringResolution(
   const info = faceInfo(state, lib, card, face) as FaceInfo;
   const from = card.zone;
   // What has happened in this resolution so far is looked at for triggers now (CR 603.2): taking
-  // the cast back skips the trigger cursor past the undone events (rollbackCast), and must not skip these.
+  // the cast back skips the trigger cursor past the undone events (endCast), and must not skip these.
   collect(state, lib);
   // CR 734.1: what to go back to: this very moment, with the effect set to go on without the cast.
   pushTask(state, declined);
@@ -442,7 +442,7 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
   if (!obj || !st) {
     // The spell or ability is gone (a fix took it, its controller left): nothing to carry on.
     if (state.pending !== null && t.stage > 0) state.pending = null;
-    if (state.casting?.obj === t.obj) abandonCast(state);
+    if (state.casting?.obj === t.obj) endCast(state, 'abandoned');
     return;
   }
   const seat = obj.controller;
@@ -499,7 +499,7 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
       const legal = reqs.map((req) => targetCandidates(state, lib, obj, req));
       if (reqs.some((req, i) => (legal[i] as Target[]).length < req.min)) {
         // CR 601.2c, 601.2e: a target it requires cannot be chosen, so it cannot be cast: back to before (CR 734.1).
-        rollbackCast(state);
+        endCast(state, 'cancelled');
         return;
       }
       const prompt = makePrompt(state, {
@@ -563,7 +563,7 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
         emit(state, 'public', { k: 'activate', obj: obj.id, controller: seat });
       }
       const nested = state.casting?.obj === obj.id && state.casting.nested === true;
-      if (state.casting?.obj === obj.id) state.casting = null;
+      if (state.casting?.obj === obj.id) endCast(state, 'finished');
       // CR 117.3c: the player who cast it receives priority. CR 608.2g: not one cast while
       // something resolves; that effect goes on (castDuringResolution).
       if (!nested) givePriority(state, seat);
@@ -645,39 +645,50 @@ function hasX(state: GameState, lib: CardLibrary, obj: GameObject): boolean {
 export const canCancel: CastingModule['canCancel'] = (state, seat) =>
   state.casting !== null && state.casting.seat === seat;
 
-/**
- * Puts the state back to the checkpoint taken when the cast in progress began (CR 734.1): the
- * card is where it was, mana abilities activated for it are undone, prompts and tasks are as
- * they were. Done in place, so it works on the draft from anywhere. Emits 'cancelled'.
- */
-export function rollbackCast(state: GameState): void {
-  const casting = state.casting;
-  if (!casting) throw new Error('rollbackCast: nothing is being cast');
-  // What is NOT put back: v, and the event history. A seq already handed to clients is never
-  // reused, so the events of the undone cast stay in the ring and a 'cancelled' event follows
-  // them. Triggers must not see undone events (CR 734.1), so the cursor skips past them.
-  const { v, events, eventSeq } = state;
-  const target = state as unknown as Record<string, unknown>;
-  for (const key of Object.keys(target)) delete target[key];
-  Object.assign(target, casting.checkpoint);
-  state.v = v;
-  state.events = events;
-  state.eventSeq = eventSeq;
-  emit(state, 'public', { k: 'cancelled', seat: casting.seat, obj: casting.obj });
-  state.triggerCursor = state.eventSeq;
-}
+/** The ways a cast in progress ends (endCast). */
+export type CastEnd = 'finished' | 'cancelled' | 'abandoned';
 
 /**
- * Forgets the cast in progress WITHOUT putting anything back: for when its object was taken
- * away (a fix, its controller leaving). Drops its queued sub-steps, its payment and its prompt.
+ * Ends the cast in progress: THE ONLY WAY OUT of state.casting, whoever ends it. While it is set
+ * the sub-steps of the cast are queued on the agenda and the spell or ability waits on the stack,
+ * not yet cast (state.invariants checks both, and the other way round); every way out leaves
+ * neither behind. Nothing happens when nothing is being cast, except for 'cancelled', which throws.
+ *
+ *  - 'finished': it has become cast or activated (CR 601.2i, 602.2b), or the special action it
+ *    stood for is done (CR 116.2f). Its sub-steps have all run; the caller says what follows.
+ *  - 'cancelled': the state is put back to the checkpoint taken when the cast began (CR 734.1):
+ *    the card is where it was, mana abilities activated for it are undone, prompts and tasks are
+ *    as they were. Done in place, so it works on the draft from anywhere. Emits 'cancelled'.
+ *  - 'abandoned': forgotten WITHOUT putting anything back, for when its object was taken away (a
+ *    fix, its controller leaving). Drops its queued sub-steps, its payment and its prompt.
  */
-export function abandonCast(state: GameState): void {
+export function endCast(state: GameState, how: CastEnd): void {
   const casting = state.casting;
-  if (!casting) return;
-  const mine = (t: GameState['agenda'][number] | undefined): boolean =>
-    t !== undefined && (((t.k === 'cast' || t.k === 'pay') && t.obj === casting.obj) || isKickerTask(t, casting.obj) || isWayTask(t, casting.obj));
-  if (state.pending !== null && mine(state.agenda[state.agenda.length - 1])) dropPending(state);
-  state.agenda = state.agenda.filter((t) => !mine(t));
+  if (!casting) {
+    if (how === 'cancelled') throw new Error('endCast: nothing is being cast');
+    return;
+  }
+  if (how === 'cancelled') {
+    // What is NOT put back: v, and the event history. A seq already handed to clients is never
+    // reused, so the events of the undone cast stay in the ring and a 'cancelled' event follows
+    // them. Triggers must not see undone events (CR 734.1), so the cursor skips past them.
+    const { v, events, eventSeq } = state;
+    const target = state as unknown as Record<string, unknown>;
+    for (const key of Object.keys(target)) delete target[key];
+    // The checkpoint was taken before the cast began: its own casting is null.
+    Object.assign(target, casting.checkpoint);
+    state.v = v;
+    state.events = events;
+    state.eventSeq = eventSeq;
+    emit(state, 'public', { k: 'cancelled', seat: casting.seat, obj: casting.obj });
+    state.triggerCursor = state.eventSeq;
+    return;
+  }
+  if (how === 'abandoned') {
+    const mine = (t: Task | undefined): boolean => t !== undefined && castTaskOf(t) === casting.obj;
+    if (state.pending !== null && mine(state.agenda[state.agenda.length - 1])) dropPending(state);
+    state.agenda = state.agenda.filter((t) => !mine(t));
+  }
   state.casting = null;
 }
 

@@ -6,7 +6,7 @@
 // section 2.6: the controller does what the text says with fixes, then answers Done.
 import { ask, makePrompt, pushTask, takeAnswer } from './agenda.js';
 import { ascendAsResolving } from './blessing.js';
-import { abandonCast, isLegalTarget, effectSteps, isPermanentSpell, targetReqs } from './casting.js';
+import { endCast, isLegalTarget, effectSteps, isPermanentSpell, targetReqs } from './casting.js';
 import { fingerprint, fullyAutomatic, runEffects } from './effects.js';
 import { condition, itOf } from './triggers.js';
 import { noteResolving } from './turnFacts.js';
@@ -182,5 +182,5 @@ function flashedBack(state: GameState, lib: CardLibrary, obj: GameObject): boole
 
 /** Drops the work still queued for a stack object that is being taken away while it is cast. */
 function forget(state: GameState, id: ObjId): void {
-  if (state.casting?.obj === id) abandonCast(state);
+  if (state.casting?.obj === id) endCast(state, 'abandoned');
 }

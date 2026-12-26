@@ -1014,6 +1014,33 @@ export type Task = TaskBase & (
   | { k: 'custom'; module: string; name: string }
 );
 export type TaskKind = Task['k'];
+
+/**
+ * The spell or ability a queued task is a sub-step of casting or activating (CR 601.2b-i, 602.2b),
+ * or null for any other task: the 'cast' and 'pay' tasks, and the questions asked before the modes
+ * (which way it is cast, optional additional costs, kicker: custom tasks of the casting module).
+ * These are queued exactly while GameState.casting names that object (invariants, casting.endCast).
+ */
+export function castTaskOf(t: Task): ObjId | null {
+  if (t.k === 'cast' || t.k === 'pay') return t.obj;
+  if (t.k === 'custom' && t.module === 'casting') return typeof t.memo.obj === 'string' ? t.memo.obj : null;
+  return null;
+}
+
+/**
+ * The spells and activated abilities on the stack that have not become cast or activated
+ * (StackData.complete, CR 601.2i, 602.2b) and are not the one being cast: half-open casts nobody
+ * can finish or cancel. Between two actions of a game there are none. Not part of invariants():
+ * inside one action a module may pass through such a state (zones puts the card on the stack,
+ * casting.ts then says it is being cast), and unit tests build them by hand.
+ */
+export function halfCast(state: GameState): ObjId[] {
+  return state.zones.stack.filter((id) => {
+    const st = state.objects[id]?.stack;
+    return st !== null && st !== undefined && (st.kind === 'spell' || st.kind === 'activated') && !st.complete && state.casting?.obj !== id;
+  });
+}
+
 /** The task of one kind. */
 export type TaskOf<K extends TaskKind> = Extract<Task, { k: K }>;
 
@@ -1642,9 +1669,29 @@ export function invariants(state: GameState, lib?: CardLibrary): string[] {
   if (state.triggerCursor > state.eventSeq || !count(state.triggerCursor)) say('triggerCursor ' + state.triggerCursor + ' is beyond eventSeq ' + state.eventSeq);
 
   // Game.
+  // A cast in progress goes together with its sub-steps on the agenda and its object on the stack,
+  // not yet cast (CR 601.2, 602.2): one without the other is a cast nobody can finish or cancel.
+  // (A 'pay' task counts as queued work of the cast, but is not held to the converse: it is the
+  // costs module's, which runs it for a stack object without asking who is casting.)
+  const castTasks = new Set<ObjId>();
+  const castSteps = new Set<ObjId>();
+  for (const t of state.agenda) {
+    const of = castTaskOf(t);
+    if (of === null) continue;
+    castTasks.add(of);
+    if (t.k !== 'pay') castSteps.add(of);
+  }
   if (state.casting) {
-    if (state.casting.checkpoint.casting !== null) say('casting.checkpoint is nested');
-    if (!seatOk(state.casting.seat)) say('casting.seat is out of range');
+    const cast = state.casting;
+    if (cast.checkpoint.casting !== null) say('casting.checkpoint is nested');
+    if (!seatOk(cast.seat)) say('casting.seat is out of range');
+    const obj = findObject(state, cast.obj);
+    if (!obj || obj.zone !== 'stack' || !obj.stack) say('casting names ' + cast.obj + ', which is not on the stack');
+    else if (obj.stack.complete) say('casting names ' + cast.obj + ', which has already been cast');
+    if (!castTasks.has(cast.obj)) say('casting names ' + cast.obj + ', but none of its sub-steps is queued');
+  }
+  for (const id of castSteps) {
+    if (state.casting?.obj !== id) say('a casting sub-step is queued for ' + id + ', which is not being cast');
   }
   if ((state.stage === 'over') !== (state.result !== null)) say('stage ' + state.stage + ' disagrees with result');
   if (state.result && !state.result.winners.every(seatOk)) say('result names a seat out of range');

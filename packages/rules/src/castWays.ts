@@ -277,11 +277,6 @@ export function wayTask(spell: ObjId, options: readonly WayOption[]): Task | nul
   return { k: 'custom', module: 'casting', name: 'way', stage: 0, memo: { obj: spell, options: clone(options) as unknown as import('./state.js').Json } };
 }
 
-/** Whether a queued task is a question of castWays.ts about this spell (casting.abandonCast drops it with the cast). */
-export function isWayTask(t: Task | undefined, obj: ObjId): boolean {
-  return t !== undefined && t.k === 'custom' && t.module === 'casting' && (t.name === 'way' || t.name === 'extra') && t.memo.obj === obj;
-}
-
 /** The 'way' task: one choice among the ways, the first (the ordinary way when there is one) as the default. */
 export function runWay(state: GameState, _lib: CardLibrary, t: Task): void {
   const id = typeof t.memo.obj === 'string' ? t.memo.obj : '';
