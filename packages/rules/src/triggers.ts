@@ -826,13 +826,15 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
     added += times;
   };
 
-  for (const e of events) {
+  for (const [at, e] of events.entries()) {
     // (A resolving effect that asked about the turn has counted some of them already: syncTurnLog.)
-    if (e.seq >= (readTurnLog(state)?.noted ?? 0)) {
+    const counted = readTurnLog(state)?.noted ?? 0;
+    if (e.seq >= counted) {
       noteForTurn(state, e, find);
       noteMore(state, e, find);
     }
-    const range = nthRange(state, e);
+    // Of those counted already, the ones after this event are not part of its count (CR 603.2h).
+    const range = nthRange(state, e, e.seq < counted ? events.slice(at + 1).filter((x) => x.seq < counted) : []);
     for (const fact of factsOf(e, find, around)) {
       if (fact.ev === 'cast' && e.e.k === 'cast') fact.nth = readTurnLog(state)?.spells[e.e.controller] ?? 1;
       if (fact.ev === 'cast' && e.e.k === 'cast') fact.before = Math.max(0, (readTurnLog(state)?.spells ?? []).reduce((a, b) => a + b, 0) - 1);
