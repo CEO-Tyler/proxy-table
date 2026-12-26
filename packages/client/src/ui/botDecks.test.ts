@@ -42,6 +42,15 @@ describe('his own deck', () => {
     expect(own!.about).toBe('Elves, one of his own');
   });
 
+  it('is never one the host has just turned down, even when it is his only file', async () => {
+    const index = indexOf(itsCards, [`${deckPrefix(WHO)}Goblins`]);
+    // Played lately and nothing else to play: he repeats himself.
+    expect((await ownDeck({ who: WHO, index, dice: dice(0.9, 0, 0), recent: ['Goblins'] }))!.about).toBe('Goblins, one of his own');
+    // Turned down: he finds something else, here a deck he builds.
+    const own = await ownDeck({ who: WHO, index, dice: dice(0.9, 0, 0), recent: [], passed: ['Goblins'] });
+    expect(own?.about ?? '').not.toContain('Goblins');
+  });
+
   it('is a colleague\'s own, in her own words', async () => {
     const index = indexOf([], [`${deckPrefix(WHO)}Goblins`, 'Veronica plays Faeries']);
     expect((await ownDeck({ who: 'Veronica', index, dice: dice(0.9, 0, 0), recent: [] }))!.about).toBe('Faeries, one of her own');

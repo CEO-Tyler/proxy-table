@@ -49,6 +49,8 @@ export interface WaitingRoom {
   showError(text: string): void;
   /** A line that stays (not an error), such as "The host restarted…". */
   showNotice(text: string): void;
+  /** The room was left or has started: nothing begun here is sent any more. */
+  destroy(): void;
 }
 
 /** One seat as a plate: initial, name, badges, deck state, connection and commanders. */
@@ -171,6 +173,7 @@ export function createWaitingRoom(options: WaitingRoomOptions): WaitingRoom {
   let seatedNow = false;
   return {
     element,
+    destroy: () => bots.destroy(),
     update(view, connected, rules, info) {
       roomCard.hidden = !info;
       if (info) {

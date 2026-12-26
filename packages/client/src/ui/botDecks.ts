@@ -30,6 +30,8 @@ export interface OwnDeckDeps {
   dice(): number;
   /** What he has played lately, newest first: he looks for something else. */
   recent: readonly string[];
+  /** Decks the host has just turned down: never offered, even when nothing else of that kind is left. */
+  passed?: readonly string[];
 }
 
 const PRECON_SHARE = 0.2;
@@ -51,12 +53,13 @@ function selectionOf(name: string, cards: readonly { card: Card; count: number }
 }
 
 /** A deck for him, or null when this library cannot make one. */
-export async function ownDeck({ who, index, dice, recent }: OwnDeckDeps): Promise<OwnDeck | null> {
+export async function ownDeck({ who, index, dice, recent, passed = [] }: OwnDeckDeps): Promise<OwnDeck | null> {
   const prefix = deckPrefix(who);
   const { his: whose } = manners(who);
   const fresh = <T>(from: readonly T[], name: (x: T) => string): T | undefined => {
-    const left = from.filter((x) => !recent.includes(name(x)));
-    const pool = left.length > 0 ? left : from;
+    const open = from.filter((x) => !passed.includes(name(x)));
+    const left = open.filter((x) => !recent.includes(name(x)));
+    const pool = left.length > 0 ? left : open;
     return pool[Math.min(pool.length - 1, Math.floor(dice() * pool.length))];
   };
   const { brew, PRECONS, preconCards } = await import('@proxytable/rules/bot/decks');
@@ -75,7 +78,7 @@ export async function ownDeck({ who, index, dice, recent }: OwnDeckDeps): Promis
     const selection = d ? await selectDeck(index, d.file).catch(() => null) : null;
     if (d && selection) return { selection, about: `${d.name.slice(prefix.length)}, one of ${whose} own`, key: d.name.slice(prefix.length) };
   }
-  const b = brew(real.values(), { dice, avoid: recent });
+  const b = brew(real.values(), { dice, avoid: [...passed, ...recent] });
   if (!b) return null;
   const counts = new Map<Card, number>();
   for (const c of b.cards) counts.set(c, (counts.get(c) ?? 0) + 1);

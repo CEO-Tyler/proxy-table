@@ -122,6 +122,11 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
   let locked = progression?.storeLocked();
   let client: RoomClient | null = null;
   let waiting: WaitingRoom | null = null;
+  /** The waiting room is left behind: what it was still looking up must not reach the next room. */
+  const endWaiting = (): void => {
+    waiting?.destroy();
+    waiting = null;
+  };
   let atTable = false;
   let deck: DeckSelection | null = null;
   let playerName = '';
@@ -156,7 +161,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
   function showHome(error?: string): void {
     closeTable();
     closeHome();
-    waiting = null;
+    endWaiting();
     banner.hide();
     homeError = error;
     const screen = createRoomList({
@@ -322,6 +327,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
 
   function showWaitingRoom(entering: string): void {
     closeTable();
+    endWaiting();
     waiting = createWaitingRoom({
       index,
       entering,
@@ -364,7 +370,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     showOver(!!rulesView?.result);
     // A rules game is drawn once the engine's first view is in (it follows the start's state).
     if (view?.started && (view.settings.mode !== 'rules' || rulesView)) {
-      waiting = null;
+      endWaiting();
       atTable = true;
       let shown = view;
       let rules: RulesController | undefined;

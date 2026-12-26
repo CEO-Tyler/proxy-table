@@ -318,7 +318,7 @@ export async function loadIndex(
       if (!folder) return [];
       return [...(await listDirectory(folder)).values()].flatMap((entry) => {
         const type = PICTURES[/\.(\w+)$/.exec(entry.name)?.[1]?.toLowerCase() ?? ''];
-        return entry.kind !== 'file' || !type ? [] : [{ name: stem(entry.name), read: async () => new Blob([await (await entry.getFile()).arrayBuffer()], { type }) }];
+        return entry.kind !== 'file' || !type ? [] : [{ name: entry.name.replace(/\.\w+$/, ''), read: async () => new Blob([await (await entry.getFile()).arrayBuffer()], { type }) }];
       });
     },
 

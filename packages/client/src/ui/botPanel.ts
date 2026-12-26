@@ -44,6 +44,8 @@ export interface BotPanel {
   element: HTMLElement;
   /** `bots` undefined: the server does not say, so it has no computer player to offer. */
   update(view: PlayerView, bots: readonly BotInfo[] | undefined, connected: boolean): void;
+  /** The waiting room is gone: a deck or mat still being looked for goes nowhere. */
+  destroy(): void;
 }
 
 interface Row {
@@ -58,7 +60,9 @@ export function createBotPanel(options: BotPanelOptions): BotPanel {
   const findMat = options.mat ?? ((who: string) => ownMat(who, index, Math.random));
   /** Decks offered and turned down since this page opened: not offered again straight away, and not kept as played. */
   const passed: string[] = [];
-  const find = options.own ?? ((who: string) => ownDeck({ who, index, dice: Math.random, recent: [...passed, ...recentDecks()] }));
+  /** Work begun here must not reach the next room through the same connection. */
+  let closed = false;
+  const find = options.own ?? ((who: string) => ownDeck({ who, index, dice: Math.random, recent: recentDecks(), passed }));
   /** By name, since seats move down when one is freed. */
   const rows = new Map<string, Row>();
   const list = h('div.ptl-bots');
@@ -154,8 +158,12 @@ export function createBotPanel(options: BotPanelOptions): BotPanel {
       await new Promise((done) => setTimeout(done, 30));
       const found = await find(name).catch(() => null);
       // While he looked the host gave him another deck, or sent him away: this one is not his.
-      if (mode !== 'his' || rows.get(name)?.element !== element) {
+      if (closed) return;
+      const here = rows.get(name)?.element === element;
+      if (mode !== 'his' || !here) {
         search = 'no';
+        // "Another of his own" was greyed out for the search.
+        if (here) deal(online);
         return;
       }
       search = found ? 'no' : 'failed';
@@ -184,7 +192,7 @@ export function createBotPanel(options: BotPanelOptions): BotPanel {
         // A server that does not send `open` cannot lay a mat for it either.
         if (connected && !dressed && info.open !== undefined) {
           dressed = true;
-          if (!seated) void findMat(name).then((mat) => rows.get(name)?.element === element && send({ t: 'playmat', seat, mat }), () => {});
+          if (!seated) void findMat(name).then((mat) => !closed && rows.get(name)?.element === element && send({ t: 'playmat', seat, mat }), () => {});
         }
         level.value = info.level;
         setText(line, LEVELS.find((l) => l.level === info.level)?.line ?? '');
@@ -204,6 +212,9 @@ export function createBotPanel(options: BotPanelOptions): BotPanel {
 
   return {
     element,
+    destroy() {
+      closed = true;
+    },
     update(view, bots, connected) {
       element.hidden = bots === undefined || view.seat !== 0 || view.started;
       if (element.hidden || bots === undefined) return;

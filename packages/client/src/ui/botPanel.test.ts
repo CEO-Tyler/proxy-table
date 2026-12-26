@@ -114,6 +114,29 @@ describe('the computer player box', () => {
     expect(recentDecks()).toEqual([]);
   });
 
+  it('offers another again once a search the host did not wait for is over', async () => {
+    const deck = await selectDeck(index, 'Soldiers.cod');
+    const { p, root } = panel(deck, async () => ({ selection: { ...deck }, about: 'a deck', key: 'A' }));
+    p.update(view(['Ann', BOT_NAME]), [bot(1)], true);
+    byClass(root, 'ptl-bot-copy').click();
+    expect(byClass(root, 'ptl-bot-own').disabled).toBe(true);
+    await searched();
+    expect(byClass(root, 'ptl-bot-own').disabled).toBe(false);
+  });
+
+  it('sends nothing found after the waiting room is gone', async () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) });
+    const deck = await selectDeck(index, 'Soldiers.cod');
+    const { p, sent, mats } = panel(deck, async () => ({ selection: { ...deck }, about: 'a deck', key: 'A' }));
+    p.update(view(['Ann', BOT_NAME]), [bot(1, { open: false })], true);
+    p.destroy();
+    await searched();
+    expect(given(sent)).toEqual([]);
+    expect(mats).toEqual([]);
+    expect(recentDecks()).toEqual([]);
+  });
+
   it('says so when he can make no deck, and leaves one he already has alone', async () => {
     const a = panel();
     a.p.update(view(['Ann', BOT_NAME]), [bot(1)], true);
