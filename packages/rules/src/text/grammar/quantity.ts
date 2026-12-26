@@ -94,6 +94,8 @@ export const forEach: P<Quantity> = alt<P<Quantity>[]>(
   // "for each {R} spent to activate this ability" (spent.ts).
   forEachSpent,
   forEachFlip,
+  // "for each of that spell's colors" (CR 105.2).
+  map(seq(lit('for each of'), statOwner, word('colors')), ([, of]) => ({ colorsOf: of })),
   map(seq(lit('for each'), filterPhrase), ([, f]) => ({ count: f.f })),
 );
 

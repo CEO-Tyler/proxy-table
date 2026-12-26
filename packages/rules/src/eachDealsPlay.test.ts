@@ -70,7 +70,7 @@ describe('"whenever a creature attacks you or a planeswalker you control, each D
     const t = playTable({ turn: { active: 1 }, battlefield: [[master()], [ogre()]], libraries: [deck(), deck()] });
     const { events } = combat(t, [['Test Ogre', { player: 0 }]]);
     expect(damageOf(events).filter((e) => !e.combat)).toStrictEqual([]);
-    expect(t.asked.filter((p) => p.body.k === 'manual')).toStrictEqual([]);
+    expect(t.asked.filter((p) => p.body.k === 'resolveByHand')).toStrictEqual([]);
     expect(t.life(0)).toBe(37);
   });
 });

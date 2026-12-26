@@ -679,6 +679,8 @@ export type Quantity =
   /** "the total power of attacking creatures", "the greatest power among creatures you control" (CR 208.3). */
   | { total: 'power' | 'toughness' | 'manaValue'; of: ObjectFilter; greatest?: true }
   | { lifeOf: PlayerRef }
+  /** "for each of that spell's colors": how many colours what of names has, none for a colourless one (CR 105.2, 202.2). */
+  | { colorsOf: Ref }
   /** kind '*': the counters of every kind together ("for each counter it had"). */
   | { countersOn: Ref; kind: string }
   | { bound: string }                                            // a numeric StackData binding ('castNth': which of its caster's spells this turn the spell that triggered was)

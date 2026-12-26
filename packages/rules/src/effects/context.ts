@@ -270,7 +270,7 @@ export function derivedOf(run: Run, ref: Ref): Derived | null {
   // "It" entered and has left again before this resolved: it is spoken of as it last was on the battlefield (CR 113.7a, 608.2h).
   if (ref.t === 'it' && !past) {
     const gone = run.memo.them.find((x) => findObject(run.state, x) === undefined);
-    const was = gone === undefined ? null : leftAs(run.state, gone);
+    const was = gone === undefined ? null : leftAs(run.state, gone) ?? lastSeen(run.state, gone);
     if (was) return was;
   }
   return past;
@@ -290,6 +290,15 @@ export function leftAs(state: GameState, id: ObjId, since = -1): Derived | null 
     if (!ev || ev.seq <= since) break;
     const b = ev.e;
     if (b.k === 'zone' && b.from === 'battlefield' && (b.old === id || b.new === id)) return b.lki;
+  }
+  return null;
+}
+
+/** An object that changed zones, as it last was where it left (a spell that left the stack, CR 608.2h), from the event of its leaving. */
+export function lastSeen(state: GameState, id: ObjId): Derived | null {
+  for (let i = state.events.length - 1; i >= 0; i--) {
+    const b = state.events[i]?.e;
+    if (b && b.k === 'zone' && b.old === id) return b.lki;
   }
   return null;
 }
@@ -349,6 +358,11 @@ export function quantity(run: Run, q: Quantity): number | null {
     const d = derivedOf(run, q.of);
     if (!d) return null;
     return q.stat === 'manaValue' ? d.manaValue : (q.stat === 'power' ? d.power : d.toughness) ?? 0;
+  }
+  if ('colorsOf' in q) {
+    // CR 105.2; a spell that has left the stack is counted as it last was there (CR 608.2h).
+    const d = derivedOf(run, q.colorsOf);
+    return d ? d.colors.length : null;
   }
   if ('lifeOf' in q) {
     const seat = players(run, q.lifeOf)[0];
