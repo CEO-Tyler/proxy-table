@@ -177,10 +177,28 @@ function change<T>(edit: (p: Profile) => T): T {
  * has been saved (or could not be), to what it came to on the profile that was saved: what another
  * open copy saved first can make that different from what it came to here.
  */
-function settled<T>(edit: (p: Profile) => T): Promise<T> {
+function settled<T>(edit: (p: Profile) => T, refused?: (out: T) => boolean): Promise<T> {
   let last!: T;
-  change((p) => (last = edit(p)));
-  return mine ? writing.then(() => last) : Promise.resolve(last);
+  const make = (p: Profile): T => (last = edit(p));
+  change(make);
+  const opened = mine;
+  if (!opened) return Promise.resolve(last);
+  // Refused on the profile this copy has, which changed nothing and so read nothing: another open
+  // copy may have saved what it lacked (Pizza Rolls, a chest, an item). Looked for once, and tried again.
+  if (refused?.(last)) {
+    writing = writing.then(async () => {
+      if (mine !== opened) return;
+      const text = opened.text;
+      await catchUp(opened).catch(() => undefined);
+      if (mine === opened && opened.text !== text) change(make);
+    });
+  }
+  const done = async (): Promise<T> => {
+    // The second try queues a write of its own.
+    for (let queue; queue !== writing;) await (queue = writing);
+    return last;
+  };
+  return done();
 }
 
 /** Testing screen and demos only: changes the test profile, never the player's own. */
@@ -217,7 +235,7 @@ export const act = (action: ProfileAction): Promise<ActionResult> => {
     }
     let at = 0;
     return applyAction(p, action, now, () => (draws[at++] ??= Math.random()));
-  });
+  }, (result) => !result.ok);
 };
 
 /**
