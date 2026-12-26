@@ -128,7 +128,7 @@ function quantityPrinted(state: GameState, q: Quantity, all: readonly Printed[],
 }
 
 /** An "as long as" condition (CR 611.3a) from copiable values; null when it cannot be told. */
-function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printed[], you: Seat, source: ObjId, that?: Seat): boolean | null {
+function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printed[], you: Seat, source: ObjId, that?: Seat, self?: Printed): boolean | null {
   /** What the source is attached to, if that is on the battlefield (CR 301.5, 303.4). */
   const attached = (): Printed | null => {
     const to = all.find((p) => p.obj.id === source)?.obj.attachedTo ?? null;
@@ -146,11 +146,11 @@ function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printe
     }
     case 'yourTurn': return state.turn.active === you;
     case 'not': {
-      const v = conditionPrinted(state, c.cond, all, you, source, that);
+      const v = conditionPrinted(state, c.cond, all, you, source, that, self);
       return v === null ? null : !v;
     }
     case 'all': case 'any': {
-      const vs = c.conds.map((x) => conditionPrinted(state, x, all, you, source, that));
+      const vs = c.conds.map((x) => conditionPrinted(state, x, all, you, source, that, self));
       if (c.c === 'all') return vs.includes(false) ? false : vs.includes(null) ? null : true;
       return vs.includes(true) ? true : vs.includes(null) ? null : false;
     }
@@ -165,7 +165,8 @@ function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printe
       }
       // "as long as ~ is tapped": only the source itself can be judged here.
       if (c.what.t !== 'self') return null;
-      const me = all.find((p) => p.obj.id === source);
+      // (self: a source that is not on the battlefield, so not among all, which stays what is counted.)
+      const me = all.find((p) => p.obj.id === source) ?? (self?.obj.id === source ? self : undefined);
       if (!me) return null;
       const { zone: _z, attacking, blocking, ...f } = c.filter;
       const combat = state.turn.combat;
@@ -195,7 +196,7 @@ function conditionPrinted(state: GameState, c: ConditionIR, all: readonly Printe
       } else {
         seats = apnapOrder(state).filter((s) => isPlaying(state, s) && (c.who === 'aPlayer' || c.who === 'eachPlayer' || s !== you));
       }
-      const vs = seats.map((seat) => conditionPrinted(state, c.cond, all, you, source, seat));
+      const vs = seats.map((seat) => conditionPrinted(state, c.cond, all, you, source, seat, self));
       if (c.who === 'anOpponent' || c.who === 'aPlayer') return vs.includes(true) ? true : vs.includes(null) ? null : false;
       return vs.includes(false) ? false : vs.includes(null) ? null : true;
     }
@@ -246,7 +247,9 @@ function abilityEffects(
   // CR 113.6: where the ability says it works. An emblem's work from the command zone as a permanent's do from the battlefield (CR 114.4).
   if (!worksIn(a, obj.zone === 'command' && obj.kind === 'card' ? 'command' : 'battlefield')) return out;
   if (!a.mods.some((m) => !('rule' in m))) return out;
-  if (a.cond && conditionPrinted(state, a.cond, everyone(), you, obj.id) !== true) return out;
+  // CR 113.6: a card in the command zone is not among the permanents, and "as long as ~ is ..." is still said of it.
+  const away = obj.zone === 'battlefield' || !a.cond ? null : printedValues(state, lib, obj);
+  if (a.cond && conditionPrinted(state, a.cond, everyone(), you, obj.id, undefined, away ? { obj, v: away, controller: you } : undefined) !== true) return out;
   let first = LAYERS.length;
   for (const m of a.mods) if (!('rule' in m)) first = Math.min(first, LAYERS.indexOf(m.layer));
   for (let j = 0; j < a.mods.length; j++) {
