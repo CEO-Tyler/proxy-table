@@ -60,7 +60,9 @@ export const MORE_KEYWORDS = ['riot', 'melee', 'rampage', 'renown', 'vanishing',
   // Suspend N—cost (suspend.ts): n and a cost; neither on a card that was given suspend in exile (CR 702.62).
   'suspend',
   // The group's own keyword (keywordAbilities.ts).
-  'syphon'] as const;
+  'syphon',
+  // Token copies attacking each other opponent (effects/myriad.ts, CR 702.116).
+  'myriad'] as const;
 export const KEYWORD_IDS: readonly KeywordId[] = [...STAGE1_KEYWORDS, ...STAGE4_KEYWORDS, ...MORE_KEYWORDS];
 export type Stage1Keyword = (typeof STAGE1_KEYWORDS)[number];
 export type Stage4Keyword = (typeof STAGE4_KEYWORDS)[number];
@@ -245,7 +247,7 @@ export type StepIR =
    * Exile the top n cards of a library; who may play them for the duration ("impulse draw").
    * untilEndOfYourNextTurn: through the cleanup step of that player's next turn (CR 611.2b, 514.2).
    */
-  | { op: 'impulse'; who: PlayerRef; n: Quantity; dur: 'untilEOT' | 'untilYourNextTurn' | 'untilEndOfYourNextTurn';
+  | { op: 'impulse'; who: PlayerRef; n: Quantity; dur: 'untilEOT' | 'untilYourNextTurn' | 'untilEndOfYourNextTurn' | 'untilYourNextEndStep';
       /** "You may play that card without paying its mana cost" (CR 118.9). */
       free?: true;
       /** "Spells you cast this way cost {2} less to cast" (CR 601.2f). */
@@ -395,9 +397,28 @@ export type StepIR =
       zones?: ('library' | 'hand' | 'graveyard')[];
       /** "any number of cards named ...": as many as fit, whatever n says. */
       anyNumber?: true;
+      /** "cards not named ~": none with the name the source has, or last had (CR 201.2). */
+      notSelfName?: true;
+      /** "that each have different names": no two of the cards found may have the same name (CR 201.2a). */
+      differentNames?: true;
       /** "put one of them into your hand and the other onto the battlefield": n of the cards found go to each of these places, the rest to to. */
       split?: { to: 'hand' | 'battlefield'; n: number; tapped?: true }[] }
   | { op: 'shuffle'; who: PlayerRef }                                                     // CR 701.24
+  /**
+   * "~ becomes a copy of that card until end of turn" (CR 707.2, 613.1a): a copy effect of layer 1
+   * gives what the copiable values of of, with the exceptions said (CR 707.9): except as for a
+   * token copy; keepName: "except its name is ~" (it keeps the name it has by itself). When of
+   * names nothing (the search before found no card), nothing happens.
+   */
+  | { op: 'becomeCopy'; what: Ref; of: Ref; dur: 'untilEOT' | 'permanent'; keepName?: true; except?: { mods: Modification[] };
+      /** Written "If you do, ..." after the search for the card it copies. */
+      ifFound?: true }
+  /**
+   * "The owner of target permanent shuffles it into their library" (CR 701.24, 400.3): it goes to
+   * its owner's library, which is then shuffled; also when it never arrives (a token, CR 111.7, 701.24c).
+   * That owner is "its owner" for the instructions after it.
+   */
+  | { op: 'shuffleInto'; what: Ref }
   | { op: 'move'; what: Ref; to: ZoneName; pos?: 'top' | 'bottom'; tapped?: true; transformed?: true;
       /** thatPlayer: the player the effect speaks of ("under that player's control"), as PlayerRef thatPlayer. */
       under?: 'you' | 'owner' | 'thatPlayer'; counters?: { kind: string; n: number };
@@ -514,6 +535,8 @@ export type StepIR =
    * effect says after it is carried out first; ending is the last thing the effect does.
    */
   | { op: 'endTurn' | 'endCombat' }
+  /** What a myriad trigger does (CR 702.116a, effects/myriad.ts); only the keyword's own ability has it. */
+  | { op: 'myriad' }
   /**
    * "Target player skips their next turn", "skip your next draw step" (CR 500.11, 614.10): the next
    * n (1 when absent) such turns, steps or phases of each player of who do not happen. thisTurn:
@@ -679,6 +702,14 @@ export type Quantity =
   /** "the total power of attacking creatures", "the greatest power among creatures you control" (CR 208.3). */
   | { total: 'power' | 'toughness' | 'manaValue'; of: ObjectFilter; greatest?: true }
   | { lifeOf: PlayerRef }
+  /** "for each of that spell's colors": how many colours what of names has, none for a colourless one (CR 105.2, 202.2). */
+  | { colorsOf: Ref }
+  /**
+   * "for each of those cards that are still exiled": of the cards the instruction before the
+   * delayed trigger exiled, those that have stayed in exile since (a card that left and came back
+   * is a new object, CR 400.7). Only in the body of a delayed trigger made right after such an exile.
+   */
+  | { stillExiled: true }
   /** kind '*': the counters of every kind together ("for each counter it had"). */
   | { countersOn: Ref; kind: string }
   | { bound: string }                                            // a numeric StackData binding ('castNth': which of its caster's spells this turn the spell that triggered was)
@@ -731,7 +762,13 @@ export type Happening = 'spell' | 'noncreatureSpell' | 'lifeLost' | 'lifeGained'
 export type TurnFactIR =
   | { k: 'dealtDamage'; by: Ref | { filter: ObjectFilter }; combat?: true; to?: 'player' | 'opponent' }
   | { k: 'inCombat'; what: Ref; as?: 'blocker' | 'blocked' }
-  | { k: 'resolved'; nth: number };
+  | { k: 'resolved'; nth: number }
+  /**
+   * "a creature or planeswalker an opponent controlled was dealt excess damage this turn" (CR 120.10):
+   * a permanent of one of these types, controlled so as the damage was dealt, was dealt more than
+   * lethal damage, or more than its loyalty. Where it is now, and who controls it now, does not matter.
+   */
+  | { k: 'excessDamage'; types?: CardType[]; controller?: 'you' | 'opponent' };
 
 export type ConditionIR =
   | { c: 'controls'; filter: ObjectFilter; n?: [Comparison, number] }     // "if you control ..." (at least one when n is absent)
@@ -771,6 +808,8 @@ export type ConditionIR =
   | { c: 'result'; of: ResultOf; filter?: ObjectFilter; n?: [Comparison, number]; paid?: true }
   /** "If an opponent is dealt 6 or more damage this way": one such player was, by the damage instruction before (CR 120.3). */
   | { c: 'dealtThisWay'; who: 'anOpponent' | 'aPlayer' | 'you'; n: [Comparison, number] }
+  /** "When ~ enters, if you cast it" (CR 603.4): said of the permanent itself; its controller cast the spell it was (castRecord.ts). */
+  | { c: 'youCast' }
   /** "unless it escaped" (CR 702.138c): said of the permanent itself; it was cast from a graveyard for its escape cost. */
   | { c: 'escaped' }
   /** "If you spent mana from a Treasure to activate this ability": mana that such a permanent produced paid for it (CR 106.4, 601.2h). of as in Quantity spent. */

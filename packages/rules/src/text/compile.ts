@@ -36,6 +36,9 @@ import { RULES_WORDS } from './grammar/vocab.js';
 import { conditionText, effectText } from './explain.js';
 import { numberOthers, settleMore } from './settleMore.js';
 import { linkFace, linkWords } from './links.js';
+import { settleAmount } from './settleAmount.js';
+import { settleCast } from './settleCast.js';
+import { settleExiled } from './settleExiled.js';
 import { settleChance } from './settleChance.js';
 import { settleTurns } from './settleTurns.js';
 import type { KeywordRead } from './grammar/keyword.js';
@@ -54,7 +57,7 @@ import { playerHasAbility, stateTrigger } from './grammar/designations.js';
 import { settleDesignations, settleEnchantPlayer } from './settleDesignations.js';
 
 /** Bumped whenever the same text may compile differently. */
-export const COMPILER_VERSION = 4;
+export const COMPILER_VERSION = 5;
 
 /**
  * Definitions of keywords the engine does not know, learned from reminder text on the cards
@@ -183,7 +186,7 @@ export const OTHER_KEYWORDS: readonly string[] = [
   'multikicker', 'suspend', 'convoke',
   'escape', 'spectacle', 'ascend', 'fading', 'bushido', 'afflict', 'annihilator',
   'banding', 'flanking', 'evolve', 'extort', 'dethrone',
-  'mentor', 'training', 'myriad', 'battle cry', 'provoke', 'ninjutsu', 'bestow', 'dash', 'echo', 'emerge', 'entwine', 'evoke',
+  'mentor', 'training', 'battle cry', 'provoke', 'ninjutsu', 'bestow', 'dash', 'echo', 'emerge', 'entwine', 'evoke',
   'madness', 'morph', 'overload', 'prowl', 'replicate', 'retrace', 'splice', 'surge', 'transmute', 'unearth', 'buyback',
   'champion', 'changeling', 'delve', 'affinity', 'bloodthirst', 'cipher', 'conspire', 'cumulative upkeep', 'decayed', 'disturb',
   'encore', 'enlist', 'foretell', 'haunt', 'hideaway', 'improvise', 'jump-start', 'living weapon', 'modular', 'mutate',
@@ -333,7 +336,7 @@ function numberEffect(effect: EffectIR): EffectIR {
   // "Another target creature" after an earlier target of the same effect: not what was chosen for
   // those (CR 115.3, TargetReq.apart). With no target before it, "another" is "other than this permanent".
   const apart = (req: TargetReq): TargetReq => {
-    if (next === 0 || req.filter?.other !== true || !/\b(?:another|other) target\b|\btarget (?:another|other)\b/i.test(req.text)) return req;
+    if (next === 0 || req.filter?.other !== true || !/\b(?:another|other) targets?\b|\btarget (?:another|other)\b/i.test(req.text)) return req;
     const { other: _o, ...filter } = req.filter;
     return { ...req, filter, apart: true };
   };
@@ -423,7 +426,9 @@ function settleThatPlayer(body: AbilityBody): AbilityBody {
   // (A quick way out only: quoted abilities are left out step by step below.)
   if (body.kind === 'triggered') {
     const w = body.when;
-    if ([w, ...(w.or ?? [])].every((e) => NAMES_A_PLAYER.includes(e.ev) || (e.ev === 'dealsDamage' && !e.victim && e.whose !== undefined) || namesPlayer(e))) return body;
+    if ([w, ...(w.or ?? [])].every((e) => NAMES_A_PLAYER.includes(e.ev) || (e.ev === 'dealsDamage' && !e.victim && e.whose !== undefined)
+      // "... becomes the target of a spell or ability an opponent controls, ... that player ...": who controls what targets it (CR 115.1).
+      || (e.ev === 'becomesTarget' && e.whose !== undefined) || namesPlayer(e))) return body;
   }
   // "Whenever a creature an opponent controls dies, that player ...": that opponent, its controller.
   const theirs = body.kind === 'triggered' && body.when.filter?.controller === 'opponent' && !body.when.oneOrMore && !body.when.or;
@@ -592,7 +597,7 @@ function finish(unsettled: AbilityBody, span: Span, extraWhy?: string, loose = f
   // "Enchanted player", "the monarch" and state triggers only where the engine carries them out (settleDesignations.ts).
   const more = settleDesignations(settleMore(settleThatPlayer(unsettled), span.text));
   // Dice, random picks, chosen values and divided amounts, checked as a whole (settleChance.ts).
-  const chance = more === null ? null : settleChance(more);
+  const chance = more === null ? null : settleAmount(more) === null || settleCast(more) === null || settleExiled(more) === null ? null : settleChance(more);
   // "Spent to cast it" only where "it" is surely the ability's own source (grammar/spent.ts).
   // And "it becomes" right after the ability spoke of its own source is that source (grammar/become.ts).
   // An extra turn or phase in a sentence of its own after "If you do, ..." (settleTurns.ts).

@@ -619,6 +619,8 @@ export interface TurnLog {
   blocks?: Record<ObjId, ObjId[]>;
   /** The same for the latest combat only: started again as a combat begins (CR 506.1), for what a creature that has left "was blocking or blocked by". */
   combatBlocks?: Record<ObjId, ObjId[]>;
+  /** Each permanent dealt excess damage this turn (CR 120.10), as it was then: who controlled it and its card types. */
+  excess?: { obj: ObjId; controller: Seat; types: CardType[] }[];
   /**
    * What is counted for the turn about one permanent's ability, by "<object id>:<key>": how often a
    * limited triggered ability triggered (CR 603.2h), how often an ability resolved, which modes
