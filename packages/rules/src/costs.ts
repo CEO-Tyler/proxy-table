@@ -133,6 +133,15 @@ export function changedMana(state: GameState, lib: CardLibrary, seat: Seat, d: D
   return changes.add.length + reduce.length + (changes.colored?.length ?? 0) === 0 ? mana : applyChanges(mana, 0, { ...changes, reduce });
 }
 
+/**
+ * The costs that are not mana which the cost changes in force add for that card ("spells you cast
+ * cost an additional 3 life to cast"), for the same question. Those that depend on what the spell
+ * targets are not known before it is cast, and are left to the payment (CR 601.2f).
+ */
+export function changedParts(state: GameState, lib: CardLibrary, seat: Seat, d: Derived | null): CostPart[] {
+  return d === null ? [] : clone(spellCostChanges(state, lib, d, seat, 0).parts ?? []);
+}
+
 /** Builds a cost without absent-or-undefined fields: state must stay plain JSON. */
 function costOf(mana: CostSymbol[] | null, tap: boolean, untap: boolean, parts: CostPart[]): CostIR {
   const cost: CostIR = { parts };

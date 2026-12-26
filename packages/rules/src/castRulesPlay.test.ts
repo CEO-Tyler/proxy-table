@@ -141,3 +141,18 @@ describe('a colored-only reduction and hybrid symbols (CR 118.7c, 601.2b)', () =
     expect(offered(t, 0, 'Odd Cat')).toBe(true);
   });
 });
+
+describe('"Spells you cast cost an additional 3 life to cast." (CR 118.8, 601.2f, 119.4)', () => {
+  const toll = read('Test Toll', 'Enchantment', '{B}', 'Spells you cast cost an additional 3 life to cast.');
+
+  it('a spell is offered only to a player who has the life for it', () => {
+    const t = playTable({ hands: [[bolt('My Bolt')], [bolt('Their Bolt')]], battlefield: [[toll], []], libraries: [deck(), deck()] });
+    t.sc.state.players[0]!.life = 2;
+    expect(offered(t, 0, 'My Bolt')).toBe(false);
+    t.sc.state.players[0]!.life = 3;
+    expect(offered(t, 0, 'My Bolt')).toBe(true);
+    t.sc.state.players[0]!.life = 5;
+    t.cast(0, 'My Bolt', aimAt([1]));
+    expect([t.life(0), t.life(1)]).toStrictEqual([2, 39]);
+  });
+});
