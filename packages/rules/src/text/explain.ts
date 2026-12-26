@@ -533,8 +533,9 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       if (wide !== null) return one(wide);
       const many = s.n !== 1;
       // More than one is always "up to": the searcher may find fewer (CR 701.23b).
-      const what = (s.n === 1 ? article(filterText(s.filter)) : 'up to ' + amountText(s.n) + ' ' + filterText(s.filter).replace(/ card$/, '') + ' cards');
-      const card = /cards?$/.test(what) ? '' : ' card';
+      const what = (s.n === 1 ? article(filterText(s.filter)) : 'up to ' + amountText(s.n) + ' ' + filterText(s.filter).replace(/ card$/, '') + ' cards')
+        + (s.notSelfName ? (s.n === 1 && !/cards?$/.test(filterText(s.filter)) ? ' card' : '') + ' not named ~' : '') + (s.differentNames ? ' that each have different names' : '');
+      const card = /cards?( not named ~)?( that each have different names)?$/.test(what) ? '' : ' card';
       const me = s.who === 'you';
       return one((me ? 'search your' : PLAYER_WORDS[s.who] + ' searches their') + ' library for ' + what + card + (s.reveal ? (me ? ', reveal ' : ', reveals ') + (many ? 'them' : 'it') : '') + (me ? ', put ' : ', puts ') + (many ? 'them' : 'it') + (s.to === 'battlefield' ? ' onto the battlefield' + (s.tapped ? ' tapped' : '') : me ? ' into your hand' : ' into their hand'));
     }
@@ -831,6 +832,7 @@ export function conditionText(c: ConditionIR): string {
     case 'kicked': return '~ was kicked';
     case 'designated': return c.as === 'monarch' ? "you're the monarch" : "you have the city's blessing";
     case 'escaped': return '~ escaped';
+    case 'youCast': return 'you cast it';
     case 'couldNot': return "you can't";
     case 'unpaid': return "they don't";
     case 'forPlayer': {

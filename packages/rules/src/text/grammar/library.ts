@@ -151,11 +151,16 @@ const tail: P<Tail> = alt<P<Tail>[]>(
 const SEARCHERS: readonly PlayerRef[] = ['you', 'thatPlayer', 'controllerOfIt', 'ownerOfIt', 'defendingPlayer'];
 
 /** "cards named ~": other cards with the name of the card itself (ObjectFilter name '~'; CR 201.2). */
-const namedSelf = opt(lit('named ~'));
+const namedSelf = opt(alt(map(lit('named ~'), () => 'same' as const), map(lit('not named ~'), () => 'other' as const)));
+/** "that each have different names", "with different names" (CR 201.2a). */
+const differentNames = opt(alt(lit('that each have different names'), lit('with different names')));
 
 const searches: P<Steps> = map(
-  seq(opt(player), word('search', 'searches'), searchWhere, word('for'), found, filterPhrase, namedSelf, tail),
-  ([p, verb, zones, , n, f, same, t]): Steps | null => {
+  seq(opt(player), word('search', 'searches'), searchWhere, word('for'), found, filterPhrase, namedSelf, differentNames, tail),
+  ([p, verb, zones, , n, f, named, differ, t]): Steps | null => {
+    const same = named === 'same' ? named : undefined;
+    // Names differ only among several cards.
+    if (differ !== undefined && n.n === 1 && !n.anyNumber) return null;
     const who = p ?? 'you';
     if (!SEARCHERS.includes(who) || (who === 'you') !== (verb === 'search')) return null;
     // Only your own cards, and only one place for somebody else's search.
@@ -170,6 +175,7 @@ const searches: P<Steps> = map(
     return [{
       op: 'search', who, filter: sortFilter(filter), to: t.to, n: n.n, ...(t.reveal ? { reveal: true as const } : {}), ...(t.tapped ? { tapped: true as const } : {}),
       ...(zones ? { zones } : {}), ...(n.anyNumber ? { anyNumber: true as const } : {}), ...(t.split ? { split: t.split } : {}),
+      ...(named === 'other' ? { notSelfName: true as const } : {}), ...(differ !== undefined ? { differentNames: true as const } : {}),
     }];
   },
 );

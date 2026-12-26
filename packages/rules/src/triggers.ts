@@ -14,6 +14,7 @@
 // zones.moveObjects call) left at the same time and see each other leave.
 import { extraTriggers } from './replace.js';
 import { hasBlessing } from './blessing.js';
+import { castBy } from './castRecord.js';
 import { emblemCandidates } from './emblems.js';
 import { eventPlayerIs } from './enchantPlayer.js';
 import { monarchOf, monarchTriggers } from './monarch.js';
@@ -275,6 +276,11 @@ export function condition(state: GameState, lib: CardLibrary, c: ConditionIR, ct
     case 'kicked': return ctx.source === null ? null : wasKicked(findObject(state, ctx.source));
     // CR 702.138c: the permanent was cast for its escape cost (stack.ts marks it as it enters).
     case 'escaped': return ctx.source === null ? null : (findObject(state, ctx.source)?.designations ?? []).includes('escaped');
+    case 'youCast': {
+      if (ctx.source === null) return null;
+      const by = castBy(state, ctx.source);
+      return by === null ? null : by === ctx.controller;
+    }
     // CR 726.1, 702.131c: designations of the controller.
     case 'designated': return c.as === 'monarch' ? monarchOf(state) === ctx.controller : hasBlessing(state, ctx.controller);
     case 'manual': return null;

@@ -395,6 +395,10 @@ export type StepIR =
       zones?: ('library' | 'hand' | 'graveyard')[];
       /** "any number of cards named ...": as many as fit, whatever n says. */
       anyNumber?: true;
+      /** "cards not named ~": none with the name the source has, or last had (CR 201.2). */
+      notSelfName?: true;
+      /** "that each have different names": no two of the cards found may have the same name (CR 201.2a). */
+      differentNames?: true;
       /** "put one of them into your hand and the other onto the battlefield": n of the cards found go to each of these places, the rest to to. */
       split?: { to: 'hand' | 'battlefield'; n: number; tapped?: true }[] }
   | { op: 'shuffle'; who: PlayerRef }                                                     // CR 701.24
@@ -779,6 +783,8 @@ export type ConditionIR =
   | { c: 'result'; of: ResultOf; filter?: ObjectFilter; n?: [Comparison, number]; paid?: true }
   /** "If an opponent is dealt 6 or more damage this way": one such player was, by the damage instruction before (CR 120.3). */
   | { c: 'dealtThisWay'; who: 'anOpponent' | 'aPlayer' | 'you'; n: [Comparison, number] }
+  /** "When ~ enters, if you cast it" (CR 603.4): said of the permanent itself; its controller cast the spell it was (castRecord.ts). */
+  | { c: 'youCast' }
   /** "unless it escaped" (CR 702.138c): said of the permanent itself; it was cast from a graveyard for its escape cost. */
   | { c: 'escaped' }
   /** "If you spent mana from a Treasure to activate this ability": mana that such a permanent produced paid for it (CR 106.4, 601.2h). of as in Quantity spent. */
