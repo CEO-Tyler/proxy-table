@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { NAME_PATTERN, rulesCards, rulesDeck } from './game/rules/testkit.js';
 import { seeded } from './game/testkit.js';
-import { boot, connect, type TestClient } from './testkit.js';
+import { boot, connect, eventually, type TestClient } from './testkit.js';
 import type { RunningServer } from './server.js';
 
 const fast = () => ({ rateLimit: { perSecond: 10_000, burst: 10_000 }, rng: seeded(11) });
@@ -91,6 +91,40 @@ describe('game results', () => {
 });
 
 describe('a finished game\'s room', () => {
+  it('is kept for a player whose connection dropped before the end, until they have their result', async () => {
+    const server = await boot(fast());
+    const ann = await connect(server);
+    await ann.create('Ann', { mode: 'rules' });
+    const bob = await connect(server);
+    await bob.join(ann.room, 'Bob');
+    const cat = await connect(server);
+    await cat.join(ann.room, 'Cat');
+    for (const [i, c] of [ann, bob, cat].entries()) {
+      c.send({ t: 'rulesCards', cards: rulesCards('S' + i), reset: true });
+      c.send(rulesDeck('S' + i));
+    }
+    await ann.until(() => ann.of('rulesSummary').at(-1)!.seats.filter((s) => s.hasDeck).length === 3, 'every deck');
+    ann.send({ t: 'start' });
+    await cat.until(() => cat.of('rulesView').length > 0, 'the game');
+
+    cat.ws.terminate();
+    await ann.until(() => ann.view.players[2]!.connected === false, 'Cat gone');
+    // The other two leave, which concedes: Cat has won, and nobody is connected.
+    for (const c of [ann, bob]) {
+      c.send({ t: 'leave' });
+      expect((await c.closed()).code).toBe(1000);
+    }
+    expect(server.roomCount()).toBe(1);
+
+    const back = await connect(server);
+    expect(await back.join(ann.room, 'Cat', cat.seatKey, { create: false })).toMatchObject({ t: 'seat', seat: 2 });
+    await back.until(() => results(back).length > 0, 'the missed result');
+    expect(results(back)).toEqual([expect.objectContaining({ won: true, place: 1, players: 3 })]);
+    // Told, there is nothing left to come back for.
+    back.ws.close();
+    await eventually(() => server.roomCount() === 0, 'the room to go');
+  });
+
   it('leaves the list at once and is discarded when the last player leaves, each leaver told the result', async () => {
     const server = await boot(fast());
     const { ann, bob, watcher } = await game(server);

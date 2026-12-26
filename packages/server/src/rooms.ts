@@ -24,6 +24,24 @@ export interface Peer {
   close?(): void;
 }
 
+/** Where a room is in its life. A correction by the players takes an 'over' game back to 'playing'. */
+export type RoomPhase = 'lobby' | 'playing' | 'over';
+
+/**
+ * Where a seat's player is: connected; away (the connection is gone, and they may come back); left
+ * (they pressed Leave in a started game, and taking the seat again undoes it); or a computer player.
+ */
+export type Presence = 'here' | 'away' | 'left' | 'bot';
+
+/**
+ * The counted result of the game as it last ended, and the seats whose player has not been sent
+ * theirs yet. Null while the game has no result, or one that counts for nobody.
+ */
+interface Outcome {
+  result: GameResult & { seconds: number };
+  unpaid: Set<number>;
+}
+
 /** How long a player waits between two rings of the bell. */
 export const DING_COOLDOWN_MS = 5_000;
 
@@ -66,8 +84,8 @@ export class Room {
   onChange: () => void = () => {};
   /** Called when the lobby countdown has freed a seat (the registry sets it). */
   onSeatFreed: () => void = () => {};
-  /** The last finished game, for seats that come back. Seats never move once a game has started. */
-  private result: (GameResult & { seconds: number }) | null = null;
+  /** The finished game, for seats that come back. Seats never move once a game has started. */
+  private outcome: Outcome | null = null;
 
   constructor(
     readonly code: string,
@@ -182,13 +200,30 @@ export class Room {
     return this.game.started;
   }
 
+  get phase(): RoomPhase {
+    return !this.started ? 'lobby' : this.game.over ? 'over' : 'playing';
+  }
+
+  presence(seat: number): Presence {
+    const peer = this.peers.get(seat);
+    if (peer) return peer instanceof BotSeat ? 'bot' : 'here';
+    return this.left.has(seat) ? 'left' : 'away';
+  }
+
   /**
    * Nothing to come back for, once nobody is connected: a lobby with no seat taken, a game every
-   * player left on purpose, or a game that is over.
+   * player left on purpose, or a game that is over and owes no away player their result.
    */
   get finished(): boolean {
-    if (this.game.over) return true;
-    return this.started ? this.left.size === this.seats - this.bots.length : this.seats === 0;
+    const away = Array.from({ length: this.seats }, (_, seat) => seat).filter((seat) => this.presence(seat) === 'away');
+    switch (this.phase) {
+      case 'lobby':
+        return this.seats === 0;
+      case 'playing':
+        return away.length === 0;
+      case 'over':
+        return !away.some((seat) => this.outcome?.unpaid.has(seat));
+    }
   }
 
   /** The seat's player leaves a started game on purpose; taking the seat again undoes it. */
@@ -351,10 +386,13 @@ export class Room {
     this.pov.sync();
     this.syncRulesClock();
     this.onChange();
+    // The players took the ending back: its result is nobody's any more.
+    if (this.phase !== 'over') this.outcome = null;
     const result = this.game.takeResult();
     // A game needs two players to count for anyone, and one with a computer player in it is practice.
     if (result && result.seats.length >= 2 && this.bots.length === 0) {
-      this.result = { ...result, seconds: Math.round((this.now() - (this.startedAt ?? this.now())) / 1000) };
+      const seconds = Math.round((this.now() - (this.startedAt ?? this.now())) / 1000);
+      this.outcome = { result: { ...result, seconds }, unpaid: new Set(result.seats.map((s) => s.seat)) };
       for (const [seat, peer] of this.peers) this.sendResult(seat, peer);
     }
   }
@@ -371,12 +409,15 @@ export class Room {
 
   /** Tells the seat's connection what that seat, and no other, did in the finished game. */
   sendResult(seat: number, peer: Peer): void {
-    const own = this.result?.seats.find((s) => s.seat === seat);
+    if (!this.outcome) return;
+    const { result, unpaid } = this.outcome;
+    const own = result.seats.find((s) => s.seat === seat);
     if (!own) return;
-    const { gameId, seconds } = this.result!;
-    const table: ResultPlayer[] = this.result!.table.map((p, i) => ({ ...p, you: i === seat }));
+    const { gameId, seconds, supersedes } = result;
+    const table: ResultPlayer[] = result.table.map((p, i) => ({ ...p, you: i === seat }));
     const { stats, mvp, won, draw, players, place, deck } = own;
-    peer.send({ t: 'gameResult', gameId, table, seconds, stats, mvp, won, draw, players, place, deck });
+    peer.send({ t: 'gameResult', gameId, ...(supersedes === undefined ? {} : { supersedes }), table, seconds, stats, mvp, won, draw, players, place, deck });
+    unpaid.delete(seat);
   }
 
   /**
@@ -519,7 +560,8 @@ export class RoomRegistry {
 
   /**
    * A connection left. If nobody is connected any more, a finished room (Room.finished) is dropped
-   * now, and any other starts its countdown.
+   * now, and any other starts its countdown: a game that is over waits, like one still being
+   * played, for a player who was away when it ended and has not had their result.
    */
   release(room: Room): void {
     if (this.disposed || room.connected > 0) return;

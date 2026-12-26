@@ -295,6 +295,11 @@ export interface GameResultMsg {
   /** How long the game lasted, in seconds. */
   seconds: number;
   gameId: string;
+  /**
+   * The gameId of a result sent before that this one replaces: the players took that ending back
+   * (undo, a fix) and the game has ended again. It is paid as a game of its own.
+   */
+  supersedes?: string;
   stats: MatchStats;
   /** The standout card of this seat's own; null when none did anything. */
   mvp?: Mvp | null;

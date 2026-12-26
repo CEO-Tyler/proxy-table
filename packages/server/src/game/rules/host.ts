@@ -54,13 +54,19 @@ interface Running {
   state: EngineState;
   /** The state before the last action, for its seat to undo (one step, as the manual table). */
   undo: { seat: Seat; state: EngineState; counts: Count[] } | null;
+  /** The id the game's result goes out under. A result that replaces one already handed out gets a new one. */
   id: string;
   /** What each seat has done, to tell its player at the end. */
   counts: Count[];
   /** The counts as they were when the cast now being paid for began, for a cancel to put back. */
   beforeCast?: Count[];
-  /** 'no' until the game ends; then the result waits to be taken. */
-  result: 'no' | 'waiting' | 'taken';
+  /**
+   * The verdict the room was last handed (takeResult), as text; null while the game has none, which
+   * it has again when the players take an ending back (undo, a fix).
+   */
+  verdict: string | null;
+  /** The id of the last result handed out, for the one that replaces it to name; null when none was. */
+  handedOut: string | null;
 }
 
 type ViewMsg = Extract<RulesServerMsg<SeatView>, { t: 'rulesView' }>;
@@ -230,7 +236,7 @@ export class RulesRoom implements RulesHost {
     g.table.started = true;
     g.table.turn = null;
     g.undoSlot = null;
-    this.game = { lib, state, undo: null, id: globalThis.crypto.randomUUID(), counts: g.seats.map(newCount), result: 'no' };
+    this.game = { lib, state, undo: null, id: globalThis.crypto.randomUUID(), counts: g.seats.map(newCount), verdict: null, handedOut: null };
     this.automaticInARow = 0;
     log(g, 'The game starts with the rules engine. ' + name(g, viewFor(state, lib, null).turn.active) + ' goes first.');
     // The setup's shuffles and opening draws, once, to every seat as the first events (a reconnect does not get them again).
@@ -356,7 +362,6 @@ export class RulesRoom implements RulesHost {
         countView(count, this.viewMsg(seat).view, seat);
       }
     });
-    if (game.result === 'no' && viewFor(game.state, game.lib, null).result) game.result = 'waiting';
     const events = eventsFor(game.state, game.lib, null, all);
     if (events.length > 0 || lines.length > 0) this.spectatorOut.push({ t: 'rulesEvents', events, lines });
   }
@@ -464,12 +469,21 @@ export class RulesRoom implements RulesHost {
 
   takeResult(): GameResult | null {
     const game = this.game;
-    if (!game || game.result !== 'waiting') return null;
-    game.result = 'taken';
-    const view = viewFor(game.state, game.lib, null);
-    const over = view.result!;
+    if (!game) return null;
+    // Read off the table as it is, so an ending that was taken back and a game that then ends again
+    // (or ends another way) is a new result, not one already handed out.
+    const view = this.viewMsg(null).view;
+    const over = view.result;
+    const verdict = over ? JSON.stringify(over) : null;
+    if (verdict === game.verdict) return null;
+    game.verdict = verdict;
+    if (!over) return null;
+    const supersedes = game.handedOut;
+    if (supersedes !== null) game.id = globalThis.crypto.randomUUID();
+    game.handedOut = game.id;
     return {
       gameId: game.id,
+      ...(supersedes === null ? {} : { supersedes }),
       table: this.g.seats.map((info, seat) => ({
         name: info.name,
         deck: player(this.g, seat).deck?.commanders.map((c) => c.name).join(' & ') ?? '',

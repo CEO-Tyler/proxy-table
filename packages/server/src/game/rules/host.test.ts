@@ -3,7 +3,7 @@
 // reaches a log. The socket-level behaviour is in server.rules.test.ts.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RULES_LIMITS } from '@proxytable/shared';
-import { act, drop, sit } from '../../testkit.js';
+import { act, drop, peer, sit } from '../../testkit.js';
 import { newGame } from '../testkit.js';
 import { rulesCard } from './cards.js';
 import { lastView, rulesCards, rulesDeck, rulesGame, rulesRegistry, type RulesMsg } from './testkit.js';
@@ -278,6 +278,69 @@ describe('a finished rules game in its room', () => {
     drop(room, ann);
     reg.release(room);
     expect(reg.size).toBe(0);
+  });
+
+  it('is kept for a player who was away at the end, for as long as any game, and no longer', () => {
+    const { reg, clock, room, ann, bob } = started();
+    drop(room, bob);
+    reg.release(room);
+    // Ann leaves, which concedes: Bob has won and does not know it.
+    room.game.leaveForGood(0);
+    room.broadcast();
+    room.markLeft(0);
+    drop(room, ann);
+    reg.release(room);
+    expect(room.game.over).toBe(true);
+    expect(reg.get('OVER')).toBe(room);
+    clock.advance(30 * 60_000 - 1);
+    expect(reg.get('OVER')).toBe(room);
+    clock.advance(1);
+    expect(reg.size).toBe(0);
+    expect(clock.pending).toBe(0);
+  });
+
+  it('goes once the player who was away at the end has been told and is gone again', () => {
+    const { reg, room, ann, bob } = started();
+    drop(room, bob);
+    reg.release(room);
+    room.game.leaveForGood(0);
+    room.broadcast();
+    room.markLeft(0);
+    drop(room, ann);
+    reg.release(room);
+    const back = sit(room, 'Bob', bob.seatKey);
+    reg.activate(room);
+    room.sendResult(1, back);
+    expect(back.of('gameResult' as never)).toEqual([expect.objectContaining({ won: true })]);
+    drop(room, back);
+    reg.release(room);
+    expect(reg.size).toBe(0);
+  });
+
+  it('counts the game again when its ending is undone and it ends another way', () => {
+    const { room, ann, bob, end } = started();
+    const results = (p: typeof ann) => p.of('gameResult' as never) as unknown as { gameId: string; won: boolean; supersedes?: string }[];
+    end();
+    expect([results(ann), results(bob)].map((r) => r.map((x) => x.won))).toEqual([[true], [false]]);
+    const first = results(ann)[0]!.gameId;
+    act(room, ann, { t: 'undo' });
+    // Nobody is told the result that was taken back, not even on coming back.
+    const late = peer();
+    room.attach(0, late);
+    room.sendResult(0, late);
+    expect(late.of('gameResult' as never)).toEqual([]);
+    room.attach(0, ann);
+    // The game goes on, and this time Bob wins it.
+    act(room, bob, { t: 'rules', action: { t: 'fix', op: { op: 'endGame', winners: [1] } }, v: lastView(bob.got)!.v } as never);
+    expect([results(ann), results(bob)].map((r) => r.map((x) => x.won))).toEqual([[true, false], [false, true]]);
+    // A new game as far as anyone's profile goes, which names the one it replaces.
+    for (const p of [ann, bob]) expect(results(p)[1]).toMatchObject({ gameId: expect.not.stringMatching(first), supersedes: first });
+    expect(results(ann)[0]).not.toHaveProperty('supersedes');
+    // Whoever comes back now is told the real ending.
+    const back = peer();
+    room.attach(1, back);
+    room.sendResult(1, back);
+    expect(back.of('gameResult' as never)).toEqual([expect.objectContaining({ won: true, supersedes: first })]);
   });
 
   it('tells each player the whole table and how long the game took', () => {
