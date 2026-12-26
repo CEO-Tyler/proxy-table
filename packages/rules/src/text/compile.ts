@@ -388,7 +388,7 @@ function numberEffect(effect: EffectIR): EffectIR {
       case 'chooses': case 'loseGame': case 'winGame': case 'playerRule': case 'look': case 'revealUntil': case 'skip': case 'becomeMonarch': return who(s);
       case 'extraTurn': return drop({ ...who(s), atEndStep: later(s.atEndStep) });
       case 'extraPhase': return s.untap ? { ...s, untap: ref(s.untap) } : s;
-      case 'removeFromCombat': case 'suspend': return { ...s, what: ref(s.what) };
+      case 'removeFromCombat': case 'suspend': case 'shuffleInto': return { ...s, what: ref(s.what) };
       case 'flip': return drop({ ...s, win: opt(s.win), lose: opt(s.lose) });
       case 'modal': return { ...s, modes: s.modes.map(steps) };
       case 'delayed': return { ...s, body: later(s.body) as EffectIR };

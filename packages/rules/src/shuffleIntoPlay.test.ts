@@ -90,3 +90,17 @@ describe('"the owner of target permanent shuffles it into their library, then re
     });
   });
 });
+
+describe('"tap target creature, then the owner of target artifact shuffles it into their library": two targets (CR 115.1, 601.2c)', () => {
+  it('a creature and an artifact are chosen: the one is tapped, the other shuffled into its owner\'s library', () => {
+    const rod = written('Test Rod', 'Artifact', '{2}', '{T}: Tap target creature, then the owner of target artifact shuffles it into their library.');
+    expect(rod.extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const t = playTable({ battlefield: [[rod], [bear(), written('Their Trinket', 'Artifact', '{1}', '')]], libraries: [spells('My'), spells('Their')] });
+    const events = t.activate(0, 'Test Rod', 0, aimAt(['Test Bear'], ['Their Trinket']));
+    const asked = t.asked.find((p) => p.body.k === 'targets');
+    expect(asked?.body.k === 'targets' ? asked.body.reqs.length : 0).toBe(2);
+    expect(t.sc.find('Test Bear')).toMatchObject({ zone: 'battlefield', status: { tapped: true } });
+    expect(t.sc.find('Their Trinket').zone).toBe('library');
+    expect(shuffles(events)).toStrictEqual([1]);
+  });
+});
