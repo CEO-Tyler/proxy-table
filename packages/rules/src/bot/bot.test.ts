@@ -189,6 +189,11 @@ describe('its remarks', () => {
     expect(notDoneRemark(null, 'Dance.')).toContain('an effect');
     // "$&" in a name or a text is only that, and a long text still fits a chat message (500).
     expect(notDoneRemark('$&', "$' $1")).toContain('$&: "$\' $1"');
+    // A name that is itself a slot of the line stays a name, and the line still fits a chat message.
+    const slot = notDoneRemark('{text}', 'x'.repeat(300));
+    expect(slot).toContain('{text}');
+    expect(slot.length).toBeLessThanOrEqual(500);
+    expect(notDoneRemark('{card}', 'Dance.')).toContain('{card}');
     expect(notDoneRemark('Oak Bear', 'word '.repeat(200)).length).toBeLessThan(500);
     // A long card name comes out of what is quoted, not on top of it.
     const long = notDoneRemark('Long Name '.repeat(10), 'word '.repeat(200));

@@ -5,6 +5,7 @@ import { isAutomatic } from '../effects/automatic.js';
 import type { AbilityIR, StepIR } from '../ir.js';
 import { compileText } from './compile.js';
 import { explainAbility } from './explain.js';
+import { settleThat } from './settleThat.js';
 
 const one = (text: string, isSpell = false): AbilityIR => {
   const got = compileText(text, { isSpell });
@@ -60,6 +61,16 @@ describe('"that <noun>" after an instruction about something the noun does not f
     // What it is no longer cannot be told from the words: the earlier creature is not taken for it.
     const b = one('Target creature gets +1/+1 until end of turn. Target artifact creature becomes a 0/1 Wall until end of turn. Destroy that artifact.', true);
     expect(JSON.stringify(steps(b)[2] ?? null)).not.toContain('"i":0');
+  });
+
+  it('after a card type is taken from a thing, "that <noun>" about it is not decided: the line goes to the players', () => {
+    // No wording read today takes a card type away, so the instruction is built here.
+    const made = steps(one('Target artifact creature becomes a 0/1 Wall until end of turn.', true))[0] as Extract<StepIR, { op: 'become' }>;
+    const loses = { ...made, mods: [...made.mods, { ...made.mods[0]!, modify: { k: 'removeTypes', supertypes: [], types: ['creature'], subtypes: [] } }] };
+    const body = (noun: string, first: unknown) => ({ kind: 'spell', effect: { steps: [first, { op: 'destroy', what: { t: 'it', noun } }] } }) as never;
+    expect(settleThat(body('creature', loses)).unclear).toContain('creature');
+    expect(settleThat(body('artifact', loses)).unclear).not.toBeNull();
+    expect(settleThat(body('artifact', made)).unclear).toBeNull();
   });
 
   it('"that creature deals damage ... instead" is the creature, not the card (grammar/instead.ts)', () => {

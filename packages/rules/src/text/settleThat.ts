@@ -13,7 +13,7 @@ type Body = Omit<AbilityIR, 'conf' | 'span' | 'why'>;
 type Rec = Record<string, unknown>;
 
 /** A thing the ability spoke of. ref: how to name it again (null: it cannot be named, like "each creature" or a token just made). */
-interface Ante { ref: Ref | null; kinds: Kinds; self?: true; unknown?: true }
+interface Ante { ref: Ref | null; kinds: Kinds; self?: true; unknown?: true; lost?: true }
 interface State { cur: Ante | null; seen: Ante[] }
 
 const UNKNOWN: Ante = { ref: null, kinds: null, unknown: true };
@@ -42,7 +42,10 @@ function become(kinds: Kinds, s: Extract<StepIR, { op: 'become' }>): Kinds {
 /** The object an instruction acts on, as the engine will remember it. */
 function touched(s: StepIR): Ante | 'same' {
   const t = touchedAs(s);
-  return s.op === 'become' && t !== 'same' && !t.unknown && !t.self ? { ...t, kinds: become(t.kinds, s) } : t;
+  if (s.op !== 'become' || t === 'same' || t.unknown || t.self) return t;
+  const kinds = become(t.kinds, s);
+  // Types were taken from it: what it may still be called is not in the words.
+  return kinds === null && t.kinds !== null ? { ...t, kinds, lost: true } : { ...t, kinds };
 }
 
 function touchedAs(s: StepIR): Ante | 'same' {
@@ -73,6 +76,10 @@ export function settleThat(body: Body): Settled {
 
   const resolve = (noun: ThatNoun, st: State, later: boolean): Ref => {
     const plain: Ref = { t: 'it' };
+    if (st.cur?.lost) {
+      unclear ??= 'whether it is still a ' + noun + ' after the types it lost';
+      return plain;
+    }
     if (st.cur === null || (!st.cur.self && fits(noun, st.cur.kinds) !== 'no')) return plain;
     const named = st.seen.filter((a) => a !== st.cur && a.ref !== null && !a.self && !(later && a.ref.t === 'target'));
     const distinct = (list: Ante[]): Ante[] => list.filter((a, i) => list.findIndex((x) => JSON.stringify(x.ref) === JSON.stringify(a.ref)) === i);
