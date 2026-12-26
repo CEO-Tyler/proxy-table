@@ -69,6 +69,8 @@ const draw: P<Steps> = alt(
     return q === null ? null : one({ op: 'draw', who: subjectOr(p), n: q });
   }),
   map(seq(opt(who), word('draw', 'draws'), cards, equalTo), ([p, , , q]) => one({ op: 'draw', who: subjectOr(p), n: q })),
+  // "draw that many cards": the number the trigger, or the instruction before, carried.
+  map(seq(opt(who), word('draw', 'draws'), thatMany, cards), ([p, , n]) => one({ op: 'draw', who: subjectOr(p), n })),
 );
 
 const simplePlayerCards = (verb: string[], op: 'discard' | 'mill'): P<Steps> => alt(

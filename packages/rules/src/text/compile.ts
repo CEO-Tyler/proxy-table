@@ -36,6 +36,7 @@ import { RULES_WORDS } from './grammar/vocab.js';
 import { conditionText, effectText } from './explain.js';
 import { numberOthers, settleMore } from './settleMore.js';
 import { linkFace, linkWords } from './links.js';
+import { settleAmount } from './settleAmount.js';
 import { settleChance } from './settleChance.js';
 import { settleTurns } from './settleTurns.js';
 import type { KeywordRead } from './grammar/keyword.js';
@@ -594,7 +595,7 @@ function finish(unsettled: AbilityBody, span: Span, extraWhy?: string, loose = f
   // "Enchanted player", "the monarch" and state triggers only where the engine carries them out (settleDesignations.ts).
   const more = settleDesignations(settleMore(settleThatPlayer(unsettled), span.text));
   // Dice, random picks, chosen values and divided amounts, checked as a whole (settleChance.ts).
-  const chance = more === null ? null : settleChance(more);
+  const chance = more === null ? null : settleAmount(more) === null ? null : settleChance(more);
   // "Spent to cast it" only where "it" is surely the ability's own source (grammar/spent.ts).
   // And "it becomes" right after the ability spoke of its own source is that source (grammar/become.ts).
   // An extra turn or phase in a sentence of its own after "If you do, ..." (settleTurns.ts).
