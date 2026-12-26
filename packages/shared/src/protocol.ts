@@ -300,6 +300,12 @@ export interface GameResultMsg {
    * (undo, a fix) and the game has ended again. It is paid as a game of its own.
    */
   supersedes?: string;
+  /**
+   * Every earlier result of this game, oldest first, ending with `supersedes`: a player who was
+   * away while the ending was taken back more than once was paid for an older one. Not sent by
+   * older servers.
+   */
+  replaces?: string[];
   stats: MatchStats;
   /** The standout card of this seat's own; null when none did anything. */
   mvp?: Mvp | null;

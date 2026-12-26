@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ITEM_ENTRIES } from './catalog.js';
+import { BOARD_SIZE, deal, type Challenge } from './challenges.js';
 import { PROFILE_VERSION, freshProfile, normalizeProfile, setSlot, toggleItem, wear, type Profile } from './profile.js';
 
 const of = (category: string): string[] => ITEM_ENTRIES.filter((i) => i.category === category).map((i) => i.id);
@@ -57,6 +58,23 @@ describe('a saved profile with things this version does not know', () => {
       kept: { chests: ['chest-usa'], copies: { [border]: 1 }, worn: { Ann: { border } }, equipped: { emote: ['', emoteB], theme: [theme] } },
     });
     expect(p).toEqual(known);
+  });
+
+  it('holds on to a challenge that has become known while the board is full, until there is room for it', () => {
+    let n = 0;
+    const random = () => ((n += 0.37) % 1);
+    const dealt: Challenge[] = [];
+    for (let slot = 0; slot <= BOARD_SIZE; slot++) dealt.push(deal(slot, dealt, null, random, 3));
+    const board = dealt.slice(0, BOARD_SIZE);
+    // Set aside by a version that did not know it, with progress made; the board was filled meanwhile.
+    const waiting = { ...dealt[BOARD_SIZE]!, progress: 2 };
+    const full = reload(reload(normalizeProfile({ level: 3, board, kept: { board: [waiting, { key: 'k', template: 'later', progress: 4 }] } })));
+    expect(full.board).toEqual(board);
+    expect(full.kept).toEqual({ board: [{ key: 'k', template: 'later', progress: 4 }, waiting] });
+    // A place has come free.
+    const roomy = reload(normalizeProfile({ ...JSON.parse(JSON.stringify(full)), board: board.slice(1) }));
+    expect(roomy.board).toEqual([...board.slice(1), waiting]);
+    expect(roomy.kept).toEqual({ board: [{ key: 'k', template: 'later', progress: 4 }] });
   });
 
   it('gives way to what the player has put there since', () => {

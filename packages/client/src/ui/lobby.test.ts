@@ -473,7 +473,7 @@ describe('the deck the challenges are dealt from', () => {
   it('is the one a finished game was played with, not every deck tried on in the waiting room', async () => {
     const told: string[] = [];
     const decks = { ...index, listDecks: async () => [{ file: 'A.cod', name: 'A' }, { file: 'B.cod', name: 'B' }], loadDeck: async (file: string) => ({ ...SOLDIERS, name: file.slice(0, 1) }) } as unknown as CardIndex;
-    const progression = { storeLocked: () => false, card: () => asElement(new FakeElement('section')), deck: (d: { name: string }) => void told.push(`deck ${d.name}`), paid: () => void told.push('paid'), onChange: () => {} };
+    const progression = { storeLocked: () => false, card: () => asElement(new FakeElement('section')), deck: (d: { name: string }) => void told.push(`deck ${d.name}`), paid: (r: { deck: { name: string } | null }) => void told.push(`paid with ${r.deck?.name}`), onChange: () => {} };
     FakeWebSocket.all = [];
     root = new FakeElement('div');
     enterLobby({ root: asElement(root), index: decks, overrides: new Overrides(null), progression });
@@ -484,18 +484,20 @@ describe('the deck the challenges are dealt from', () => {
     }
     expect(told).toEqual([]);
     ws.receive({ t: 'gameResult', gameId: 'g1', deck: null } as unknown as ServerMsg);
-    expect(told).toEqual(['deck B', 'paid']);
+    // Told with the payment, which alone decides whether the game counts: a result that turns out
+    // to be paid already must not change the deck, and with it the challenges.
+    expect(told).toEqual(['paid with B']);
   });
 
   it("is the server's reading of it when the deck file could not be read again after a reload", async () => {
     const told: string[] = [];
-    const progression = { storeLocked: () => false, card: () => asElement(new FakeElement('section')), deck: (d: { name: string }) => void told.push(`deck ${d.name}`), paid: () => void told.push('paid'), onChange: () => {} };
+    const progression = { storeLocked: () => false, card: () => asElement(new FakeElement('section')), deck: (d: { name: string }) => void told.push(`deck ${d.name}`), paid: (r: { deck: { name: string } | null }) => void told.push(`paid with ${r.deck?.name}`), onChange: () => {} };
     FakeWebSocket.all = [];
     root = new FakeElement('div');
     enterLobby({ root: asElement(root), index, overrides: new Overrides(null), progression });
     const ws = await seated();
     ws.receive({ t: 'gameResult', gameId: 'g1', deck: { name: 'Invented', cards: [], colors: [], types: {} } } as unknown as ServerMsg);
-    expect(told).toEqual(['deck Invented', 'paid']);
+    expect(told).toEqual(['paid with Invented']);
   });
 });
 

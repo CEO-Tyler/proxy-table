@@ -17,7 +17,8 @@ import { RulesClock } from './rulesClock.js';
 import { closeGap } from './seatShift.js';
 
 export interface Peer {
-  send(msg: AnyServerMsg): void;
+  /** False: it could not be sent (the connection is closing or too far behind). */
+  send(msg: AnyServerMsg): boolean | void;
   /** A newer connection took this one's seat: tell it, forget the seat, and close it. */
   evict(): void;
   /** The room it watches is closing (spectators only): close the connection. */
@@ -418,11 +419,12 @@ export class Room {
     const { result, unpaid } = this.outcome;
     const own = result.seats.find((s) => s.seat === seat);
     if (!own) return;
-    const { gameId, seconds, supersedes } = result;
+    const { gameId, seconds, supersedes, replaces } = result;
     const table: ResultPlayer[] = result.table.map((p, i) => ({ ...p, you: i === seat }));
     const { stats, mvp, won, draw, players, place, deck } = own;
-    peer.send({ t: 'gameResult', gameId, ...(supersedes === undefined ? {} : { supersedes }), table, seconds, stats, mvp, won, draw, players, place, deck });
-    unpaid.delete(seat);
+    const sent = peer.send({ t: 'gameResult', gameId, ...(supersedes === undefined ? {} : { supersedes }), ...(replaces === undefined ? {} : { replaces }), table, seconds, stats, mvp, won, draw, players, place, deck });
+    // Still owed when it did not go out: the room is kept for them, and they are told on coming back.
+    if (sent !== false) unpaid.delete(seat);
   }
 
   /**

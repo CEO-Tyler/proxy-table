@@ -186,6 +186,7 @@ export function normalizeProfile(raw: unknown): Profile {
     equipped[category] = strings(worn).map((id) => (holes && isUnknownItem(owned, id) ? '' : id)).filter((id) => (holes && id === '') || (itemEntry(id)?.category === category && owned.includes(id))).slice(-SLOTS[category]);
   }
   const refresh = record(r.refresh);
+  const challenges = Array.isArray(r.board) ? r.board.flatMap(challengeOf) : [];
   const out: Profile = {
     version: Math.max(PROFILE_VERSION, count(r.version)),
     level: count(r.level),
@@ -194,7 +195,7 @@ export function normalizeProfile(raw: unknown): Profile {
     games: count(r.games),
     chests: chestIds(r.chests),
     drafts: (Array.isArray(r.drafts) ? r.drafts.map(chestIds) : []).filter((d) => d.length > 0),
-    board: (Array.isArray(r.board) ? r.board.flatMap(challengeOf) : []).slice(0, BOARD_SIZE),
+    board: challenges.slice(0, BOARD_SIZE),
     refresh: { left: refresh.left === undefined ? REFRESHES : Math.min(REFRESHES, count(refresh.left)), since: typeof refresh.since === 'number' ? refresh.since : null },
     deck: deckOf(r.deck),
     rolls: count(r.rolls),
@@ -218,7 +219,8 @@ export function normalizeProfile(raw: unknown): Profile {
     }
   }
   capBoard(out);
-  const kept = setAside(r, owned, out);
+  // A challenge the board has no place for (one that was kept aside, and is known again) waits there.
+  const kept = setAside(r, owned, out, challenges.slice(BOARD_SIZE));
   if (kept) out.kept = kept;
   return out;
 }

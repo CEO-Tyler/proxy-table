@@ -27,6 +27,8 @@ export interface GameResult {
   gameId: string;
   /** The gameId of the result this one replaces: the players took that ending back, and the game has ended again. */
   supersedes?: string;
+  /** Every result this one replaces, oldest first (the last is `supersedes`), when the ending was taken back more than once. */
+  replaces?: string[];
   /** Everyone at the table in seat order, public things only; the room marks each reader's own row. */
   table: Omit<ResultPlayer, 'you'>[];
   seats: { seat: number; stats: MatchStats; mvp: Mvp | null; won: boolean; draw: boolean; players: number; place: number; deck: DeckProfile | null }[];

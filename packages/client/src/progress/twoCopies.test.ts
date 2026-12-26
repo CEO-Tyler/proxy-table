@@ -57,6 +57,52 @@ describe('two open copies of the app', () => {
     expect(onDisk().owned).not.toContain(two);
   });
 
+  it('tell the player what became of a change once the other copy\'s work is counted', async () => {
+    const [a, b] = [await open(), await open()];
+    const [one, two] = ITEMS.filter((i) => i.category === 'border' && i.rarity === 'common').map((i) => i.id) as [string, string];
+    expect(await b.act({ k: 'buy', item: one })).toMatchObject({ ok: true, bought: 'bought' });
+    await b.saved();
+    // Not the purchase this copy first made on the profile it had: that one did not stand.
+    expect(await a.act({ k: 'buy', item: two })).toMatchObject({ ok: false, bought: 'short' });
+    expect(a.profile().owned).not.toContain(two);
+  });
+
+  it('tell the player what a game paid on top of the other copy\'s, and nothing for one it has paid', async () => {
+    const [a, b] = [await open(), await open()];
+    b.payGame(result('b'));
+    await b.saved();
+    const receipt = (await a.payGameSaved(result('a')))!;
+    expect(receipt).toMatchObject({ streak: 2, multiplier: 2 });
+    expect(onDisk()).toMatchObject({ streak: 2, games: 2 });
+    expect(onDisk().matches.at(-1)).toMatchObject({ id: 'a', xp: receipt.totalXp, rolls: receipt.rolls });
+    expect(await b.payGameSaved(result('a'))).toBeNull();
+    expect(onDisk().games).toBe(2);
+  });
+
+  it('never take a draft the player did not choose from', async () => {
+    const [first, second] = [['chest-magic', 'chest-scrolls', 'chest-hoops'], ['chest-magic', 'chest-scrolls', 'chest-usa']];
+    file.text = JSON.stringify({ ...freshProfile(), drafts: [first, second] });
+    const [a, b] = [await open(), await open()];
+    expect(await b.act({ k: 'pickDraft', index: 0, chest: 'chest-hoops' })).toMatchObject({ ok: true });
+    await b.saved();
+    // This copy still shows the first offer, which the other has used up.
+    expect(await a.act({ k: 'pickDraft', index: 0, chest: 'chest-magic' })).toMatchObject({ ok: false });
+    await a.saved();
+    expect(onDisk()).toMatchObject({ drafts: [second], chests: ['chest-hoops'] });
+    expect(a.profile()).toEqual(onDisk());
+  });
+
+  it('take the draft chosen from, wherever the other copy\'s work has left it', async () => {
+    const [first, second] = [['chest-magic', 'chest-scrolls', 'chest-hoops'], ['chest-magic', 'chest-scrolls', 'chest-usa']];
+    file.text = JSON.stringify({ ...freshProfile(), drafts: [first, second] });
+    const [a, b] = [await open(), await open()];
+    await b.act({ k: 'pickDraft', index: 0, chest: 'chest-hoops' });
+    await b.saved();
+    expect(await a.act({ k: 'pickDraft', index: 1, chest: 'chest-usa' })).toMatchObject({ ok: true });
+    await a.saved();
+    expect(onDisk()).toMatchObject({ drafts: [], chests: ['chest-hoops', 'chest-usa'] });
+  });
+
   it('agree when both put the same thing on', async () => {
     const [a, b] = [await open(), await open()];
     await b.act({ k: 'equip', item: theme });

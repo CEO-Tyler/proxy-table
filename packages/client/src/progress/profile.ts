@@ -3,7 +3,7 @@
 // testing screen and in demos, the screens show a separate test profile that is free to change.
 import {
   HISTORY_KEPT, PAID_GAMES_KEPT, applyAction, finishGame, freshProfile, normalizeMatches, normalizeProfile, setDeck,
-  type ActionResult, type DeckProfile, type Profile, type ProfileAction, type Receipt, type ServerMsg,
+  type ActionResult, type Profile, type ProfileAction, type Receipt, type ServerMsg,
 } from '@proxytable/shared';
 import { getPref, onPref, setPref } from '../prefs.js';
 
@@ -172,6 +172,17 @@ function change<T>(edit: (p: Profile) => T): T {
   return out;
 }
 
+/**
+ * A change whose outcome the caller goes on to show. It is made at once, and this resolves when it
+ * has been saved (or could not be), to what it came to on the profile that was saved: what another
+ * open copy saved first can make that different from what it came to here.
+ */
+function settled<T>(edit: (p: Profile) => T): Promise<T> {
+  let last!: T;
+  change((p) => (last = edit(p)));
+  return mine ? writing.then(() => last) : Promise.resolve(last);
+}
+
 /** Testing screen and demos only: changes the test profile, never the player's own. */
 export function changeLocal<T>(edit: (p: Profile) => T): T {
   const p = testProfile();
@@ -189,7 +200,15 @@ export const act = (action: ProfileAction): Promise<ActionResult> => {
   const now = Date.now();
   const draws: number[] = [];
   let on: boolean | null = null;
-  return Promise.resolve(change((p) => {
+  let offer: string | null = null;
+  return settled((p) => {
+    if (action.k === 'pickDraft') {
+      // From the offer the player chose from, wherever it is by now; not from another that has
+      // moved up to its place since the other copy took it.
+      offer ??= JSON.stringify(p.drafts[action.index] ?? null);
+      const index = p.drafts.findIndex((draft) => JSON.stringify(draft) === offer);
+      return applyAction(p, { ...action, index }, now, Math.random);
+    }
     if (action.k === 'equip') {
       const is = Object.values(p.equipped).some((ids) => ids.includes(action.item));
       if (on === is) return { ok: true };
@@ -197,10 +216,8 @@ export const act = (action: ProfileAction): Promise<ActionResult> => {
     }
     let at = 0;
     return applyAction(p, action, now, () => (draws[at++] ??= Math.random()));
-  }));
+  });
 };
-/** The challenge board is dealt from the deck in use. */
-export const useDeck = (deck: DeckProfile): void => change((p) => setDeck(p, deck));
 
 /**
  * The last game paid, with the profile as it was just before and just after: enough to take the
@@ -221,32 +238,45 @@ const told = (result: GameResultMsg) => ({
 /**
  * Pays a finished game into the profile. Null when it has been paid already.
  *
- * A result that replaces one paid before (`supersedes`: the players took that ending back and the
- * game ended again) is never paid on top of it. If the old game was the last thing to happen to the
+ * A result that replaces one paid before (`supersedes`, `replaces`: the players took that ending
+ * back and the game ended again) is never paid on top of it. If the old game was the last thing to happen to the
  * profile, its payment is taken back whole and the new result is paid in its place. Otherwise what
  * it gave (XP, levels and their chests, Pizza Rolls, challenge progress) can no longer be told apart
  * from what came after, so it stands: the history entry is put right, a streak ends if the game was
  * in fact not won, and nothing more is paid.
  */
-export function payGame(result: GameResultMsg): Receipt | null {
-  return change((p) => {
+export const payGame = (result: GameResultMsg): Receipt | null => change(pay(result));
+/** The same, resolving once it is saved to what was paid in the end: null too when another open copy turns out to have paid it. */
+export const payGameSaved = (result: GameResultMsg): Promise<Receipt | null> => settled(pay(result));
+
+function pay(result: GameResultMsg): (p: Profile) => Receipt | null {
+  return (p) => {
     if (p.paidGames.includes(result.gameId)) return null;
-    const old = result.supersedes;
-    if (old !== undefined && p.paidGames.includes(old)) {
+    // The newest of the earlier endings that was paid here: away for more than one correction, that
+    // is not the one just before (`supersedes`, all an older server names).
+    const earlier = [...(result.replaces ?? []), ...(result.supersedes === undefined ? [] : [result.supersedes])];
+    const old = earlier.reverse().find((id) => p.paidGames.includes(id));
+    if (old !== undefined) {
       if (lastPaid?.gameId === old && JSON.stringify(p) === lastPaid.after) {
         Object.assign(p, structuredClone(lastPaid.before));
         // Still remembered as paid, should the old result ever arrive again.
         p.paidGames = [...p.paidGames, old];
       } else {
         p.paidGames = [...p.paidGames, result.gameId].slice(-PAID_GAMES_KEPT);
-        p.matches = normalizeMatches(p.matches.map((m) => (m.id === old ? { ...m, ...told(result), id: result.gameId, ...(result.mvp ? { mvp: result.mvp } : {}) } : m)));
+        // The old entry's standout card goes with the old ending, also when the real one has none.
+        p.matches = normalizeMatches(p.matches.map((m) => {
+          if (m.id !== old) return m;
+          const { mvp: _gone, ...rest } = m;
+          return { ...rest, ...told(result), id: result.gameId, ...(result.mvp ? { mvp: result.mvp } : {}) };
+        }));
         if (!result.won || result.draw) p.streak = 0;
         return null;
       }
     }
     const before = structuredClone(p);
-    // The app's own reading of the deck, with its name, is better than the server's.
-    if (result.deck && !p.deck) setDeck(p, result.deck);
+    // The deck it was played with (the lobby puts the app's own reading of it, with its name, in
+    // the server's place), taken up only here: never for a game that is not paid.
+    if (result.deck) setDeck(p, result.deck);
     const receipt = finishGame(p, result.stats, result);
     p.paidGames = [...p.paidGames, result.gameId].slice(-PAID_GAMES_KEPT);
     p.matches = [...p.matches, ...normalizeMatches([{
@@ -261,7 +291,7 @@ export function payGame(result: GameResultMsg): Receipt | null {
     }])].slice(-HISTORY_KEPT);
     lastPaid = { gameId: result.gameId, before, after: JSON.stringify(p) };
     return receipt;
-  });
+  };
 }
 
 /** Puts a restored backup in place of the profile. */

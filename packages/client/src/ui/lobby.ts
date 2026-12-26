@@ -7,7 +7,7 @@ import { connect } from '../net/connection.js';
 import { firstAnswering } from '../net/findHost.js';
 import { isDesktopApp, serverChoice, socketUrl } from '../net/serverAddress.js';
 import { createRoomClient, type RoomClient } from '../net/roomClient.js';
-import { profileOf, type DeckProfile } from '@proxytable/shared';
+import { profileOf } from '@proxytable/shared';
 import type { GameResultMsg } from '../progress/profile.js';
 import { openRoomFeed, type RoomFeed } from '../net/roomFeed.js';
 import type { OverrideFile } from '@proxytable/rules';
@@ -50,7 +50,7 @@ export interface LobbyServices {
   /** Reads the card folder again; the home screen shows "Re-scan cards" only when this is given. */
   rescan?: Rescan;
   /** Progression, when the app has it: the store's lock, the XP card, the deck in use and where a finished game is paid. */
-  progression?: { storeLocked(): boolean; card(): HTMLElement; deck(deck: DeckProfile): void; paid(result: GameResultMsg, done: () => void, index: CardIndex): void; onChange(fn: () => void): void };
+  progression?: { storeLocked(): boolean; card(): HTMLElement; paid(result: GameResultMsg, done: () => void, index: CardIndex): void; onChange(fn: () => void): void };
   /** Whether this is the desktop app, which must ask where the game server is. Default: found out from the page. */
   desktop?: boolean;
   /** The desktop app: the group's game servers, in the order to try them (each as an address a player could type). */
@@ -75,16 +75,17 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
   /** The cards in use; a re-scan replaces them. Only from the home screen, so never under a room. */
   let index = loaded;
   /**
-   * The challenge board is dealt from the deck a finished game was played with, told just before the
-   * game is paid. Not from every deck tried on in the waiting room: that dealt away part-done challenges.
+   * The challenge board is dealt from the deck a finished game was played with, told with the result
+   * as the game is paid: a result that turns out to be paid already (it is sent again on every
+   * return to the room) changes nothing. Not from every deck tried on in the waiting room: that
+   * dealt away part-done challenges.
    */
   const progression: LobbyServices['progression'] = rewards && {
     ...rewards,
     paid(result, done, cards) {
       // This player's own reading of the deck, with its name, is better than the server's.
       const played = deck ? profileOf(deck.summary.name, deck.summary.cards, index) : result.deck;
-      if (played) rewards.deck(played);
-      rewards.paid(result, done, cards);
+      rewards.paid(played ? { ...result, deck: played } : result, done, cards);
     },
   };
   const seats = createSeatStore();

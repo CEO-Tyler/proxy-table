@@ -114,6 +114,58 @@ describe('the profile on this computer', () => {
     expect(payGame(result('a'))).toBeNull();
   });
 
+  it('replaces whichever earlier ending it was paid for, when the game was corrected more than once', async () => {
+    await openProfile(disk().backing);
+    payGame(result('a'));
+    // Away while that ending was taken back twice: 'b' never arrived here.
+    const real = payGame({ ...result('c'), supersedes: 'b', replaces: ['a', 'b'], won: false, place: 2 })!;
+    expect(real).toMatchObject({ won: false, streak: 0 });
+    expect(profile()).toMatchObject({ games: 1, streak: 0, rolls: real.rolls });
+    expect(profile().matches.map((m) => [m.id, m.outcome])).toEqual([['c', 'loss']]);
+    // And once more, now from the newest one paid.
+    const last = payGame({ ...result('d'), supersedes: 'c', replaces: ['a', 'b', 'c'] })!;
+    expect(profile()).toMatchObject({ games: 1, streak: 1, rolls: last.rolls });
+    expect(profile().matches.map((m) => m.id)).toEqual(['d']);
+    for (const id of ['a', 'c', 'd']) expect(payGame(result(id))).toBeNull();
+  });
+
+  it('never pays an older ending again when it can no longer be taken back', async () => {
+    await openProfile(disk().backing);
+    payGame(result('a'));
+    payGame(result('x'));
+    const { rolls, games } = profile();
+    expect(payGame({ ...result('c'), supersedes: 'b', replaces: ['a', 'b'], won: false, place: 2 })).toBeNull();
+    expect(profile()).toMatchObject({ rolls, games, streak: 0 });
+    expect(profile().matches.map((m) => [m.id, m.outcome])).toEqual([['c', 'loss'], ['x', 'win']]);
+  });
+
+  it('drops the standout card of a superseded game when the real ending has none', async () => {
+    await openProfile(disk().backing);
+    const mvp = { name: 'Invented Card', headline: 'did the most' } as NonNullable<GameResultMsg['mvp']>;
+    payGame({ ...result('a'), mvp });
+    payGame({ ...result('k'), mvp });
+    payGame(result('x'));
+    expect(profile().matches[0]!.mvp).toMatchObject({ name: 'Invented Card' });
+    payGame({ ...result('b'), supersedes: 'a', mvp: null });
+    expect(profile().matches.map((m) => [m.id, m.mvp?.name])).toEqual([['b', undefined], ['k', 'Invented Card'], ['x', undefined]]);
+    // One that has a new standout card shows that one.
+    payGame({ ...result('l'), supersedes: 'k', mvp: { ...mvp, name: 'Another Card' } });
+    expect(profile().matches.map((m) => [m.id, m.mvp?.name])).toEqual([['b', undefined], ['l', 'Another Card'], ['x', undefined]]);
+  });
+
+  it('takes up the deck a game was played with as it pays it, and leaves the deck alone for a game already paid', async () => {
+    await openProfile(disk().backing);
+    const deck = (name: string) => ({ name, cards: [], colors: [], types: {} });
+    payGame({ ...result('a'), deck: deck('First') });
+    payGame({ ...result('b'), deck: deck('Second') });
+    expect(profile().deck?.name).toBe('Second');
+    const before = JSON.stringify(profile());
+    // Sent again, as on every return to the finished room.
+    expect(payGame({ ...result('a'), deck: deck('First') })).toBeNull();
+    expect(JSON.stringify(profile())).toBe(before);
+    expect(profile().matches.map((m) => m.deck)).toEqual(['First', 'Second']);
+  });
+
   it('never writes over a file it cannot read', async () => {
     for (const bad of ['', '{"level": 3, "rol', 'null', '[]', '{}']) {
       const { file, backing } = disk(bad);

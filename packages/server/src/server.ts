@@ -205,13 +205,14 @@ class Conn implements Peer {
     readonly playmat: PlaymatSocket,
   ) {}
 
-  send(msg: AnyServerMsg): void {
-    if (this.ws.readyState !== WebSocket.OPEN) return;
+  send(msg: AnyServerMsg): boolean {
+    if (this.ws.readyState !== WebSocket.OPEN) return false;
     if (this.ws.bufferedAmount > MAX_BUFFERED_BYTES) {
       this.ws.terminate();
-      return;
+      return false;
     }
     this.ws.send(JSON.stringify(msg));
+    return true;
   }
 
   evict(): void {
