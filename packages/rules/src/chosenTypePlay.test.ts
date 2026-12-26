@@ -25,6 +25,7 @@ const horn = (): CardSpec => read('Type Horn', 'Artifact', '{3}', HORN);
 const SHIFTER = 'Changeling (This card is every creature type.)\nAs Vast Shifter enters, choose a creature type.\nSpells of the chosen type you cast cost {W}{U}{B}{R}{G} less to cast. This effect reduces only the amount of colored mana you pay.\nOther creatures you control of the chosen type get +1/+1.';
 const shifter = (): CardSpec => read('Vast Shifter', 'Legendary Creature — Shapeshifter', '{7}', SHIFTER, '6/6');
 const elf = written('Test Elf', 'Creature — Elf', '{1}{G}', '', { pt: '1/1' });
+const elf2 = written('Top Elf', 'Creature — Elf', '{1}{G}', '', { pt: '1/1' });
 const ogre = written('Test Ogre', 'Creature — Ogre', '{1}{R}', '', { pt: '2/2' });
 const typing = (type: string): Chooser => (p) => (p.body.k === 'chooseType' ? { k: 'chooseType', type } : undefined);
 const looking = (p: Prompt): boolean => p.title === 'looking at the top of their library';
@@ -101,6 +102,16 @@ describe('the top card, taken if it is a creature of the chosen type (CR 701.20)
     expect(asked.body.k === 'chooseObjects' ? asked.body.from : null).toStrictEqual([]);
     expect(reveals(events)).toHaveLength(0);
     expect(JSON.stringify(viewFor(t.sc.state, t.sc.lib, 1))).not.toContain('Test Ogre');
+  });
+});
+
+describe('no creature type chosen (the permanent was put onto the battlefield with no choice made)', () => {
+  it('no spell costs less, and the top card is looked at but can never be taken', () => {
+    const t = playTable({ pools: ['G', ''], hands: [[elf], []], battlefield: [[horn()], []], libraries: [[elf2, ...deck()], deck()] });
+    expect(offered(t, 'Test Elf')).toBe(false);
+    advance(t, mainOf(0, t.sc.state.turn.number), (p) => (looking(p) && p.body.k === 'chooseObjects' && p.body.from.length > 0 ? { k: 'chooseObjects', objs: [p.body.from[0]!] } : undefined));
+    const asked = t.asked.find(looking)!;
+    expect(asked.body.k === 'chooseObjects' ? asked.body.from : null).toStrictEqual([]);
   });
 });
 
