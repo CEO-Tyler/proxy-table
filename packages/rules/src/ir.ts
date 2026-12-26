@@ -1103,6 +1103,13 @@ export interface TargetReq {
   players?: 'any' | 'opponent' | 'you';
   min: number;
   max: number;
+  /**
+   * "another target creature", "up to two other target players", said after an earlier "target" of
+   * the same spell or ability: none of the targets chosen for the requirements before this one
+   * (CR 601.2c, 115.3; targetChoice.ts). Not "another" meaning "other than this permanent": that is
+   * filter.other.
+   */
+  apart?: true;
   /** The phrase as written, for the prompt. */
   text: string;
 }

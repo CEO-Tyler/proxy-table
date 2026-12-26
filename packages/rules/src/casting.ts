@@ -37,6 +37,7 @@ import { effectText } from './text/explain.js';
 import { collect, condition } from './triggers.js';
 import { chosenModes, noModeLeft, noteModes } from './turnFacts.js';
 import * as zones from './zones.js';
+import { firstTargets } from './targetChoice.js';
 import { kickerTask, runKicker, settleKicked, withKicker } from './kicker.js';
 import type { WayOption } from './castWays.js';
 import { finishSpecial, suspendProblem } from './suspend.js';
@@ -497,7 +498,8 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
       const reqs = announcedReqs(state, lib, obj);
       if (reqs.length === 0) return next('divide');
       const legal = reqs.map((req) => targetCandidates(state, lib, obj, req));
-      if (reqs.some((req, i) => (legal[i] as Target[]).length < req.min)) {
+      const first = firstTargets(reqs, legal);
+      if (first === null) {
         // CR 601.2c, 601.2e: a target it requires cannot be chosen, so it cannot be cast: back to before (CR 734.1).
         endCast(state, 'cancelled');
         return;
@@ -505,7 +507,7 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
       const prompt = makePrompt(state, {
         seat, for: obj.id, title: 'choosing targets',
         body: { k: 'targets', reqs, legal },
-        default: { k: 'targets', chosen: reqs.map((req, i) => (legal[i] as Target[]).slice(0, req.min)) },
+        default: { k: 'targets', chosen: first },
       });
       ask(state, prompt, { ...t, stage: 1 });
       return;
@@ -967,7 +969,10 @@ function targetsThere(state: GameState, lib: CardLibrary, seat: Seat, as: GameOb
   const modal = steps.find((s) => s.op === 'modal');
   const caster = { ...as, controller: seat };
   const modes = modal && modal.op === 'modal' ? suggestedModes(state, lib, caster, steps, modal) : [];
-  return targetReqs(steps, modes).every((req) => req.min === 0 || targetCandidates(state, lib, caster, req).length >= req.min);
+  const reqs = targetReqs(steps, modes);
+  if (!reqs.some((req) => req.apart)) return reqs.every((req) => req.min === 0 || targetCandidates(state, lib, caster, req).length >= req.min);
+  // CR 601.2c, 115.3: with "another target", there must be different ones to choose.
+  return firstTargets(reqs, reqs.map((req) => (req.min === 0 ? [] : targetCandidates(state, lib, caster, req)))) !== null;
 }
 
 export const checkAnswer: CastingModule['checkAnswer'] = (state, lib, prompt, answer) => {

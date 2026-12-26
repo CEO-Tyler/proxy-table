@@ -39,6 +39,7 @@ import {
 } from './state.js';
 import { newId } from './rng.js';
 import * as zones from './zones.js';
+import { firstTargets } from './targetChoice.js';
 import { wasKicked } from './kicker.js';
 import { factPlayers, limitLeft, noteMore, noteTriggered, nthRange, turnFact } from './turnFacts.js';
 
@@ -1015,8 +1016,9 @@ export function chooseTargets(state: GameState, lib: CardLibrary, t: TaskOf<'cus
   const reqs = announcedReqs(state, lib, obj);
   if (reqs.length === 0) return;
   const legal = reqs.map((req) => targetCandidates(state, lib, obj, req));
-  if (reqs.some((req, i) => (legal[i] as Target[]).length < req.min)) {
-    // CR 603.3d: no legal choice for a target it requires: the ability is removed from the stack.
+  const first = firstTargets(reqs, legal);
+  if (first === null) {
+    // CR 603.3d (and CR 115.3 for "another target"): no legal choice for a target it requires: the ability is removed from the stack.
     zones.moveObject(state, lib, makeMoveRequest(obj.id, 'graveyard', 'effect'));
     return;
   }
@@ -1034,7 +1036,7 @@ export function chooseTargets(state: GameState, lib: CardLibrary, t: TaskOf<'cus
   ask(state, makePrompt(state, {
     seat: obj.controller, for: obj.id, title: 'choosing targets',
     body: { k: 'targets', reqs, legal },
-    default: { k: 'targets', chosen: reqs.map((req, i) => (legal[i] as Target[]).slice(0, req.min)) },
+    default: { k: 'targets', chosen: first },
   }), again('targets'));
 }
 

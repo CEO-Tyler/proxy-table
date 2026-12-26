@@ -1065,8 +1065,12 @@ engine and applied with fix, as before.
 - 701.15: goad forces the attack and, while there is another player to attack for nothing, keeps the
   creature off those who goaded it (`combat.ts openTargets`).
 - 701.20e, 701.22: after scry, surveil and `dig` the cards not moved keep their order.
-- 601.2c: "another target" and the same object chosen for two requirements are not checked across
-  requirements. 603.12 after a payment ("when you do" following "you may pay") is carried out as
+- 601.2c, 115.3: "another target" is checked across requirements where the requirement is marked
+  `apart` (`TargetReq.apart`, `targetChoice.ts`): its targets are none of those chosen for the
+  requirements before it, the default answer respects that, and a spell or ability with no such
+  set of targets cannot be cast (a trigger is removed, 603.3d). Without the mark the same object
+  may be chosen for two different "target"s, as the rules allow. The text reader does not set the
+  mark yet. 603.12 after a payment ("when you do" following "you may pay") is carried out as
   "if you do": its targets are chosen with the ability's.
 - 707.2: a token copy takes the printed values of the object (not other copy effects on it).
 - 701.23: a card revealed by a search stays known to everyone while it is in the hand.
