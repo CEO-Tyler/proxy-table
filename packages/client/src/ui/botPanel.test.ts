@@ -1,10 +1,10 @@
 // The host's controls for the computer player: seating it, the deck it is given, its level and its
 // remarks, and the button on the home screen.
 import { DEFAULT_SETTINGS, type BotInfo, type BotMsg, type PlayerView } from '@proxytable/shared';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { asFake, type FakeElement } from '../testing/fakeDom.js';
 import { deckIndex, makeView, playerSummary, settle, SOLDIERS, useFakeDom } from '../testing/tableKit.js';
-import type { OwnDeck } from './botDecks.js';
+import { recentDecks, type OwnDeck } from './botDecks.js';
 import { BOT_NAME, createBotPanel, type BotMatMsg } from './botPanel.js';
 import { selectDeck, type DeckSelection } from './lobbyModel.js';
 import { createRoomList } from './roomList.js';
@@ -33,6 +33,8 @@ const searched = async (): Promise<void> => {
   await settle();
 };
 const given = (sent: BotMsg[]) => sent.filter((m) => m.op === 'give');
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe('the computer player box', () => {
   it('is for the host of a rules room on a server that has one', () => {
@@ -76,6 +78,30 @@ describe('the computer player box', () => {
     await searched();
     expect(say()).toContain('Playing deck number 2');
     expect(given(sent)).toHaveLength(first * 2);
+  });
+
+  it('remembers as played only the deck he keeps', async () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) });
+    const deck = await selectDeck(index, 'Soldiers.cod');
+    let n = 0;
+    const { p, root } = panel(deck, async () => ({ selection: { ...deck }, about: `deck number ${++n}`, key: `Deck ${n}` }));
+    const v = view(['Ann', BOT_NAME]);
+    p.update(v, [bot(1)], true);
+    await searched();
+    expect(recentDecks()).toEqual(['Deck 1']);
+    // Turned down for another: the first was never played.
+    byClass(root, 'ptl-bot-own').click();
+    await searched();
+    expect(recentDecks()).toEqual(['Deck 2']);
+    // Nor is the one he had when the host gives him a copy of theirs, or sends him away.
+    byClass(root, 'ptl-bot-copy').click();
+    expect(recentDecks()).toEqual([]);
+    byClass(root, 'ptl-bot-own').click();
+    await searched();
+    expect(recentDecks()).toEqual(['Deck 3']);
+    p.update(view(['Ann']), [], true);
+    expect(recentDecks()).toEqual([]);
   });
 
   it('says so when he can make no deck, and leaves one he already has alone', async () => {

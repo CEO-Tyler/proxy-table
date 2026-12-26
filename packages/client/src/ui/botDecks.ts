@@ -1,7 +1,7 @@
 // The deck J.A.R.V.I.S. sits down with when nobody chooses one for him: one of his own from the deck
 // folder if there are any (deckPrefix), a preconstructed deck now and then, and otherwise a new one that
 // he builds from this player's card library. docs/COMPUTER-PLAYER.md.
-import type { Card, DeckEntry, Playmat, PlaymatPreset } from '@proxytable/shared';
+import type { Card, DeckEntry, DeckList, Playmat, PlaymatPreset } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
 import { encodePlaymat } from '../playmat/encode.js';
 import { selectDeck, summarizeDeck, type DeckSelection } from './lobbyModel.js';
@@ -43,9 +43,10 @@ function* library(index: OwnDeckDeps['index']): Iterable<Card> {
 }
 
 function selectionOf(name: string, cards: readonly { card: Card; count: number }[], commanders: readonly Card[], index: OwnDeckDeps['index']): DeckSelection {
-  const entry = (card: Card, count: number, zone: string): DeckEntry => ({ name: card.name, count, zone, set: card.printings[0]?.set ?? '', num: card.printings[0]?.num ?? '' }) as DeckEntry;
+  const entry = (card: Card, count: number, zone: DeckEntry['zone']): DeckEntry => ({ name: card.name, count, zone, set: card.printings[0]?.set ?? '', num: card.printings[0]?.num ?? '' });
   const entries = [...commanders.map((c) => entry(c, 1, 'commander')), ...cards.map((c) => entry(c.card, c.count, 'main'))];
-  const summary = summarizeDeck(name, { name, entries } as unknown as Parameters<typeof summarizeDeck>[1], index);
+  const deck: DeckList = { name, format: 'commander', entries };
+  const summary = summarizeDeck(name, deck, index);
   return { file: name, summary, commanders: summary.commanderZone };
 }
 
@@ -110,6 +111,15 @@ export function recentDecks(): string[] {
 export function rememberDeck(name: string): void {
   try {
     localStorage.setItem(KEY, JSON.stringify([name, ...recentDecks().filter((n) => n !== name)].slice(0, KEEP)));
+  } catch {
+    // As above.
+  }
+}
+
+/** He was offered this one and did not keep it, so it is not something he has played. */
+export function forgetDeck(name: string): void {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(recentDecks().filter((n) => n !== name)));
   } catch {
     // As above.
   }

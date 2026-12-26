@@ -4,7 +4,7 @@
 import { LIMITS, type BotInfo, type BotLevel, type BotMsg, type ClientMsg, type Playmat, type PlayerView } from '@proxytable/shared';
 import type { CardIndex } from '../data/cardIndex.js';
 import { chunkCards, deckCardData } from '../net/rulesCards.js';
-import { BOT_NAME, manners, ownDeck, ownMat, recentDecks, rememberDeck, type OwnDeck } from './botDecks.js';
+import { BOT_NAME, forgetDeck, manners, ownDeck, ownMat, recentDecks, rememberDeck, type OwnDeck } from './botDecks.js';
 import { DeckPicker } from './deckPicker.js';
 import { h, setText } from './dom.js';
 import { heading } from './lobbyKit.js';
@@ -48,13 +48,17 @@ export interface BotPanel {
 
 interface Row {
   element: HTMLElement;
+  /** It has left the table: a deck it was offered and never played is not remembered as played. */
+  gone(): void;
   update(info: BotInfo, hasDeck: boolean, connected: boolean): void;
 }
 
 export function createBotPanel(options: BotPanelOptions): BotPanel {
   const { index, send } = options;
   const findMat = options.mat ?? ((who: string) => ownMat(who, index, Math.random));
-  const find = options.own ?? ((who: string) => ownDeck({ who, index, dice: Math.random, recent: recentDecks() }));
+  /** Decks offered and turned down since this page opened: not offered again straight away, and not kept as played. */
+  const passed: string[] = [];
+  const find = options.own ?? ((who: string) => ownDeck({ who, index, dice: Math.random, recent: [...passed, ...recentDecks()] }));
   /** By name, since seats move down when one is freed. */
   const rows = new Map<string, Row>();
   const list = h('div.ptl-bots');
@@ -78,18 +82,26 @@ export function createBotPanel(options: BotPanelOptions): BotPanel {
     /** The deck last sent, so that each goes once. */
     let sent: DeckSelection | null = null;
     let online = false;
+    /** The deck of his own is not the one being played after all. */
+    const pass = (): void => {
+      if (his === null) return;
+      forgetDeck(his.key);
+      passed.unshift(his.key);
+      his = null;
+    };
     const playing = h('p.ptl-bot-deck');
     const copy = h('button.ptl-btn.ptl-bot-copy', { type: 'button' }, 'Copy my deck');
     const picker = new DeckPicker(index, (selection, byPlayer) => {
       if (!selection || !byPlayer) return;
       mode = 'chosen';
       chosen = selection;
+      pass();
       deal(true);
     });
     const another = h('button.ptl-btn.ptl-bot-own', { type: 'button' }, `Another of ${they.his} own`);
     another.addEventListener('click', () => {
       mode = 'his';
-      his = null;
+      pass();
       search = 'no';
       seated = false;
       other.open = false;
@@ -99,6 +111,7 @@ export function createBotPanel(options: BotPanelOptions): BotPanel {
     other.addEventListener('toggle', () => void (other.open && picker.inForce === null && picker.open()));
     copy.addEventListener('click', () => {
       mode = 'copy';
+      pass();
       other.open = false;
       deal(true);
     });
@@ -158,6 +171,7 @@ export function createBotPanel(options: BotPanelOptions): BotPanel {
 
     return {
       element,
+      gone: pass,
       update(info, hasDeck, connected) {
         seat = info.seat;
         online = connected;
@@ -191,6 +205,7 @@ export function createBotPanel(options: BotPanelOptions): BotPanel {
       const names = new Map(bots.map((b) => [view.players.find((p) => p.seat === b.seat)?.name ?? BOT_NAME, b]));
       for (const [name, row] of [...rows]) {
         if (names.has(name)) continue;
+        row.gone();
         row.element.remove();
         rows.delete(name);
       }
