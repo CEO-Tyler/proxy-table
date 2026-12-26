@@ -42,6 +42,15 @@ describe('"permanent card"', () => {
     expect(JSON.stringify(one('Whenever you cast a spell, draw a card.', false))).not.toContain('"not"');
   });
 
+  it('"permanent" said of one alternative only is not read: one filter cannot keep it to that one', () => {
+    for (const text of ['Counter target Goblin permanent spell or Arcane spell.', 'Counter target Arcane spell or Goblin permanent spell.', 'Counter target creature permanent spell or instant spell.']) {
+      expect(one(text).kind, text).toBe('unread');
+    }
+    // Said once after both, it is said of both.
+    expect(one('Counter target Goblin or Arcane permanent spell.')).toMatchObject({ conf: 'understood', effect: { steps: [{ op: 'counter', what: { req: { filter: { subtypes: ['Goblin', 'Arcane'], ...NOT_SPELLS, zone: 'stack' } } } }] } });
+    expect(one('Counter target Goblin spell or Arcane spell.')).toMatchObject({ conf: 'understood' });
+  });
+
   it('"permanent" alone is still a thing on the battlefield', () => {
     expect(one('Destroy target nonland permanent.')).toMatchObject({ effect: { steps: [{ what: { req: { filter: { not: { types: ['land'] }, zone: 'battlefield' } } } }] } });
   });

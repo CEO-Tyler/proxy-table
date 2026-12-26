@@ -122,9 +122,11 @@ const nounGroup: P<Noun> = map(many(noun, nounJoin, 1), (input) => {
   // "instant or sorcery spell", "artifact or creature card": the last noun's kind is everyone's.
   const lastNoun = ns[ns.length - 1] as Noun;
   if (ns.slice(0, -1).every((n) => n.zone === undefined && n.token === undefined)) {
-    ns = ns.map((n) => ({ ...n, ...(lastNoun.zone ? { zone: lastNoun.zone } : {}), ...(lastNoun.token ? { token: true as const } : {}) }));
+    ns = ns.map((n) => ({ ...n, ...(lastNoun.zone ? { zone: lastNoun.zone } : {}), ...(lastNoun.token ? { token: true as const } : {}), ...(lastNoun.permanentCard ? { permanentCard: true as const } : {}) }));
   }
   const first = ns[0] as Noun;
+  // "Goblin permanent spell or Arcane spell": "permanent" is said of one alternative only (CR 110.4b), which one filter cannot keep.
+  if (ns.some((n) => n.permanentCard !== first.permanentCard)) return null;
   if (ns.some((n) => n.allTypes !== undefined || n.allSubtypes !== undefined)) return null;
   // "Fungus and Saproling creatures", "Elf, Druid, and Shaman creatures": the card type after the
   // last subtype is everyone's, and the subtypes are alternatives (CR 205.3).
