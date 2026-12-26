@@ -12,7 +12,7 @@ import { LobbyGrace } from './lobbyGrace.js';
 import { RoomBacks } from './backs.js';
 import { BotSeat, botName } from './bot.js';
 import { RoomPov } from './pov.js';
-import { PlaymatBudget, RoomPlaymats } from './playmats.js';
+import { PlaymatBudget, RoomPlaymats, type PlaymatPeer } from './playmats.js';
 import { RulesClock } from './rulesClock.js';
 import { closeGap } from './seatShift.js';
 
@@ -125,6 +125,10 @@ export class Room {
       case 'set':
         if (level) bot.level = level;
         if (typeof m.quiet === 'boolean') bot.quiet = m.quiet;
+        if (typeof m.open === 'boolean') {
+          bot.open = m.open;
+          this.pov.share(seat, m.open);
+        }
         return null;
       case 'remove':
         this.free(seat);
@@ -149,7 +153,7 @@ export class Room {
   private addBot(level: BotLevel): string | null {
     const roster = this.game.roster();
     if (roster.length >= LIMITS.maxPlayers) return 'The room is full.';
-    const joined = this.game.join(botName(roster.map((s) => s.name)));
+    const joined = this.game.join(botName(roster.map((s) => s.name), this.rng));
     if ('error' in joined) return joined.error;
     const act = (msg: AnyClientMsg): void => {
       const seat = this.seatOf(bot);
@@ -226,9 +230,20 @@ export class Room {
     };
   }
 
+  get botSeats(): number[] {
+    return this.bots.map((b) => b.seat);
+  }
+
+  /** A `playmat` message that names a seat: the host's, for a computer player before the start. */
+  layBotMat(host: PlaymatPeer, from: number, m: Record<string, unknown>): { error: string; abuse: boolean } | null {
+    const seat = m.seat as number;
+    if (from !== 0 || this.started || !(this.peers.get(seat) instanceof BotSeat)) return { error: 'There is no computer player there to lay a playmat for.', abuse: false };
+    return this.playmats.place(seat, host, m.mat);
+  }
+
   /** The standing `room` message: what everyone in the room is told about it. */
   private info(): AnyServerMsg {
-    const bots = this.game.mode === 'rules' ? { bots: this.bots.map(({ seat, bot }) => ({ seat, level: bot.level, quiet: bot.quiet })) } : {};
+    const bots = this.game.mode === 'rules' ? { bots: this.bots.map(({ seat, bot }) => ({ seat, level: bot.level, quiet: bot.quiet, open: bot.open })) } : {};
     return { t: 'room', id: this.code, name: this.name, mode: this.game.mode, spectators: this.spectators.size, ...bots };
   }
 
@@ -500,8 +515,8 @@ export class RoomRegistry {
   release(room: Room): void {
     if (this.disposed || room.connected > 0) return;
     if (room.finished) return this.discard(room);
-    // Nobody is left to see the pictures; whoever comes back sends their own again.
-    room.playmats.clear();
+    // Nobody is left to see the pictures; whoever comes back sends their own again. A computer player cannot.
+    room.playmats.clear(room.botSeats);
     this.cancelIdle(room);
     room.emptySince = (this.opts.now ?? Date.now)();
     const ttlMs = !room.started ? this.opts.unstartedTtlMs : room.seats <= 1 ? (this.opts.soloTtlMs ?? this.opts.ttlMs) : this.opts.ttlMs;

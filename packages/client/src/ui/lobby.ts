@@ -122,6 +122,11 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
   let locked = progression?.storeLocked();
   let client: RoomClient | null = null;
   let waiting: WaitingRoom | null = null;
+  /** The waiting room is left behind: what it was still looking up must not reach the next room. */
+  const endWaiting = (): void => {
+    waiting?.destroy();
+    waiting = null;
+  };
   let atTable = false;
   let deck: DeckSelection | null = null;
   let playerName = '';
@@ -156,7 +161,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
   function showHome(error?: string): void {
     closeTable();
     closeHome();
-    waiting = null;
+    endWaiting();
     banner.hide();
     homeError = error;
     const screen = createRoomList({
@@ -272,7 +277,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     seats.saveSession({ room, name: playerName, deckFile: deck?.file ?? null, commanders: deck?.commanders ?? [] });
   }
 
-  /** A watcher's chosen side; undefined: the default (the whole free table, the first seat of a rules game). */
+  /** A watcher's chosen side; undefined: the default (the whole free table; in a rules game an open-handed computer player, else the first seat). */
   let side: number | null | undefined;
   /** The turn auto-follow last moved for: a side picked by hand holds until the next one. */
   let followedTurn = '';
@@ -322,6 +327,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
 
   function showWaitingRoom(entering: string): void {
     closeTable();
+    endWaiting();
     waiting = createWaitingRoom({
       index,
       entering,
@@ -364,7 +370,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     showOver(!!rulesView?.result);
     // A rules game is drawn once the engine's first view is in (it follows the start's state).
     if (view?.started && (view.settings.mode !== 'rules' || rulesView)) {
-      waiting = null;
+      endWaiting();
       atTable = true;
       let shown = view;
       let rules: RulesController | undefined;
@@ -380,7 +386,8 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
             side = turn.active;
           }
         }
-        seat = side === undefined ? (rulesRoom ? 0 : null) : side;
+        // Someone who has picked nobody looks over the computer player's shoulder when its hand is open.
+        seat = side === undefined ? (rulesRoom ? (info?.bots?.find((b) => b.open)?.seat ?? 0) : null) : side;
         if (seat !== null && seat >= view.players.length) seat = null;
         client.follow(seat);
         if (room !== '') seats.saveWatch({ room, ...(side === undefined ? {} : { side }) });

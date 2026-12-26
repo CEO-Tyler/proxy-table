@@ -346,7 +346,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (type === 'ding') return room.ding(room.seatOf(conn), (msg as { seat?: unknown }).seat as number);
     if (type === 'back') return room.backs.receive(room.seatOf(conn), conn, msg as Record<string, unknown>);
     if (type === 'playmat') {
-      const refused = room.playmats.receive(room.seatOf(conn), conn, msg as Record<string, unknown>);
+      const m = msg as Record<string, unknown>;
+      const refused = m.seat === undefined ? room.playmats.receive(room.seatOf(conn), conn, m) : room.layBotMat(conn, room.seatOf(conn), m);
       if (refused) (refused.abuse ? abuse : reply)(conn, refused.error);
       return;
     }
