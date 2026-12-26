@@ -134,7 +134,8 @@ const damage: P<Steps> = longest(
   // "deals 4 damage to each creature you don't control and each opponent": the same damage to both (CR 120.1).
   // Never with a target in it: "and" between targets may divide or repeat, which is not read.
   map(seq(opt(damageSource), word('deal', 'deals'), amount, word('damage'), word('to'), damageRecipient, word('and'), damageGroup, not(lit('they control'))),
-    ([from, , n, , , to, , also]) => (to.t === 'target' || from?.t === 'target' ? null : [withFrom({ op: 'damage', n, to }, from), withFrom({ op: 'damage', n, to: also }, from)])),
+  // With "it" as the source the first half is marked, so that what it damages is not "it" for the second (ir.ts keepIt).
+    ([from, , n, , , to, , also]) => (to.t === 'target' || from?.t === 'target' ? null : [withFrom({ op: 'damage', n, to, ...(from?.t === 'it' ? { keepIt: true as const } : {}) }, from), withFrom({ op: 'damage', n, to: also }, from)])),
   map(seq(opt(damageSource), word('deal', 'deals'), amount, word('damage'), word('to'), damageRecipient, forEach),
     ([from, , n, , , to, each]) => { const q = eachAfter(n, each); return q === null ? null : one(withFrom({ op: 'damage', n: q, to }, from)); }),
   map(seq(opt(damageSource), word('deal', 'deals'), word('damage'), equalTo, word('to'), damageRecipient),
@@ -624,6 +625,21 @@ export function sentences(toks: readonly Token[]): [number, number][] {
   return out;
 }
 
+/** A damage instruction whose source is a bare "it" ("that creature deals" names its own, settleThat.ts). */
+const itDeals = (s: StepIR): s is StepIR & { op: 'damage' } => s.op === 'damage' && s.from?.t === 'it' && !('noun' in s.from);
+const DEALER = 'sameDealer';
+const hideDealer = (s: StepIR): StepIR => (itDeals(s) ? { ...s, from: { t: 'bound', name: DEALER } } : s);
+/** Puts the dealer back, and takes the mark of a first half (ir.ts keepIt) off an instruction whose source is no longer "it". */
+function showDealer(v: unknown): unknown {
+  if (typeof v !== 'object' || v === null) return v;
+  if (Array.isArray(v)) return v.map(showDealer);
+  const rec = v as Record<string, unknown>;
+  if (rec.t === 'bound' && rec.name === DEALER) return { t: 'it' };
+  const out = Object.fromEntries(Object.entries(rec).map(([k, x]) => [k, showDealer(x)]));
+  if (out.op === 'damage' && out.keepIt && (out.from as Ref | undefined)?.t !== 'it') delete out.keepIt;
+  return out;
+}
+
 /**
  * Y of "... instead" said short, in the words of the instruction it replaces (CR 608.2c): "it deals
  * 4 damage instead" (to the same), "create two instead" (of the same token), "it gains double
@@ -807,8 +823,12 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
       if (instead) {
         const prev = out.steps.slice(prevFrom);
         const then = shortFor(toks.slice(cnd.i, e - 1), prev, c) ?? chain(text, toks, cnd.i, e - 1, c);
-        const folded = foldInstead(prev, cnd.v[1], spellDeals(cnd.v[1], t, cnd.i, { steps: then }).steps);
-        if (folded) out.steps = [...out.steps.slice(0, prevFrom), ...folded];
+        const y = spellDeals(cnd.v[1], t, cnd.i, { steps: then }).steps;
+        // "It deals 1 damage to ... If ..., it deals 3 damage to ... instead": "it" that deals is the same
+        // source in both sentences, never what the first was dealt to. It is set aside while the two are folded.
+        const dealer = prev.some(itDeals);
+        const folded = dealer ? foldInstead(prev.map(hideDealer), cnd.v[1], y.map(hideDealer)) : foldInstead(prev, cnd.v[1], y);
+        if (folded) out.steps = [...out.steps.slice(0, prevFrom), ...(showDealer(folded) as StepIR[])];
         else out.steps.push({ op: 'if', cond: cnd.v[1], then: { steps: [{ op: 'manual', text: sliceText(text, toks, cnd.i, e) }] } });
         return;
       }

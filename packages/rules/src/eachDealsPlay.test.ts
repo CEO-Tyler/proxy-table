@@ -155,3 +155,37 @@ describe('"until end of turn, each planeswalker you control becomes a 4/4 red Dr
     expect(t.life(1)).toBe(36);
   });
 });
+
+describe('"it deals 1 damage to each creature and each opponent" (CR 120.1, 608.2c)', () => {
+  const pyre = (more = '') => written('Test Pyre', 'Enchantment', '{R}', 'Whenever another creature you control enters, it deals 1 damage to each creature and each opponent.' + more);
+  const ox = (name: string) => written(name, 'Creature — Ox', '{3}', '', { pt: '2/5' });
+  const cat = () => written('Test Cat', 'Creature — Cat', '{W}', 'Lifelink', { pt: '1/4' });
+  const grove = () => written('Test Grove', 'Land — Forest', '', '');
+  /** Seat 0 casts the Cat; returns how each life total changed and the damage on the three creatures. */
+  const played = (mine: CardSpec[]): number[] => {
+    const t = playTable({ battlefield: [[...mine, ox('My Ox')], [ox('Their Ox')]], hands: [[cat()], []], libraries: [deck(), deck()] });
+    const before = [t.life(0), t.life(1)];
+    t.cast(0, 'Test Cat');
+    return [t.life(0) - before[0]!, t.life(1) - before[1]!, ...['Test Cat', 'My Ox', 'Their Ox'].map((n) => t.sc.find(n).damage)];
+  };
+
+  it('the creature that entered deals all of it: its lifelink counts the damage to the opponent too (CR 702.15b)', () => {
+    expect(pyre().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    // 1 to each of three creatures and 1 to the opponent, all from the Cat.
+    expect(played([pyre()])).toStrictEqual([4, -1, 1, 1, 1]);
+  });
+
+  it('"If ..., it deals 3 damage to each creature and each opponent instead": still the creature that entered, once', () => {
+    const more = ' If you control a Forest, it deals 3 damage to each creature and each opponent instead.';
+    expect(pyre(more).extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    expect(played([pyre(more)])).toStrictEqual([4, -1, 1, 1, 1]);
+    expect(played([pyre(more), grove()])).toStrictEqual([12, -3, 3, 3, 3]);
+  });
+
+  it('"that creature deals ..." is the same; a source said by name needs no mark', () => {
+    const named = written('Test Pyre', 'Enchantment', '{R}', 'Whenever another creature you control enters, that creature deals 1 damage to each creature and each opponent.');
+    expect(played([named])).toStrictEqual([4, -1, 1, 1, 1]);
+    const own = written('Test Storm', 'Sorcery', '{1}', '~ deals 1 damage to each creature and each player. If you control a Forest, it deals 3 damage to each creature and each player instead.');
+    expect(JSON.stringify(own.extra)).not.toContain('keepIt');
+  });
+});

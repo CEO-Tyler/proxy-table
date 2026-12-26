@@ -140,7 +140,8 @@ export function damage(run: Run, step: StepOf<'damage'>, answers: Answer[] | nul
     }
     resultLog(run).damage.push({ to: h.to, n: n1, excess });
   });
-  if (objs.length > 0) memo.them = objs;
+  // (Not between the two halves of one sentence whose source is "it": the second half speaks of the same source.)
+  if (objs.length > 0 && !(step.keepIt && step.from?.t === 'it')) memo.them = objs;
   return 'next';
 }
 

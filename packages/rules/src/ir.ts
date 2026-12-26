@@ -192,7 +192,13 @@ export type StepIR =
        * requirement; how it is split is announced with the targets (CR 601.2d, StackData.division),
        * each target getting at least 1.
        */
-      divide?: true }
+      divide?: true;
+      /**
+       * On the first of the two instructions one sentence becomes when its source is "it" ("it deals 1
+       * damage to each creature and each opponent"): what it damages does not become "it", so the
+       * second has the same source (CR 120.1). Means nothing with any other source.
+       */
+      keepIt?: true }
   | { op: 'destroy' | 'exile' | 'tap' | 'untap' | 'sacrifice' | 'returnToHand'; what: Ref;
       /** On tap only, "tap or untap target permanent": the controller chooses which as the effect resolves (CR 608.2d, 701.26). */
       orUntap?: true;
