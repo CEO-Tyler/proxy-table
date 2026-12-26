@@ -103,6 +103,25 @@ describe('two open copies of the app', () => {
     expect(onDisk()).toMatchObject({ drafts: [], chests: ['chest-hoops', 'chest-usa'] });
   });
 
+  it('never take a second draft that only looks like the one chosen from', async () => {
+    const same = ['chest-magic', 'chest-scrolls', 'chest-hoops'];
+    // As the released version saved it: the offers have no ids yet.
+    file.text = JSON.stringify({ ...freshProfile(), drafts: [same, same] });
+    const [a, b] = [await open(), await open()];
+    expect(await b.act({ k: 'pickDraft', index: 0, chest: 'chest-hoops' })).toMatchObject({ ok: true });
+    await b.saved();
+    // This copy chooses from the same offer, which is gone: the one like it is not taken instead.
+    expect(await a.act({ k: 'pickDraft', index: 0, chest: 'chest-magic' })).toMatchObject({ ok: false });
+    await a.saved();
+    expect(onDisk()).toMatchObject({ drafts: [same], chests: ['chest-hoops'] });
+    expect(a.profile()).toEqual(onDisk());
+    // Chosen from again, now that it is the one shown, it is taken.
+    expect(await a.act({ k: 'pickDraft', index: 0, chest: 'chest-magic' })).toMatchObject({ ok: true });
+    await a.saved();
+    expect(onDisk()).toMatchObject({ drafts: [], chests: ['chest-hoops', 'chest-magic'] });
+    expect(onDisk()).not.toHaveProperty('draftIds');
+  });
+
   it('agree when both put the same thing on', async () => {
     const [a, b] = [await open(), await open()];
     await b.act({ k: 'equip', item: theme });
