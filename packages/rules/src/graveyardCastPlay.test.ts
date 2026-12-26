@@ -82,6 +82,31 @@ describe('once during each of your turns, a Dragon creature spell from your grav
   });
 });
 
+describe('what a copy of a permanent spell was given, the token it becomes keeps (CR 400.7a, 707.10f)', () => {
+  it('"target creature spell gains haste until end of turn" on the copy: the token has haste, the card has not', () => {
+    const mirror = written('Test Mirrorer', 'Enchantment', '{2}{G}', 'Whenever you cast a creature spell, copy that spell.');
+    const rush = written('Test Rush', 'Instant', '{R}', 'Target creature spell gains haste until end of turn.');
+    expect(rush.extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const t = playTable({ hands: [[ogre, rush], []], battlefield: [[mirror], []], libraries: [deck(), deck()] });
+    t.put(0, 'Buried Ogre');
+    let copy: string | undefined;
+    for (let i = 0; i < 50 && copy === undefined; i++) {
+      const s = t.sc.state;
+      copy = Object.values(s.objects).find((o) => o.kind === 'spellCopy')?.id;
+      if (copy !== undefined) break;
+      const p = s.pending?.prompts[0];
+      if (p) t.d.act(p.seat, { t: 'answer', prompt: p.id, answer: p.default });
+      else if (s.turn.priority !== null) t.d.pass(s.turn.priority);
+    }
+    expect(copy).toBeDefined();
+    t.cast(0, 'Test Rush', (p) => (p.body.k === 'targets' ? { k: 'targets', chosen: [[{ obj: copy as string }]] } : undefined));
+    const made = Object.values(t.sc.state.objects).filter((o) => o.zone === 'battlefield' && t.names([o.id])[0] === 'Buried Ogre');
+    expect(made.map((o) => o.kind).sort()).toStrictEqual(['card', 'token']);
+    const haste = (kind: string): boolean => chars(t.sc.state, t.sc.lib, made.find((o) => o.kind === kind)!.id).keywords.includes('haste');
+    expect([haste('token'), haste('card')]).toStrictEqual([true, false]);
+  });
+});
+
 describe('it gains "When this creature dies, exile it." (CR 400.7a)', () => {
   it('the permanent the spell becomes has the ability: when it dies, it is exiled', () => {
     const t = playTable({ hands: [[doom('Test Doom')], []], battlefield: [[warlock()], []], graveyards: [[dragon('Buried Wyrm')], []] });

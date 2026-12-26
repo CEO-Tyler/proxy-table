@@ -137,8 +137,12 @@ function allTargetsIllegal(state: GameState, lib: CardLibrary, obj: GameObject):
 /** The last part of resolving (CR 608.2n, 608.3): where the object goes. */
 function leaveStackResolved(state: GameState, lib: CardLibrary, obj: GameObject): void {
   const id = obj.id;
+  const there = new Set(state.zones.battlefield);
   if (copyBecomesToken(state, lib, obj)) {
     // CR 707.10f, 608.3f: a copy of a permanent spell became a token (copies.ts).
+    // CR 400.7a: what an effect gave the copy, the token it became keeps (spellEffects.ts).
+    const token = state.zones.battlefield.find((x) => !there.has(x));
+    if (token !== undefined) carryToPermanent(state, id, token);
   } else if (obj.kind === 'ability') {
     // CR 608.2n: an ability is removed from the stack and ceases to exist (zones deletes it whatever the zone named).
     zones.moveObject(state, lib, makeMoveRequest(id, 'graveyard', 'resolve'));
