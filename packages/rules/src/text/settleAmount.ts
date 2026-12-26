@@ -11,6 +11,9 @@ function carriesAmount(w: TriggerIR): boolean {
   return ['dealsDamage', 'dealtDamage', 'gainsLife', 'losesLife', 'countersPut'].includes(w.ev) || (w.ev === 'attacks' && w.oneOrMore === true);
 }
 
+/** A delayed trigger's own event (CR 603.7): the same, but for attackers, which only a printed trigger counts. */
+const laterCarries = (w: TriggerIR): boolean => [w, ...(w.or ?? [])].every((x) => x.ev !== 'attacks' && carriesAmount(x));
+
 const INNER = ['body', 'ifYouDo', 'whenYouDo', 'ifYouDont', 'win', 'lose', 'then', 'otherwise'] as const;
 
 /** null when a "draw that many" of this ability has no number to stand on. */
@@ -24,12 +27,16 @@ export function settleAmount(body: AbilityBody): AbilityBody | null {
     for (const s of steps) {
       if (s.op === 'draw' && typeof s.n === 'object' && 'bound' in s.n && s.n.bound === 'amount' && !have) ok = false;
       if (s.op === 'roll' || s.op === 'chooseValue') have = true;
+      // A delayed trigger has its own event (CR 603.7): "that many" in it is that event's number or none.
+      if (s.op === 'delayed') {
+        if (laterCarries(s.when)) visit(s.body.steps, true);
+        else if (JSON.stringify(s.body).includes('"bound":"amount"')) ok = false;
+        continue;
+      }
       const rec = s as unknown as Record<string, unknown>;
-      // What is set up for later runs on its own, without the event's number (CR 603.7).
-      for (const key of INNER) { const inner = rec[key] as EffectIR | undefined; if (inner) visit(inner.steps, key === 'whenYouDo' ? false : have); }
+      // A reflexive "when you do" keeps the number the effect had (CR 603.12; effects/flow.ts hands it on).
+      for (const key of INNER) { const inner = rec[key] as EffectIR | undefined; if (inner) visit(inner.steps, have); }
       if (s.op === 'modal') for (const m of s.modes) visit(m.steps, have);
-      // (A delayed trigger is in INNER as 'body' with the event's number: it has its own event, so no.)
-      if (s.op === 'delayed' && JSON.stringify(s.body).includes('"bound":"amount"')) ok = false;
     }
   };
   visit(body.effect.steps, fromEvent);
