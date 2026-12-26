@@ -145,11 +145,16 @@ export async function startApp(root: HTMLElement): Promise<void> {
   const params = new URLSearchParams(location.search);
   const demo = import.meta.env.DEV && params.has('demo');
   const fixtures = import.meta.env.DEV && params.has('fixtures');
+  // The desktop app looks for a newer version while the cards load; a browser gets the server's copy anyway.
+  // First of all, so that a fix can reach a player whose copy fails at anything below.
+  if (isDesktopApp()) void import('./desktop/update.js').then(async (m) => m.offerUpdate(await m.shellUpdateDeps(), m.updateBar(document.body))).catch(() => {});
   // Loaded before anything is drawn. Demo and fixtures never open it: they show the test profile.
   if (!demo && !fixtures) await openProfile(await profileBacking());
-  startCosmetics();
-  // The desktop app looks for a newer version while the cards load; a browser gets the server's copy anyway.
-  if (isDesktopApp()) void import('./desktop/update.js').then(async (m) => m.offerUpdate(await m.shellUpdateDeps(), m.updateBar(document.body))).catch(() => {});
+  try {
+    startCosmetics();
+  } catch (error) {
+    console.error('The theme could not be put on; Proxy Table goes on without it.', error);
+  }
   // Demo and fixtures exist only on the dev server; production builds leave them out.
   if (demo) {
     const { startDemo } = await import('./demo/demo.js');

@@ -15,8 +15,8 @@ export interface ProfileBacking {
   /** null: nothing saved yet. Throws when there is something that cannot be read. */
   read(): Promise<string | null>;
   write(text: string): Promise<void>;
-  /** Calls `fn` when something else (another tab) saved. */
-  watch?(fn: (text: string) => void): void;
+  /** Calls `fn` when something else (another tab, another open copy of the app) may have saved. */
+  watch?(fn: () => void): void;
 }
 
 export interface ProfileState {
@@ -35,8 +35,25 @@ const UNSAVED = 'Your profile could not be saved just now. It is kept while the 
 const TEST_KEY = 'profile.test';
 const testProfile = (): Profile => normalizeProfile(getPref<object>(TEST_KEY, freshProfile()));
 
-/** The player's own, once opened. `locked`: what is saved is unreadable, so it is not written over. */
-let mine: { backing: ProfileBacking; profile: Profile; locked: boolean } | null = null;
+/** A change that is not saved yet. */
+interface Unsaved {
+  /** Makes the same change to a newer profile. */
+  redo(p: Profile): unknown;
+  /** Replaces the whole profile (a restored backup), whatever is saved. */
+  whole?: true;
+}
+
+/** The player's own, once opened. */
+interface Mine {
+  backing: ProfileBacking;
+  profile: Profile;
+  /** What is saved is unreadable, so it is not written over. */
+  locked: boolean;
+  /** What was saved when last read or written; anything else there now is another copy's work. */
+  text: string | null;
+  unsaved: Unsaved[];
+}
+let mine: Mine | null = null;
 let problem: string | null = null;
 let writing: Promise<void> = Promise.resolve();
 
@@ -67,20 +84,23 @@ export const parseBackup = (text: string): Profile | null => parse(text, true);
 /** Loads the player's own profile; every screen shows it from then on. */
 export async function openProfile(backing: ProfileBacking): Promise<void> {
   let profile: Profile | null = null;
+  let text: string | null = null;
   try {
-    const text = await backing.read();
+    text = await backing.read();
     profile = text === null ? freshProfile() : parse(text, false);
   } catch {
     // Treated as damaged below.
   }
-  const opened = { backing, profile: profile ?? freshProfile(), locked: profile === null };
+  const opened: Mine = { backing, profile: profile ?? freshProfile(), locked: profile === null, text, unsaved: [] };
   mine = opened;
   problem = opened.locked ? UNREADABLE : null;
-  backing.watch?.((text) => {
-    const next = parse(text, false);
-    if (mine !== opened || !next) return;
-    opened.profile = next;
-    tell();
+  backing.watch?.(() => {
+    writing = writing.then(async () => {
+      if (mine !== opened) return;
+      // What cannot be read now is read again before the next write.
+      await catchUp(opened).catch(() => undefined);
+      if (opened.unsaved.length > 0) save();
+    });
   });
   tell();
 }
@@ -92,6 +112,24 @@ export function closeProfile(): void {
   tell();
 }
 
+/**
+ * Takes over what another open copy of the app has saved since, and makes this copy's unsaved
+ * changes again on top of it: neither copy's work is lost. (Two copies saving in the same few
+ * milliseconds can still miss each other.)
+ */
+async function catchUp(opened: Mine): Promise<void> {
+  const text = await opened.backing.read();
+  if (text === null || text === opened.text || opened.unsaved[0]?.whole) return;
+  const theirs = parse(text, false);
+  if (!theirs) return;
+  for (const change of opened.unsaved) change.redo(theirs);
+  opened.profile = theirs;
+  opened.text = text;
+  if (opened.locked) problem = null;
+  opened.locked = false;
+  if (mine === opened) tell();
+}
+
 /** Writes are one after another, and each writes the profile as it is by then. */
 function save(): void {
   const opened = mine;
@@ -99,7 +137,17 @@ function save(): void {
   writing = writing.then(async () => {
     let next: string | null = null;
     try {
-      await opened.backing.write(JSON.stringify(opened.profile, null, 2));
+      await catchUp(opened).catch((error: unknown) => {
+        // A backup is put over a file that cannot be read.
+        if (!opened.unsaved[0]?.whole) throw error;
+      });
+      const now = [...opened.unsaved];
+      const text = JSON.stringify(opened.profile, null, 2);
+      if (now.length > 0) {
+        await opened.backing.write(text);
+        opened.text = text;
+        opened.unsaved = opened.unsaved.filter((change) => !now.includes(change));
+      }
     } catch {
       next = UNSAVED;
     }
@@ -117,6 +165,7 @@ function change<T>(edit: (p: Profile) => T): T {
   const before = JSON.stringify(mine.profile);
   const out = edit(mine.profile);
   if (JSON.stringify(mine.profile) !== before) {
+    mine.unsaved.push({ redo: edit });
     save();
     tell();
   }
@@ -134,7 +183,22 @@ export const resetLocal = (): void => setPref(TEST_KEY, undefined);
 
 export const profile = (): Profile => mine?.profile ?? testProfile();
 export const profileState = (): ProfileState => ({ profile: profile(), test: !mine, problem, unreadable: mine?.locked ?? false });
-export const act = (action: ProfileAction): Promise<ActionResult> => Promise.resolve(change((p) => applyAction(p, action, Date.now(), Math.random)));
+export const act = (action: ProfileAction): Promise<ActionResult> => {
+  // Made again on a newer profile, it must come out the same: the same draws from the same chest,
+  // and an item put on stays on if the other copy put it on too.
+  const now = Date.now();
+  const draws: number[] = [];
+  let on: boolean | null = null;
+  return Promise.resolve(change((p) => {
+    if (action.k === 'equip') {
+      const is = Object.values(p.equipped).some((ids) => ids.includes(action.item));
+      if (on === is) return { ok: true };
+      on = !is;
+    }
+    let at = 0;
+    return applyAction(p, action, now, () => (draws[at++] ??= Math.random()));
+  }));
+};
 /** The challenge board is dealt from the deck in use. */
 export const useDeck = (deck: DeckProfile): void => change((p) => setDeck(p, deck));
 
@@ -205,6 +269,7 @@ export function replaceProfile(next: Profile): void {
   if (!mine) return setPref(TEST_KEY, next);
   mine.profile = next;
   mine.locked = false;
+  mine.unsaved = [{ redo: () => undefined, whole: true }];
   problem = null;
   save();
   tell();
@@ -223,7 +288,7 @@ export function browserBacking(): ProfileBacking {
     write: async (text) => localStorage.setItem(STORAGE_KEY, text),
     watch(fn) {
       globalThis.addEventListener?.('storage', (event: StorageEvent) => {
-        if (event.key === STORAGE_KEY && event.newValue !== null) fn(event.newValue);
+        if (event.key === STORAGE_KEY && event.newValue !== null) fn();
       });
     },
   };

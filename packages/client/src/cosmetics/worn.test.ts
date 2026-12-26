@@ -1,0 +1,108 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeCanvas } from '../testing/fakeCanvas.js';
+import { asElement, fakeGlobals, FakeElement } from '../testing/fakeDom.js';
+
+/** Which of the invented cosmetics throw, and how often each has been drawn. */
+const bad = new Set<string>();
+const drawn: Record<string, number> = {};
+const draw = (id: string) => (): boolean => {
+  if (bad.has(id)) throw new Error(`${id} is broken`);
+  drawn[id] = (drawn[id] ?? 0) + 1;
+  return true;
+};
+const item = (id: string) => ({
+  id,
+  create: () => {
+    if (bad.has(`${id} at the start`)) throw new Error(`${id} is broken`);
+    return { draw: draw(id), release: () => {} };
+  },
+});
+vi.mock('../set/index.js', () => ({
+  BORDERS: [item('frame-a'), item('frame-b')],
+  AURAS: [item('aura-a')],
+  ENTRANCES: [item('ground-a')],
+  ATTACKS: [item('aim-a')],
+}));
+
+let body: FakeElement;
+let frames: ((now: number) => void)[];
+let now = 0;
+let worn: typeof import('./worn.js');
+const errors = vi.fn();
+
+const frame = (): void => {
+  now += 16;
+  for (const fn of frames.splice(0)) fn(now);
+};
+const canvases = (el: FakeElement): number => el.elements().filter((c) => c.tagName === 'canvas').length;
+const box = (): { x: number; y: number; width: number; height: number; right: number; bottom: number; top: number; left: number } => ({ x: 0, y: 0, width: 60, height: 84, top: 0, left: 0, right: 60, bottom: 84 });
+function card(): FakeElement {
+  const el = new FakeElement('div');
+  Object.assign(el, { clientWidth: 60, clientHeight: 84, getBoundingClientRect: box });
+  body.append(el);
+  return el;
+}
+
+beforeEach(async () => {
+  bad.clear();
+  for (const id of Object.keys(drawn)) delete drawn[id];
+  frames = [];
+  errors.mockClear();
+  const globals = fakeGlobals();
+  body = globals.document.body;
+  globals.document.createElement = (tag: string) => Object.assign(new FakeElement(tag), { getContext: () => fakeCanvas().ctx });
+  for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value);
+  vi.stubGlobal('requestAnimationFrame', (fn: (now: number) => void) => frames.push(fn));
+  vi.spyOn(console, 'error').mockImplementation(errors);
+  vi.resetModules();
+  worn = await import('./worn.js');
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('a cosmetic that throws', () => {
+  it('is taken off alone, on every card, while the rest keep moving', () => {
+    const [one, two, three] = [card(), card(), card()];
+    worn.dress(asElement(one), { border: 'frame-a', aura: 'aura-a' });
+    worn.dress(asElement(two), { border: 'frame-a' });
+    worn.dress(asElement(three), { border: 'frame-b' });
+    frame();
+    expect([one, two, three].map(canvases)).toEqual([4, 2, 2]);
+    bad.add('frame-a');
+    frame();
+    const before = { ...drawn };
+    frame();
+    expect(drawn['aura-a']).toBe(before['aura-a']! + 1);
+    expect(drawn['frame-b']).toBe(before['frame-b']! + 1);
+    expect([one, two, three].map(canvases)).toEqual([2, 0, 2]);
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(String(errors.mock.calls[0]![0])).toContain('frame-a');
+  });
+
+  it('stays off a card dressed later, and one that cannot even start is left out', () => {
+    bad.add('frame-a at the start');
+    const [one, two] = [card(), card()];
+    worn.dress(asElement(one), { border: 'frame-a', aura: 'aura-a' });
+    frame();
+    worn.dress(asElement(two), { border: 'frame-a' });
+    frame();
+    frame();
+    expect([one, two].map(canvases)).toEqual([2, 0]);
+    expect(drawn['aura-a']).toBe(3);
+    expect(errors).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['', ' at the start'])('leaves no picture over the window when an entrance or attack fails%s', (when) => {
+    const [from, to] = [card(), card()];
+    worn.dress(asElement(from), { border: 'frame-b' });
+    bad.add(`ground-a${when}`).add(`aim-a${when}`);
+    worn.playEntrance(asElement(from), 'ground-a');
+    expect(() => worn.playAttack(asElement(from), asElement(to), 'aim-a')).not.toThrow();
+    for (let i = 0; i < 4; i++) frame();
+    expect(body.childNodes).toHaveLength(2);
+    expect(drawn['frame-b']).toBeGreaterThan(2);
+    expect(errors).toHaveBeenCalledTimes(2);
+  });
+});
