@@ -66,6 +66,10 @@ function nounOf(f: ObjectFilter, many: boolean): string {
   }
   const types = f.types ?? [];
   const subs = f.subtypes ?? [];
+  if (permanentCard(f) && f.zone !== 'stack' && f.token !== true) {
+    const words = types.length > 0 || subs.length > 0 ? nounOf({ types, subtypes: subs, zone: 'hand' }, false).replace(/ cards?$/, '') + ' ' : '';
+    return words + 'permanent ' + (many ? 'cards' : 'card');
+  }
   const kind = f.zone === 'stack' ? 'spell' : f.token === true ? 'token' : null;
   const pl = (w: string): string => (many ? plural(w) : w);
   let head: string;
@@ -78,6 +82,9 @@ function nounOf(f: ObjectFilter, many: boolean): string {
   else if (f.zone === 'battlefield' && (types.length > 0 || subs.length > 0)) head += ' ' + pl('permanent');
   return head.trim();
 }
+
+/** "Permanent card": no instant and no sorcery (grammar/filter.ts). */
+const permanentCard = (f: ObjectFilter): boolean => f.not?.types !== undefined && f.not.types.includes('instant') && f.not.types.includes('sorcery');
 
 function adjectives(f: ObjectFilter): string[] {
   const out: string[] = [];
@@ -92,7 +99,7 @@ function adjectives(f: ObjectFilter): string[] {
   out.push(...moreAdjectives(f));
   const n = f.not;
   if (n) {
-    for (const t of n.types ?? []) out.push('non' + t);
+    for (const t of n.types ?? []) if (!(permanentCard(f) && (t === 'instant' || t === 'sorcery'))) out.push('non' + t);
     for (const s of n.supertypes ?? []) out.push('non' + s);
     for (const c of n.colors ?? []) out.push('non' + COLOR_NAMES[c]);
     for (const s of n.subtypes ?? []) out.push('non-' + s);
@@ -562,7 +569,7 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       // "put a land card from your hand onto the battlefield": the step after says where it goes.
       if (s.filter.zone === 'hand') {
         const { zone: _z, ...f } = s.filter;
-        const what = Object.keys(f).length === 0 ? '' : filterText(f, s.n !== 1) + ' ';
+        const what = Object.keys(f).length === 0 ? '' : filterText(f, s.n !== 1).replace(/ cards?$/, '') + ' ';
         return one('choose ' + (s.n === 1 ? article(what + 'card') : amountText(s.n) + ' ' + what + 'cards') + ' from your hand');
       }
       return one(PLAYER_WORDS[s.who] + (s.who === 'you' ? ' choose ' : ' chooses ') + (s.upTo ? 'up to ' + countText(s.n) + ' ' + filterText(s.filter, s.n !== 1) : s.n === 1 ? aFilter(s.filter) : amountText(s.n) + ' ' + filterText(s.filter, true)) + (s.who === 'you' ? ' you control' : ' they control'));
