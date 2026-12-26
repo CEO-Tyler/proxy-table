@@ -119,6 +119,21 @@ describe('"that many" in what an effect sets up for later (CR 603.12, 603.7)', (
     expect(no.hand(0)).toHaveLength(0);
   });
 
+  it('"You may roll a d6. When you do, draw that many cards": the reflexive trigger draws the die rolled by choice (CR 603.12)', () => {
+    const wager = () => written('Test Wager', 'Sorcery', '{R}', 'You may roll a d6. When you do, draw that many cards.');
+    expect(wager().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const t = playTable({ hands: [[wager()], []], battlefield: [lands(), []], libraries: [deck(), deck()] });
+    const events = t.cast(0, 'Test Wager', say(true));
+    const rolled = events.flatMap((ev) => (ev.e.k === 'roll' ? [ev.e] : []));
+    expect(rolled).toHaveLength(1);
+    expect(events.filter((ev) => ev.e.k === 'trigger')).toHaveLength(1);
+    expect(t.asked.filter((p) => p.body.k === 'resolveByHand')).toStrictEqual([]);
+    expect(t.hand(0)).toHaveLength(rolled[0]!.result);
+    const no = playTable({ hands: [[wager()], []], battlefield: [lands(), []], libraries: [deck(), deck()] });
+    expect(no.cast(0, 'Test Wager', say(false)).filter((ev) => ev.e.k === 'trigger')).toStrictEqual([]);
+    expect(no.hand(0)).toHaveLength(0);
+  });
+
   it('with no number to stand on, the line stays unread', () => {
     const reads = (text: string, type = 'Sorcery') => written('Test Card', type, '{R}', text).extra.map((a) => isAutomatic(a));
     expect(reads('Whenever Test Card enters, you may discard a card. When you do, draw that many cards.', 'Creature — Ogre')).toStrictEqual([false]);

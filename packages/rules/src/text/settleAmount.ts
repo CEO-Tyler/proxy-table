@@ -51,12 +51,12 @@ export function settleAmount(body: AbilityBody): AbilityBody | null {
       const rec = s as unknown as Record<string, unknown>;
       // A reflexive "when you do" keeps the number the effect had (CR 603.12; effects/flow.ts hands it on).
       // "You may roll a d6. If you do, draw that many cards": what the player chose to do is done first
-      // (effects/choices.ts), so its number is there for "if you do"; never for "if you don't".
+      // (effects/choices.ts), so its number is there for "if you do" and for "when you do"; never for "if you don't".
       let done = have;
       for (const key of INNER) {
         const inner = rec[key] as EffectIR | undefined;
         if (!inner) continue;
-        const after = visit(inner.steps, key === 'ifYouDo' && s.op === 'may' ? done : have);
+        const after = visit(inner.steps, (key === 'ifYouDo' || key === 'whenYouDo') && s.op === 'may' ? done : have);
         if (key === 'body') done = after;
       }
       if (s.op === 'modal') for (const m of s.modes) visit(m.steps, have);
