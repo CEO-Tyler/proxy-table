@@ -306,8 +306,10 @@ If something goes wrong:
 - A room with no player connected disappears from the list at once. If everyone pressed **Leave**, it is
   closed there and then. If the connections just dropped, it waits five minutes so that reloading the page,
   or a computer that went to sleep for a moment, still gets you back.
-- A rules game that has been decided leaves the list at once. A bar at the top (**Back to the main
-  menu**) takes everyone home: at a press, when you close your rewards, or by itself after a minute.
+- A rules game that has been decided leaves the list at once. Closing your rewards (**Continue**) shows
+  the table again, with a bar at the top that takes you home: press **Back to the main menu**, or it
+  goes by itself after a minute. If the result is wrong, press **Stay at the table** and put it right
+  with a fix.
 - To play another game, everyone leaves and someone creates a new room.
 
 ## Playing against the computer (J.A.R.V.I.S.)
