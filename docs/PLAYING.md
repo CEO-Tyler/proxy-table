@@ -268,8 +268,10 @@ people are watching, whether it is **Waiting to start** or **In progress**, and 
    can take a seat after the start (they can still watch). The room stays in the list as
    **In progress**. You can start alone to try things out.
 
-**Letting watchers see your hand.** It is off unless you turn it on: **Settings**, **Board**,
-**Watchers**, then tick **Let watchers see my hand**. Untick it to hide your hand again at once.
+**Letting watchers see your hand.** It is off unless you turn it on, once you are in the room:
+**Settings**, **Board**, **Watchers**, then tick **Let watchers see my hand in this room**. Untick it
+to hide your hand again at once. The log tells the table when you turn it on or off, your hand says
+**Watchers can see your hand** while somebody is watching, and in your next room it is off again.
 Anyone can watch a room without a name, so an opponent who opens a second window could read your hand
 while it is ticked. Watchers can always see where your mouse is on the table and which table card it
 is on, but not which card in your hand unless the box is ticked.

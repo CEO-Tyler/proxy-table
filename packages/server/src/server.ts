@@ -338,7 +338,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (type === 'pov') return; // only a watcher follows a player
     if (type === 'share') {
       const { on } = msg as { on?: unknown };
-      return typeof on === 'boolean' ? room.pov.share(room.seatOf(conn), on) : abuse(conn, 'Malformed message.');
+      if (typeof on !== 'boolean') return abuse(conn, 'Malformed message.');
+      // A change is written in the log for the table to see.
+      if (room.pov.share(room.seatOf(conn), on)) room.broadcast();
+      return;
     }
     if (type === 'point') {
       const aim = parseAim((msg as { aim?: unknown }).aim);
