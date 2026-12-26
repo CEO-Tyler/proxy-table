@@ -76,6 +76,22 @@ describe('"whenever a creature attacks you or a planeswalker you control, each D
   });
 });
 
+describe('several sources that deal damage at once (CR 120.1, 120.10)', () => {
+  const beast = (name: string, pt: string, text = '') => written(name, 'Creature — Beast', '{2}', text, { pt });
+  const volley = () => written('Test Volley', 'Sorcery', '{R}', 'Each creature you control deals damage equal to its power to target creature.');
+  const breath = () => written('Test Breath', 'Sorcery', '{R}', 'Each creature you control deals 1 damage to target creature. If excess damage was dealt this way, you gain 5 life.');
+  const guard = () => written('Test Guard', 'Instant', '{W}', 'Prevent the next 1 damage that would be dealt to target creature this turn.');
+
+  it('"each creature you control deals damage equal to its power": each deals its own power', () => {
+    expect(volley().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const t = playTable({ hands: [[volley()], []], battlefield: [[beast('Test Two', '2/2'), beast('Test Five', '5/5')], [beast('Test Wall', '0/20')]], libraries: [deck(), deck()] });
+    const dealt = damageOf(t.cast(0, 'Test Volley', aimAt(['Test Wall']))).map((e) => [t.names([e.src])[0], e.n]).sort();
+    expect(dealt).toStrictEqual([['Test Five', 5], ['Test Two', 2]]);
+    expect(t.sc.find('Test Wall').damage).toBe(7);
+  });
+
+});
+
 describe('"until end of turn, each planeswalker you control becomes a 4/4 red Dragon creature and gains flying"', () => {
   it('they are creatures and no planeswalkers, keep their loyalty and abilities, and are planeswalkers again next turn', () => {
     const t = playTable({ hands: [[], [zap()]], battlefield: [[master(), friend()], []], libraries: [deck(), deck()] });

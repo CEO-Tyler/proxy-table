@@ -8,6 +8,7 @@ import { newId } from '../rng.js';
 import { dividedShares } from '../division.js';
 import { emit } from '../events.js';
 import { lifeLocked } from '../playerRules.js';
+import type { Derived, ObjId } from '../state.js';
 import { hasType } from '../state.js';
 import type { Out, Run, StepOf } from './context.js';
 import { MANUAL, askFor, derivedOf, objectsOf, players, playersOfRef, quantity, sourceDerived, whole } from './context.js';
@@ -81,9 +82,10 @@ export function damage(run: Run, step: StepOf<'damage'>, answers: Answer[] | nul
   if (group !== null && group.length === 0 && run.blind == null) return 'next';
   const src = group ? group[0] ?? null : step.from ? derivedOf(run, step.from) : sourceDerived(run);
   // "~ deals damage equal to its power" with nothing spoken of before: "its" is the source dealing it.
-  if (n === null && src && typeof step.n === 'object' && 'stat' in step.n && step.n.of.t === 'it') {
-    n = Math.max(0, (step.n.stat === 'manaValue' ? src.manaValue : step.n.stat === 'power' ? src.power : src.toughness) ?? 0);
-  }
+  // With several sources each deals what its own power comes to (CR 608.2h): the amount is worked out for each.
+  const own = n === null && typeof step.n === 'object' && 'stat' in step.n && step.n.of.t === 'it' ? step.n.stat : null;
+  const ownOf = (d: Derived): number => Math.max(0, (own === 'manaValue' ? d.manaValue : own === 'power' ? d.power : d.toughness) ?? 0);
+  if (own !== null && src) n = ownOf(src);
   // "Divided as you choose among ...": the shares announced with the targets (CR 601.2d, division.ts).
   const shares = step.divide ? dividedShares(state, lib, run.obj, step.to) : undefined;
   if (shares === null) return MANUAL('Deal the damage, divided as the card says (the engine could not tell how it was divided).');
@@ -95,8 +97,8 @@ export function damage(run: Run, step: StepOf<'damage'>, answers: Answer[] | nul
   const all = n ?? 0;
   const sources = group ?? [src];
   const hits: Hit[] = shares ? shares.map((s) => ({ src, to: s.to, n: s.n, ...fixed })) : sources.flatMap((from) => [
-    ...objs.map((id) => ({ src: from, to: { obj: id }, n: all, ...fixed })),
-    ...playersOfRef(run, step.to).map((seat) => ({ src: from, to: { player: seat }, n: all, ...fixed })),
+    ...objs.map((id) => ({ src: from, to: { obj: id }, n: own !== null ? ownOf(from) : all, ...fixed })),
+    ...playersOfRef(run, step.to).map((seat) => ({ src: from, to: { player: seat }, n: own !== null ? ownOf(from) : all, ...fixed })),
   ]);
   // CR 120.10: what would have been enough, as each permanent is before the damage: lethal damage
   // for a creature (1 from a source with deathtouch, CR 120.4a), the loyalty of a planeswalker; the
