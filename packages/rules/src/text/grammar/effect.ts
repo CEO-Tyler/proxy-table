@@ -120,6 +120,9 @@ const damageGroup: P<Ref> = alt<P<Ref>[]>(
 const damage: P<Steps> = longest(
   map(seq(opt(damageSource), word('deal', 'deals'), amountEach, word('damage'), word('to'), damageRecipient),
     ([from, , n, , , to]) => one(withFrom({ op: 'damage', n, to }, from))),
+  // "deals 4 damage to any target and 3 damage to each of up to two other targets": each amount to its own targets (CR 115.3, 120.1).
+  map(seq(opt(damageSource), word('deal', 'deals'), amount, word('damage'), word('to'), target, word('and'), amount, word('damage'), word('to'), opt(lit('each of')), target),
+    ([from, , n, , , to, , m, , , , also]) => (from?.t === 'target' ? null : [withFrom({ op: 'damage', n, to }, from), withFrom({ op: 'damage', n: m, to: also }, from)])),
   // "deals 4 damage to each creature you don't control and each opponent": the same damage to both (CR 120.1).
   // Never with a target in it: "and" between targets may divide or repeat, which is not read.
   map(seq(opt(damageSource), word('deal', 'deals'), amount, word('damage'), word('to'), damageRecipient, word('and'), damageGroup, not(lit('they control'))),

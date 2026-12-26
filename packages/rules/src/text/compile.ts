@@ -333,7 +333,7 @@ function numberEffect(effect: EffectIR): EffectIR {
   // "Another target creature" after an earlier target of the same effect: not what was chosen for
   // those (CR 115.3, TargetReq.apart). With no target before it, "another" is "other than this permanent".
   const apart = (req: TargetReq): TargetReq => {
-    if (next === 0 || req.filter?.other !== true || !/\b(?:another|other) target\b|\btarget (?:another|other)\b/i.test(req.text)) return req;
+    if (next === 0 || req.filter?.other !== true || !/\b(?:another|other) targets?\b|\btarget (?:another|other)\b/i.test(req.text)) return req;
     const { other: _o, ...filter } = req.filter;
     return { ...req, filter, apart: true };
   };
