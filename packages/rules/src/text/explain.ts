@@ -1214,10 +1214,11 @@ export function explainAbility(a: AbilityIR): string {
     }
     case 'static': {
       // "+X/+0, where X is ...": what X is follows the sentence (ptText leaves it in pendingX).
+      const outer = pendingX;
       pendingX = null;
       const said = staticText(a.mods);
       const x = pendingX as Quantity | null;
-      pendingX = null;
+      pendingX = outer;
       const body = x === null ? said : said + ', where X is ' + quantityText(x);
       if (a.zone === 'stack') return 'As long as ~ is on the stack, ' + body.charAt(0).toLowerCase() + body.slice(1) + '.';
       if (a.zone === 'command' && a.alsoIn?.includes('battlefield')) return 'As long as ~ is in the command zone or on the battlefield, ' + body.charAt(0).toLowerCase() + body.slice(1) + (a.cond ? ' as long as ' + conditionText(a.cond) : '') + '.';
