@@ -289,3 +289,17 @@ describe('a quoted ability is judged as the line it is, not as words of the abil
     expect(one('Whenever ~ attacks, if you cast it, create a 1/1 white Soldier creature token with ' + ENTERS).conf).toBe('none');
   });
 });
+
+describe('what is said back keeps the number before "for each"', () => {
+  it('"draw two cards for each ...", "put two +1/+1 counters ... for each ...", and one as "a card", "a counter"', () => {
+    const back = (text: string): string => explainAbility(one(text, { isSpell: true }));
+    expect(back('Draw two cards for each creature you control.')).toBe('Draw two cards for each creature you control.');
+    expect(back('Draw a card for each creature you control.')).toBe('Draw a card for each creature you control.');
+    expect(back('Put two +1/+1 counters on target creature for each creature you control.')).toBe('Put two +1/+1 counters on target creature for each creature you control.');
+    expect(back('Put a +1/+1 counter on target creature for each creature you control.')).toBe('Put a +1/+1 counter on target creature for each creature you control.');
+    expect(back('Exile the top two cards of your library. You may play them this turn. At the beginning of the next end step, draw two cards for each of those cards that are still exiled.'))
+      .toContain('Draw two cards for each of those cards that are still exiled');
+    expect(back('Exile the top two cards of your library. You may play them this turn. At the beginning of the next end step, put two +1/+1 counters on target creature for each of those cards that are still exiled.'))
+      .toContain('Put two +1/+1 counters on target creature for each of those cards that are still exiled');
+  });
+});

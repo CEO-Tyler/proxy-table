@@ -274,10 +274,13 @@ function countText(q: Quantity): string {
   return isNum(q) && q >= 0 && q <= 10 ? (NUMBER_NAMES[q] as string) : amountText(q);
 }
 
+/** The number said before "for each ...": 2 of "two cards for each ...", else 1. */
+const eachTimes = (q: Quantity): number => (!isNum(q) && 'times' in q && q.times > 1 ? q.times : 1);
+
 function cardsText(q: Quantity): string {
   if (q === 1) return 'a card';
   const tail = amountTail(q);
-  if (tail !== '') return 'a card' + tail;
+  if (tail !== '') return (eachTimes(q) === 1 ? 'a card' : countText(eachTimes(q)) + ' cards') + tail;
   return countText(q) + ' cards';
 }
 
@@ -516,7 +519,11 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
     case 'counters':
       if (s.remove && s.all) return one('remove all ' + (s.kind === '*' ? '' : s.kind + ' ') + 'counters from ' + refText(s.on));
       if (s.remove) return one('remove ' + (s.n === 1 ? 'a' : amountText(s.n)) + ' ' + s.kind + ' ' + (s.n === 1 ? 'counter' : 'counters') + ' from ' + refText(s.on));
-      return one('put ' + (s.n === 1 || amountTail(s.n) !== '' ? 'a' : countText(s.n)) + ' ' + s.kind + ' ' + (s.n === 1 || amountTail(s.n) !== '' ? 'counter' : 'counters') + ' on ' + refText(s.on) + amountTail(s.n));
+    {
+      // "Put two +1/+1 counters on ~ for each ...": the number before "for each" is said too.
+      const single = s.n === 1 || (amountTail(s.n) !== '' && eachTimes(s.n) === 1);
+      return one('put ' + (single ? 'a' : countText(amountTail(s.n) !== '' ? eachTimes(s.n) : s.n)) + ' ' + s.kind + ' ' + (single ? 'counter' : 'counters') + ' on ' + refText(s.on) + amountTail(s.n));
+    }
     case 'token': return one((s.under && s.under !== 'you' ? (s.under === 'targetPlayer' ? 'target player' : s.under === 'targetOpponent' ? 'target opponent' : PLAYER_WORDS[s.under]) + ' creates ' : 'create ') + tokenText(s.spec, s.n, s.tapped, s.attacking) + (s.attackingPlayer ? ' defending player' : '') + (s.attachTo ? ' attached to ' + refText(s.attachTo) : ''));
     case 'pump': {
       const verb = false ? 'get' : 'gets';
