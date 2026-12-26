@@ -216,6 +216,8 @@ export function createBotPanel(options: BotPanelOptions): BotPanel {
       closed = true;
     },
     update(view, bots, connected) {
+      // The game has begun: a deck or mat still being looked for is too late, whatever comes next.
+      if (view.started) closed = true;
       element.hidden = bots === undefined || view.seat !== 0 || view.started;
       if (element.hidden || bots === undefined) return;
       const names = new Map(bots.map((b) => [view.players.find((p) => p.seat === b.seat)?.name ?? BOT_NAME, b]));

@@ -137,6 +137,20 @@ describe('the computer player box', () => {
     expect(recentDecks()).toEqual([]);
   });
 
+  it('drops what it finds once the game has started, before the table is drawn', async () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) });
+    const deck = await selectDeck(index, 'Soldiers.cod');
+    const { p, sent, mats } = panel(deck, async () => ({ selection: { ...deck }, about: 'a deck', key: 'A' }));
+    const v = view(['Ann', BOT_NAME]);
+    p.update(v, [bot(1, { open: false })], true);
+    p.update({ ...v, started: true }, [bot(1, { open: false })], true);
+    await searched();
+    expect(given(sent)).toEqual([]);
+    expect(mats).toEqual([]);
+    expect(recentDecks()).toEqual([]);
+  });
+
   it('says so when he can make no deck, and leaves one he already has alone', async () => {
     const a = panel();
     a.p.update(view(['Ann', BOT_NAME]), [bot(1)], true);
