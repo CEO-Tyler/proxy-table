@@ -95,6 +95,31 @@ describe('class 2: a trigger fires on its whole event only', () => {
     expect([t.life(0), t.hand(0).length]).toStrictEqual([44, 1]);
   });
 
+  it('counted in the middle of an effect that asks about the turn, each event keeps its own place in the count (CR 608.2h)', () => {
+    const play = (trigger: string, spell: string) => {
+      const font = written('Test Font', 'Enchantment', '{1}{W}', trigger);
+      const balm = written('Test Balm', 'Sorcery', '{W}', spell);
+      expect([...readings(font), ...readings(balm)]).toStrictEqual(['understood', 'understood']);
+      const t = playTable({ players: 2, hands: [[balm], []], battlefield: [[font], []], libraries: [[...library(), ...library()], []] });
+      return [triggersOf(t.cast(0, 'Test Balm')), t.life(0), t.life(1)];
+    };
+    const drain = 'each opponent loses 3 life.';
+    // Two gains, then a question about the turn: the first gain is still the first.
+    expect(play('Whenever you gain life for the first time each turn, ' + drain, 'You gain 1 life. You gain 1 life. If you gained life this turn, draw a card.')).toStrictEqual([1, 42, 37]);
+    expect(play('Whenever you lose life for the first time each turn, ' + drain, 'You lose 1 life. You lose 1 life. If you lost life this turn, draw a card.')).toStrictEqual([1, 38, 37]);
+    // Two draws: only the second of them is the second card.
+    expect(play('Whenever you draw your second card each turn, ' + drain, "Draw a card. Draw a card. If you've drawn two or more cards this turn, you gain 5 life.")).toStrictEqual([1, 45, 37]);
+  });
+
+  it('abilities apart on one line: the one by hand is shown with its modes', () => {
+    const SECOND = 'Whenever a creature dies, choose one —\n• Draw a card.\n• Frobnicate the widget.';
+    const grove = written('Test Grove', 'Artifact', '{2}', '{T}: Add {G}. ' + SECOND);
+    expect(readings(grove)).toStrictEqual(['understood', 'none']);
+    const t = playTable({ players: 2, hands: [[murder()], []], battlefield: [[grove, bear()], []], libraries: [library(), []] });
+    expect(triggersOf(t.cast(0, 'Test Murder', aimAt(['Test Bear'])))).toBe(1);
+    expect(byHandTexts(t)).toStrictEqual([SECOND]);
+  });
+
   it('"for the first time each turn": not for a card that arrived after the first time', () => {
     const font = written('Test Font', 'Enchantment', '{U}{U}', 'Whenever you gain life for the first time each turn, draw a card.');
     const balm = (name: string) => written(name, 'Instant', '{W}', 'You gain 2 life.');

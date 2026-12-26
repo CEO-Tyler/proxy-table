@@ -54,7 +54,7 @@ import { playerHasAbility, stateTrigger } from './grammar/designations.js';
 import { settleDesignations, settleEnchantPlayer } from './settleDesignations.js';
 
 /** Bumped whenever the same text may compile differently. */
-export const COMPILER_VERSION = 5;
+export const COMPILER_VERSION = 6;
 
 /**
  * Definitions of keywords the engine does not know, learned from reminder text on the cards
@@ -906,7 +906,8 @@ function staticVariants(text: string, toks: readonly Token[], c: ParseCtx): Abil
 }
 
 function spanOf(p: Piece): Span {
-  return { line: p.line, from: 0, to: p.raw.length, text: p.sentence ? p.text : p.raw };
+  // One of several abilities on a printed line is shown by its own sentence, with the modes and the rider printed under it (CR 700.2).
+  return { line: p.line, from: 0, to: p.raw.length, text: p.sentence ? [p.text, ...(p.under ?? [])].join('\n') : p.raw };
 }
 
 /** All the abilities of one piece of text. */

@@ -37,6 +37,8 @@ export interface Piece {
   whole?: string;
   /** One of several abilities written on the same printed line: it is shown by its own sentence. */
   sentence?: true;
+  /** The printed lines under it as they were written (bullets, modes without bullets, a rider): its text has none of them. */
+  under?: string[];
 }
 
 export interface SplitOptions {
@@ -124,6 +126,7 @@ export function splitAbilities(lines: readonly NormLine[], opts: SplitOptions = 
     if (BULLET.test(text) && last) {
       last.modes.push(text.replace(BULLET, ''));
       last.raw += '\n' + l.raw;
+      (last.under ??= []).push(l.raw);
       gathering = null;
       continue;
     }
@@ -131,6 +134,7 @@ export function splitAbilities(lines: readonly NormLine[], opts: SplitOptions = 
     if (last && last.modes.length > 0 && last.rider === undefined && MODE_RIDER.test(text)) {
       last.rider = text;
       last.raw += '\n' + l.raw;
+      (last.under ??= []).push(l.raw);
       gathering = null;
       continue;
     }
@@ -142,6 +146,7 @@ export function splitAbilities(lines: readonly NormLine[], opts: SplitOptions = 
       if (last.modes.length > 0 && continues(text)) {
         last.rider = text;
         last.raw += '\n' + l.raw;
+        (last.under ??= []).push(l.raw);
         gathering = null;
         continue;
       }
@@ -150,6 +155,7 @@ export function splitAbilities(lines: readonly NormLine[], opts: SplitOptions = 
       else last.modes.push(text);
       last.plainModes = true;
       last.raw += '\n' + l.raw;
+      (last.under ??= []).push(l.raw);
       continue;
     }
     if (opts.spell && last && last.modes.length === 0 && !/^as an additional cost\b/i.test(last.text) && continues(text)) {
