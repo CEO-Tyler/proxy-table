@@ -449,7 +449,11 @@ function think(t: Table, p: Prompt, o: BotOptions): Answer | 'back' | null {
     }
     case 'legend': return { k: 'legend', keep: top(b.objs, 1, (id) => { const x = find(t, id); return x ? worthOf(x) - (x.tapped ? 0.2 : 0) : 0; })[0] ?? b.objs[0] ?? '' };
     case 'commanderToCommand': return { k: 'commanderToCommand', move: b.to !== 'hand' };
-    case 'confirmReading': return { k: 'confirmReading', apply: true };
+    // A reading the engine itself doubts is not applied on his say-so: he declines, the card is then
+    // asked by hand as a whole, and he says at the table what was not carried out (notDoneRemark).
+    case 'confirmReading': return { k: 'confirmReading', apply: false };
+    // He never types a fix: "done" without doing it, and whoever seats him says so by name (server bot.ts).
+    case 'resolveByHand': return { k: 'resolveByHand', done: true };
     default: return null;
   }
 }
