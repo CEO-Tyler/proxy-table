@@ -74,6 +74,30 @@ describe('"Remove X storage counters: Add X mana in any combination of colors" (
     expect(t.sc.find('Test Vault').counters).toStrictEqual({ storage: 1 });
   });
 
+  it('counters taken away by a fix while the mana is chosen: no more mana than counters are paid', () => {
+    const lower = (t: PlayTable, by: number) => t.d.act(0, { t: 'fix', op: { op: 'counters', on: { obj: t.sc.id('Test Vault') }, kind: 'storage', delta: -by } } as never);
+    const one = vault();
+    one.extra = one.extra.map((a) => (a.kind === 'activated' ? { ...a, effect: { steps: a.effect.steps.map((s) => (s.op === 'addMana' ? { op: 'addMana', choices: s.choices, n: s.n } : s)) } } : a));
+    const t = table(3, one);
+    tap(t);
+    answer(t, { k: 'chooseNumber', n: 3 });
+    lower(t, 2);
+    answer(t, { k: 'modes', modes: [3] });
+    expect(pool(t)).toBe('R');
+    expect(t.sc.find('Test Vault').counters).toStrictEqual({});
+    // "Any combination": what was allotted of the larger X is asked again, of the smaller one.
+    const u = table(3);
+    tap(u);
+    answer(u, { k: 'chooseNumber', n: 3 });
+    answer(u, { k: 'chooseNumber', n: 2 });   // {W}
+    lower(u, 2);
+    answer(u, { k: 'chooseNumber', n: 1 });   // {U}, of an X that can no longer be paid
+    expect(open(u).body).toMatchObject({ k: 'chooseNumber', min: 0, max: 1 });
+    u.settle();
+    expect(pool(u)).toBe('W');
+    expect(u.sc.find('Test Vault').counters).toStrictEqual({});
+  });
+
   it('a question asked again (the reask fix) is the same question', () => {
     const t = table(4);
     tap(t);

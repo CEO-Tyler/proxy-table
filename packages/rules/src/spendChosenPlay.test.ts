@@ -78,6 +78,21 @@ describe('mana for spells "of the chosen type" (CR 106.6)', () => {
   });
 });
 
+describe('mana for spells "with the chosen name" (CR 106.6, 201.2)', () => {
+  it('a name typed in other capitals is still that name once the mana is made', () => {
+    const restriction: SpendRestrictionIR = { k: 'spells', filter: { chosenName: true } };
+    const ability: AbilityIR = {
+      kind: 'activated', conf: 'understood', span: dataSpan('{T}: Add {C}.'), mana: true, timing: 'instant', cost: { tap: true, parts: [] },
+      effect: { steps: [{ op: 'addMana', choices: [['C']], n: 1, restriction }] },
+    };
+    const t = table(land('Test Vault', [], { abilities: [ability] }), [], null);
+    writeChosen(t.sc.find('Test Vault'), { name: 'test dragon' });
+    expect([canCast(t, 'Test Dragon'), canCast(t, 'Test Goblin')]).toStrictEqual([true, false]);
+    t.d.act(0, { t: 'manaAbility', obj: t.sc.id('Test Vault'), ability: 0, choice: 0 });
+    expect([canCast(t, 'Test Dragon'), canCast(t, 'Test Goblin')]).toStrictEqual([true, false]);
+  });
+});
+
 describe('a restriction with a part the engine cannot tell (CR 106.6)', () => {
   it('lets the mana pay for nothing it describes, rather than for everything', () => {
     const t = table(written('Test Haven', 'Land', '', HAVEN));
