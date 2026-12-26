@@ -402,6 +402,12 @@ export type StepIR =
       /** "put one of them into your hand and the other onto the battlefield": n of the cards found go to each of these places, the rest to to. */
       split?: { to: 'hand' | 'battlefield'; n: number; tapped?: true }[] }
   | { op: 'shuffle'; who: PlayerRef }                                                     // CR 701.24
+  /**
+   * "The owner of target permanent shuffles it into their library" (CR 701.24, 400.3): it goes to
+   * its owner's library, which is then shuffled; also when it never arrives (a token, CR 111.7, 701.24c).
+   * That owner is "its owner" for the instructions after it.
+   */
+  | { op: 'shuffleInto'; what: Ref }
   | { op: 'move'; what: Ref; to: ZoneName; pos?: 'top' | 'bottom'; tapped?: true; transformed?: true;
       /** thatPlayer: the player the effect speaks of ("under that player's control"), as PlayerRef thatPlayer. */
       under?: 'you' | 'owner' | 'thatPlayer'; counters?: { kind: string; n: number };

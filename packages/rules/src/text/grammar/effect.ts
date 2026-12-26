@@ -22,6 +22,7 @@ import { amount, count, equalTo, forEach, thatMany, whereX, withForEach } from '
 import { damageRecipient, eachRef, itRef, objectRef, target } from './target.js';
 import { carriedSubject, discardsHand, playerSacrifices, search, shuffle } from './thirdPerson.js';
 import { otherMay, toldTo } from './otherMay.js';
+import { shuffleIntoClauses } from './shuffleInto.js';
 import { poolToken, tokenPhrase } from './token.js';
 import { ifYouDid, joinTokenFollowers } from './namedTokens.js';
 import { zoneMoves } from './zoneMove.js';
@@ -408,6 +409,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   ...castClauses,
   ...copyClauses,   // "copy that spell", a token copy "except ..." (copies.ts)
   ...laterClauses,
+  ...shuffleIntoClauses,   // "the owner of target permanent shuffles it into their library" (shuffleInto.ts)
   // "~ also gains ...", "They gain ..." (subjects.ts).
   lazy(() => longest(...subjectClauses)),
   // "prevent the next 2 damage that would be dealt to you this turn" (shields.ts).
