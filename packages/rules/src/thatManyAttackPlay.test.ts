@@ -102,6 +102,23 @@ describe('"that many" in what an effect sets up for later (CR 603.12, 603.7)', (
     expect(t.hand(0)).toHaveLength(3);
   });
 
+  it('"You may roll a d6. If you do, draw that many cards": the die rolled by choice is the number; not for "if you don\'t"', () => {
+    const gamble = () => written('Test Gamble', 'Sorcery', '{R}', 'You may roll a d6. If you do, draw that many cards.');
+    expect(gamble().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const reads = (text: string) => written('Test Card', 'Sorcery', '{R}', text).extra.map((a) => isAutomatic(a));
+    expect(reads('You may roll a d6. If you don\'t, draw that many cards.')).toStrictEqual([false]);
+    expect(reads('You may gain 1 life. If you do, draw that many cards.')).toStrictEqual([false]);
+    const t = playTable({ hands: [[gamble()], []], battlefield: [lands(), []], libraries: [deck(), deck()] });
+    const rolled = t.cast(0, 'Test Gamble', say(true)).flatMap((ev) => (ev.e.k === 'roll' ? [ev.e] : []));
+    expect(rolled).toHaveLength(1);
+    expect(t.asked.filter((p) => p.body.k === 'resolveByHand')).toStrictEqual([]);
+    expect(t.hand(0).length).toBeGreaterThanOrEqual(1);
+    expect(JSON.stringify(rolled[0])).toContain(String(t.hand(0).length));
+    const no = playTable({ hands: [[gamble()], []], battlefield: [lands(), []], libraries: [deck(), deck()] });
+    no.cast(0, 'Test Gamble', say(false));
+    expect(no.hand(0)).toHaveLength(0);
+  });
+
   it('with no number to stand on, the line stays unread', () => {
     const reads = (text: string, type = 'Sorcery') => written('Test Card', type, '{R}', text).extra.map((a) => isAutomatic(a));
     expect(reads('Whenever Test Card enters, you may discard a card. When you do, draw that many cards.', 'Creature — Ogre')).toStrictEqual([false]);
