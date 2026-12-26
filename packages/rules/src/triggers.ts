@@ -829,7 +829,8 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
   const once = new Set<string>();
   // For an ability with several events: which of them an event fitted first (CR 603.2c: one event, one trigger).
   const fitted = new Map<string, number>();
-  const board = [...live.values()];
+  // Only permanents and emblems lend a "triggers an additional time": a card that is listening from the command zone or a graveyard does not (CR 113.6).
+  const board = [...live.values()].filter((d) => d.zone === 'battlefield' || d.kind === 'emblem');
   const add = (t: Omit<PendingTrigger, 'id'>): void => {
     // "If a triggered ability of a creature you control triggers, that ability triggers an
     // additional time" (CR 603.2d): once more for each such effect, for an ability of a permanent.
