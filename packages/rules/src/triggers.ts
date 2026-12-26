@@ -482,6 +482,8 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null, around: Arou
       // A battle attacked (CR 310.5) is neither a player nor a planeswalker: nobody's.
       const hit = f && 'obj' in b.target ? find(b.target.obj) : null;
       if (f && 'obj' in b.target) f.attackedOf = hit && hasType(hit, 'planeswalker') ? hit.controller : null;
+      // CR 508.5: the defending player is then the controller of that planeswalker, also once the creature has left combat.
+      if (f && hit && hasType(hit, 'planeswalker')) f.bindings.defender = { player: hit.controller };
       return f ? [f] : [];
     }
     case 'block': {

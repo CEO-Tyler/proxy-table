@@ -100,6 +100,35 @@ describe('myriad', () => {
     expect(t.sc.find('Test Walker').counters.loyalty).toBe(2);
   });
 
+  it('attacking a planeswalker and taken by another player before the trigger resolves: the defending player is still that planeswalker\'s controller (CR 508.5)', () => {
+    const grab = written('Test Grab', 'Instant', '{0}', 'Gain control of target creature until end of turn.');
+    const t = playTable({ players: 3, hands: [[], [], [grab]], battlefield: [[brute(), blade()], [placed(walker(), { counters: { loyalty: 6 } })], []], libraries: decks(3) });
+    const attacker = t.sc.id('Test Brute');
+    t.sc.find('Test Blade').attachedTo = { obj: attacker };
+    let grabbed = false;
+    for (let i = 0; i < 200 && !grabbed; i++) {
+      const state = t.sc.state;
+      if (state.zones.stack.length === 1 && !state.pending && state.turn.priority === 2) {
+        grabbed = true;
+        t.d.act(2, { t: 'cast', obj: t.sc.id('Test Grab'), face: 'front' });
+        t.settle(both((p) => (p.body.k === 'targets' ? { k: 'targets', chosen: [[{ obj: attacker }]] } : undefined), tokenFor(2)));
+        break;
+      }
+      const waiting = waitingOn(state)[0];
+      const fallback = waiting ? defaultAnswer(state, t.sc.lib, waiting.seat) : null;
+      if (!waiting || !fallback) break;
+      if (fallback.t !== 'answer') { t.d.act(waiting.seat, fallback); continue; }
+      const prompt = state.pending?.prompts.find((p) => p.id === fallback.prompt) as Prompt;
+      const answer: Answer = prompt.body.k === 'attackers' ? { k: 'attackers', attacks: [{ id: attacker, target: { obj: t.sc.id('Test Walker') } }] } : fallback.answer;
+      t.d.act(waiting.seat, { t: 'answer', prompt: prompt.id, answer });
+    }
+    expect(grabbed).toBe(true);
+    expect(chars(t.sc.state, t.sc.lib, attacker).controller).toBe(2);
+    // Asked about the one opponent who is not the defending player, and the token attacks that player.
+    expect(t.asked.filter((p) => p.body.k === 'yesNo' && p.body.text.startsWith('Myriad')).map((p) => (p.body as { text: string }).text)).toStrictEqual([expect.stringContaining('Seat 3?')]);
+    expect(tokens(t).map((o) => [o.controller, t.sc.state.turn.combat?.attackers.find((a) => a.id === o.id)?.target])).toStrictEqual([[0, { player: 2 }]]);
+  });
+
   it('with one opponent there is nobody else to attack: no token and no question', () => {
     const t = table(2);
     fight(t, [['Test Raider', 1]], [], tokenFor(1));
