@@ -79,7 +79,8 @@ export function foldInstead(prev: readonly StepIR[], cond: ConditionIR, then: re
   let c = cond;
   // "~ deals 1 damage to each creature. If ..., it deals 4 damage to each creature instead": "it" that deals is the same source, not what is dealt damage.
   let y = then.map((s) => {
-    if (s.op !== 'damage' || s.from?.t !== 'it' || head.op !== 'damage' || head.from !== undefined) return s;
+    // ("That creature deals ..." names what was dealt damage: it stays, and is settled as any "that creature".)
+    if (s.op !== 'damage' || s.from?.t !== 'it' || 'noun' in s.from || head.op !== 'damage' || head.from !== undefined) return s;
     const { from: _f, ...rest } = s;
     return rest as StepIR;
   });

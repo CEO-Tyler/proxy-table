@@ -57,7 +57,7 @@ import { playerHasAbility, stateTrigger } from './grammar/designations.js';
 import { settleDesignations, settleEnchantPlayer } from './settleDesignations.js';
 
 /** Bumped whenever the same text may compile differently. */
-export const COMPILER_VERSION = 6;
+export const COMPILER_VERSION = 7;
 
 /**
  * Definitions of keywords the engine does not know, learned from reminder text on the cards
@@ -779,15 +779,17 @@ function readAbility(written: string, modes: readonly string[], f: FaceCtx, c: P
     if (a && b && a.bodies.length === 1 && b.bodies.length === 1 && a.bodies[0]?.kind === 'triggered' && b.bodies[0]?.kind === 'triggered') return { bodies: [a.bodies[0], b.bodies[0]], loose: a.loose === true || b.loose === true };
   }
   // "Whenever ~ attacks for the first time each turn, ...": the event, and the ability triggers only
-  // once each turn (CR 603.2h). Only where "the first time" can mean nothing else: an event about
-  // the card itself, what it is attached to, a group, or what you do; and with no condition, since
-  // a condition that fails the first time would let a later time through.
+  // once each turn (CR 603.2h). Only for an event about the card itself, which as a new object
+  // (CR 400.7) did nothing earlier in the turn that the ability missed; and with no condition, since
+  // a condition that fails the first time would let a later time through. An event about anything
+  // else may have happened before the card arrived: the first time is then the event's own to know
+  // (TriggerIR.nth, grammar/triggerLimits.ts), and a wording it has no count for is not read.
   const firstTime = /^(when(?:ever)? [^,.]+?) for the first time each turn(?=,)/i.exec(text);
   if (firstTime) {
     const r = readAbility((firstTime[1] as string) + text.slice(firstTime[0].length), modes, f, c);
     const b = r && r.bodies.length === 1 ? r.bodies[0] : undefined;
     if (r && b && b.kind === 'triggered' && !r.loose && !b.ifCond && b.limit === undefined && !b.when.or && b.when.nth === undefined
-      && (b.when.whose === 'your' || b.when.filter?.nameIsSelf === true || b.when.subject === 'attached' || b.when.oneOrMore === true)) return { bodies: [{ ...b, limit: 'oncePerTurn' }] };
+      && b.when.filter?.nameIsSelf === true) return { bodies: [{ ...b, limit: 'oncePerTurn' }] };
   }
   // Fixed idioms first.
   for (const tpl of COMPILED_TEMPLATES) {
@@ -1165,7 +1167,13 @@ export function compileFace(printed: Card, file?: OverrideFile | null, opts: Com
       try { apart = group.every((q) => compilePiece(q, { ...f, notes: [], book: { ...f.book } }).every((a) => a.kind !== 'unread')); } catch { apart = false; }
     }
     if (apart) split.push(...group);
-    else { const { parts: _p, whole, sentence: _s, ...rest } = p; split.push({ ...rest, text: whole ?? p.text }); }
+    else {
+      // The modes under the line were gathered by its last sentence (split.ts): they stay with the line.
+      const { parts: _p, whole, sentence: _s, ...rest } = p;
+      const last = group[group.length - 1] as Piece;
+      const { line: _l, text: _t, reminders: _r, label: _b, notes: _n, parts: _q, whole: _w, sentence: _e, ...under } = last;
+      split.push({ ...rest, ...under, text: whole ?? p.text, reminders: group.flatMap((q) => q.reminders), notes: group.flatMap((q) => q.notes) });
+    }
   }
   // Anchor words written as bullets under their header become lines of their own (enterChoice.ts).
   const { pieces, offered } = f.isSpell ? { pieces: split, offered: [] } : expandAnchors(split);

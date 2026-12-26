@@ -88,7 +88,8 @@ const noun: P<Noun> = (t, i, c) => {
     if (!k) break;
     out.plural ||= k.v.plural;
     if (k.v.kind === 'token') out.token = true;
-    else if (k.v.kind === 'spell') out.zone = 'stack';
+    // ("Permanent spell": a spell that is no instant and no sorcery, CR 110.4b.)
+    else if (k.v.kind === 'spell') { out.zone = 'stack'; if (permanent) out.permanentCard = true; }
     else if (k.v.kind === 'permanent') { out.zone = 'battlefield'; permanent = true; }
     // "Permanent card": the card is not on the battlefield, and "permanent" says which cards (CR 110.4a).
     else if (k.v.kind === 'card' && permanent && out.zone === 'battlefield') { delete out.zone; out.permanentCard = true; }

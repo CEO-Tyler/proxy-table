@@ -11,7 +11,7 @@ const MORE = [
   '~ enters tapped with a charge counter on it.', 'Creatures your opponents control enter tapped.',
   "Enchanted creature can't attack or block.", '~ attacks each combat if able.', "~ doesn't untap during your untap step.",
   "~ can't be blocked by creatures with power 2 or less.", "~ has flying as long as it's your turn.",
-  'Creature spells you cast cost {1} less to cast.', 'You have no maximum hand size.',
+  'Creature spells you cast cost {1} less to cast.', 'Noninstant nonsorcery spells you cast cost {1} less to cast.', 'You have no maximum hand size.',
   'Whenever an opponent casts a creature spell, you gain 1 life.', "At the beginning of each opponent's upkeep, scry 1.",
   'At the beginning of combat on your turn, put a +1/+1 counter on target creature you control.',
   'Whenever you gain life, put a +1/+1 counter on ~.', 'Whenever ~ blocks, it gets +0/+3 until end of turn.',
@@ -57,6 +57,9 @@ describe('explain: IR back to English, and back again', () => {
     ['Whenever ~ attacks, target creature gets +1/+1 and gains trample until end of turn.', 'Whenever ~ attacks, target creature gets +1/+1 and gains trample until end of turn.'],
     ['{T}: Add {G} or {W}.', '{T}: Add {G} or {W}.'],
     ['Other Soldiers you control get +1/+1.', 'Other Soldiers you control get +1/+1.'],
+    // What a spell is not stays said (only a card or a permanent is called a "permanent card").
+    ['Noninstant nonsorcery spells you cast cost {1} less to cast.', 'Noninstant nonsorcery spells you cast cost {1} less to cast.'],
+    ['~ deals 1 damage to target creature. If you control a Forest, that creature deals 2 damage to each opponent instead.', '~ deals 1 damage to target creature. If you control a Forest, that creature deals 2 damage to each opponent instead.'],
   ])('writes %s canonically', (text, english) => {
     expect(explainAbility(compileText(text)[0] as never)).toBe(english);
   });

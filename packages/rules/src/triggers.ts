@@ -478,8 +478,10 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null, around: Arou
       const f = objFact('attacks', b.obj);
       if (f && 'player' in b.target) f.bindings.defender = { player: b.target.player };
       if (f) f.attacked = 'player' in b.target ? b.target.player : null;
-      // CR 508.1b: a planeswalker (or battle) attacked; whose it is, for "attacks you or a planeswalker you control".
-      if (f && 'obj' in b.target) f.attackedOf = find(b.target.obj)?.controller ?? null;
+      // CR 508.1b: a planeswalker attacked; whose it is, for "attacks you or a planeswalker you control".
+      // A battle attacked (CR 310.5) is neither a player nor a planeswalker: nobody's.
+      const hit = f && 'obj' in b.target ? find(b.target.obj) : null;
+      if (f && 'obj' in b.target) f.attackedOf = hit && hasType(hit, 'planeswalker') ? hit.controller : null;
       return f ? [f] : [];
     }
     case 'block': {
@@ -856,7 +858,7 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
     for (const fact of factsOf(e, find, around)) {
       if (fact.ev === 'cast' && e.e.k === 'cast') fact.nth = readTurnLog(state)?.spells[e.e.controller] ?? 1;
       if (fact.ev === 'cast' && e.e.k === 'cast') fact.before = Math.max(0, (readTurnLog(state)?.spells ?? []).reduce((a, b) => a + b, 0) - 1);
-      if (range && (fact.ev === 'draws' || fact.ev === 'losesLife')) fact.nthRange = range;
+      if (range && (fact.ev === 'draws' || fact.ev === 'losesLife' || fact.ev === 'gainsLife')) fact.nthRange = range;
       // Triggered abilities of objects (CR 603.2, 603.6, 603.10).
       for (const c of pool) {
         if (!saw(c, e, fact, runOf)) continue;

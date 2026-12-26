@@ -228,7 +228,11 @@ export function replaceSelf(s: string, names: SelfNames): string {
       // A word of the name that is also what things are called ("for each Whelp you control", "a 1/1
       // red Whelp creature token" on Whelp Tender) is that kind of thing where it stands as one: after
       // a word that counts or picks, or before the noun it describes. A card names itself bare (CR 201.5).
-      const before = /([A-Za-z-]+)[ ]$/.exec(src.slice(0, at))?.[1]?.toLowerCase() ?? '';
+      // (The word before is read backward from here: a pattern run over everything before would start again at every letter of a long text.)
+      const spaced = at > 0 && src[at - 1] === ' ';
+      let from = at - 1;
+      if (spaced) while (from > 0 && /[A-Za-z-]/.test(src[from - 1] as string)) from--;
+      const before = spaced ? src.slice(from, at - 1).toLowerCase() : '';
       const after = /^[ ]([A-Za-z]+)(?:[ ]([A-Za-z]+))?/.exec(src.slice(at + hit.length));
       if (AS_A_KIND_BEFORE.has(before) || (after && (AS_A_KIND_AFTER.has((after[1] as string).toLowerCase()) || ((after[1] as string).toLowerCase() === 'you' && /^controls?$/i.test(after[2] ?? ''))))) return hit;
       return '~';

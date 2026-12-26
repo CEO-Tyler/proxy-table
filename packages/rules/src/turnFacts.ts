@@ -122,6 +122,12 @@ export function nthRange(state: GameState, e: GameEvent): [number, number] | nul
     const now = log?.lifeLossTimes?.[b.seat] ?? 1;
     return [now - 1, now];
   }
+  if (b.k === 'life' && b.delta > 0 && b.cause !== 'fix') {
+    // The log keeps how much life was gained, not how often (CR 119.3): only the first time can be
+    // told, by none having been gained before. A later time is in no range a reader may ask for.
+    const before = (log?.lifeGained[b.seat] ?? b.delta) - b.delta;
+    return before <= 0 ? [0, 1] : [1, 1];
+  }
   return null;
 }
 
