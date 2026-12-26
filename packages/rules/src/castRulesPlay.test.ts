@@ -155,4 +155,16 @@ describe('"Spells you cast cost an additional 3 life to cast." (CR 118.8, 601.2f
     t.cast(0, 'My Bolt', aimAt([1]));
     expect([t.life(0), t.life(1)]).toStrictEqual([2, 39]);
   });
+
+  it('the back face of a modal double-faced card is offered by the same count (CR 712.8b, 601.2f)', () => {
+    const front = written('Test Rite', 'Sorcery', '{1}{R}', 'Draw a card.', { back: written('Test Hound', 'Creature — Dog', '{R}', '', { pt: '2/1' }) });
+    // The layout word of the Cockatrice card database for a modal double-faced card.
+    const rite: CardSpec = { ...front, card: { ...front.card, layout: 'modal_dfc' }, back: { ...front.back!, card: { ...front.back!.card, layout: 'modal_dfc' } } };
+    const t = playTable({ hands: [[rite], []], battlefield: [[toll], []], libraries: [deck(), deck()] });
+    const faces = (): string[] => legalActions(t.sc.state, t.sc.lib, 0).flatMap((h) => (h.action.t === 'cast' && h.action.obj === t.sc.id('Test Rite') ? [h.action.face] : []));
+    t.sc.state.players[0]!.life = 2;
+    expect(faces()).toStrictEqual([]);
+    t.sc.state.players[0]!.life = 3;
+    expect(faces()).toStrictEqual(['front', 'back']);
+  });
 });

@@ -1111,12 +1111,15 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
           // Offered when one of the ways it may be cast can be paid (CR 601.2b, 118.9): its mana cost,
           // an alternative cost, or nothing. CR 903.8: the commander tax is added to any of them.
           // CR 601.2f: with the cost changes in force (those that count targets are settled when it is cast).
+          // The other face of a modal double-faced card is looked at as the card turned over: that
+          // is the spell the changes would apply to (CR 712.8b, 712.11b).
+          const asCast = face === card.face ? chars(state, lib, card.id) : chars({ ...state, objects: { ...state.objects, [card.id]: { ...card, face } } }, lib, card.id);
           const payable = waysOf(state, lib, seat, card, face, info).some(({ way }) => {
             const base = wayCost(way, info.manaCost);
-            const mana: CostSymbol[] = costs.changedMana(state, lib, seat, face === card.face ? chars(state, lib, card.id) : null, tax > 0 ? [...(base.mana ?? []), { kind: 'generic', n: tax }] : [...(base.mana ?? [])], way?.less ?? []);
+            const mana: CostSymbol[] = costs.changedMana(state, lib, seat, asCast, tax > 0 ? [...(base.mana ?? []), { kind: 'generic', n: tax }] : [...(base.mana ?? [])], way?.less ?? []);
             // Mana that may only be spent on some spells counts for the card it could pay for (CR 106.6).
             // Life and the like that a rule in force adds to every such spell count too (those that depend on its targets come with the targets).
-            const parts = [...base.parts, ...costs.changedParts(state, lib, seat, face === card.face ? chars(state, lib, card.id) : null)];
+            const parts = [...base.parts, ...costs.changedParts(state, lib, seat, asCast)];
             return costs.canPayFor(state, lib, seat, { mana, parts }, card.id, face === card.face ? card.id : null, null);
           });
           const asSpell: GameObject = { ...card, face, controller: seat, stack: makeStackData({ kind: 'spell', text: info.text, confidence: info.confidence, castFrom: card.zone }) };
