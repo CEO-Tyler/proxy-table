@@ -101,31 +101,44 @@ export function damage(run: Run, step: StepOf<'damage'>, answers: Answer[] | nul
     ...playersOfRef(run, step.to).map((seat) => ({ src: from, to: { player: seat }, n: own !== null ? ownOf(from) : all, ...fixed })),
   ]);
   // CR 120.10: what would have been enough, as each permanent is before the damage: lethal damage
-  // for a creature (1 from a source with deathtouch, CR 120.4a), the loyalty of a planeswalker; the
-  // greater excess for a permanent that is both.
-  // (Several sources hitting one permanent at once: what the hits before in the list deal counts first.)
-  const before: Record<string, number> = {};
-  const enough = hits.map((h): number | null => {
-    const o = 'obj' in h.to ? findObject(state, h.to.obj) : undefined;
-    if (!o) return null;
+  // for a creature, the loyalty of a planeswalker, the defense of a battle.
+  const pre = new Map<ObjId, { left: number | null; walker: number | null }>();
+  for (const h of hits) {
+    const o = 'obj' in h.to && !pre.has(h.to.obj) ? findObject(state, h.to.obj) : undefined;
+    if (!o) continue;
     const d = chars(state, lib, o.id);
-    const sofar = before[o.id] ?? 0;
-    before[o.id] = sofar + h.n;
-    const lethal = hasType(d, 'creature') ? Math.max(0, (d.toughness ?? 0) - o.damage - sofar) : null;
-    const forCreature = lethal === null ? null : hasDeathtouch(h.src.keywords) ? Math.min(lethal, 1) : lethal;
-    const forWalker = hasType(d, 'planeswalker') ? Math.max(0, countersOn(o, 'loyalty') - sofar) : hasType(d, 'battle') ? Math.max(0, countersOn(o, 'defense') - sofar) : null;
-    return forCreature === null ? forWalker : forWalker === null ? forCreature : Math.min(forCreature, forWalker);
-  });
+    pre.set(o.id, {
+      left: hasType(d, 'creature') ? Math.max(0, (d.toughness ?? 0) - o.damage) : null,
+      walker: hasType(d, 'planeswalker') ? countersOn(o, 'loyalty') : hasType(d, 'battle') ? countersOn(o, 'defense') : null,
+    });
+  }
   const picks = shieldPicks(run, answers);
   const asked = askShields(run, hits, picks);
   if (asked) return asked;
   began(run, 'damage');
   const dealt = dealDamage(state, lib, hits, false, picks);
-  // Only damage really dealt counts for "this way" (prevented damage was not dealt, CR 615.6).
+  // Only damage really dealt counts for "this way" (prevented damage was not dealt, CR 615.6). The
+  // sources that hit one permanent at once are taken together (CR 120.10): its excess is what they
+  // dealt beyond what was enough, and 1 is enough once a source with deathtouch has dealt some
+  // (CR 120.4a, 702.2c); the greater excess for a permanent that is both creature and planeswalker.
+  // Each hit is given what it added to that, so that the hits on one permanent add up to its excess.
+  const sums = new Map<ObjId, { n: number; deathtouch: boolean; excess: number }>();
   hits.forEach((h, i) => {
     const n1 = dealt[i] ?? 0;
-    const need = enough[i];
-    if (n1 > 0) resultLog(run).damage.push({ to: h.to, n: n1, excess: need === null || need === undefined ? 0 : Math.max(0, n1 - need) });
+    if (n1 <= 0) return;
+    const was = 'obj' in h.to ? pre.get(h.to.obj) : undefined;
+    let excess = 0;
+    if (was && 'obj' in h.to) {
+      const sum = sums.get(h.to.obj) ?? { n: 0, deathtouch: false, excess: 0 };
+      sum.n += n1;
+      if (hasDeathtouch(h.src.keywords)) sum.deathtouch = true;
+      const lethal = was.left === null ? null : sum.deathtouch ? Math.min(was.left, 1) : was.left;
+      const over = Math.max(0, lethal === null ? 0 : sum.n - lethal, was.walker === null ? 0 : sum.n - was.walker);
+      excess = over - sum.excess;
+      sum.excess = over;
+      sums.set(h.to.obj, sum);
+    }
+    resultLog(run).damage.push({ to: h.to, n: n1, excess });
   });
   if (objs.length > 0) memo.them = objs;
   return 'next';

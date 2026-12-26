@@ -90,6 +90,34 @@ describe('several sources that deal damage at once (CR 120.1, 120.10)', () => {
     expect(t.sc.find('Test Wall').damage).toBe(7);
   });
 
+  it('damage that was prevented is no part of the excess: 1 of 2 prevented on a 1/1 is exactly lethal', () => {
+    expect(breath().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const t = playTable({ hands: [[breath(), guard()], []], battlefield: [[beast('Test One', '1/1'), beast('Test Other', '1/1')], [beast('Test Pup', '1/1')]], libraries: [deck(), deck()] });
+    t.cast(0, 'Test Guard', aimAt(['Test Pup']));
+    const dealt = damageOf(t.cast(0, 'Test Breath', aimAt(['Test Pup'])));
+    expect(dealt.map((e) => e.n)).toStrictEqual([1]);
+    expect(t.sc.find('Test Pup').zone).toBe('graveyard');
+    expect(t.life(0)).toBe(40);
+  });
+
+  it('without the prevention the second point is excess', () => {
+    const t = playTable({ hands: [[breath()], []], battlefield: [[beast('Test One', '1/1'), beast('Test Other', '1/1')], [beast('Test Pup', '1/1')]], libraries: [deck(), deck()] });
+    t.cast(0, 'Test Breath', aimAt(['Test Pup']));
+    expect(t.life(0)).toBe(45);
+  });
+
+  it('two sources with deathtouch deal 1 each to a 4/4: together 2, and 1 was lethal (CR 702.2c)', () => {
+    const t = playTable({ hands: [[breath()], []], battlefield: [[beast('Test Asp A', '1/1', 'Deathtouch'), beast('Test Asp B', '1/1', 'Deathtouch')], [beast('Test Big', '4/4')]], libraries: [deck(), deck()] });
+    t.cast(0, 'Test Breath', aimAt(['Test Big']));
+    expect(t.life(0)).toBe(45);
+  });
+
+  it('one source with deathtouch dealing 1 to a 4/4 is exactly lethal', () => {
+    const t = playTable({ hands: [[breath()], []], battlefield: [[beast('Test Asp A', '1/1', 'Deathtouch')], [beast('Test Big', '4/4')]], libraries: [deck(), deck()] });
+    t.cast(0, 'Test Breath', aimAt(['Test Big']));
+    expect(t.sc.find('Test Big').zone).toBe('graveyard');
+    expect(t.life(0)).toBe(40);
+  });
 });
 
 describe('"until end of turn, each planeswalker you control becomes a 4/4 red Dragon creature and gains flying"', () => {
