@@ -63,4 +63,12 @@ describe('explain: IR back to English, and back again', () => {
   ])('writes %s canonically', (text, english) => {
     expect(explainAbility(compileText(text)[0] as never)).toBe(english);
   });
+
+  it('a target as the source of the damage "instead" is the source again when the explanation is read', () => {
+    for (const target of ['target artifact creature', 'target permanent', 'target artifact or creature', 'target creature']) {
+      const ir = compileText('~ deals 1 damage to ' + target + '. If you control a Forest, that permanent deals 2 damage to each opponent instead.', { isSpell: true });
+      expect(JSON.stringify(ir), target).toContain('"from":{"t":"target"');
+      expect(withoutSpans(compileText(explainAbility(ir[0] as never), { isSpell: true })), target).toStrictEqual(withoutSpans(ir));
+    }
+  });
 });
