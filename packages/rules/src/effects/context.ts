@@ -267,6 +267,12 @@ export function derivedOf(run: Run, ref: Ref): Derived | null {
   const past = ref.t === 'self' ? run.st.sourceLki : ref.t === 'it' && itLki && 'lki' in itLki ? itLki.lki : null;
   if (past && (!here || here.zone !== 'battlefield')) return past;
   if (id !== undefined) return chars(run.state, run.lib, id);
+  // "It" entered and has left again before this resolved: it is spoken of as it last was on the battlefield (CR 113.7a, 608.2h).
+  if (ref.t === 'it' && !past) {
+    const gone = run.memo.them.find((x) => findObject(run.state, x) === undefined);
+    const was = gone === undefined ? null : leftAs(run.state, gone);
+    if (was) return was;
+  }
   return past;
 }
 
