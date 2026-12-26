@@ -24,6 +24,7 @@ import { copyBecomesToken } from './copies.js';
 import { SUSPEND_TAG, hasteFromSuspend } from './suspend.js';
 import { DASH_TAG, dashedEnters } from './dash.js';
 import { carryToPermanent } from './spellEffects.js';
+import { riotAfterEntering } from './keywordEnters.js';
 
 export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
   // CR 608.2c-m: the instructions are carried out by effects.ts, which keeps its own place.
@@ -134,6 +135,20 @@ function allTargetsIllegal(state: GameState, lib: CardLibrary, obj: GameObject):
   return any;
 }
 
+/**
+ * What an effect gave the spell, the permanent has from now on (CR 400.7a, spellEffects.ts). Riot
+ * given to the spell was not there yet when the permanent entered and its riot was counted
+ * (keywordEnters.ts): the choice is asked once for each instance it has now (CR 702.136a-b), by
+ * raising the count still waiting to be asked, or by asking for the first time.
+ */
+function carryWithRiot(state: GameState, lib: CardLibrary, spell: ObjId, permanent: ObjId): void {
+  carryToPermanent(state, spell, permanent);
+  const n = chars(state, lib, permanent).abilities.filter((a) => a.ir.kind === 'keyword' && a.ir.kw === 'riot').length;
+  const waiting = state.agenda.find((t) => t.k === 'custom' && t.module === 'zones' && t.name === 'riot' && t.stage === 0 && t.memo.obj === permanent);
+  if (waiting === undefined) riotAfterEntering(state, lib, permanent);
+  else if (typeof waiting.memo.left === 'number' && waiting.memo.left < n) waiting.memo = { ...waiting.memo, left: n };
+}
+
 /** The last part of resolving (CR 608.2n, 608.3): where the object goes. */
 function leaveStackResolved(state: GameState, lib: CardLibrary, obj: GameObject): void {
   const id = obj.id;
@@ -142,7 +157,7 @@ function leaveStackResolved(state: GameState, lib: CardLibrary, obj: GameObject)
     // CR 707.10f, 608.3f: a copy of a permanent spell became a token (copies.ts).
     // CR 400.7a: what an effect gave the copy, the token it became keeps (spellEffects.ts).
     const token = state.zones.battlefield.find((x) => !there.has(x));
-    if (token !== undefined) carryToPermanent(state, id, token);
+    if (token !== undefined) carryWithRiot(state, lib, id, token);
   } else if (obj.kind === 'ability') {
     // CR 608.2n: an ability is removed from the stack and ceases to exist (zones deletes it whatever the zone named).
     zones.moveObject(state, lib, makeMoveRequest(id, 'graveyard', 'resolve'));
@@ -166,7 +181,7 @@ function leaveStackResolved(state: GameState, lib: CardLibrary, obj: GameObject)
     if (now && escaped && !(now.designations ?? []).includes('escaped')) now.designations = [...(now.designations ?? []), 'escaped'];
     // CR 702.62a: a creature cast by suspend's last ability has haste (suspend.ts).
     // CR 400.7a: what an effect gave the spell, the permanent keeps (spellEffects.ts).
-    if (now) carryToPermanent(state, id, now.id);
+    if (now) carryWithRiot(state, lib, id, now.id);
     if (now && suspended) hasteFromSuspend(state, now);
     // CR 702.109a: cast for its dash cost, it has haste and goes back to its owner's hand at the next end step (dash.ts).
     if (now && dashed) dashedEnters(state, now);

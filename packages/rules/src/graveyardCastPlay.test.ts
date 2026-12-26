@@ -136,3 +136,48 @@ describe('it gains "When this creature dies, exile it." (CR 400.7a)', () => {
     expect(t.sc.find('Buried Wyrm').zone).toBe('graveyard');
   });
 });
+
+describe('riot given to a creature spell: the permanent it becomes is asked riot\'s choice (CR 702.136a-b, 400.7a)', () => {
+  const drum = () => written('Test Drum', 'Enchantment', '{R}', 'Whenever you cast a creature spell, it gains "Riot".');
+  const rioter = () => written('Test Rioter', 'Creature — Warrior', '{1}{R}', 'Riot', { pt: '2/2' });
+  const riotQuestion = (p: { body: { k: string; text?: string } }): boolean => p.body.k === 'yesNo' && /^Riot:/.test(p.body.text ?? '');
+  const yes = (p: { body: { k: string } }) => (p.body.k === 'yesNo' ? { k: 'yesNo' as const, yes: true } : undefined);
+
+  it('a spell that gained riot is asked once; printed riot alone once; both together twice', () => {
+    expect(drum().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const given = playTable({ hands: [[ogre], []], battlefield: [[drum()], []], libraries: [deck(), deck()] });
+    given.cast(0, 'Buried Ogre', yes);
+    expect(given.asked.filter(riotQuestion).map((p) => p.seat)).toStrictEqual([0]);
+    expect(given.sc.find('Buried Ogre').counters).toStrictEqual({ '+1/+1': 1 });
+    const printed = playTable({ hands: [[rioter()], []], libraries: [deck(), deck()] });
+    printed.cast(0, 'Test Rioter', yes);
+    expect(printed.asked.filter(riotQuestion)).toHaveLength(1);
+    expect(printed.sc.find('Test Rioter').counters).toStrictEqual({ '+1/+1': 1 });
+    const two = playTable({ hands: [[rioter()], []], battlefield: [[drum()], []], libraries: [deck(), deck()] });
+    two.cast(0, 'Test Rioter', yes);
+    expect(two.asked.filter(riotQuestion)).toHaveLength(2);
+    expect(two.sc.find('Test Rioter').counters).toStrictEqual({ '+1/+1': 2 });
+  });
+
+  it('riot given to a copy of a creature spell: the token it becomes is asked once, the card is not', () => {
+    const mirror = written('Test Mirrorer', 'Enchantment', '{2}{G}', 'Whenever you cast a creature spell, copy that spell.');
+    const rouse = written('Test Rouse', 'Instant', '{R}', 'Target creature spell gains riot until end of turn.');
+    expect(rouse.extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const t = playTable({ hands: [[ogre, rouse], []], battlefield: [[mirror], []], libraries: [deck(), deck()] });
+    t.put(0, 'Buried Ogre');
+    let copy: string | undefined;
+    for (let i = 0; i < 50 && copy === undefined; i++) {
+      const s = t.sc.state;
+      copy = Object.values(s.objects).find((o) => o.kind === 'spellCopy')?.id;
+      if (copy !== undefined) break;
+      const p = s.pending?.prompts[0];
+      if (p) t.d.act(p.seat, { t: 'answer', prompt: p.id, answer: p.default });
+      else if (s.turn.priority !== null) t.d.pass(s.turn.priority);
+    }
+    expect(copy).toBeDefined();
+    t.cast(0, 'Test Rouse', (p) => (p.body.k === 'targets' ? { k: 'targets', chosen: [[{ obj: copy as string }]] } : yes(p)));
+    const made = Object.values(t.sc.state.objects).filter((o) => o.zone === 'battlefield' && t.names([o.id])[0] === 'Buried Ogre');
+    expect(t.asked.filter(riotQuestion)).toHaveLength(1);
+    expect(made.map((o) => [o.kind, o.counters]).sort()).toStrictEqual([['card', {}], ['token', { '+1/+1': 1 }]]);
+  });
+});
