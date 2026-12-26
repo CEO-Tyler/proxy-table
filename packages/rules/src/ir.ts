@@ -44,6 +44,8 @@ export const STAGE4_KEYWORDS = [
   'prowess', 'undying', 'persist', 'crew', 'cascade',
   // Added with the executors: toxic takes n; cycling and flashback take a cost.
   'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'infect', 'wither', 'toxic', 'cycling', 'flashback', 'devoid', 'exalted',
+  // CR 702.73: every creature type, wherever the object is (creatureTypes.ts).
+  'changeling',
 ] as const;
 /**
  * Keywords the engine carries out through keywordAbilities.ts (the abilities they stand for),
@@ -53,6 +55,8 @@ export const STAGE4_KEYWORDS = [
 export const MORE_KEYWORDS = ['riot', 'melee', 'rampage', 'renown', 'vanishing', 'kicker',
   // Alternative costs with a condition (castWays.ts): both take a cost.
   'spectacle', 'escape',
+  // An alternative cost that gives haste and returns the permanent at the next end step (dash.ts, CR 702.109): takes a cost.
+  'dash',
   // A cast trigger that copies the spell (copyKeywords.ts, CR 702.40); cascade (CR 702.85) is carried out the same way.
   'storm',
   // The city's blessing (blessing.ts, CR 702.131).
@@ -133,7 +137,8 @@ export type AbilityIR = { conf: Confidence; span: Span; why?: string;
   /** A static ability that makes a replacement effect: enters tapped, with counters, "instead" (CR 614). */
   | { kind: 'replacement'; rep: ReplacementIR }
   /** A deck-building rule the card carries (CR 903.3, 702.124, 100.2a). */
-  | { kind: 'deckRule'; rule: 'partner' | 'partnerWith' | 'anyNumber' | 'canBeCommander'; arg?: string }
+  // (chooseBackground: CR 702.124k, about which cards may be commanders together; nothing during play.)
+  | { kind: 'deckRule'; rule: 'partner' | 'partnerWith' | 'anyNumber' | 'canBeCommander' | 'chooseBackground'; arg?: string }
   /** Text the engine could not read; conf is always 'none'. */
   | { kind: 'unread'; text: string }
 );
@@ -430,7 +435,14 @@ export type StepIR =
       pick?: { n: Quantity; upTo?: true } }   // any other zone change
   | { op: 'addMana';
       /** chosenColor: "one mana of the chosen color", the colour chosen for the source as it entered (CR 614.12); no mana while none was (CR 106.5). */
-      choices: ManaChoice[] | 'anyColor' | 'commanderIdentity' | 'chosenColor'; n: Quantity; restriction?: SpendRestrictionIR;
+      choices: ManaChoice[] | 'anyColor' | 'commanderIdentity' | 'chosenColor' | LandsMana; n: Quantity; restriction?: SpendRestrictionIR;
+      /**
+       * "When that mana is spent to cast a creature spell that shares a creature type with your
+       * commander, scry 1" (CR 106.6a, 603.7): each unit of this mana carries a delayed trigger for the
+       * spell it is spent on. on: what that spell must be; sharesCommanderType: it must also share a
+       * creature type with a commander of its caster, looked at as it is cast. text: the sentence, for the stack.
+       */
+      whenSpent?: ManaSpentIR;
       /** "n mana in any combination of colors": each of the n is chosen on its own among the choices (CR 106.1). */
       combination?: true;
       /** "You don't lose this mana as steps and phases end" for the rest of the turn (CR 500.5). */
@@ -650,6 +662,10 @@ export interface ObjectFilter {
   power?: [Comparison, number];
   toughness?: [Comparison, number];
   manaValue?: [Comparison, number];
+  /** "with mana value X": compared with the X of the spell or ability that says it (CR 107.3); judged only as an effect resolves. */
+  manaValueX?: Comparison;
+  /** "whose controller was dealt combat damage by ~ this turn" (CR 510.2): by the source, to the player who controls it now. */
+  controllerDamagedBy?: 'self';
   zone?: ZoneName;
   /** Only the source itself. */
   nameIsSelf?: true;
@@ -995,6 +1011,12 @@ export type RuleModIR =
       per?: Quantity;
       /** Only that player's nth spell of the turn ("the first spell you cast each turn"). */
       nth?: number;
+      /** "Spells your opponents cast that target ~": only spells with the source of the rule among their targets (CR 601.2c). */
+      targetsSelf?: true;
+      /** "cost an additional 3 life to cast": life paid on top of the rest (CR 118.8, 119.4); delta is then empty. */
+      life?: number;
+      /** "This effect reduces only the amount of colored mana you pay": a colored symbol taken off never takes generic mana off in its place (CR 118.7c). */
+      coloredOnly?: true;
       /** On the spell itself: it changes only what that spell costs, from the stack (CR 113.6d). */
       self?: true;
       /** "Spells you cast that target the chosen player": only spells with the player chosen for the source among their targets (CR 601.2c, 614.12). */
@@ -1032,7 +1054,9 @@ export type RuleModIR =
    * graveyard" (CR 601.2a, 601.3, 305.1): zone 'library' is its top card only. play: "play", so a
    * land that fits may be played from there too (a filter that names lands says so by itself).
    */
-  | { k: 'castFrom'; zone: ZoneName; cards: ObjectFilter; who: PlayerRef; play?: true }
+  | { k: 'castFrom'; zone: ZoneName; cards: ObjectFilter; who: PlayerRef; play?: true;
+      /** "Once during each of your turns, you may cast ...": only during its controller's own turns, and one spell a turn by this permission (castWays.ts). */
+      oncePerTurn?: true; yourTurn?: true }
   /** "You may cast creature spells as though they had flash" (CR 601.3b). */
   | { k: 'flashFor'; spells: ObjectFilter; who: PlayerRef }
   /** "You may look at the top card of your library any time" (CR 401.5): only those players see it (view.ts). */
@@ -1071,6 +1095,16 @@ export type CombatRuleIR =
   | { k: 'mustBlock'; whom?: Ref }
   | { k: 'lure' }
   | { k: 'attackCost' | 'blockCost'; cost: CostIR; /** "can't attack or block unless ...": the same cost to block as well. */ alsoBlock?: true };
+
+/**
+ * "One mana of any color that a land an opponent controls could produce", "of any type that a land
+ * you control could produce" (CR 106.7): whose lands are looked at, and whether colours only or
+ * every type (colourless too). Worked out as the mana is made (couldProduce.ts).
+ */
+export interface LandsMana { lands: 'you' | 'opponent'; of: 'color' | 'type' }
+
+/** What mana does when it is spent on a spell (StepIR addMana whenSpent). */
+export interface ManaSpentIR { on?: ObjectFilter; sharesCommanderType?: true; effect: EffectIR; text: string }
 
 /** What mana may be spent on (CR 106.6); manual is shown to the player and not enforced. */
 export type SpendRestrictionIR =
@@ -1142,6 +1176,13 @@ export type ReplacementOutcome =
 
 /** unless: the replacement does not apply while this holds ("enters tapped unless you control ...", CR 614.1c). */
 export interface ReplacementIR { event: ReplacedEvent; match: EventFilter; apply: ReplacementOutcome; optional?: true; unless?: ConditionIR;
+  /**
+   * With entersTapped on the permanent itself: "As ~ enters, you may reveal a Dragon card from your
+   * hand. ~ enters tapped unless you revealed a Dragon card this way [or ...]" and "... If you don't,
+   * ~ enters tapped" (CR 614.1c, 614.12): its controller may reveal a card from hand that fits, and
+   * then it does not enter tapped (enterReveal.ts).
+   */
+  unlessReveal?: ObjectFilter;
   /** "Once each turn, if ...": it applies to one event a turn. */
   limit?: 'oncePerTurn' }
 

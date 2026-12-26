@@ -328,6 +328,7 @@ function addManaText(s: Extract<StepIR, { op: 'addMana' }>): string {
   let body: string;
   if (s.choices === 'chosenColor') body = (s.n === 1 ? 'one' : amountText(s.n)) + ' mana of the chosen color';
   else if (s.choices === 'commanderIdentity') body = "one mana of any color in your commander's color identity";
+  else if (!Array.isArray(s.choices) && typeof s.choices === 'object') body = 'one mana of any ' + s.choices.of + ' that a land ' + (s.choices.lands === 'you' ? 'you control' : 'an opponent controls') + ' could produce';
   else if (s.combination) body = manaAmount(s.n) + ' mana in any combination of ' + (s.choices === 'anyColor' ? 'colors' : s.choices.map(manaGroup).join(' and/or '));
   else if (s.choices === 'anyColor') body = s.n === 1 ? 'one mana of any color' : manaAmount(s.n) + ' mana of any one color';
   else {
@@ -344,6 +345,10 @@ function addManaText(s: Extract<StepIR, { op: 'addMana' }>): string {
     else if (r.k === 'manual') out += '. ' + r.text;
   }
   if (s.keep) out += ". You don't lose this mana until end of turn";
+  if (s.whenSpent) {
+    const w = s.whenSpent;
+    out += '. When that mana is spent to cast ' + article(w.on ? filterText({ ...w.on, zone: 'stack' }) : 'spell') + (w.sharesCommanderType ? ' that shares a creature type with your commander' : '') + ', ' + ((x: string): string => x.charAt(0).toLowerCase() + x.slice(1))(effectText(w.effect));
+  }
   return out;
 }
 
@@ -565,7 +570,7 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
         const asYou = s.body.steps.map((b) => ({ ...b, who: 'you' }) as StepIR);
         return one(PLAYER_WORDS[s.who] + ' may ' + bareVerb(chainText(asYou)).replace(/^you /, '').replace(/\byour\b/g, 'their'));
       }
-      return one((s.who !== 'you' ? PLAYER_WORDS[s.who] + ' may ' : IMPERATIVE.test(chainText(s.body.steps)) ? 'you may ' : 'you may have ') + (s.who === 'you' ? bareVerb(chainText(s.body.steps)) : chainText(s.body.steps)) + (s.ifYouDo ? '. If you do, ' + chainText(s.ifYouDo.steps) : '') + (s.whenYouDo ? '. When you do, ' + chainText(s.whenYouDo.steps) : '') + (s.ifYouDont ? ". If you don't, " + chainText(s.ifYouDont.steps) : ''));
+      return one(((s.who !== 'you' ? PLAYER_WORDS[s.who] + ' may ' : IMPERATIVE.test(chainText(s.body.steps)) ? 'you may ' : 'you may have ') + (s.who === 'you' ? bareVerb(chainText(s.body.steps)) : chainText(s.body.steps)) + (s.ifYouDo ? '. If you do, ' + chainText(s.ifYouDo.steps) : '') + (s.whenYouDo ? '. When you do, ' + chainText(s.whenYouDo.steps) : '') + (s.ifYouDont ? ". If you don't, " + chainText(s.ifYouDont.steps) : '')).replace(/^you may have (it|~|that creature) fights /, 'you may have $1 fight '));
     case 'modal': return one(modalHead(s) + '\n' + s.modes.map((m, i) => '• ' + (s.costs ? (s.costs[i] ? costText(s.costs[i] as CostIR) : '{0}') + ' — ' : '') + cap(effectText(m)) + '.').join('\n')
       + (s.maxIf ? '\nIf ' + conditionText(s.maxIf.cond) + ', you may choose ' + (s.maxIf.max === 2 ? 'both' : 'up to ' + s.maxIf.max) : ''));
     case 'delayed':
@@ -628,6 +633,11 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       return one(head + then + otherwise);
     }
     case 'dig': {
+      // One card looked at and taken only if it fits (grammar/effect.ts dig).
+      if (s.n === 1 && s.take === 1 && s.filter && s.revealTaken && s.rest === 'top' && s.to === 'hand') {
+        const what = aFilter(s.filter).replace(/ ?card$/, '');
+        return one("look at the top card of your library. If it's " + (/ of the chosen /.test(what) ? what.replace(' of the chosen ', ' card of the chosen ') : what + ' card') + ', you may reveal it and put it into your hand');
+      }
       const top = (s.reveal ? 'reveal the top ' : 'look at the top ') + cardsText(s.n) + ' of your library';
       const where = s.to === 'hand' ? ' into your hand' : ' onto the battlefield';
       const pick = !s.filter ? 'put ' + (s.take === 1 ? 'one of them' : amountText(s.take) + ' of them') + where
@@ -752,6 +762,14 @@ const STEP_WORDS: Partial<Record<Step, string>> = { upkeep: 'upkeep', draw: 'dra
 
 /** A trigger in words: lists of events and the events of grammar/triggerEvents.ts are worded in explainTrigger.ts. */
 function triggerText(w: TriggerIR): string {
+  // "At the beginning of each of your main phases" (grammar/trigger.ts stepEvent).
+  const second = w.or?.length === 1 ? w.or[0] : undefined;
+  if (w.ev === 'step' && w.step === 'main1' && w.whose === 'your' && second && second.ev === 'step' && second.step === 'main2' && second.whose === 'your') return 'At the beginning of each of your main phases';
+  // "Whenever ~ or another Dragon you control enters" (grammar/trigger.ts selfOrAnother).
+  if (second && second.ev === w.ev && second.filter?.other === true && JSON.stringify(w.filter) === '{"nameIsSelf":true}' && JSON.stringify({ ...w, filter: undefined, or: undefined }) === JSON.stringify({ ...second, filter: undefined })) {
+    const other = triggerText(second);
+    if (/\banother\b/.test(other)) return other.replace(/\banother\b/, '~ or another');
+  }
   const words = triggerWords(w, plainTriggerText, { filterText, aFilter, article });
   // "enchanted player", "the monarch" in place of "a player" (TriggerIR.player).
   if (w.player === undefined) return words;
@@ -1074,6 +1092,9 @@ function ruleText(r: Extract<StaticIR, { rule: unknown }>['rule']): string {
     case 'castFrom':
       if (r.cards.nameIsSelf) return 'You may cast ~ from your ' + r.zone;
       if (r.zone === 'library') return 'You may ' + (r.play ? 'play ' + filterText(r.cards, true) : 'cast ' + filterText({ ...r.cards, zone: 'stack' }, true)) + ' from the top of your library';
+      // "Once during each of your turns, you may cast a Dragon creature spell from your graveyard" (grammar/casts.ts).
+      if (r.oncePerTurn && r.yourTurn) return 'Once during each of your turns, you may cast ' + article(filterText({ ...r.cards, zone: 'stack' })) + ' from your ' + r.zone;
+      if (!r.play && !(r.cards.types ?? []).includes('land') && Object.keys(r.cards).length > 0) return 'You may cast ' + filterText({ ...r.cards, zone: 'stack' }, true) + ' from your ' + r.zone;
       return 'You may play ' + filterText(r.cards, true) + ' from your ' + r.zone;
     case 'manual': return r.text;
     case 'cantBeCountered': return "~ can't be countered";
@@ -1128,13 +1149,14 @@ function objectCantText(r: Extract<RuleModIR, { k: 'objectCant' }>): string {
 /** A cost change (CR 601.2f); turn: one made by an effect for the turn. */
 function costChangeText(r: Extract<RuleModIR, { k: 'costChange' }>, turn: boolean): string {
   const spells = filterText({ ...r.spells, zone: 'stack' }, r.nth === undefined);
-  const cast = (r.who === 'you' ? ' you cast' : r.who === 'eachOpponent' ? ' your opponents cast' : '') + (r.targetsChosenPlayer ? ' that target the chosen player' : '');
+  const cast = (r.who === 'you' ? ' you cast' : r.who === 'eachOpponent' ? ' your opponents cast' : '') + (r.targetsChosenPlayer ? ' that target the chosen player' : '') + (r.targetsSelf ? ' that target ~' : '');
   const subject = r.self ? '~ costs' : r.nth !== undefined ? 'The first ' + spells + ' you cast each turn costs' : cap(spells) + cast + (turn && cast !== '' ? ' this turn' : '') + ' cost';
   const dir = r.reduce ? ' less' : ' more';
+  if (r.life !== undefined) return subject + ' an additional ' + r.life + ' life to cast';
   const amount = r.delta.map(symbolText).join('');
   const end = turn && cast === '' ? ' this turn' : '';
   const per = r.per;
-  if (per === undefined) return subject + ' ' + amount + dir + ' to cast' + end;
+  if (per === undefined) return subject + ' ' + amount + dir + ' to cast' + end + (r.coloredOnly ? '. This effect reduces only the amount of colored mana you pay' : '');
   if (typeof per === 'object' && 'targets' in per) return subject + ' ' + amount + dir + ' to cast for each target beyond the first';
   if (typeof per === 'object' && 'happened' in per && per.happened === 'spell') return subject + ' ' + amount + dir + ' to cast for each spell you have already cast this turn';
   if (typeof per === 'object' && 'countersOn' in per) return subject + ' ' + amount + dir + ' to cast for each ' + per.kind + ' counter on ' + (per.countersOn.t === 'self' ? '~' : 'it');
@@ -1158,7 +1180,15 @@ function replacementText(r: ReplacementIR): string {
   const subject = r.match.what === 'self' || r.match.what === undefined ? '~ enters' : cap(filterText(r.match.what, true)) + ' enter';
   switch (r.apply.k) {
     case 'chooseAsEnters': return enterChoiceText(r.apply);
-    case 'entersTapped': return subject + ' tapped' + (r.unless ? ' unless ' + conditionText(r.unless) : '');
+    case 'entersTapped': {
+      // "As ~ enters, you may reveal a Dragon card from your hand. ~ enters tapped unless you revealed ... this way or ..." (grammar/revealLand.ts).
+      if (r.unlessReveal) {
+        const card = article(filterText({ ...r.unlessReveal, zone: 'hand' }).replace(/ (?:in|from) (?:your|a) hand$/, ''));
+        const noun = /\bcard$/.test(card) ? card : card + ' card';
+        return 'As ~ enters, you may reveal ' + noun + ' from your hand. ~ enters tapped unless you revealed ' + noun + ' this way' + (r.unless ? ' or ' + conditionText(r.unless) : '');
+      }
+      return subject + ' tapped' + (r.unless ? ' unless ' + conditionText(r.unless) : '');
+    }
     case 'entersWithCounters': return subject + ' with ' + (r.apply.n === 1 ? 'a' : amountText(r.apply.n)) + ' ' + r.apply.kind + ' ' + (r.apply.n === 1 ? 'counter' : 'counters') + ' on it';
     case 'manual': return r.apply.text;
     case 'entersUnder': return 'As ' + subject + ", choose an opponent. It enters under that player's control";
@@ -1248,7 +1278,7 @@ export function explainAbility(a: AbilityIR): string {
       return (a.cond ? body + ' as long as ' + conditionText(a.cond) : body) + '.';
     }
     case 'replacement': return replacementText(a.rep) + '.';
-    case 'deckRule': return a.rule === 'partnerWith' ? 'Partner with ' + (a.arg ?? '') : a.rule;
+    case 'deckRule': return a.rule === 'partnerWith' ? 'Partner with ' + (a.arg ?? '') : a.rule === 'chooseBackground' ? 'Choose a Background' : a.rule;
     case 'unread': return a.text;
   }
 }

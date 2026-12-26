@@ -17,6 +17,7 @@ import { filterPhrase } from './filter.js';
 import type { KeywordRead } from './keyword.js';
 import { keywordItems } from './keyword.js';
 import { addMana, restriction } from './mana.js';
+import { whenManaSpent } from './manaSpentOn.js';
 import { player } from './player.js';
 import { amount, count, equalTo, forEach, thatMany, whereX, withForEach } from './quantity.js';
 import { damageRecipient, eachRef, itRef, objectRef, target } from './target.js';
@@ -53,6 +54,7 @@ import { copyClauses, foldCopies } from './copies.js';
 import { chosenAmong, chosenHowMany } from './library.js';
 import { how } from './zoneMove.js';
 import { linkClauses } from './linked.js';
+import { eachWhoseClauses } from './eachWhose.js';
 
 type Steps = StepIR[];
 const one = (s: StepIR): Steps => [s];
@@ -246,6 +248,8 @@ const pump: P<Steps> = longest(
   map(seq(objectRef, each_, word('gain', 'gains'), granted, duration), ([what, , , abilities, dur]) => one({ op: 'grant', what, abilities, dur })),
   // "~ gains "{T}: Add {G}."" with no duration: from then on (CR 611.2a). Only said of the card itself.
   map(seq(lit('~'), word('gains'), quotedAbilities), ([, , abilities]) => one({ op: 'grant', what: { t: 'self' }, abilities, dur: 'permanent' })),
+  // "Whenever you cast a Dragon creature spell ..., it gains "When this creature dies, exile it."": the spell, and the permanent it becomes (CR 400.7a).
+  map(seq(word('it'), word('gains'), quotedAbilities), ([, , abilities]) => one({ op: 'grant', what: { t: 'it' }, abilities, dur: 'permanent' })),
 );
 
 const verbRef = (verb: string, op: 'destroy' | 'exile' | 'tap' | 'untap' | 'counter'): P<Steps> =>
@@ -353,6 +357,10 @@ const takeCount: P<Quantity> = alt(map(word('one', 'a', 'an'), () => 1 as Quanti
 
 /** "Look at the top three cards of your library. Put one of them into your hand and the rest on the bottom." */
 const dig: P<Steps> = alt<P<Steps>[]>(
+  // "Look at the top card of your library. If it's a creature card of the chosen type, you may reveal it and put it into your hand.":
+  // one card looked at, taken only when it fits and shown only when taken; otherwise it stays where it is (CR 701.20).
+  map(seq(lit('look at the top card of your library'), punct('.'), alt(lit("if it's"), lit('if it is')), word('a', 'an'), filterPhrase, punct(','), lit('you may reveal it and put it into your hand')),
+    ([, , , , f]) => (f.plural ? null : one({ op: 'dig', who: 'you', n: 1, take: 1, filter: cardFilter(f.f), to: 'hand', rest: 'top', revealTaken: true }))),
   map(seq(alt(lit('look at'), word('reveal')), topCards, breakWord, word('put'), takeCount, opt(lit('of them')), takeTo, theRest, restWhere),
     ([head, n, , , take, , to, , rest]) => one({ op: 'dig', who: 'you', n, take, to, rest, ...(head === 'reveal' ? { reveal: true as const } : {}) })),
   map(seq(alt(lit('look at'), word('reveal')), topCards, breakWord, lit('you may reveal'), word('a', 'an'), filterPhrase, lit('from among them'), opt(word('and')), word('put'), word('it'), takeTo, theRest, restWhere),
@@ -413,6 +421,7 @@ export const clause: P<Steps> = longest<P<Steps>[]>(
   ...controlClauses,
   ...castClauses,
   ...copyClauses,   // "copy that spell", a token copy "except ..." (copies.ts)
+  ...eachWhoseClauses,   // "destroy each nonland permanent with mana value X whose controller was dealt combat damage by ~ this turn" (eachWhose.ts)
   ...laterClauses,
   ...becomeCopyClauses,   // "~ becomes a copy of that card until end of turn" (becomeCopy.ts)
   ...shuffleIntoClauses,   // "the owner of target permanent shuffles it into their library" (shuffleInto.ts)
@@ -870,6 +879,17 @@ export function effectBody(text: string, toks: readonly Token[], c: ParseCtx, fr
       if (comma > s) out.steps.push(...chain(text, toks, s, comma, c));
       out.steps.push({ op: 'delayed', when: r.v, body: { steps: chain(text, toks, after, u, c) } });
       return;
+    }
+    // "When that mana is spent to cast a creature spell ..., scry 1": said of the mana just added (manaSpentOn.ts).
+    // Its instructions must read whole and name no target: the mana ability has none (CR 605.1a). What
+    // they say about the spell itself ("it gains haste") is not carried out, so such a line stays by hand.
+    const spentOn = last && last.op === 'addMana' && !last.whenSpent ? whenManaSpent(t, s, c) : null;
+    if (spentOn && spentOn.i < e && last && last.op === 'addMana') {
+      const then = body(spentOn.i);
+      if (then.steps.length > 0 && !/"op":"manual"|"t":"target"|"targetPlayer"|"targetOpponent"|"t":"it"|"thatPlayer"|"OfIt"/.test(JSON.stringify(then))) {
+        out.steps[out.steps.length - 1] = { ...last, whenSpent: { ...spentOn.v, effect: then, text: sliceText(text, toks, s, e) } };
+        return;
+      }
     }
     const kept = keepMana(t, s, c);
     if (kept && kept.i === e && last && last.op === 'addMana' && !last.keep) {

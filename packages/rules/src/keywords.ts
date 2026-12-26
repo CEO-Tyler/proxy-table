@@ -51,6 +51,7 @@ export const KEYWORDS: KeywordsModule['KEYWORDS'] = {
   flashback: info('flashback', 'Flashback', '702.34', 4, 'cost'),
   devoid: info('devoid', 'Devoid', '702.114', 4),
   exalted: info('exalted', 'Exalted', '702.83', 4),
+  changeling: info('changeling', 'Changeling', '702.73', 4),
   // Carried out through keywordAbilities.ts, keywordEnters.ts and kicker.ts.
   riot: info('riot', 'Riot', '702.136', 4),
   melee: info('melee', 'Melee', '702.121', 4),
@@ -62,6 +63,7 @@ export const KEYWORDS: KeywordsModule['KEYWORDS'] = {
   // Alternative costs with a condition (castWays.ts).
   spectacle: info('spectacle', 'Spectacle', '702.137', 4, 'cost'),
   escape: info('escape', 'Escape', '702.138', 4, 'cost'),
+  dash: info('dash', 'Dash', '702.109', 4, 'cost'),
   // A cast trigger that copies the spell (copyKeywords.ts, effects/copies.ts).
   storm: info('storm', 'Storm', '702.40', 4),
   // The city's blessing (blessing.ts).
