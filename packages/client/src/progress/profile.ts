@@ -3,7 +3,7 @@
 // testing screen and in demos, the screens show a separate test profile that is free to change.
 import {
   HISTORY_KEPT, PAID_GAMES_KEPT, applyAction, finishGame, freshProfile, normalizeMatches, normalizeProfile, setDeck,
-  type ActionResult, type DeckProfile, type Profile, type ProfileAction, type Receipt, type ServerMsg,
+  type ActionResult, type Profile, type ProfileAction, type Receipt, type ServerMsg,
 } from '@proxytable/shared';
 import { getPref, onPref, setPref } from '../prefs.js';
 
@@ -218,8 +218,6 @@ export const act = (action: ProfileAction): Promise<ActionResult> => {
     return applyAction(p, action, now, () => (draws[at++] ??= Math.random()));
   });
 };
-/** The challenge board is dealt from the deck in use. */
-export const useDeck = (deck: DeckProfile): void => change((p) => setDeck(p, deck));
 
 /**
  * The last game paid, with the profile as it was just before and just after: enough to take the
@@ -276,8 +274,9 @@ function pay(result: GameResultMsg): (p: Profile) => Receipt | null {
       }
     }
     const before = structuredClone(p);
-    // The app's own reading of the deck, with its name, is better than the server's.
-    if (result.deck && !p.deck) setDeck(p, result.deck);
+    // The deck it was played with (the lobby puts the app's own reading of it, with its name, in
+    // the server's place), taken up only here: never for a game that is not paid.
+    if (result.deck) setDeck(p, result.deck);
     const receipt = finishGame(p, result.stats, result);
     p.paidGames = [...p.paidGames, result.gameId].slice(-PAID_GAMES_KEPT);
     p.matches = [...p.matches, ...normalizeMatches([{

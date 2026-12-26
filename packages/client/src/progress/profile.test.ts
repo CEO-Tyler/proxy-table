@@ -153,6 +153,19 @@ describe('the profile on this computer', () => {
     expect(profile().matches.map((m) => [m.id, m.mvp?.name])).toEqual([['b', undefined], ['l', 'Another Card'], ['x', undefined]]);
   });
 
+  it('takes up the deck a game was played with as it pays it, and leaves the deck alone for a game already paid', async () => {
+    await openProfile(disk().backing);
+    const deck = (name: string) => ({ name, cards: [], colors: [], types: {} });
+    payGame({ ...result('a'), deck: deck('First') });
+    payGame({ ...result('b'), deck: deck('Second') });
+    expect(profile().deck?.name).toBe('Second');
+    const before = JSON.stringify(profile());
+    // Sent again, as on every return to the finished room.
+    expect(payGame({ ...result('a'), deck: deck('First') })).toBeNull();
+    expect(JSON.stringify(profile())).toBe(before);
+    expect(profile().matches.map((m) => m.deck)).toEqual(['First', 'Second']);
+  });
+
   it('never writes over a file it cannot read', async () => {
     for (const bad of ['', '{"level": 3, "rol', 'null', '[]', '{}']) {
       const { file, backing } = disk(bad);
