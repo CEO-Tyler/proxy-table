@@ -409,7 +409,7 @@ export type StepIR =
       pick?: { n: Quantity; upTo?: true } }   // any other zone change
   | { op: 'addMana';
       /** chosenColor: "one mana of the chosen color", the colour chosen for the source as it entered (CR 614.12); no mana while none was (CR 106.5). */
-      choices: ManaChoice[] | 'anyColor' | 'commanderIdentity' | 'chosenColor'; n: Quantity; restriction?: SpendRestrictionIR;
+      choices: ManaChoice[] | 'anyColor' | 'commanderIdentity' | 'chosenColor' | LandsMana; n: Quantity; restriction?: SpendRestrictionIR;
       /** "n mana in any combination of colors": each of the n is chosen on its own among the choices (CR 106.1). */
       combination?: true;
       /** "You don't lose this mana as steps and phases end" for the rest of the turn (CR 500.5). */
@@ -1032,6 +1032,13 @@ export type CombatRuleIR =
   | { k: 'mustBlock'; whom?: Ref }
   | { k: 'lure' }
   | { k: 'attackCost' | 'blockCost'; cost: CostIR; /** "can't attack or block unless ...": the same cost to block as well. */ alsoBlock?: true };
+
+/**
+ * "One mana of any color that a land an opponent controls could produce", "of any type that a land
+ * you control could produce" (CR 106.7): whose lands are looked at, and whether colours only or
+ * every type (colourless too). Worked out as the mana is made (couldProduce.ts).
+ */
+export interface LandsMana { lands: 'you' | 'opponent'; of: 'color' | 'type' }
 
 /** What mana may be spent on (CR 106.6); manual is shown to the player and not enforced. */
 export type SpendRestrictionIR =
