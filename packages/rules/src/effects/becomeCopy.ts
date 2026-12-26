@@ -13,14 +13,18 @@ import { findObject } from '../state.js';
 import type { Out, Run } from './context.js';
 import { MANUAL, addEffect, objectsOf } from './context.js';
 
-/** What "it" was, when it has changed zones since: the card it is now, whose face says what it was (CR 608.2h). */
-function movedCard(run: Run, step: Extract<StepIR, { op: 'becomeCopy' }>): GameObject | undefined {
+/**
+ * What "it" was, when it has changed zones since: the card it is now, whose face says what it was
+ * (CR 608.2h). 'lost': it was there and is nothing now (a token that left, CR 111.7), so what it was
+ * is not known any more.
+ */
+function movedCard(run: Run, step: Extract<StepIR, { op: 'becomeCopy' }>): GameObject | 'lost' | undefined {
   const b = step.of.t === 'it' ? run.st.bindings.it : undefined;
   const gone = b && 'obj' in b ? b.obj : run.memo.them.find((id) => findObject(run.state, id) === undefined);
   if (gone === undefined) return undefined;
   for (let i = run.state.events.length - 1; i >= 0; i--) {
     const e = run.state.events[i]?.e;
-    if (e && e.k === 'zone' && e.old === gone) return e.new === null ? undefined : findObject(run.state, e.new);
+    if (e && e.k === 'zone' && e.old === gone) return e.new === null ? 'lost' : findObject(run.state, e.new) ?? 'lost';
   }
   return undefined;
 }
@@ -31,7 +35,10 @@ export function becomeCopy(run: Run, step: Extract<StepIR, { op: 'becomeCopy' }>
   if (mine.length === 0) return 'next';
   const id = objectsOf(run, step.of).find((x) => findObject(state, x) !== undefined);
   const model = id !== undefined ? findObject(state, id) : movedCard(run, step);
-  // Nothing to copy: the search found no card ("if you do"), or what entered is gone without a trace.
+  // What it was to copy has ceased to be: the engine keeps no copiable values of an object that is
+  // gone, so the players say what it becomes rather than nothing happening (CR 608.2h).
+  if (model === 'lost') return MANUAL('It becomes a copy of something that has left the battlefield (the engine no longer knows what that was): set what it is by hand.');
+  // Nothing to copy: the search found no card ("if you do"), or nothing was spoken of.
   if (!model) return 'next';
   // A card in a hidden zone, or a card face down, is not something everybody can see the values of.
   if (model.kind !== 'card' && model.kind !== 'token') return 'next';
@@ -48,5 +55,7 @@ export function becomeCopy(run: Run, step: Extract<StepIR, { op: 'becomeCopy' }>
     }
     addEffect(run, '1', [target], { k: 'copy', values }, step.dur);
   }
+  // "... It gains haste until end of turn": "it" from here on is what became the copy.
+  run.memo.them = mine;
   return 'next';
 }

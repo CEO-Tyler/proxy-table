@@ -182,4 +182,45 @@ describe('"you may have ~ become a copy of it until end of turn, except its name
     const now = dById(t, id);
     expect([now.name, now.types, now.power, now.toughness]).toStrictEqual(['Test Flamecaller', ['creature'], 3, 2]);
   });
+
+  it('a Dragon token destroyed in response: what it was is not known any more, so the players are asked to do it by hand', () => {
+    const hatch = () => written('Test Hatch', 'Sorcery', '{R}', 'Create a 4/4 red Dragon creature token with flying.');
+    const t = table([hatch()], [snuff()]);
+    const id = t.sc.id('Test Flamecaller');
+    t.d.act(0, { t: 'cast', obj: t.sc.id('Test Hatch'), face: 'front' });
+    let done = false;
+    for (let i = 0; i < 200; i++) {
+      const s = t.sc.state;
+      const token = Object.values(s.objects).find((o) => o.zone === 'battlefield' && o.kind === 'token');
+      // The trigger is on the stack and the opponent has priority.
+      if (token && s.zones.stack.length === 1 && !s.pending && s.turn.priority === 1) {
+        done = true;
+        t.d.act(1, { t: 'cast', obj: t.sc.id('Test Snuff'), face: 'front' });
+        t.settle(both((p) => (p.body.k === 'targets' ? { k: 'targets', chosen: [[{ obj: token.id }]] } : undefined), say(true)));
+        break;
+      }
+      const p = s.pending?.prompts[0];
+      if (p) t.d.act(p.seat, { t: 'answer', prompt: p.id, answer: p.default });
+      else if (s.turn.priority !== null) t.d.pass(s.turn.priority);
+      else break;
+    }
+    expect(done).toBe(true);
+    expect(Object.values(t.sc.state.objects).some((o) => o.kind === 'token')).toBe(false);
+    expect(t.asked.filter((p) => p.body.k === 'resolveByHand')).toHaveLength(1);
+    expect(dById(t, id).types).toStrictEqual(['planeswalker']);
+  });
+});
+
+describe('"~ becomes a copy of target creature until end of turn. It gains haste until end of turn."', () => {
+  const shifter = () => written('Test Shifter', 'Creature — Shapeshifter', '{1}{U}', '{1}: Test Shifter becomes a copy of target creature until end of turn. It gains haste until end of turn.', { pt: '1/1' });
+
+  it('"it" is the permanent that became the copy: it has haste, and the creature copied has not', () => {
+    expect(shifter().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const t = playTable({ battlefield: [[shifter()], [ogre()]], libraries: [deck('a'), deck('b')] });
+    const id = t.sc.id('Test Shifter');
+    t.activate(0, 'Test Shifter', 0, aimAt(['Test Ogre']));
+    const now = dById(t, id);
+    expect([now.name, now.power, kws(now)]).toStrictEqual(['Test Ogre', 3, ['haste']]);
+    expect(kws(dById(t, t.sc.id('Test Ogre')))).toStrictEqual([]);
+  });
 });
