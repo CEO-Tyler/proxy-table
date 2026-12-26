@@ -3,7 +3,7 @@ import type { StepIR } from '../ir.js';
 import type { Seat } from '../state.js';
 import { chars } from '../characteristics.js';
 import * as zones from '../zones.js';
-import type { Out, Run } from './context.js';
+import type { Out, Run, StepOf } from './context.js';
 import { IT_OWNER, moveAll, objectsOf } from './context.js';
 
 export function shuffleInto(run: Run, step: Extract<StepIR, { op: 'shuffleInto' }>): Out {
@@ -19,8 +19,16 @@ export function shuffleInto(run: Run, step: Extract<StepIR, { op: 'shuffleInto' 
     run.st.bindings[IT_OWNER] = { player: was.owner };
   }
   moveAll(run, ids, 'library', 'effect');
-  // CR 701.24c: the library is shuffled even if nothing reached it.
-  for (const seat of owners) zones.shuffleLibrary(state, lib, seat);
   memo.them = [];
+  // A move that waits on a choice (a commander's owner saying whether it goes to the command zone
+  // instead, CR 903.9b): the library is shuffled once that is settled, so that a card which does go
+  // there is shuffled in with the rest. The instructions after this one wait with it.
+  if (state.pending) return [{ op: '_shuffleLibraries', seats: owners }];
+  return shuffleLibraries(run, { op: '_shuffleLibraries', seats: owners });
+}
+
+/** CR 701.24c: each library is shuffled even if nothing reached it. */
+export function shuffleLibraries(run: Run, step: StepOf<'_shuffleLibraries'>): Out {
+  for (const seat of step.seats) zones.shuffleLibrary(run.state, run.lib, seat);
   return 'next';
 }

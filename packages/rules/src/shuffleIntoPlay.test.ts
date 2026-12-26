@@ -6,8 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { isAutomatic } from './effects.js';
 import type { GameEvent } from './events.js';
 import { explainAbility } from './text/explain.js';
-import { aimAt, playTable, written, type PlayTable } from './testing/play.js';
-import { placed, token, type CardSpec } from './testing/scenario.js';
+import { aimAt, both, playTable, written, type Chooser, type PlayTable } from './testing/play.js';
+import { asCommander, placed, token, type CardSpec } from './testing/scenario.js';
 
 const warp = () => written('Test Warp', 'Instant', '{2}{R}', "The owner of target permanent shuffles it into their library, then reveals the top card of their library. If it's a permanent card, they put it onto the battlefield.");
 const snuff = () => written('Test Snuff', 'Instant', '{B}', 'Destroy target creature.');
@@ -64,5 +64,29 @@ describe('"the owner of target permanent shuffles it into their library, then re
     expect(t.sc.find('Test Bear').zone).toBe('graveyard');
     expect(shuffles(events)).toStrictEqual([]);
     expect(of(t, 1, 'battlefield')).toStrictEqual([]);
+  });
+
+  describe('a commander whose owner is asked where it goes (CR 903.9b)', () => {
+    const chief = () => asCommander(written('Test Chief', 'Legendary Creature — Bear', '{1}{G}', '', { pt: '2/2' }));
+    const toCommand = (move: boolean): Chooser => (p) => (p.body.k === 'commanderToCommand' ? { k: 'commanderToCommand', move } : undefined);
+    const table = () => playTable({ hands: [[warp()], []], battlefield: [[], [chief()]], libraries: [spells('My'), spells('Their')] });
+
+    it('kept out of the command zone: it is in the library before that library is shuffled, and the rest goes on after', () => {
+      const t = table();
+      const events = t.cast(0, 'Test Warp', both(aimAt(['Test Chief']), toCommand(false)));
+      const kinds = events.map((e) => (e.e.k === 'zone' && e.e.to === 'library' ? 'toLibrary' : e.e.k));
+      expect(kinds.filter((k) => k === 'toLibrary' || k === 'shuffle' || k === 'reveal')).toStrictEqual(['toLibrary', 'shuffle', 'reveal']);
+      expect(shuffles(events)).toStrictEqual([1]);
+      // Five cards were shuffled, the commander among them; whichever is on top was revealed.
+      expect([...of(t, 1, 'battlefield'), ...of(t, 1, 'library')].sort()).toStrictEqual(['Test Chief', 'Their Lesson 1', 'Their Lesson 2', 'Their Lesson 3', 'Their Lesson 4']);
+    });
+
+    it('put into the command zone instead: the library is still shuffled, once (CR 701.24c)', () => {
+      const t = table();
+      const events = t.cast(0, 'Test Warp', both(aimAt(['Test Chief']), toCommand(true)));
+      expect(t.sc.find('Test Chief').zone).toBe('command');
+      expect(shuffles(events)).toStrictEqual([1]);
+      expect(of(t, 1, 'library')).toHaveLength(4);
+    });
   });
 });

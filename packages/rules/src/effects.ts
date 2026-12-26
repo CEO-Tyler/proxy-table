@@ -33,7 +33,7 @@ import type { Executor, Memo, Out, QStep, Run } from './effects/context.js';
 import { describe } from './effects/context.js';
 import { byHand } from './effects/byHand.js';
 import { draw, mill, shuffle, impulse, discard, scry, search, dig } from './effects/cards.js';
-import { shuffleInto } from './effects/shuffleInto.js';
+import { shuffleInto, shuffleLibraries } from './effects/shuffleInto.js';
 import { becomeCopy } from './effects/becomeCopy.js';
 import { myriad, myriadExile, myriadToken } from './effects/myriad.js';
 import { destroy, exile, sacrifice, playerSacrifices, returnToHand, move } from './effects/zones.js';
@@ -219,6 +219,7 @@ const EXECUTORS: { [K in QStep['op']]: Executor<K> } = {
   search,
   shuffle,
   shuffleInto,
+  _shuffleLibraries: shuffleLibraries,
   becomeCopy,
   myriad, _myriadToken: myriadToken, _myriadExile: myriadExile,
   addMana: mana,
