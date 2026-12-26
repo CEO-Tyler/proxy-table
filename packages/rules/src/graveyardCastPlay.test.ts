@@ -63,6 +63,18 @@ describe('once during each of your turns, a Dragon creature spell from your grav
     expect(offered(t, 0, 'Buried Wyrm')).toBe(false);
   });
 
+  it('two such permissions on one permanent are each used up by themselves', () => {
+    const hall = written('Test Hall', 'Enchantment', '{G}', 'Once during each of your turns, you may cast a Dragon spell from your graveyard.\nOnce during each of your turns, you may cast an Ogre spell from your graveyard.');
+    const t = playTable({ battlefield: [[hall], []], graveyards: [[dragon('Buried Wyrm'), dragon('Second Wyrm'), ogre, written('Second Ogre', 'Creature — Ogre', '{2}{R}', '', { pt: '3/3' })], []], libraries: [deck(), deck()] });
+    t.cast(0, 'Buried Wyrm');
+    refill(t, 0);
+    expect([offered(t, 0, 'Second Wyrm'), offered(t, 0, 'Buried Ogre'), offered(t, 0, 'Second Ogre')]).toStrictEqual([false, true, true]);
+    t.cast(0, 'Buried Ogre');
+    refill(t, 0);
+    expect(t.sc.find('Buried Ogre').zone).toBe('battlefield');
+    expect([offered(t, 0, 'Second Wyrm'), offered(t, 0, 'Second Ogre')]).toStrictEqual([false, false]);
+  });
+
   it('an opponent\'s graveyard is not yours', () => {
     const t = playTable({ battlefield: [[warlock()], []], graveyards: [[], [dragon('Their Wyrm')]] });
     expect(offered(t, 0, 'Their Wyrm')).toBe(false);

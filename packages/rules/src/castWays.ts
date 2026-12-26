@@ -90,31 +90,45 @@ function grants(state: GameState, seat: Seat, id: ObjId): RuleEffect[] {
 }
 
 /** "Once during each of your turns, you may cast ...": whether the permission can be used now. */
-function inForceNow(state: GameState, rule: CastFrom, controller: Seat, src: ObjId): boolean {
+function inForceNow(state: GameState, rule: CastFrom, controller: Seat, key: string): boolean {
   if (rule.yourTurn && state.turn.active !== controller) return false;
-  if (rule.oncePerTurn && (readTurnLog(state)?.castPermissionsUsed ?? []).includes(src)) return false;
+  if (rule.oncePerTurn && (readTurnLog(state)?.castPermissionsUsed ?? []).includes(key)) return false;
   return true;
+}
+
+/**
+ * Which of a permanent's permissions this one is: the permanent and the place of the rule among
+ * its own "you may cast ..." rules, so that two of them on one permanent ("once during each of your
+ * turns" for Dragon spells, and again for Elf spells) are each used up by themselves.
+ */
+function permissionKey(src: Derived, rule: CastFrom): string {
+  const mine = src.abilities.flatMap((a) => (a.ir.kind === 'static' ? a.ir.mods.flatMap((m) => ('rule' in m && m.rule.k === 'castFrom' ? [m.rule] : [])) : []));
+  const same = JSON.stringify(rule);
+  const at = mine.includes(rule) ? mine.indexOf(rule) : mine.findIndex((r) => JSON.stringify(r) === same);
+  return at < 0 ? src.id : src.id + '#' + at;
 }
 
 /** A spell has been cast by a permission good for one spell a turn: it is used up for this turn (casting.ts calls this as the cast is finished). */
 export function usePermission(state: GameState, way: CastWay | undefined): void {
-  if (!way?.once || way.via === undefined) return;
+  const key = way?.perm ?? way?.via;
+  if (!way?.once || key === undefined) return;
   const used = (turnLog(state).castPermissionsUsed ??= []);
-  if (!used.includes(way.via)) used.push(way.via);
+  if (!used.includes(key)) used.push(key);
 }
 
 /** The static abilities on the battlefield that let seat cast or play this card from where it is. */
-function staticsFor(state: GameState, lib: CardLibrary, seat: Seat, obj: GameObject, d: Derived): { rule: CastFrom; src: ObjId }[] {
+function staticsFor(state: GameState, lib: CardLibrary, seat: Seat, obj: GameObject, d: Derived): { rule: CastFrom; src: ObjId; key: string }[] {
   const zone = obj.zone;
   if (zone !== 'graveyard' && zone !== 'library' && zone !== 'exile') return [];
   if (obj.owner !== seat) return [];
   // CR 401.5: of a library only its top card, and only for a player who may see it.
   if (zone === 'library' && (topCard(state, seat) !== obj.id || !seesHidden(state, lib, seat, obj))) return [];
-  const out: { rule: CastFrom; src: ObjId }[] = [];
+  const out: { rule: CastFrom; src: ObjId; key: string }[] = [];
   for (const m of ruleBoard(state, lib).mods) {
     if (m.rule.k !== 'castFrom' || m.rule.zone !== zone || !playerMatches(m.rule.who, m.src.controller, seat)) continue;
-    if (!inForceNow(state, m.rule, m.src.controller, m.src.id)) continue;
-    if (fits(state, m.rule.cards, d, seat, m.src.id)) out.push({ rule: m.rule, src: m.src.id });
+    const key = permissionKey(m.src, m.rule);
+    if (!inForceNow(state, m.rule, m.src.controller, key)) continue;
+    if (fits(state, m.rule.cards, d, seat, m.src.id)) out.push({ rule: m.rule, src: m.src.id, key });
   }
   return out;
 }
@@ -140,7 +154,7 @@ function grantedYardKeywords(state: GameState, obj: GameObject): AbilityIR[] {
   return out;
 }
 
-interface Permission { via?: ObjId; free?: true; less?: CostSymbol[]; plain?: true; once?: true }
+interface Permission { via?: ObjId; free?: true; less?: CostSymbol[]; plain?: true; once?: true; key?: string }
 
 const WORDS: Record<string, string> = { flashback: 'flashback', escape: 'escape', spectacle: 'spectacle', alternative: 'alternative', dash: 'dash' };
 
@@ -149,6 +163,7 @@ function altWay(tag: string, cost: CostIR, p: Permission): WayOption {
   if (p.via !== undefined) way.via = p.via;
   if (p.less) way.less = clone(p.less);
   if (p.once) way.once = true;
+  if (p.once && p.key !== undefined) way.perm = p.key;
   return { way, text: 'Pay its ' + (WORDS[tag] ?? tag) + ' cost ' + costText(cost) + ' rather than its mana cost' };
 }
 
@@ -173,7 +188,7 @@ export function castWays(state: GameState, lib: CardLibrary, seat: Seat, obj: Ga
       }
     }
     if (ownZoneRule(obj, abilities)) perms.push({ via: obj.id });
-    for (const s of staticsFor(state, lib, seat, obj, d)) perms.push({ via: s.src, ...(s.rule.oncePerTurn ? { once: true as const } : {}) });
+    for (const s of staticsFor(state, lib, seat, obj, d)) perms.push({ via: s.src, ...(s.rule.oncePerTurn ? { once: true as const, key: s.key } : {}) });
     for (const e of grants(state, seat, obj.id)) {
       const p: Permission = {};
       if (e.cast?.source !== undefined) p.via = e.cast.source;
@@ -199,6 +214,7 @@ export function castWays(state: GameState, lib: CardLibrary, seat: Seat, obj: Ga
         if (p.via !== undefined) way.via = p.via;
         if (p.less) way.less = clone(p.less);
         if (p.once) way.once = true;
+        if (p.once && p.key !== undefined) way.perm = p.key;
         out.push({ way, text });
       }
     }
@@ -242,7 +258,7 @@ export function zonePermits(state: GameState, lib: CardLibrary, seat: Seat, obj:
   const abilities = d.abilities.map((a) => a.ir);
   if (obj.zone === 'graveyard' && [...abilities, ...grantedYardKeywords(state, obj)].some((a) => a.kind === 'keyword' && (a.kw === 'flashback' || a.kw === 'escape'))) return true;
   if (ownZoneRule(obj, abilities)) return true;
-  return ruleBoard(state, lib).mods.some((m) => m.rule.k === 'castFrom' && m.rule.zone === obj.zone && playerMatches(m.rule.who, m.src.controller, seat) && inForceNow(state, m.rule, m.src.controller, m.src.id));
+  return ruleBoard(state, lib).mods.some((m) => m.rule.k === 'castFrom' && m.rule.zone === obj.zone && playerMatches(m.rule.who, m.src.controller, seat) && inForceNow(state, m.rule, m.src.controller, permissionKey(m.src, m.rule)));
 }
 
 /**
@@ -266,7 +282,7 @@ export function flashPermitted(state: GameState, lib: CardLibrary, seat: Seat, d
 /** The cards outside the hand and the command zone that seat might cast or play now (casting.playableActions asks each exactly). */
 export function castableElsewhere(state: GameState, lib: CardLibrary, seat: Seat): GameObject[] {
   const out: GameObject[] = [];
-  const mods = nowhere(state) ? [] : ruleBoard(state, lib).mods.filter((m): m is typeof m & { rule: CastFrom } => m.rule.k === 'castFrom' && playerMatches(m.rule.who, m.src.controller, seat) && inForceNow(state, m.rule, m.src.controller, m.src.id));
+  const mods = nowhere(state) ? [] : ruleBoard(state, lib).mods.filter((m): m is typeof m & { rule: CastFrom } => m.rule.k === 'castFrom' && playerMatches(m.rule.who, m.src.controller, seat) && inForceNow(state, m.rule, m.src.controller, permissionKey(m.src, m.rule)));
   const yard = mods.some((m) => m.rule.zone === 'graveyard');
   for (const o of objectsIn(state, 'graveyard', seat)) {
     if (yard || grants(state, seat, o.id).length > 0 || grantedYardKeywords(state, o).length > 0) { out.push(o); continue; }
