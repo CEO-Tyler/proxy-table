@@ -62,7 +62,7 @@ describe('whole games', () => {
 
   it.each([[2, 1], [2, 2], [3, 3], [4, 4]])('%i copies of it finish a game (seed %i) without a fix or a trap', (n, seed) => {
     const { moves, refusals, winners } = game(n, seed);
-    first ??= moves;
+    if (n === 2 && seed === 1) first = moves;
     expect(winners).toHaveLength(1);
     expect(refusals).toBeLessThan(5);
     expect(moves.filter((m) => m.includes('"t":"fix"') || m.includes('"t":"concede"'))).toEqual([]);
