@@ -103,6 +103,60 @@ describe('two open copies of the app', () => {
     expect(onDisk()).toMatchObject({ drafts: [], chests: ['chest-hoops', 'chest-usa'] });
   });
 
+  it('never take a second draft that only looks like the one chosen from', async () => {
+    const same = ['chest-magic', 'chest-scrolls', 'chest-hoops'];
+    // As the released version saved it: the offers have no ids yet.
+    file.text = JSON.stringify({ ...freshProfile(), drafts: [same, same] });
+    const [a, b] = [await open(), await open()];
+    expect(await b.act({ k: 'pickDraft', index: 0, chest: 'chest-hoops' })).toMatchObject({ ok: true });
+    await b.saved();
+    // This copy chooses from the same offer, which is gone: the one like it is not taken instead.
+    expect(await a.act({ k: 'pickDraft', index: 0, chest: 'chest-magic' })).toMatchObject({ ok: false });
+    await a.saved();
+    expect(onDisk()).toMatchObject({ drafts: [same], chests: ['chest-hoops'] });
+    expect(a.profile()).toEqual(onDisk());
+    // Chosen from again, now that it is the one shown, it is taken.
+    expect(await a.act({ k: 'pickDraft', index: 0, chest: 'chest-magic' })).toMatchObject({ ok: true });
+    await a.saved();
+    expect(onDisk()).toMatchObject({ drafts: [], chests: ['chest-hoops', 'chest-magic'] });
+    expect(onDisk()).not.toHaveProperty('draftIds');
+  });
+
+  it('look at what the other copy saved before refusing: a purchase, a chest, something to put on', async () => {
+    file.text = JSON.stringify({ ...freshProfile(), rolls: 0 });
+    const [a, b] = [await open(), await open()];
+    const [one] = ITEMS.filter((i) => i.category === 'border' && i.rarity === 'common').map((i) => i.id) as [string];
+    // The other copy is paid a game: Pizza Rolls, and the first level's chest.
+    while (b.profile().rolls < PRICE.common! * 2) b.payGame(result(`g${b.profile().games}`));
+    await b.saved();
+    const { rolls, chests } = onDisk();
+    expect(a.profile().rolls).toBe(0);
+    expect(await a.act({ k: 'buy', item: one })).toMatchObject({ ok: true, bought: 'bought' });
+    expect(await a.act({ k: 'openChest', chest: chests[0] })).toMatchObject({ ok: true });
+    await a.saved();
+    expect(onDisk().rolls).toBeLessThanOrEqual(rolls - PRICE.common!);
+    expect(onDisk().chests).toHaveLength(chests.length - 1);
+    // Bought by the one copy, put on by the other, which did not know of it.
+    const [, two] = ITEMS.filter((i) => i.category === 'theme' && i.rarity === 'common').map((i) => i.id) as [string, string];
+    expect(await a.act({ k: 'buy', item: two })).toMatchObject({ ok: true });
+    await a.saved();
+    expect(await b.act({ k: 'equip', item: two })).toMatchObject({ ok: true });
+    await b.saved();
+    expect(onDisk().equipped.theme).toEqual([two]);
+    // What still cannot be done is refused as before, and nothing is written for it.
+    const before = file.text;
+    expect(await b.act({ k: 'buy', item: two })).toMatchObject({ ok: false, bought: 'owned' });
+    expect(file.text).toBe(before);
+  });
+
+  it('do not take a draft the player was never shown, when the other copy has saved one since', async () => {
+    file.text = JSON.stringify(freshProfile());
+    const a = await open();
+    file.text = JSON.stringify({ ...freshProfile(), drafts: [['chest-magic', 'chest-scrolls', 'chest-hoops']], draftIds: ['x'] });
+    expect(await a.act({ k: 'pickDraft', index: 0, chest: 'chest-magic' })).toMatchObject({ ok: false });
+    expect(a.profile().drafts).toHaveLength(1);
+  });
+
   it('agree when both put the same thing on', async () => {
     const [a, b] = [await open(), await open()];
     await b.act({ k: 'equip', item: theme });

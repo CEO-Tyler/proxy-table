@@ -2,7 +2,7 @@
 // desktop app in a file (desktop/profileFile.ts). Until openProfile() has run, which is so on the
 // testing screen and in demos, the screens show a separate test profile that is free to change.
 import {
-  HISTORY_KEPT, PAID_GAMES_KEPT, applyAction, finishGame, freshProfile, normalizeMatches, normalizeProfile, setDeck,
+  HISTORY_KEPT, PAID_GAMES_KEPT, applyAction, finishGame, freshProfile, nameDrafts, normalizeMatches, normalizeProfile, setDeck,
   type ActionResult, type Profile, type ProfileAction, type Receipt, type ServerMsg,
 } from '@proxytable/shared';
 import { getPref, onPref, setPref } from '../prefs.js';
@@ -177,10 +177,28 @@ function change<T>(edit: (p: Profile) => T): T {
  * has been saved (or could not be), to what it came to on the profile that was saved: what another
  * open copy saved first can make that different from what it came to here.
  */
-function settled<T>(edit: (p: Profile) => T): Promise<T> {
+function settled<T>(edit: (p: Profile) => T, refused?: (out: T) => boolean): Promise<T> {
   let last!: T;
-  change((p) => (last = edit(p)));
-  return mine ? writing.then(() => last) : Promise.resolve(last);
+  const make = (p: Profile): T => (last = edit(p));
+  change(make);
+  const opened = mine;
+  if (!opened) return Promise.resolve(last);
+  // Refused on the profile this copy has, which changed nothing and so read nothing: another open
+  // copy may have saved what it lacked (Pizza Rolls, a chest, an item). Looked for once, and tried again.
+  if (refused?.(last)) {
+    writing = writing.then(async () => {
+      if (mine !== opened) return;
+      const text = opened.text;
+      await catchUp(opened).catch(() => undefined);
+      if (mine === opened && opened.text !== text) change(make);
+    });
+  }
+  const done = async (): Promise<T> => {
+    // The second try queues a write of its own.
+    for (let queue; queue !== writing;) await (queue = writing);
+    return last;
+  };
+  return done();
 }
 
 /** Testing screen and demos only: changes the test profile, never the player's own. */
@@ -200,14 +218,15 @@ export const act = (action: ProfileAction): Promise<ActionResult> => {
   const now = Date.now();
   const draws: number[] = [];
   let on: boolean | null = null;
-  let offer: string | null = null;
+  /** The id of the draft chosen from; null: there was none there. */
+  let offer: string | null | undefined;
   return settled((p) => {
     if (action.k === 'pickDraft') {
-      // From the offer the player chose from, wherever it is by now; not from another that has
-      // moved up to its place since the other copy took it.
-      offer ??= JSON.stringify(p.drafts[action.index] ?? null);
-      const index = p.drafts.findIndex((draft) => JSON.stringify(draft) === offer);
-      return applyAction(p, { ...action, index }, now, Math.random);
+      // From the offer the player chose from, by its id, wherever it is by now: not from another
+      // that has moved up to its place since the other copy took it, however alike.
+      const ids = nameDrafts(p);
+      if (offer === undefined) offer = ids[action.index] ?? null;
+      return applyAction(p, { ...action, index: offer === null ? -1 : ids.indexOf(offer) }, now, Math.random);
     }
     if (action.k === 'equip') {
       const is = Object.values(p.equipped).some((ids) => ids.includes(action.item));
@@ -216,7 +235,7 @@ export const act = (action: ProfileAction): Promise<ActionResult> => {
     }
     let at = 0;
     return applyAction(p, action, now, () => (draws[at++] ??= Math.random()));
-  });
+  }, (result) => !result.ok);
 };
 
 /**
@@ -259,6 +278,8 @@ function pay(result: GameResultMsg): (p: Profile) => Receipt | null {
     if (old !== undefined) {
       if (lastPaid?.gameId === old && JSON.stringify(p) === lastPaid.after) {
         Object.assign(p, structuredClone(lastPaid.before));
+        // Absent from a profile with no draft waiting, so not put back by the line above.
+        nameDrafts(p);
         // Still remembered as paid, should the old result ever arrive again.
         p.paidGames = [...p.paidGames, old];
       } else {
