@@ -4,6 +4,7 @@
 // never assumed (section 3.1): a manual step or an unread cost part makes it 'partial'; a target
 // phrase that was not understood makes it 'none' (targets are never guessed); a line nothing
 // reads is an 'unread' ability with its words kept.
+import { settleThat, strip } from './settleThat.js';
 import { anchoredTo, chosenSentences, enterChoiceLine, expandAnchors, settleChoices } from './enterChoice.js';
 import type { Card } from '@proxytable/shared';
 import type { AbilityIR, CompiledCard, CompiledFace, Confidence, CostIR, CostPart, EffectIR, PlayerRef, Ref, Span, StepIR, TargetReq } from '../ir.js';
@@ -597,7 +598,9 @@ function finish(unsettled: AbilityBody, span: Span, extraWhy?: string, loose = f
   // An extra turn or phase in a sentence of its own after "If you do, ..." (settleTurns.ts).
   const body = chance === null ? null : settleTurns(settleBecome(settleSpent(chance)), (s) => effectText({ steps: [s] }));
   if (body === null) return unread(span.text, span, 'a description the engine cannot judge here');
-  const numbered = inferZone(settleThisWay(settleResults(settleInsteadOf(numberTargets(body))), { conditionText, effectText }));
+  // "That creature", "that land": which earlier thing the words mean (settleThat.ts), once the targets have their numbers.
+  const that = settleThat(numberTargets(body));
+  const numbered = inferZone(settleThisWay(settleResults(settleInsteadOf(that.body as AbilityBody)), { conditionText, effectText }));
   const draft = { ...numbered, conf: 'understood', span } as AbilityIR;
   const conf = confidenceOf(draft);
   const manual = manualTexts(draft);
@@ -606,8 +609,8 @@ function finish(unsettled: AbilityBody, span: Span, extraWhy?: string, loose = f
   // The rule: a line with words nobody read is by hand as a whole. For a static ability only its
   // own words count; a quoted ability it hands out is a line of its own.
   const effectful = numbered.kind === 'spell' || numbered.kind === 'activated' || numbered.kind === 'triggered';
-  const notRead = why.filter((w) => w !== extraWhy);
-  if (hasUnread(draft, effectful) || (loose && conf !== 'understood')) return byHand(numbered, span, [...(extraWhy !== undefined && extraWhy !== '' ? [extraWhy] : []), ...notRead], loose);
+  const notRead = [...why.filter((w) => w !== extraWhy), ...(that.unclear !== null ? ['not clear: ' + that.unclear] : [])];
+  if (that.unclear !== null || hasUnread(draft, effectful) || (loose && conf !== 'understood')) return byHand(numbered, span, [...(extraWhy !== undefined && extraWhy !== '' ? [extraWhy] : []), ...notRead], loose);
   const out = { ...numbered, conf, span } as AbilityIR;
   return why.length > 0 ? { ...out, why: why.join('; ') } : out;
 }
@@ -1207,7 +1210,9 @@ export function compileFace(printed: Card, file?: OverrideFile | null, opts: Com
   // "Enchant player" where the card means a creature by it stays unread (settleDesignations.ts).
   const linked = settleEnchantPlayer(linkFace(settled));
   // The guard on the rule in finish: whatever the passes above made of an ability, one with unread words runs nothing.
-  const guarded = linked.map((a) => (readWholeOrByHand(a) ? a : unread(a.span.text, a.span, 'reader guard: instructions beside words that were not read')));
+  const guarded = linked.map((a) => (readWholeOrByHand(a) ? a : unread(a.span.text, a.span, 'reader guard: instructions beside words that were not read')))
+    // (The noun of "that creature" is a note of the reader's: no finished ability carries it, settleThat.ts.)
+    .map((a) => (JSON.stringify(a).includes('"noun":') ? strip(a) as AbilityIR : a));
   const summary = guarded.reduce<Confidence>((acc, a) => minConfidence(acc, a.conf), 'understood');
   return { abilities: guarded, summary, notes: [...new Set(f.notes)] };
 }

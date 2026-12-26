@@ -544,7 +544,8 @@ export interface BecomeMod { layer: Layer; modify: Modification }
 export type Ref =
   | { t: 'self' }                              // the source of the ability ("~")
   | { t: 'target'; i: number; req: TargetReq } // the i-th target requirement of the ability
-  | { t: 'it' }                                // what the previous instruction or the trigger event was about
+  /** What the previous instruction or the trigger event was about. noun: only while the text is read ("that creature": text/settleThat.ts decides what is meant and takes it off); never in a finished ability. */
+  | { t: 'it'; noun?: 'creature' | 'artifact' | 'enchantment' | 'land' | 'planeswalker' | 'permanent' | 'card' | 'spell' | 'token' }
   | { t: 'bound'; name: string }               // a StackData binding by name
   | { t: 'each'; filter: ObjectFilter }        // every object that matches when the instruction runs
   | { t: 'enchanted' | 'equipped' }            // what the source is attached to
