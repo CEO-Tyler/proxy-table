@@ -29,7 +29,7 @@ import type { AnswerChecker, TriggersModule } from './contracts.js';
 import type { GameEvent } from './events.js';
 import { emit, eventsSince } from './events.js';
 import type { AbilityOf, Comparison, ConditionIR, Confidence, ObjectFilter, Quantity, TriggerIR } from './ir.js';
-import { dataSpan, minConfidence } from './ir.js';
+import { dataSpan, minConfidence, worksIn } from './ir.js';
 import type { CardLibrary } from './library.js';
 import type { TriggerOption } from './prompts.js';
 import type { Binding, Derived, GameState, ObjId, PendingTrigger, Seat, Target, TaskOf, ZoneName } from './state.js';
@@ -294,7 +294,7 @@ interface Candidate {
   /** For an object that left: the seq of its zone event and the batch number of the simultaneous move it belongs to. */
   left: { seq: number; run: number } | null;
   /** A card in a graveyard: only its abilities that trigger from there are looked at (CR 113.6); entered is then when it arrived. */
-  zone?: 'graveyard' | 'stack' | 'exile';
+  zone?: 'graveyard' | 'stack' | 'exile' | 'command';
 }
 
 /** What one event is about, for matching. */
@@ -720,6 +720,16 @@ function candidates(state: GameState, lib: CardLibrary, events: readonly GameEve
   }
   // Emblems: their abilities work from the command zone (CR 114.4).
   out.push(...emblemCandidates(state, lib, events));
+  // A card in the command zone with an ability that triggers from there (CR 113.6, 903): only what happened after it got there.
+  if (state.zones.command.length > 0) {
+    const came = new Map<ObjId, number>();
+    for (const e of events) if (e.e.k === 'zone' && e.e.to === 'command' && e.e.new !== null) came.set(e.e.new, e.seq);
+    for (const id of state.zones.command) {
+      if (findObject(state, id)?.kind !== 'card') continue;
+      const d = characteristics.chars(state, lib, id);
+      if (d.abilities.some((a) => a.ir.kind === 'triggered' && worksIn(a.ir, 'command'))) out.push({ d, entered: came.get(id) ?? -1, left: null, zone: 'command' });
+    }
+  }
   // The same for exiled cards: the abilities of a suspended card (CR 702.62a; suspend.ts).
   if (state.zones.exile.length > 0) {
     const exiled = new Map<ObjId, number>();
@@ -816,7 +826,8 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
           if (a.ir.kind !== 'triggered') return;
           const ir = a.ir;
           // CR 113.6: an ability works from the battlefield unless it says where else.
-          if ((ir.zone === 'graveyard') !== (c.zone === 'graveyard') || (ir.zone === 'exile') !== (c.zone === 'exile')) return;
+          if (c.zone === 'graveyard' || c.zone === 'exile' || c.zone === 'command') { if (!worksIn(ir, c.zone)) return; }
+          else if (ir.zone === 'graveyard' || ir.zone === 'exile' || ir.zone === 'command') { if (!ir.alsoIn?.includes('battlefield')) return; }
           if (c.zone === 'stack' && !ownCasting(ir.when)) return;
           const ctx: Ctx = { controller: c.d.controller, source: c.d.id, lki: c.left !== null ? c.d : null, lib };
           if (!isPlaying(state, ctx.controller)) return;
