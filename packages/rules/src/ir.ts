@@ -861,8 +861,13 @@ export interface TriggerIR {
   attackers?: [Comparison, number];
   /** "~ and at least two other creatures attack": how many other creatures attack with the subject (CR 508.1). */
   alongside?: [Comparison, number];
-  /** For attacks: the player attacked is the ability's controller, or is another player ("attacks a player other than you", CR 506.2). */
-  defender?: 'you' | 'notYou';
+  /**
+   * For attacks: who is attacked (CR 506.2, 508.1b). you: the ability's controller; notYou: another
+   * player ("a player other than you", "one of your opponents"); player: any player, not a
+   * planeswalker; youOrYours: "you or a planeswalker you control"; notYouOrTheirs: "one of your
+   * opponents or a planeswalker an opponent controls".
+   */
+  defender?: 'you' | 'notYou' | 'player' | 'youOrYours' | 'notYouOrTheirs';
   /** Damage events: only damage that is not combat damage (CR 120.2). */
   noncombat?: true;
   /** For countersPut and counterRemoved: only counters of this kind. */

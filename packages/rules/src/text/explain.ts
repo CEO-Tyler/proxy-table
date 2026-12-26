@@ -717,6 +717,12 @@ function triggerText(w: TriggerIR): string {
   return w.ev === 'step' ? words.replace(' of each ', ' of ' + name + "'s ") : words.replace(/\ba player\b/, name);
 }
 
+/** Who is attacked (TriggerIR.defender), in words. */
+const ATTACKED: Record<NonNullable<TriggerIR['defender']>, string> = {
+  you: 'you', notYou: 'one of your opponents', player: 'a player', youOrYours: 'you or a planeswalker you control',
+  notYouOrTheirs: 'one of your opponents or a planeswalker an opponent controls',
+};
+
 function plainTriggerText(w: TriggerIR): string {
   const f = w.filter;
   const subject = w.subject === 'attached' ? 'the creature this is attached to' : w.oneOrMore && f ? 'one or more ' + filterText(f, true) : f ? aFilter(f) : '~';
@@ -728,10 +734,10 @@ function plainTriggerText(w: TriggerIR): string {
       if (w.damagedBy) return 'Whenever ' + subject + (w.damagedInCombat ? ' dealt combat damage by ' : ' dealt damage by ') + (w.damagedBy === 'self' ? '~' : 'equipped creature') + ' this turn dies';
       return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' dies';
     case 'leaves': return (f?.nameIsSelf ? 'When ' : 'Whenever ') + subject + ' leaves the battlefield';
-    case 'attacks': return 'Whenever ' + subject + (w.oneOrMore ? ' attack' : ' attacks') + (w.alone ? ' alone' : '');
+    case 'attacks': return 'Whenever ' + subject + (w.oneOrMore ? ' attack' : ' attacks') + (w.alone ? ' alone' : '') + (w.defender ? ' ' + ATTACKED[w.defender] : '');
     case 'blocks': return 'Whenever ' + subject + ' blocks' + (w.opposing ? ' ' + aFilter(w.opposing) : '') + (w.alone ? ' alone' : '');
     case 'dealsDamage':
-      return 'Whenever ' + subject + ' deals ' + (w.combat ? 'combat damage' : 'damage') + (w.victim ? ' to ' + aFilter(w.victim) : w.whose === 'each' ? ' to a player' : w.whose === 'opponent' ? ' to an opponent' : '');
+      return 'Whenever ' + subject + ' deals ' + (w.combat ? 'combat damage' : 'damage') + (w.victim ? ' to ' + aFilter(w.victim) : w.whose === 'each' ? ' to a player' : w.whose === 'opponent' ? ' to an opponent' : w.whose === 'your' ? ' to you' : '');
     case 'dealtDamage': return 'Whenever ' + subject + ' is dealt damage';
     case 'becomesTarget': {
       const by = w.whose === 'opponent' ? ' an opponent controls' : w.whose === 'your' ? ' you control' : '';
@@ -1135,6 +1141,14 @@ export function explainAbility(a: AbilityIR): string {
   if (a.onlyIfWord !== undefined) {
     const { onlyIfWord, ...rest } = a;
     return onlyIfWord + ' — ' + explainAbility(rest as AbilityIR);
+  }
+  // A line left to the players as a whole (compile.ts, the rule in finish): what still happens by
+  // itself is said first (the cost is paid, the event triggers it), then the line as the card has it.
+  const only = (a.kind === 'spell' || a.kind === 'activated' || a.kind === 'triggered') && a.effect.steps.length === 1 ? a.effect.steps[0] : undefined;
+  if (only && only.op === 'manual' && a.conf === 'none') {
+    if (a.kind === 'triggered') return triggerText(a.when) + (a.ifCond ? ', if ' + conditionText(a.ifCond) : '') + ': by hand — ' + only.text;
+    if (a.kind === 'activated') return (a.loyalty !== undefined ? (a.loyaltyX ? a.loyaltyX + 'X' : a.loyalty > 0 ? '+' + a.loyalty : String(a.loyalty)) : costText(a.cost)) + ': by hand — ' + only.text;
+    return 'By hand — ' + only.text;
   }
   switch (a.kind) {
     case 'keyword': return keywordText(a);

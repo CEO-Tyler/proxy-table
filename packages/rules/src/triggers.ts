@@ -336,6 +336,8 @@ interface Fact {
   left?: number;
   /** For an attack: the player attacked; null when it is a planeswalker or a battle (CR 508.1b). */
   attacked?: Seat | null;
+  /** For an attack on a planeswalker or a battle: who controls it; null or absent when a player was attacked. */
+  attackedOf?: Seat | null;
 }
 
 /** What factsOf needs beyond the event itself. */
@@ -464,6 +466,8 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null, around: Arou
       const f = objFact('attacks', b.obj);
       if (f && 'player' in b.target) f.bindings.defender = { player: b.target.player };
       if (f) f.attacked = 'player' in b.target ? b.target.player : null;
+      // CR 508.1b: a planeswalker (or battle) attacked; whose it is, for "attacks you or a planeswalker you control".
+      if (f && 'obj' in b.target) f.attackedOf = find(b.target.obj)?.controller ?? null;
       return f ? [f] : [];
     }
     case 'block': {
@@ -669,7 +673,19 @@ export function triggerMatches(state: GameState, when: TriggerIR, fact: Fact, ct
   if (when.last && fact.left !== 0) return false;
   if (when.turn === 'theirs' ? fact.player !== state.turn.active : when.turn && (state.turn.active === ctx.controller) !== (when.turn === 'your')) return false;
   // CR 506.2: "attacks you", "attacks a player other than you": a player, not a planeswalker.
-  if (when.defender && (fact.attacked === undefined || fact.attacked === null || (fact.attacked === ctx.controller) !== (when.defender === 'you'))) return false;
+  // "attacks you or a planeswalker you control", "attacks a player", "attacks one of your opponents or a planeswalker they control" (CR 508.1b).
+  if (when.defender) {
+    if (fact.attacked === undefined) return false;
+    const player = fact.attacked;
+    const walker = fact.attackedOf ?? null;
+    const you = ctx.controller;
+    const fits = when.defender === 'you' ? player === you
+      : when.defender === 'notYou' ? player !== null && player !== you
+      : when.defender === 'player' ? player !== null
+      : when.defender === 'youOrYours' ? player === you || walker === you
+      : (player !== null && player !== you) || (walker !== null && walker !== you);
+    if (!fits) return false;
+  }
   if (when.attackers && (!lib || !compare(declaredWith(state, lib, when, fact, ctx), when.attackers[0], when.attackers[1]))) return false;
   if (when.alongside) {
     // "~ and at least two other creatures attack" (CR 508.1): the other creatures declared with it.
@@ -836,7 +852,7 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
           const blockOnce = (fact.ev === 'becomesBlocked' || fact.ev === 'blocks') && !when.opposing && !when.oneOrMore;
           if (when.oneOrMore || blockOnce) {
             // Counters: once for each permanent they are put on. "Attacks a player other than you": once for each such player.
-            const what = e.e.k === 'counters' ? 'c' + (fact.subject?.id ?? '') + '/' + (counterRun.get(e.seq) ?? e.seq) : when.defender === 'notYou' ? 'a' + String(fact.attacked) : e.e.k;
+            const what = e.e.k === 'counters' ? 'c' + (fact.subject?.id ?? '') + '/' + (counterRun.get(e.seq) ?? e.seq) : when.defender !== undefined && when.defender !== 'you' && when.defender !== 'youOrYours' ? 'a' + String(fact.attacked ?? 'w' + String(fact.attackedOf)) : e.e.k;
             const key = c.d.id + '/' + index + '/' + (which > 0 ? 'or' + which + '/' : '') + (blockOnce ? fact.ev + (fact.subject?.id ?? '') : e.e.k === 'zone' ? 'z' + e.e.batch : e.e.k === 'target' ? 't' + e.e.obj : what);
             if (once.has(key)) return;
             once.add(key);
