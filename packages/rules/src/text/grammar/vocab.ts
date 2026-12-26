@@ -77,7 +77,7 @@ export const RULES_WORDS: ReadonlySet<string> = new Set([
   'commander', 'ward', 'equip', 'enchant', 'crew', 'protection', 'partner', 'flying', 'haste', 'vigilance', 'trample',
   'reach', 'menace', 'deathtouch', 'lifelink', 'indestructible', 'defender', 'hexproof', 'shroud', 'flash', 'prowess',
   'first', 'double', 'strike', 'undying', 'persist', 'cascade', 'there', 'where', 'equal', 'number', 'turn', 'end',
-  'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'infect', 'wither', 'devoid', 'exalted', 'toxic', 'cycling', 'flashback',
+  'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'infect', 'wither', 'devoid', 'exalted', 'toxic', 'cycling', 'flashback', 'changeling',
   'riot', 'melee', 'rampage', 'renown', 'renowned', 'vanishing', 'syphon', 'kicker', 'kicked', 'connive', 'connives', 'detain',
 ]);
 
@@ -119,6 +119,6 @@ export const keywordName: P<KeywordId> = (t, i) => {
 export const PLAIN_KEYWORDS: ReadonlySet<KeywordId> = new Set<KeywordId>([
   'flying', 'reach', 'haste', 'vigilance', 'firstStrike', 'doubleStrike', 'deathtouch', 'lifelink', 'trample', 'menace',
   'defender', 'indestructible', 'hexproof', 'shroud', 'flash', 'prowess', 'undying', 'persist', 'cascade',
-  'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'infect', 'wither', 'devoid', 'exalted',
+  'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'infect', 'wither', 'devoid', 'exalted', 'changeling',
   'riot', 'melee', 'storm', 'syphon',
 ]);

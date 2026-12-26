@@ -177,7 +177,10 @@ const nthCountable = (f: ObjectFilter): boolean => ['{}', '{"types":["creature"]
 
 /** "Spells you cast", "Dragon spells your opponents cast", "spells" (everyone's). */
 const castSpells: P<Subject> = alt<P<Subject>[]>(
-  map(seq(filterPhrase, casters), ([f, who]) => (f.plural && (f.f.zone === 'stack' || f.f.zone === undefined) && f.f.controller === undefined ? { spells: withoutZone(f.f), who } : null)),
+  // "Creature spells you cast of the chosen type": the choice said after who casts them (CR 614.12; text/enterChoice.ts).
+  map(seq(filterPhrase, casters, opt(seq(lit('of the chosen'), opt(word('creature')), word('type')))), ([f, who, chosen]) =>
+    (f.plural && (f.f.zone === 'stack' || f.f.zone === undefined) && f.f.controller === undefined && !(chosen && f.f.chosenType)
+      ? { spells: withoutZone(chosen ? { ...f.f, chosenType: true } : f.f), who } : null)),
   map(spells, (f) => ({ spells: f, who: 'eachPlayer' as const })),
 );
 const subject: P<Subject> = alt<P<Subject>[]>(
@@ -206,9 +209,12 @@ const change: P<Pick<Change, 'delta' | 'reduce' | 'per'>> = map(
 );
 
 /** A cost change as a static ability. "For each target beyond the first" is said only of the spell itself. */
-export const costChangeStatic: P<PlayerRuleRead> = map(seq(subject, word('cost', 'costs'), change), ([s, , ch]) => {
+export const costChangeStatic: P<PlayerRuleRead> = map(seq(subject, word('cost', 'costs'), change,
+  opt(seq(punct('.'), lit('this effect reduces only the amount of colored mana you pay')))), ([s, , ch, colored]) => {
   if (ch.per !== undefined && typeof ch.per === 'object' && 'targets' in ch.per && !s.self) return null;
-  return { mods: [rule({ k: 'costChange', ...s, ...ch })] };
+  // Said of a reduction written in colored mana alone.
+  if (colored && !(ch.reduce && ch.per === undefined && ch.delta.every((d) => d.kind === 'color'))) return null;
+  return { mods: [rule({ k: 'costChange', ...s, ...ch, ...(colored ? { coloredOnly: true as const } : {}) })] };
 });
 
 // ---------------------------------------------------------------------------------------------

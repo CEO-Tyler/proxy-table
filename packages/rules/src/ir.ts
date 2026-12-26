@@ -44,6 +44,8 @@ export const STAGE4_KEYWORDS = [
   'prowess', 'undying', 'persist', 'crew', 'cascade',
   // Added with the executors: toxic takes n; cycling and flashback take a cost.
   'fear', 'intimidate', 'skulk', 'shadow', 'horsemanship', 'infect', 'wither', 'toxic', 'cycling', 'flashback', 'devoid', 'exalted',
+  // CR 702.73: every creature type, wherever the object is (creatureTypes.ts).
+  'changeling',
 ] as const;
 /**
  * Keywords the engine carries out through keywordAbilities.ts (the abilities they stand for),
@@ -963,6 +965,8 @@ export type RuleModIR =
       per?: Quantity;
       /** Only that player's nth spell of the turn ("the first spell you cast each turn"). */
       nth?: number;
+      /** "This effect reduces only the amount of colored mana you pay": a colored symbol taken off never takes generic mana off in its place (CR 118.7c). */
+      coloredOnly?: true;
       /** On the spell itself: it changes only what that spell costs, from the stack (CR 113.6d). */
       self?: true;
       /** "Spells you cast that target the chosen player": only spells with the player chosen for the source among their targets (CR 601.2c, 614.12). */

@@ -339,7 +339,9 @@ function targetsChosen(state: GameState, spell: ObjId, source: ObjId | null): bo
 }
 
 /** What changes the cost of a spell: the mana added, the mana taken off, and each change in words for the pay prompt. */
-export interface CostChanges { add: CostSymbol[]; reduce: CostSymbol[]; notes: string[] }
+export interface CostChanges { add: CostSymbol[]; reduce: CostSymbol[]; notes: string[];
+  /** Reductions that take off colored mana only ("this effect reduces only the amount of colored mana you pay"). */
+  colored?: CostSymbol[] }
 
 const symbolWords = (s: CostSymbol): string =>
   s.kind === 'generic' ? '{' + s.n + '}' : s.kind === 'color' ? '{' + s.c + '}' : s.kind === 'colorless' ? '{C}' : s.kind === 'snow' ? '{S}' : s.kind === 'x' ? '{X}' : 'mana';
@@ -362,7 +364,7 @@ export function spellCostChanges(state: GameState, lib: CardLibrary, d: Derived,
       times = Math.max(0, Math.floor(n));
     }
     if (times === 0) return;
-    const into = rule.reduce ? found.reduce : found.add;
+    const into = rule.reduce ? (rule.coloredOnly ? (found.colored ??= []) : found.reduce) : found.add;
     let generic = 0;
     for (const s of rule.delta) {
       if (s.kind === 'generic') generic += s.n * times;
@@ -370,7 +372,7 @@ export function spellCostChanges(state: GameState, lib: CardLibrary, d: Derived,
     }
     if (generic > 0) into.push({ kind: 'generic', n: generic });
     const words = (generic > 0 ? '{' + generic + '}' : '') + rule.delta.filter((s) => s.kind !== 'generic').map((s) => symbolWords(s).repeat(times)).join('');
-    found.notes.push(words + (rule.reduce ? ' less' : ' more') + (name === '' ? '' : ' (' + name + ')'));
+    found.notes.push(words + (rule.reduce ? ' less' : ' more') + (rule.coloredOnly ? ', colored mana only' : '') + (name === '' ? '' : ' (' + name + ')'));
   };
   for (const f of rulesInForce(state, lib)) {
     const rule = f.rule;

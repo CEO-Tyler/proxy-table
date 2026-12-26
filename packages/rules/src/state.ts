@@ -13,6 +13,7 @@
 //  - Hand, library and graveyard always belong to the object's owner (CR 400.3), so a zone is
 //    named by a ZoneName alone and the seat comes from GameObject.owner.
 import type { Color, CostSymbol } from '@proxytable/shared';
+import { isOfSubtype } from './creatureTypes.js';
 import { findNonJson } from './clone.js';
 import type { GameEvent } from './events.js';
 import type {
@@ -1443,9 +1444,9 @@ export function hasSupertype(d: { supertypes: Supertype[] }, supertype: Supertyp
   return d.supertypes.includes(supertype);
 }
 /** Case-insensitive, since card text and type lines disagree about capitals. */
-export function hasSubtype(d: { subtypes: string[] }, subtype: string): boolean {
-  const want = subtype.toLowerCase();
-  return d.subtypes.some((s) => s.toLowerCase() === want);
+export function hasSubtype(d: { subtypes: string[]; keywords?: readonly string[] }, subtype: string): boolean {
+  // (With changeling, every creature type: CR 702.73, creatureTypes.ts.)
+  return isOfSubtype(d, subtype);
 }
 /** Counters of a kind on an object; 0 when none. */
 export function countersOn(obj: { counters: Record<string, number> }, kind: string): number {
