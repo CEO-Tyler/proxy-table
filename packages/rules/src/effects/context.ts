@@ -284,6 +284,9 @@ export function derivedOf(run: Run, ref: Ref): Derived | null {
 /** The binding name of what was sacrificed as a cost (the reader's "the sacrificed creature's power"). */
 export const SACRIFICED = 'sacrificed';
 
+/** The bindings that name "those cards" for a delayed trigger: those0, those1, ... */
+export const THOSE = /^those\d+$/;
+
 /** The binding that names the owner of a permanent an instruction shuffled into its owner's library. */
 export const IT_OWNER = 'itOwner';
 
@@ -367,6 +370,10 @@ export function quantity(run: Run, q: Quantity): number | null {
     if (!d) return null;
     return q.stat === 'manaValue' ? d.manaValue : (q.stat === 'power' ? d.power : d.toughness) ?? 0;
   }
+  if ('stillExiled' in q) {
+    // The cards the delayed trigger was told of (effects/flow.ts), by the ids they have had in exile all along (CR 400.7).
+    return Object.entries(run.st.bindings).filter(([name, b]) => THOSE.test(name) && 'obj' in b && findObject(run.state, b.obj)?.zone === 'exile').length;
+  }
   if ('colorsOf' in q) {
     // CR 105.2; a spell that has left the stack is counted as it last was there (CR 608.2h).
     const d = derivedOf(run, q.colorsOf);
@@ -434,7 +441,7 @@ export function moveAll(run: Run, ids: readonly ObjId[], to: ZoneName, cause: Mo
   return zones.moveObjects(run.state, run.lib, reqs).flatMap((r) => (r.k === 'moved' && r.obj !== null ? [r.obj] : []));
 }
 
-export const topOf = (state: GameState, seat: Seat, n: number): ObjId[] => zoneList(state, 'library', seat).slice(-n).reverse();
+export const topOf = (state: GameState, seat: Seat, n: number): ObjId[] => (n <= 0 ? [] : zoneList(state, 'library', seat).slice(-n).reverse());
 
 /** Lets a seat see cards it is looking at (CR 701.20e), and says so, which also makes the action final. */
 export function showTo(state: GameState, ids: readonly ObjId[], to: Seat[] | 'all'): void {

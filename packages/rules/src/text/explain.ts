@@ -201,6 +201,7 @@ function quantityText(q: Quantity): string {
   if ('total' in q) return (q.greatest ? 'the greatest ' : 'the total ') + (q.total === 'manaValue' ? 'mana value' : q.total) + (q.greatest ? ' among ' : ' of ') + filterText(q.of, true);
   if ('lifeOf' in q) return 'your life total';
   if ('colorsOf' in q) return 'the number of ' + (q.colorsOf.t === 'self' ? "~'s" : 'its') + ' colors';
+  if ('stillExiled' in q) return 'the number of those cards that are still exiled';
   if ('countersOn' in q) return 'the number of ' + (q.kind === '*' ? '' : q.kind + ' ') + 'counters on ' + (q.countersOn.t === 'self' ? '~' : 'it');
   if ('minus' in q) return quantityText(q.minus[0]) + (isNum(q.minus[1]) && q.minus[1] < 0 ? ' plus ' + (0 - q.minus[1]) : ' minus ' + quantityText(q.minus[1]));
   if ('players' in q) return 'the number of players being attacked';
@@ -226,7 +227,8 @@ function amountText(q: Quantity): string {
   const flips = chanceEach(q);
   if (flips) return flips.n;
   if ('bound' in q) return 'that many';
-  if ('count' in q || 'players' in q || 'spent' in q || 'colorsOf' in q) return '1';
+  if ('count' in q || 'players' in q || 'spent' in q || 'colorsOf' in q || 'stillExiled' in q) return '1';
+  if ('times' in q && !isNum(q.of) && 'stillExiled' in q.of && q.times > 0) return String(q.times);
   if ('times' in q && !isNum(q.of) && 'count' in q.of && q.times > 0) return String(q.times);
   if ('result' in q && forEachResult(q) !== null) return '1';
   if ('times' in q && !isNum(q.of) && 'result' in q.of && forEachResult(q.of) !== null && q.times > 0) return String(q.times);
@@ -242,6 +244,7 @@ function amountTail(q: Quantity): string {
   if ('count' in q) return ' for each ' + filterText(q.count);
   if ('players' in q) return ' for each player being attacked';
   if ('colorsOf' in q) return ' for each of ' + (q.colorsOf.t === 'self' ? "~'s" : 'its') + ' colors';
+  if ('stillExiled' in q || ('times' in q && !isNum(q.of) && 'stillExiled' in q.of)) return ' for each of those cards that are still exiled';
   if ('spent' in q) return ' for each ' + (q.spent === 'any' ? 'mana' : '{' + q.spent + '}') + spentOn(q.of);
   if ('times' in q && !isNum(q.of) && 'count' in q.of && q.times > 0) return ' for each ' + filterText(q.of.count);
   if ('result' in q) return forEachResult(q) ?? '';
@@ -629,7 +632,7 @@ function stepWords(s: StepIR, next?: StepIR): { text: string; used: number } {
       const rest = s.rest === 'bottom' ? 'the rest on the bottom of your library' + (s.random ? ' in a random order' : '') : s.rest === 'graveyard' ? 'the rest into your graveyard' : 'the rest on top of your library';
       return one(top + ', ' + pick + ' and ' + rest);
     }
-    case 'impulse': return one('exile the top ' + (s.n === 1 ? 'card' : cardsText(s.n)) + ' of your library, you may play ' + (s.n === 1 ? 'it' : 'them') + (s.dur === 'untilEOT' ? ' this turn' : s.dur === 'untilYourNextTurn' ? ' until your next turn' : ' until the end of your next turn')
+    case 'impulse': return one('exile the top ' + (s.n === 1 ? 'card' : isNum(s.n) || 'x' in s.n ? cardsText(s.n) : ((pendingX = s.n), 'X cards')) + ' of your library, you may play ' + (s.n === 1 ? 'it' : 'them') + (s.dur === 'untilEOT' ? ' this turn' : s.dur === 'untilYourNextTurn' ? ' until your next turn' : s.dur === 'untilYourNextEndStep' ? ' until your next end step' : ' until the end of your next turn')
       + (s.free ? ' without paying ' + (s.n === 1 ? 'its mana cost' : 'their mana costs') : '') + (s.less ? ', and spells you cast this way cost ' + s.less.map(symbolText).join('') + ' less to cast' : ''));
     case 'mayCast': return one('you may ' + (s.play ? 'play ' : 'cast ') + refText(s.what) + (s.dur === 'untilEOT' ? ' this turn' : s.dur === 'untilYourNextTurn' ? ' until your next turn' : s.dur === 'untilEndOfYourNextTurn' ? ' until the end of your next turn' : ' for as long as it remains exiled') + (s.free ? ' without paying its mana cost' : ''));
     case 'castNow': return one((s.optional ? 'you may cast ' : 'cast ') + refText(s.what) + (s.transformed ? ' transformed' : '') + (s.free ? ' without paying its mana cost' : ''));

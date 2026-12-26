@@ -245,7 +245,7 @@ export type StepIR =
    * Exile the top n cards of a library; who may play them for the duration ("impulse draw").
    * untilEndOfYourNextTurn: through the cleanup step of that player's next turn (CR 611.2b, 514.2).
    */
-  | { op: 'impulse'; who: PlayerRef; n: Quantity; dur: 'untilEOT' | 'untilYourNextTurn' | 'untilEndOfYourNextTurn';
+  | { op: 'impulse'; who: PlayerRef; n: Quantity; dur: 'untilEOT' | 'untilYourNextTurn' | 'untilEndOfYourNextTurn' | 'untilYourNextEndStep';
       /** "You may play that card without paying its mana cost" (CR 118.9). */
       free?: true;
       /** "Spells you cast this way cost {2} less to cast" (CR 601.2f). */
@@ -691,6 +691,12 @@ export type Quantity =
   | { lifeOf: PlayerRef }
   /** "for each of that spell's colors": how many colours what of names has, none for a colourless one (CR 105.2, 202.2). */
   | { colorsOf: Ref }
+  /**
+   * "for each of those cards that are still exiled": of the cards the instruction before the
+   * delayed trigger exiled, those that have stayed in exile since (a card that left and came back
+   * is a new object, CR 400.7). Only in the body of a delayed trigger made right after such an exile.
+   */
+  | { stillExiled: true }
   /** kind '*': the counters of every kind together ("for each counter it had"). */
   | { countersOn: Ref; kind: string }
   | { bound: string }                                            // a numeric StackData binding ('castNth': which of its caster's spells this turn the spell that triggered was)

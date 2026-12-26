@@ -3,6 +3,7 @@
 import { insteadOfScry } from './replace.js';
 import { makePrompt } from '../agenda.js';
 import { allChars, chars } from '../characteristics.js';
+import { laterDuration } from '../later.js';
 import type { StepIR } from '../ir.js';
 import { matchBody } from '../layers.js';
 import type { Answer, Prompt } from '../prompts.js';
@@ -49,7 +50,8 @@ export function impulse(run: Run, step: StepOf<'impulse'>): Out {
   if (n === null || seat === undefined) return MANUAL('Exile the cards from the top of the library; they may be played for the time the card says.');
   const moved = moveAll(run, topOf(state, seat, n), 'exile', 'effect');
   // What the permission says beyond "play them", and whose ability gave it ("a spell cast this way"): castWays.ts.
-  grantCast(state, moved, seat, step.dur, { ...(step.free ? { free: true as const } : {}), ...(step.less ? { less: step.less } : {}), ...(run.self !== null ? { source: run.self } : {}) });
+  // "Until your next end step": this turn's while it is still to come (later.ts, CR 611.2a).
+  grantCast(state, moved, seat, step.dur === 'untilYourNextEndStep' ? laterDuration(state, seat, step.dur) : step.dur, { ...(step.free ? { free: true as const } : {}), ...(step.less ? { less: step.less } : {}), ...(run.self !== null ? { source: run.self } : {}) });
   memo.them = moved;
   return 'next';
 }
