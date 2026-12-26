@@ -53,8 +53,11 @@ export function putBack(saved: Saved): Saved {
   return raw;
 }
 
-/** What to keep aside of a saved profile; `known`: the names of the parts this version reads. */
-export function setAside(raw: Saved, owned: readonly string[], known: object): Kept | undefined {
+/**
+ * What to keep aside of a saved profile; `known`: the names of the parts this version reads;
+ * `waiting`: challenges this version knows that the full board has no place for.
+ */
+export function setAside(raw: Saved, owned: readonly string[], known: object, waiting: readonly Challenge[] = []): Kept | undefined {
   const unknown = (id: unknown): boolean => isUnknownItem(owned, id);
   const worn = Object.entries(record(raw.worn)).flatMap(([card, look]) => {
     const parts = Object.entries(record(look)).filter(([, id]) => unknown(id));
@@ -68,7 +71,7 @@ export function setAside(raw: Saved, owned: readonly string[], known: object): K
   const kept: Required<Kept> = {
     chests: strings(raw.chests).filter((id) => chestId(id) === null),
     drafts: list(raw.drafts).map(strings).filter((ids) => ids.length > 0 && ids.every((id) => chestId(id) === null)),
-    board: list(raw.board).filter((c) => typeof record(c).key === 'string' && typeof record(c).template === 'string' && !templateOf(c as Challenge)),
+    board: [...list(raw.board).filter((c) => typeof record(c).key === 'string' && typeof record(c).template === 'string' && !templateOf(c as Challenge)), ...waiting],
     copies: Object.fromEntries(Object.entries(record(raw.copies)).filter(([id]) => unknown(id))),
     worn: Object.fromEntries(worn),
     equipped: Object.fromEntries(equipped),
