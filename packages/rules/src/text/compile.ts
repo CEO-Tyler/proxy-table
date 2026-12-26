@@ -183,7 +183,7 @@ export const OTHER_KEYWORDS: readonly string[] = [
   'multikicker', 'suspend', 'convoke',
   'escape', 'spectacle', 'ascend', 'fading', 'bushido', 'afflict', 'annihilator',
   'banding', 'flanking', 'evolve', 'extort', 'dethrone',
-  'mentor', 'training', 'myriad', 'battle cry', 'provoke', 'ninjutsu', 'bestow', 'dash', 'echo', 'emerge', 'entwine', 'evoke',
+  'mentor', 'training', 'myriad', 'battle cry', 'provoke', 'ninjutsu', 'bestow', 'echo', 'emerge', 'entwine', 'evoke',
   'madness', 'morph', 'overload', 'prowl', 'replicate', 'retrace', 'splice', 'surge', 'transmute', 'unearth', 'buyback',
   'champion', 'delve', 'affinity', 'bloodthirst', 'cipher', 'conspire', 'cumulative upkeep', 'decayed', 'disturb',
   'encore', 'enlist', 'foretell', 'haunt', 'hideaway', 'improvise', 'jump-start', 'living weapon', 'modular', 'mutate',

@@ -62,6 +62,7 @@ export const KEYWORDS: KeywordsModule['KEYWORDS'] = {
   // Alternative costs with a condition (castWays.ts).
   spectacle: info('spectacle', 'Spectacle', '702.137', 4, 'cost'),
   escape: info('escape', 'Escape', '702.138', 4, 'cost'),
+  dash: info('dash', 'Dash', '702.109', 4, 'cost'),
   // A cast trigger that copies the spell (copyKeywords.ts, effects/copies.ts).
   storm: info('storm', 'Storm', '702.40', 4),
   // The city's blessing (blessing.ts).

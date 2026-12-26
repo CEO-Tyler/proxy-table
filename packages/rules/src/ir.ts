@@ -55,6 +55,8 @@ export const STAGE4_KEYWORDS = [
 export const MORE_KEYWORDS = ['riot', 'melee', 'rampage', 'renown', 'vanishing', 'kicker',
   // Alternative costs with a condition (castWays.ts): both take a cost.
   'spectacle', 'escape',
+  // An alternative cost that gives haste and returns the permanent at the next end step (dash.ts, CR 702.109): takes a cost.
+  'dash',
   // A cast trigger that copies the spell (copyKeywords.ts, CR 702.40); cascade (CR 702.85) is carried out the same way.
   'storm',
   // The city's blessing (blessing.ts, CR 702.131).
