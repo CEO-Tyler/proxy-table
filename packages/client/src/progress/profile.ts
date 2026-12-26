@@ -200,7 +200,15 @@ export const act = (action: ProfileAction): Promise<ActionResult> => {
   const now = Date.now();
   const draws: number[] = [];
   let on: boolean | null = null;
+  let offer: string | null = null;
   return settled((p) => {
+    if (action.k === 'pickDraft') {
+      // From the offer the player chose from, wherever it is by now; not from another that has
+      // moved up to its place since the other copy took it.
+      offer ??= JSON.stringify(p.drafts[action.index] ?? null);
+      const index = p.drafts.findIndex((draft) => JSON.stringify(draft) === offer);
+      return applyAction(p, { ...action, index }, now, Math.random);
+    }
     if (action.k === 'equip') {
       const is = Object.values(p.equipped).some((ids) => ids.includes(action.item));
       if (on === is) return { ok: true };
