@@ -147,18 +147,23 @@ function useShields(state: GameState, hits: readonly Hit[], p: ShieldPlan): void
  * CR 120.10: notes in the turn's log a permanent that is dealt excess damage: more than lethal
  * damage for a creature (what is already marked on it counts, and 1 is lethal from a source with
  * deathtouch, CR 120.4a, 702.2c), more than its loyalty for a planeswalker. Called before the hit
- * is applied; before: what the hits dealt at the same time have dealt it already.
+ * is applied; before: what the hits dealt at the same time have dealt it already, and whether one
+ * of their sources had deathtouch.
  */
 function noteExcess(state: GameState, obj: GameObject, target: Derived, src: Derived, n: number, before: Map<ObjId, number>): void {
-  const had = before.get(obj.id) ?? 0;
-  before.set(obj.id, had + n);
+  // The sources that deal damage to it at once are taken together (CR 120.10): what they have dealt
+  // so far with this hit, against what was enough before any of it.
+  const total = (before.get(obj.id) ?? 0) + n;
+  before.set(obj.id, total);
   const marked = before.get(obj.id + '/marked') ?? obj.damage;
   before.set(obj.id + '/marked', marked);
-  const lethal = hasType(target, 'creature') ? Math.max(0, (target.toughness ?? 0) - marked - had) : null;
-  const forCreature = lethal === null ? null : hasDeathtouch(src.keywords) ? Math.min(lethal, 1) : lethal;
-  const forWalker = hasType(target, 'planeswalker') ? Math.max(0, (before.get(obj.id + '/loyalty') ?? countersOn(obj, 'loyalty')) - had) : null;
+  // CR 702.2c: once a source with deathtouch has dealt it some, 1 was lethal.
+  if (hasDeathtouch(src.keywords)) before.set(obj.id + '/deathtouch', 1);
+  const lethal = hasType(target, 'creature') ? Math.max(0, (target.toughness ?? 0) - marked) : null;
+  const forCreature = lethal === null ? null : before.has(obj.id + '/deathtouch') ? Math.min(lethal, 1) : lethal;
+  const forWalker = hasType(target, 'planeswalker') ? before.get(obj.id + '/loyalty') ?? countersOn(obj, 'loyalty') : null;
   if (hasType(target, 'planeswalker') && !before.has(obj.id + '/loyalty')) before.set(obj.id + '/loyalty', countersOn(obj, 'loyalty'));
-  const over = (forCreature !== null && n > forCreature) || (forWalker !== null && n > forWalker);
+  const over = (forCreature !== null && total > forCreature) || (forWalker !== null && total > forWalker);
   if (!over) return;
   const list = (turnLog(state).excess ??= []);
   if (!list.some((x) => x.obj === obj.id && x.controller === target.controller)) list.push({ obj: obj.id, controller: target.controller, types: [...target.types] });

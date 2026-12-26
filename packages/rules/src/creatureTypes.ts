@@ -17,8 +17,11 @@ export function isCreatureType(subtype: string): boolean {
   return !OTHER_SUBTYPES.has(s) && !SPELL_SUBTYPES.has(s);
 }
 
-/** What the questions here need of an object: chars() gives keywords, copiable values give the abilities. */
-export interface Typed { subtypes: readonly string[]; keywords?: readonly string[]; abilities?: readonly unknown[] }
+/**
+ * What the questions here need of an object: chars() gives keywords, copiable values give the
+ * abilities. types: its card types, when the caller has them.
+ */
+export interface Typed { subtypes: readonly string[]; types?: readonly string[]; keywords?: readonly string[]; abilities?: readonly unknown[] }
 
 /** Whether the object has changeling (CR 702.73a): it is every creature type, in every zone (CR 604.3). */
 export function everyCreatureType(d: Typed): boolean {
@@ -35,8 +38,13 @@ export function isOfSubtype(d: Typed, subtype: string): boolean {
   return d.subtypes.some((s) => s.toLowerCase() === want) || (isCreatureType(want) && everyCreatureType(d));
 }
 
-/** The creature types an object has written on it, lower case. */
+/**
+ * The creature types an object has written on it, lower case. Only creatures and kindreds have
+ * creature types (CR 205.3d, 205.3m): the subtypes of an object known to be neither (a planeswalker's
+ * "Daretti", which no list here tells from a creature type) are none.
+ */
 export function creatureTypesOf(d: Typed): string[] {
+  if (d.types !== undefined && !d.types.includes('creature') && !d.types.includes('kindred')) return [];
   return d.subtypes.filter(isCreatureType).map((s) => s.toLowerCase());
 }
 

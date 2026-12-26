@@ -38,6 +38,7 @@ function combat(t: PlayTable, attacks: [string, Target][], choose: Chooser = () 
     if (!fallback) throw new Error('no default');
     if (fallback.t !== 'answer') { events.push(...t.d.act(waiting.seat, fallback).events); continue; }
     const prompt = state.pending?.prompts.find((p) => p.id === fallback.prompt) as Prompt;
+    t.asked.push(prompt);
     let answer: Answer = choose(prompt, t) ?? fallback.answer;
     if (prompt.body.k === 'attackers') {
       offered.push(...t.names(prompt.body.options.map((o) => o.id)));
@@ -72,6 +73,50 @@ describe('"whenever a creature attacks you or a planeswalker you control, each D
     expect(damageOf(events).filter((e) => !e.combat)).toStrictEqual([]);
     expect(t.asked.filter((p) => p.body.k === 'resolveByHand')).toStrictEqual([]);
     expect(t.life(0)).toBe(37);
+  });
+});
+
+describe('several sources that deal damage at once (CR 120.1, 120.10)', () => {
+  const beast = (name: string, pt: string, text = '') => written(name, 'Creature — Beast', '{2}', text, { pt });
+  const volley = () => written('Test Volley', 'Sorcery', '{R}', 'Each creature you control deals damage equal to its power to target creature.');
+  const breath = () => written('Test Breath', 'Sorcery', '{R}', 'Each creature you control deals 1 damage to target creature. If excess damage was dealt this way, you gain 5 life.');
+  const guard = () => written('Test Guard', 'Instant', '{W}', 'Prevent the next 1 damage that would be dealt to target creature this turn.');
+
+  it('"each creature you control deals damage equal to its power": each deals its own power', () => {
+    expect(volley().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const t = playTable({ hands: [[volley()], []], battlefield: [[beast('Test Two', '2/2'), beast('Test Five', '5/5')], [beast('Test Wall', '0/20')]], libraries: [deck(), deck()] });
+    const dealt = damageOf(t.cast(0, 'Test Volley', aimAt(['Test Wall']))).map((e) => [t.names([e.src])[0], e.n]).sort();
+    expect(dealt).toStrictEqual([['Test Five', 5], ['Test Two', 2]]);
+    expect(t.sc.find('Test Wall').damage).toBe(7);
+  });
+
+  it('damage that was prevented is no part of the excess: 1 of 2 prevented on a 1/1 is exactly lethal', () => {
+    expect(breath().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const t = playTable({ hands: [[breath(), guard()], []], battlefield: [[beast('Test One', '1/1'), beast('Test Other', '1/1')], [beast('Test Pup', '1/1')]], libraries: [deck(), deck()] });
+    t.cast(0, 'Test Guard', aimAt(['Test Pup']));
+    const dealt = damageOf(t.cast(0, 'Test Breath', aimAt(['Test Pup'])));
+    expect(dealt.map((e) => e.n)).toStrictEqual([1]);
+    expect(t.sc.find('Test Pup').zone).toBe('graveyard');
+    expect(t.life(0)).toBe(40);
+  });
+
+  it('without the prevention the second point is excess', () => {
+    const t = playTable({ hands: [[breath()], []], battlefield: [[beast('Test One', '1/1'), beast('Test Other', '1/1')], [beast('Test Pup', '1/1')]], libraries: [deck(), deck()] });
+    t.cast(0, 'Test Breath', aimAt(['Test Pup']));
+    expect(t.life(0)).toBe(45);
+  });
+
+  it('two sources with deathtouch deal 1 each to a 4/4: together 2, and 1 was lethal (CR 702.2c)', () => {
+    const t = playTable({ hands: [[breath()], []], battlefield: [[beast('Test Asp A', '1/1', 'Deathtouch'), beast('Test Asp B', '1/1', 'Deathtouch')], [beast('Test Big', '4/4')]], libraries: [deck(), deck()] });
+    t.cast(0, 'Test Breath', aimAt(['Test Big']));
+    expect(t.life(0)).toBe(45);
+  });
+
+  it('one source with deathtouch dealing 1 to a 4/4 is exactly lethal', () => {
+    const t = playTable({ hands: [[breath()], []], battlefield: [[beast('Test Asp A', '1/1', 'Deathtouch')], [beast('Test Big', '4/4')]], libraries: [deck(), deck()] });
+    t.cast(0, 'Test Breath', aimAt(['Test Big']));
+    expect(t.sc.find('Test Big').zone).toBe('graveyard');
+    expect(t.life(0)).toBe(40);
   });
 });
 

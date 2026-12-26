@@ -80,4 +80,18 @@ describe('enters tapped unless a card is revealed or a permanent is controlled (
     t.cast(0, 'Test Whelp');
     expect(t.sc.find('Test Whelp').zone).toBe('battlefield');
   });
+
+  it('put onto the battlefield by a spell that then draws: asked before the draw, so a Dragon drawn after cannot be the card revealed', () => {
+    const dig = written('Test Dig', 'Sorcery', '{G}', 'Return target land card from your graveyard to the battlefield. Draw a card.');
+    const drakes = Array.from({ length: 5 }, (_x, i) => written('Deck Drake ' + i, 'Creature — Dragon', '{R}', '', { pt: '1/1' }));
+    const t = playTable({ hands: [[dig, ogre], []], graveyards: [[temple()], []], libraries: [drakes, [basic('Forest')]] });
+    const order: string[] = [];
+    t.cast(0, 'Test Dig', (p, table) => {
+      if (revealing(p)) order.push('asked with ' + table.hand(0).length + ' in hand, ' + (p.body.k === 'chooseObjects' ? p.body.from.length : -1) + ' to reveal');
+      return p.body.k === 'targets' ? { k: 'targets', chosen: [[{ obj: table.sc.id('Wyrm Shrine') }]] } : undefined;
+    });
+    expect(order).toStrictEqual(['asked with 1 in hand, 0 to reveal']);
+    expect(t.names(t.hand(0)).some((n) => n.startsWith('Deck Drake'))).toBe(true);
+    expect(t.sc.find('Wyrm Shrine')).toMatchObject({ zone: 'battlefield', status: { tapped: true } });
+  });
 });

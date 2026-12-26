@@ -95,8 +95,11 @@ export function delayed(run: Run, step: StepOf<'delayed'>): Out {
   const bindings = clone(run.st.bindings);
   if (memo.them[0] !== undefined) bindings.it = { obj: memo.them[0] };
   // "... for each of those cards that are still exiled": the cards the instruction before exiled, each by its id there (CR 603.7c, 400.7).
-  if (JSON.stringify(step.body).includes('"stillExiled"')) {
-    for (const name of Object.keys(bindings)) if (THOSE.test(name)) delete bindings[name];
+  // A delayed trigger that was handed those cards and sets up another one (it exiled none itself)
+  // hands the same cards on, all of them: "it" alone would be one card.
+  const handed = Object.keys(bindings).filter((name) => THOSE.test(name));
+  if (JSON.stringify(step.body).includes('"stillExiled"') && (memo.impulsed === true || handed.length === 0)) {
+    for (const name of handed) delete bindings[name];
     memo.them.forEach((id, i) => { bindings['those' + i] = { obj: id }; });
   }
   if (when.of !== undefined) {

@@ -391,6 +391,8 @@ export interface CastWay {
   via?: ObjId;
   /** The permission is good for one spell a turn ("once during each of your turns"): casting by it uses it up (castWays.usePermission). */
   once?: true;
+  /** With once: which permission of that object it is (castWays.permissionKey), when the object has more than one. */
+  perm?: string;
   /** A few words for the question that asks which way, the pay prompt and the log; '' when there is nothing to say. */
   label: string;
 }
@@ -609,8 +611,8 @@ export interface TurnLog {
   combatDamagedBy?: Record<ObjId, ObjId[]>;
   /** For each object that dealt combat damage to players this turn, those players (CR 510.2); absent until it happens. */
   combatDamagedPlayers?: Record<ObjId, Seat[]>;
-  /** The permanents whose "once during each of your turns, you may cast ..." was used this turn (castWays.ts). */
-  castPermissionsUsed?: ObjId[];
+  /** The "once during each of your turns, you may cast ..." permissions used this turn: each by its permanent and which of that permanent's it is (castWays.permissionKey). */
+  castPermissionsUsed?: string[];
   // What turnFacts.ts keeps besides; each is absent until it first happens in the turn.
   /** Cards each seat drew (CR 121.1). */
   cardsDrawn?: number[];

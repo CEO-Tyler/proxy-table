@@ -61,6 +61,18 @@ describe('"if a creature or planeswalker an opponent controlled was dealt excess
     expect(tokensAtEnd(t)).toBe(1);
   });
 
+  it('two blockers with deathtouch deal 1 each to a 4/4 at once: together that is excess (CR 120.10, 702.2c)', () => {
+    const t = playTable({ turn: { active: 1 }, hands: [[], []], battlefield: [[primeval(), body('Test Asp A', '1/1', 'Deathtouch'), body('Test Asp B', '1/1', 'Deathtouch')], [body('Test Beast', '4/4')]], libraries: [deck(), deck()] });
+    fight(t, [['Test Beast', 0]], [['Test Asp A', 'Test Beast'], ['Test Asp B', 'Test Beast']]);
+    expect((t.sc.state.turn.log?.excess ?? []).filter((x) => x.controller === 1)).toHaveLength(1);
+  });
+
+  it('one blocker with deathtouch dealing 1 to a 4/4 is exactly lethal: no excess', () => {
+    const t = playTable({ turn: { active: 1 }, hands: [[], []], battlefield: [[primeval(), body('Test Asp A', '1/1', 'Deathtouch')], [body('Test Beast', '4/4')]], libraries: [deck(), deck()] });
+    fight(t, [['Test Beast', 0]], [['Test Asp A', 'Test Beast']]);
+    expect((t.sc.state.turn.log?.excess ?? []).filter((x) => x.controller === 1)).toHaveLength(0);
+  });
+
   it('a planeswalker dealt more than its loyalty counts; exactly its loyalty does not', () => {
     const over = table([], [walker()], [bolt('Test Bolt', 4)]);
     over.cast(0, 'Test Bolt', aimAt(['Test Walker']));

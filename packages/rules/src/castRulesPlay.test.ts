@@ -121,3 +121,38 @@ describe('a colored-only reduction when the spell is paid for (CR 118.7c, 601.2f
     expect(t.sc.state.players[0]!.pool).toHaveLength(0);
   });
 });
+
+describe('a colored-only reduction and hybrid symbols (CR 118.7c, 601.2b)', () => {
+  const prism = read('Test Prism', 'Enchantment', '{G}', 'Spells you cast cost {W}{U} less to cast. This effect reduces only the amount of colored mana you pay.');
+
+  it('{W}{U} less takes both symbols of {W/U}{W/B}, whichever is written first', () => {
+    for (const cost of ['{W/U}{W/B}', '{W/B}{W/U}']) {
+      const t = playTable({ pools: ['', ''], hands: [[written('Twin Cat', 'Creature — Cat', cost, '', { pt: '1/1' })], []], battlefield: [[prism], []], libraries: [deck(), deck()] });
+      expect(offered(t, 0, 'Twin Cat'), cost).toBe(true);
+      t.cast(0, 'Twin Cat');
+      expect(t.sc.find('Twin Cat').zone, cost).toBe('battlefield');
+    }
+  });
+
+  it('a color that fits no symbol takes nothing off: {W}{U} less leaves {B/R} of {W/B}{B/R}', () => {
+    const t = playTable({ pools: ['', ''], hands: [[written('Odd Cat', 'Creature — Cat', '{W/B}{B/R}', '', { pt: '1/1' })], []], battlefield: [[prism], []], libraries: [deck(), deck()] });
+    expect(offered(t, 0, 'Odd Cat')).toBe(false);
+    t.sc.state.players[0]!.pool.push({ type: 'R', snow: false, source: null, restriction: null });
+    expect(offered(t, 0, 'Odd Cat')).toBe(true);
+  });
+});
+
+describe('"Spells you cast cost an additional 3 life to cast." (CR 118.8, 601.2f, 119.4)', () => {
+  const toll = read('Test Toll', 'Enchantment', '{B}', 'Spells you cast cost an additional 3 life to cast.');
+
+  it('a spell is offered only to a player who has the life for it', () => {
+    const t = playTable({ hands: [[bolt('My Bolt')], [bolt('Their Bolt')]], battlefield: [[toll], []], libraries: [deck(), deck()] });
+    t.sc.state.players[0]!.life = 2;
+    expect(offered(t, 0, 'My Bolt')).toBe(false);
+    t.sc.state.players[0]!.life = 3;
+    expect(offered(t, 0, 'My Bolt')).toBe(true);
+    t.sc.state.players[0]!.life = 5;
+    t.cast(0, 'My Bolt', aimAt([1]));
+    expect([t.life(0), t.life(1)]).toStrictEqual([2, 39]);
+  });
+});

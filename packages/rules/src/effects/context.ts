@@ -34,7 +34,9 @@ export type QStep = StepIR | { op: '_reflexive'; effect: EffectIR; text: string 
   /** The end of the turn, or of the combat phase, put off until the effect's other instructions are done (effects/turns.ts). */
   | { op: '_endTurn'; combat: boolean }
   /** Myriad (effects/myriad.ts): one token attacking what was chosen, then the delayed trigger that exiles the tokens made. */
-  | { op: '_myriadToken'; attacks: Target } | { op: '_myriadExile' };
+  | { op: '_myriadToken'; attacks: Target } | { op: '_myriadExile' }
+  /** These players shuffle their libraries: the shuffle of "shuffles it into their library", put off until a move that waits on a choice is done (effects/shuffleInto.ts). */
+  | { op: '_shuffleLibraries'; seats: Seat[] };
 
 export interface Memo {
   obj: ObjId | null;
@@ -56,6 +58,8 @@ export interface Memo {
   shield?: string | null;
   /** What the instructions so far really did, for "this way" (results.ts). */
   res?: ResultLog;
+  /** An instruction of this very resolution exiled cards "you may play" (impulse): "those cards" are its own, not ones it was handed (effects/flow.ts delayed). */
+  impulsed?: boolean;
   /** The cards a look or reveal of this resolution showed, and who could see each before (looks.ts): put back when it ends. */
   looked?: { id: ObjId; prev: Seat[] | 'all' }[];
 }

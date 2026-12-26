@@ -1115,7 +1115,9 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
             const base = wayCost(way, info.manaCost);
             const mana: CostSymbol[] = costs.changedMana(state, lib, seat, face === card.face ? chars(state, lib, card.id) : null, tax > 0 ? [...(base.mana ?? []), { kind: 'generic', n: tax }] : [...(base.mana ?? [])], way?.less ?? []);
             // Mana that may only be spent on some spells counts for the card it could pay for (CR 106.6).
-            return costs.canPayFor(state, lib, seat, { mana, parts: base.parts }, card.id, face === card.face ? card.id : null, null);
+            // Life and the like that a rule in force adds to every such spell count too (those that depend on its targets come with the targets).
+            const parts = [...base.parts, ...costs.changedParts(state, lib, seat, face === card.face ? chars(state, lib, card.id) : null)];
+            return costs.canPayFor(state, lib, seat, { mana, parts }, card.id, face === card.face ? card.id : null, null);
           });
           const asSpell: GameObject = { ...card, face, controller: seat, stack: makeStackData({ kind: 'spell', text: info.text, confidence: info.confidence, castFrom: card.zone }) };
           if (payable && (face === 'back' || targetsThere(state, lib, seat, asSpell))) {
@@ -1204,7 +1206,7 @@ export function whyNot(state: GameState, lib: CardLibrary, seat: Seat, id: ObjId
   const costsOf = ways.map(({ way }) => {
     const base = wayCost(way, info.manaCost);
     const mana = costs.changedMana(state, lib, seat, chars(state, lib, id), tax > 0 ? [...(base.mana ?? []), { kind: 'generic', n: tax }] : [...(base.mana ?? [])], way?.less ?? []);
-    return { mana, parts: base.parts };
+    return { mana, parts: [...base.parts, ...costs.changedParts(state, lib, seat, chars(state, lib, id))] };
   });
   const [first] = costsOf;
   if (first && !costsOf.some((cost) => costs.canPay(state, lib, seat, cost, id))) {

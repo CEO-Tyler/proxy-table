@@ -2,7 +2,9 @@
 // commander, scry 1" (CR 106.6a, 603.7), from invented card text: the trigger the mana carries,
 // for which spells, once for each such mana, and the commander's types looked at as the spell is cast.
 import { describe, expect, it } from 'vitest';
+import { chars } from './characteristics.js';
 import { isAutomatic } from './effects.js';
+import { readManaAbility } from './mana.js';
 import type { GameEvent } from './events.js';
 import { playTable, written, type PlayTable } from './testing/play.js';
 import { asCommander, basic, type CardSpec } from './testing/scenario.js';
@@ -74,6 +76,35 @@ describe('when that mana is spent (CR 106.6a, 603.7)', () => {
   it('with no commander it makes no mana (CR 106.5)', () => {
     const t = table([whelp], [path()], []);
     t.d.act(0, { t: 'manaAbility', obj: t.sc.id('Old Road'), ability: 0, choice: null } as never);
+    expect(t.sc.state.players[0]!.pool).toStrictEqual([]);
+  });
+});
+
+describe('a commander that is no creature', () => {
+  it('a planeswalker commander has no creature type to share, not even with a spell that is every creature type (CR 205.3m)', () => {
+    const walker = asCommander(colored(written('Test Tinker', 'Legendary Planeswalker — Tinker', '{R}', '[+1]: Draw a card.', { loyalty: '3' }), 'R'));
+    const shifter = colored(written('Test Shifter', 'Creature — Shapeshifter', '{R}', 'Changeling', { pt: '1/1' }), 'R');
+    const t = table([shifter], [path()], [walker]);
+    const events = t.cast(0, 'Test Shifter');
+    expect(t.sc.find('Test Shifter').zone).toBe('battlefield');
+    expect([triggers(events), scries(t)]).toStrictEqual([0, 0]);
+  });
+
+  it('a creature commander still shares with that spell', () => {
+    const shifter = colored(written('Test Shifter', 'Creature — Shapeshifter', '{R}', 'Changeling', { pt: '1/1' }), 'R');
+    const t = table([shifter]);
+    const events = t.cast(0, 'Test Shifter');
+    expect([triggers(events), scries(t)]).toStrictEqual([1, 1]);
+  });
+});
+
+describe('an ability of which only part of the mana carries it', () => {
+  it('is not activated by the engine, so that no mana gets the rider that should not have it: the players add the mana', () => {
+    const twin = written('Twin Road', 'Land', '', '{T}: Add {R}. Add {G}. When that mana is spent to cast a creature spell, scry 1.');
+    const t = table([ogre], [twin]);
+    const info = readManaAbility(t.sc.state, t.sc.lib, chars(t.sc.state, t.sc.lib, t.sc.id('Twin Road')), 0);
+    expect(info?.unsupported).toMatch(/only part of its mana/);
+    expect(t.d.refuse(0, { t: 'manaAbility', obj: t.sc.id('Twin Road'), ability: 0, choice: null } as never)).toMatch(/Use a fix to add the mana/);
     expect(t.sc.state.players[0]!.pool).toStrictEqual([]);
   });
 });
