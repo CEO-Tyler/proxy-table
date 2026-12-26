@@ -90,6 +90,15 @@ describe('several sources that deal damage at once (CR 120.1, 120.10)', () => {
     expect(t.sc.find('Test Wall').damage).toBe(7);
   });
 
+  it('"each creature deals damage equal to its power to itself": each one is dealt its own, by itself (CR 608.2h)', () => {
+    const recoil = written('Test Recoil', 'Sorcery', '{R}', 'Each creature deals damage equal to its power to itself.');
+    expect(recoil.extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const t = playTable({ hands: [[recoil], []], battlefield: [[beast('Test Two', '2/9'), beast('Test Five', '5/9')], [beast('Test Three', '3/9')]], libraries: [deck(), deck()] });
+    const dealt = damageOf(t.cast(0, 'Test Recoil')).map((e) => [t.names([e.src])[0], 'obj' in e.to ? t.names([e.to.obj])[0] : 'a player', e.n]).sort();
+    expect(dealt).toStrictEqual([['Test Five', 'Test Five', 5], ['Test Three', 'Test Three', 3], ['Test Two', 'Test Two', 2]]);
+    expect(['Test Two', 'Test Five', 'Test Three'].map((n) => t.sc.find(n).damage)).toStrictEqual([2, 5, 3]);
+  });
+
   it('"its power" is each source\'s own also when something else was spoken of before: the creature that entered (CR 608.2h)', () => {
     const horn = written('Test Horn', 'Enchantment', '{R}', 'Whenever a creature you control enters, each creature you control deals damage equal to its power to target creature.');
     expect(horn.extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);

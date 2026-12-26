@@ -92,13 +92,14 @@ export function damage(run: Run, step: StepOf<'damage'>, answers: Answer[] | nul
   if (shares === null) return MANUAL('Deal the damage, divided as the card says (the engine could not tell how it was divided).');
   if ((n === null && shares === undefined) || !src) return MANUAL('Deal the damage (the engine could not work out the amount or its source).');
   // "Target creature deals damage to itself": with nothing spoken of before, "it" is the creature dealing the damage.
+  // Among several sources each one is that for itself: "each creature deals damage ... to itself" (CR 608.2h).
   const itself = step.from !== undefined && step.to.t === 'it' && memo.them.length === 0 && findObject(state, src.id)?.zone === 'battlefield';
   const objs = shares ? shares.flatMap((s) => ('obj' in s.to ? [s.to.obj] : [])) : itself ? [src.id] : objectsOf(run, step.to);
   const fixed = step.unpreventable ? { unpreventable: true as const } : {};
   const all = n ?? 0;
   const sources = group ?? [src];
   const hits: Hit[] = shares ? shares.map((s) => ({ src, to: s.to, n: s.n, ...fixed })) : sources.flatMap((from) => [
-    ...objs.map((id) => ({ src: from, to: { obj: id }, n: own !== null ? ownOf(from) : all, ...fixed })),
+    ...(itself && group !== null ? [from.id] : objs).map((id) => ({ src: from, to: { obj: id }, n: own !== null ? ownOf(from) : all, ...fixed })),
     ...playersOfRef(run, step.to).map((seat) => ({ src: from, to: { player: seat }, n: own !== null ? ownOf(from) : all, ...fixed })),
   ]);
   // CR 120.10: what would have been enough, as each permanent is before the damage: lethal damage
