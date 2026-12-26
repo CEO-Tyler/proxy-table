@@ -8,8 +8,8 @@ import { describe, expect, it } from 'vitest';
 import { isAutomatic } from './effects.js';
 import { legalActions } from './engine.js';
 import { explainAbility } from './text/explain.js';
-import { fight, playTable, written, type PlayTable } from './testing/play.js';
-import { basic, type CardSpec } from './testing/scenario.js';
+import { fight, playTable, spellOf, written, type PlayTable } from './testing/play.js';
+import { basic, sorcery, type CardSpec } from './testing/scenario.js';
 
 const TEXT = 'exile the top X cards of your library, where X is the number of creatures you control with power 4 or greater. You may play those cards until your next end step. At the beginning of your next end step, NAME deals 2 damage to each opponent for each of those cards that are still exiled.';
 const hawk = (name = 'Test Hawk') => written(name, 'Creature — Bird Dragon', '{3}{R}{G}', 'Flying\nWhenever ' + name + ' enters or attacks, ' + TEXT.replace('NAME', name), { pt: '5/5' });
@@ -76,5 +76,25 @@ describe('"exile the top X cards ... you may play those cards until your next en
     expect(Object.values(t.sc.state.objects).filter((o) => o.zone === 'exile')).toStrictEqual([]);
     endTurn(t);
     expect(t.life(1)).toBe(40);
+  });
+
+  it('a delayed trigger that sets up another one hands on every one of those cards, not one (the instructions given as data)', () => {
+    // Exile the top two cards; at your next end step, set up: at your next end step after that, each opponent loses 1 life for each still exiled.
+    const later = sorcery('Test Echo', '{R}', { abilities: [spellOf('Exile two, and count them an end step later.', [
+      { op: 'impulse', who: 'you', n: 2, dur: 'untilEOT' },
+      { op: 'delayed', when: { ev: 'step', step: 'end', whose: 'your' }, body: { steps: [
+        { op: 'delayed', when: { ev: 'step', step: 'end', whose: 'your' }, body: { steps: [{ op: 'loseLife', who: 'eachOpponent', n: { stillExiled: true } }] } },
+      ] } },
+    ])] });
+    const t = playTable({ hands: [[later], []], battlefield: [lands(), []], libraries: [[beast('Test Pup', '1/1'), beast('Test Kit', '1/1'), ...deck('a')], deck('b')] });
+    t.cast(0, 'Test Echo');
+    expect([zone(t, 'Test Pup'), zone(t, 'Test Kit')]).toStrictEqual(['exile', 'exile']);
+    // This turn's end step sets the second one up; it triggers at the end step of seat 0's next turn.
+    endTurn(t);
+    expect(t.life(1)).toBe(40);
+    endTurn(t);
+    endTurn(t);
+    expect([zone(t, 'Test Pup'), zone(t, 'Test Kit')]).toStrictEqual(['exile', 'exile']);
+    expect(t.life(1)).toBe(38);
   });
 });

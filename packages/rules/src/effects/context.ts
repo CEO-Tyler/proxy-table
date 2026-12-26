@@ -58,6 +58,8 @@ export interface Memo {
   shield?: string | null;
   /** What the instructions so far really did, for "this way" (results.ts). */
   res?: ResultLog;
+  /** An instruction of this very resolution exiled cards "you may play" (impulse): "those cards" are its own, not ones it was handed (effects/flow.ts delayed). */
+  impulsed?: boolean;
   /** The cards a look or reveal of this resolution showed, and who could see each before (looks.ts): put back when it ends. */
   looked?: { id: ObjId; prev: Seat[] | 'all' }[];
 }
