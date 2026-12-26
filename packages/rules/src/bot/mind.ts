@@ -409,7 +409,8 @@ function think(t: Table, p: Prompt, o: BotOptions): Answer | 'back' | null {
       const n = Math.max(b.min, Math.min(b.max, scores.filter((s) => s.score > 0.3).length));
       return { k: 'modes', modes: scores.slice(0, n).map((s) => s.i).sort((x, y) => x - y) };
     }
-    case 'x': return { k: 'x', x: b.max ?? 1 };
+    // All he can pay (the engine says how much that is). An X of nothing is not worth the card: think again.
+    case 'x': return b.max !== null && b.max > 0 ? { k: 'x', x: b.max } : 'back';
     case 'pay': return b.plan === null ? 'back' : { k: 'pay', plan: b.plan };
     case 'attackers': {
       const a = chooseAttacks(t, b, nerve);

@@ -101,7 +101,7 @@ export function randomAnswer(p: Prompt, dice: Dice, brawl = false): Answer {
     case 'commanderToCommand': return { k: 'commanderToCommand', move: dice.chance(0.6) };
     case 'legend': return { k: 'legend', keep: dice.one(b.objs) ?? '' };
     case 'yesNo': return { k: 'yesNo', yes: dice.chance(0.5) };
-    case 'x': return { k: 'x', x: dice.int(4) };
+    case 'x': return { k: 'x', x: Math.min(dice.int(4), b.max ?? 3) };
     case 'chooseObjects': return { k: 'chooseObjects', objs: dice.shuffle(b.from).slice(0, b.min + dice.int(b.max - b.min + 1)) };
     default: return p.default;
   }
