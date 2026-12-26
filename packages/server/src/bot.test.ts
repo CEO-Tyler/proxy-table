@@ -288,6 +288,19 @@ describe('a game against it', () => {
     expect(t.clock.pending).toBe(0);
   });
 
+  it('says so when nothing it tries is accepted and the game has no answer to give for it either', () => {
+    const t = started(2);
+    const bot = (t.room as unknown as { peers: Map<number, BotSeat> }).peers.get(1)!;
+    // Neither is known to happen with the real engine; if it ever does, the table must not just sit there.
+    const timeout = vi.spyOn(t.room.game, 'rulesTimeout').mockReturnValue(false);
+    const stuck = () => t.ann.log.filter((l) => l.includes('is stuck'));
+    for (let i = 0; i < 6; i++) bot.send({ t: 'rulesRefused', reason: 'No.', v: t.ann.view.v } as never);
+    expect(stuck()).toEqual([]);
+    t.clock.advance(2000);
+    expect(timeout).toHaveBeenCalledWith(1, t.ann.view.v, true);
+    expect(stuck()).toEqual([BOT_NAME + ' is stuck: the game accepts nothing it tries and has no default answer for it. Move the game on with a fix.']);
+  });
+
   it('two people and a computer player finish a game, and it is still practice', () => {
     const t = table(6);
     const bob = new Person(t.room, 'Bob');

@@ -12,7 +12,7 @@ import { openInventory } from './store/inventory.js';
 import { openHub } from './progress/hub.js';
 import { openHistory } from './progress/history.js';
 import { hasStoreKey, itemEntry } from '@proxytable/shared';
-import { browserBacking, onProfile, openProfile, payGame, profile, profileState, useDeck, type ProfileBacking } from './progress/profile.js';
+import { browserBacking, onProfile, openProfile, payGameSaved, profile, profileState, type ProfileBacking } from './progress/profile.js';
 import { button, make, xpBar } from './progress/ui.js';
 import { mvpCard } from './progress/mvpCard.js';
 import { showScoreboard } from './progress/scoreboard.js';
@@ -84,11 +84,12 @@ function storeOpener(): (show?: 'all' | 'owned') => void {
 function progression(openShop: () => void, openDeckEditor: () => void) {
   return {
     storeLocked: () => !hasStoreKey(profile()),
-    deck: useDeck,
-    paid(result: Parameters<typeof payGame>[0], done: () => void, index: CardIndex): void {
-      const receipt = payGame(result);
+    paid(result: Parameters<typeof payGameSaved>[0], done: () => void, index: CardIndex): void {
       const { stats, mvp, seconds, table } = result;
-      if (receipt) showScoreboard(receipt, done, { stats, mvp, seconds, table, card: mvpCard(index), backs: table.map((_, seat) => backOf(seat)) });
+      // Shown once saved: another open copy of the app may have changed what the game pays, or have paid it.
+      void payGameSaved(result).then((receipt) => {
+        if (receipt) showScoreboard(receipt, done, { stats, mvp, seconds, table, card: mvpCard(index), backs: table.map((_, seat) => backOf(seat)) });
+      });
     },
     onChange: (fn: () => void) => void onProfile(fn),
     card(): HTMLElement {
@@ -145,11 +146,16 @@ export async function startApp(root: HTMLElement): Promise<void> {
   const params = new URLSearchParams(location.search);
   const demo = import.meta.env.DEV && params.has('demo');
   const fixtures = import.meta.env.DEV && params.has('fixtures');
+  // The desktop app looks for a newer version while the cards load; a browser gets the server's copy anyway.
+  // First of all, so that a fix can reach a player whose copy fails at anything below.
+  if (isDesktopApp()) void import('./desktop/update.js').then(async (m) => m.offerUpdate(await m.shellUpdateDeps(), m.updateBar(document.body))).catch(() => {});
   // Loaded before anything is drawn. Demo and fixtures never open it: they show the test profile.
   if (!demo && !fixtures) await openProfile(await profileBacking());
-  startCosmetics();
-  // The desktop app looks for a newer version while the cards load; a browser gets the server's copy anyway.
-  if (isDesktopApp()) void import('./desktop/update.js').then(async (m) => m.offerUpdate(await m.shellUpdateDeps(), m.updateBar(document.body))).catch(() => {});
+  try {
+    startCosmetics();
+  } catch (error) {
+    console.error('The theme could not be put on; Proxy Table goes on without it.', error);
+  }
   // Demo and fixtures exist only on the dev server; production builds leave them out.
   if (demo) {
     const { startDemo } = await import('./demo/demo.js');

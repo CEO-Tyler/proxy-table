@@ -244,6 +244,10 @@ function statsPanel(match: MatchReport, r: Receipt): HTMLElement {
   return panel('sb-stats', 'Match statistics', grid);
 }
 
+/**
+ * The rewards screen over the whole window. Continue only takes it away: after a game the table is
+ * behind it, with the way back to the main menu (ui/gameOver.ts), which waits while this is up.
+ */
 export function showScoreboard(r: Receipt, onClose: () => void = () => {}, match?: MatchReport): void {
   const still = motionLevel() !== 'full';
   const root = make('div', `sb-over ${r.draw ? 'draw' : r.won ? 'win' : 'loss'}${still ? ' still' : ''}`);

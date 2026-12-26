@@ -11,7 +11,7 @@ import { cardView, makeView, playerSummary, useFakeDom } from '../testing/tableK
 import './attackControl.js';
 import { enterLobby } from './lobby.js';
 import { Overrides } from './overrides.js';
-import { createWatchShare, SHARE_PREF } from './watchShare.js';
+import { createWatchShare, setSharing, SHARE_PREF } from './watchShare.js';
 
 class FakeWebSocket {
   static all: FakeWebSocket[] = [];
@@ -215,10 +215,106 @@ describe('being watched', () => {
 
   it('says whether the hand may be seen: no until the player ticks it', () => {
     const share = createWatchShare();
-    share.onServerMessage({ t: 'seat', seatKey: 'k', seat: 0 }, send);
+    share.onServerMessage({ t: 'seat', seatKey: 'k', seat: 0, room: 'QWER' }, send);
     expect(sent).toEqual([{ t: 'share', on: false }]);
-    setPref(SHARE_PREF, true);
+    setSharing(true);
     expect(sent.at(-1)).toEqual({ t: 'share', on: true });
+    setSharing(false);
+    expect(sent.at(-1)).toEqual({ t: 'share', on: false });
+    share.destroy();
+  });
+
+  it('shares for the room it was ticked in and no later one', () => {
+    const share = createWatchShare();
+    const sit = (id: string): unknown => {
+      share.onServerMessage({ t: 'seat', seatKey: 'k', seat: 0, room: id }, send);
+      return sent.at(-1);
+    };
+    sit('QWER');
+    setSharing(true);
+    // A reload of the same room goes on sharing; the next room starts private.
+    expect(sit('QWER')).toEqual({ t: 'share', on: true });
+    expect(sit('ASDF')).toEqual({ t: 'share', on: false });
+    // What an older version saved for good is no room at all.
+    setPref(SHARE_PREF, true);
+    expect(sent.at(-1)).toEqual({ t: 'share', on: false });
+    expect(sit('ZXCV')).toEqual({ t: 'share', on: false });
+    share.destroy();
+  });
+
+  it('asks again in another room that was given the same code', () => {
+    const share = createWatchShare();
+    const sit = (seatKey: string): unknown => {
+      share.onServerMessage({ t: 'seat', seatKey, seat: 0, room: 'QWER' }, send);
+      return sent.at(-1);
+    };
+    sit('first');
+    setSharing(true);
+    // The first room has closed and its code was handed out again: the seat there is another seat.
+    expect(sit('second')).toEqual({ t: 'share', on: false });
+    // Back in the seat it was ticked for, as after a reload.
+    expect(sit('first')).toEqual({ t: 'share', on: true });
+    share.destroy();
+  });
+
+  it('keeps nothing of the seat key in what it saves', () => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), removeItem: (k: string) => void saved.delete(k) });
+    const share = createWatchShare();
+    share.onServerMessage({ t: 'seat', seatKey: '0f8fad5b-d9cb-469f-a165-70867728950e', seat: 0, room: 'QWER' }, send);
+    setSharing(true);
+    const text = [...saved.values()].join(' ');
+    expect(text).not.toBe('');
+    for (const part of ['0f8fad5b', 'd9cb', '469f', 'a165', '70867728950e']) expect(text).not.toContain(part);
+    share.destroy();
+  });
+
+  it('stops sharing when another window has ticked it for its own room', () => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), removeItem: (k: string) => void saved.delete(k) });
+    const shown: boolean[] = [];
+    const share = createWatchShare(Date.now, (seen) => void (shown.at(-1) === seen || shown.push(seen)));
+    share.onServerMessage({ t: 'seat', seatKey: 'k', seat: 0, room: 'QWER' }, send);
+    share.onServerMessage(room(1), send);
+    setSharing(true);
+    expect([sent.at(-1), shown.at(-1)]).toEqual([{ t: 'share', on: true }, true]);
+    // The other window writes the one saved setting; this one is not told.
+    for (const key of saved.keys()) saved.set(key, JSON.stringify('another window, another seat'));
+    share.onServerMessage(room(1), send);
+    // The line is gone from the hand only because the server was told to stop.
+    expect([sent.at(-1), shown.at(-1)]).toEqual([{ t: 'share', on: false }, false]);
+    share.destroy();
+  });
+
+  it('goes on saying the hand is seen while the server could not be told to stop', () => {
+    const shown: boolean[] = [];
+    let open = true;
+    const line = (m: unknown): boolean => open && send(m);
+    const share = createWatchShare(Date.now, (seen) => void (shown.at(-1) === seen || shown.push(seen)));
+    share.onServerMessage({ t: 'seat', seatKey: 'k', seat: 0, room: 'QWER' }, line);
+    share.onServerMessage(room(1), line);
+    setSharing(true);
+    open = false;
+    setSharing(false);
+    expect([sent.at(-1), shown.at(-1)]).toEqual([{ t: 'share', on: true }, true]);
+    open = true;
+    share.onServerMessage(room(1), line);
+    expect([sent.at(-1), shown.at(-1)]).toEqual([{ t: 'share', on: false }, false]);
+    share.destroy();
+  });
+
+  it('says on the hand that watchers can see it, only while it is shared and somebody watches', () => {
+    const shown: boolean[] = [];
+    const share = createWatchShare(Date.now, (seen) => void (shown.at(-1) === seen || shown.push(seen)));
+    share.onServerMessage({ t: 'seat', seatKey: 'k', seat: 0, room: 'QWER' }, send);
+    share.onServerMessage(room(1), send);
+    expect(shown).toEqual([false]);
+    setSharing(true);
+    expect(shown).toEqual([false, true]);
+    share.onServerMessage(room(0), send);
+    share.onServerMessage(room(2), send);
+    setSharing(false);
+    expect(shown).toEqual([false, true, false, true, false]);
     share.destroy();
   });
 

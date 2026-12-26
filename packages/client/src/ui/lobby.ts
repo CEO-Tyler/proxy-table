@@ -7,7 +7,7 @@ import { connect } from '../net/connection.js';
 import { firstAnswering } from '../net/findHost.js';
 import { isDesktopApp, serverChoice, socketUrl } from '../net/serverAddress.js';
 import { createRoomClient, type RoomClient } from '../net/roomClient.js';
-import { profileOf, type DeckProfile } from '@proxytable/shared';
+import { profileOf } from '@proxytable/shared';
 import type { GameResultMsg } from '../progress/profile.js';
 import { openRoomFeed, type RoomFeed } from '../net/roomFeed.js';
 import type { OverrideFile } from '@proxytable/rules';
@@ -50,7 +50,7 @@ export interface LobbyServices {
   /** Reads the card folder again; the home screen shows "Re-scan cards" only when this is given. */
   rescan?: Rescan;
   /** Progression, when the app has it: the store's lock, the XP card, the deck in use and where a finished game is paid. */
-  progression?: { storeLocked(): boolean; card(): HTMLElement; deck(deck: DeckProfile): void; paid(result: GameResultMsg, done: () => void, index: CardIndex): void; onChange(fn: () => void): void };
+  progression?: { storeLocked(): boolean; card(): HTMLElement; paid(result: GameResultMsg, done: () => void, index: CardIndex): void; onChange(fn: () => void): void };
   /** Whether this is the desktop app, which must ask where the game server is. Default: found out from the page. */
   desktop?: boolean;
   /** The desktop app: the group's game servers, in the order to try them (each as an address a player could type). */
@@ -71,9 +71,23 @@ const ALL_CURSORS = 'watch.allCursors';
 const AUTO_FOLLOW = 'watch.autoFollow';
 type Entry = { how: 'create'; mode: RoomSummary['mode']; roomName: string; versus?: boolean } | { how: 'join'; room: string; roomName: string } | { how: 'watch'; room: string; roomName: string; side?: number | null | undefined };
 
-export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEditor, onStore, progression, desktop = isDesktopApp(), hosts, homeExtra }: LobbyServices): Lobby {
+export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEditor, onStore, progression: rewards, desktop = isDesktopApp(), hosts, homeExtra }: LobbyServices): Lobby {
   /** The cards in use; a re-scan replaces them. Only from the home screen, so never under a room. */
   let index = loaded;
+  /**
+   * The challenge board is dealt from the deck a finished game was played with, told with the result
+   * as the game is paid: a result that turns out to be paid already (it is sent again on every
+   * return to the room) changes nothing. Not from every deck tried on in the waiting room: that
+   * dealt away part-done challenges.
+   */
+  const progression: LobbyServices['progression'] = rewards && {
+    ...rewards,
+    paid(result, done, cards) {
+      // This player's own reading of the deck, with its name, is better than the server's.
+      const played = deck ? profileOf(deck.summary.name, deck.summary.cards, index) : result.deck;
+      rewards.paid(played ? { ...result, deck: played } : result, done, cards);
+    },
+  };
   const seats = createSeatStore();
   const preferences = browserStrings('localStorage');
   const prefer = (key: string, value: string): void => {
@@ -94,6 +108,8 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
   let search: 'not yet' | 'looking' | 'done' = 'not yet';
   let searchNo = 0;
   let searchEndedAt = 0;
+  /** After a reload in the desktop app: the way back into the room, once the search for a host is over. */
+  let resume: (() => void) | null = null;
   let homeError: string | undefined;
   const candidates = (): { label: string; url: string }[] => {
     const out: { label: string; url: string }[] = [];
@@ -114,7 +130,10 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
       found = list.find((c) => c.url === url) ?? null;
       search = 'done';
       searchEndedAt = Date.now();
-      if (home) showHome(homeError);
+      const back = resume;
+      resume = null;
+      if (back) back();
+      else if (home) showHome(homeError);
     });
   }
 
@@ -128,6 +147,8 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     waiting = null;
   };
   let atTable = false;
+  /** Bumped whenever the player goes somewhere else, so that a room still being entered is given up. */
+  let journey = 0;
   let deck: DeckSelection | null = null;
   let playerName = '';
   /** The room list's own connection and screen, while the home screen is up. */
@@ -159,6 +180,8 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
 
   /** The home screen: the room list, live. `error`: why the player is back here. */
   function showHome(error?: string): void {
+    journey += 1;
+    resume = null;
     closeTable();
     closeHome();
     endWaiting();
@@ -339,7 +362,6 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
       onStart: () => client?.send({ t: 'start' }),
       onDeck: (selection) => {
         deck = selection;
-        noteDeck();
         if (client && client.room !== '') remember(client.room);
         client?.setDeck(deckChoice(selection.summary, selection.commanders));
       },
@@ -456,6 +478,7 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     if (url === null) return showHome('There is no game server to play on yet.');
     closeHome();
     drop();
+    const mine = ++journey;
     side = entry.how === 'watch' ? entry.side : undefined;
     followedTurn = '';
     versus = entry.how === 'create' && entry.versus === true;
@@ -468,7 +491,10 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
       enteringText = 'Reading your deck…';
       if (last) {
         showWaitingRoom(enteringText);
-        deck = await selectDeck(index, last).catch(() => null);
+        const read = await selectDeck(index, last).catch(() => null);
+        // The player has left meanwhile (perhaps for another room).
+        if (mine !== journey) return;
+        deck = read;
       }
     }
     enteringText = entry.how === 'create' ? 'Creating your room…' : entry.how === 'watch' ? `Opening ${entry.roomName}…` : `Joining ${entry.roomName}…`;
@@ -478,25 +504,14 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
       connect(url, entry.how === 'create' ? '' : entry.room, name, { seats, ...how }),
       deck ? deckChoice(deck.summary, deck.commanders) : null,
       seats,
-      { cardData: (d) => deckCardData(d, index).cards, onGameResult: (result) => {
-        const at = client;
-        // Closing the rewards screen is the end of the game, unless the verdict has been taken back since.
-        progression?.paid(result, () => {
-          if (client === at && at?.rules.view?.result) leave();
-        }, index);
-      } },
+      // Closing the rewards screen shows the table again, where a wrong verdict can still be put right; the bar over it is the way out.
+      { cardData: (d) => deckCardData(d, index).cards, onGameResult: (result) => progression?.paid(result, () => {}, index) },
     );
     client.onChange(render);
     client.onCursors(() => atTable && showGhosts(ghosts(), root));
-    noteDeck();
     client.onError((text) => (atTable ? tableNotice(text, root) : waiting?.showError(text)));
     showWaitingRoom(enteringText);
     render();
-  }
-
-  /** The challenge board is dealt from whatever deck is equipped. */
-  function noteDeck(): void {
-    if (progression && deck) progression.deck(profileOf(deck.summary.name, deck.summary.cards, index));
   }
 
   /** Forgets the connection and the room to return to. In a game the seat key stays; a lobby seat is given up. */
@@ -519,9 +534,16 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     showHome();
   }
 
-  /** After a refresh: straight back to the same seat. The deck only matters if the server lost it. */
-  async function rejoin(session: SavedSession): Promise<void> {
+  /** After a refresh: back into the room with `go`, in the desktop app once it is known which server to go to. */
+  function comeBack(go: () => void): void {
     root.replaceChildren(h('div.ptl.ptl-center', null, h('div.ptl-card.ptl-returning', null, brand('big'), h('p.ptl-lead', null, 'Returning to your room…'))));
+    if (!server.asks) return go();
+    resume = go;
+    lookForHost();
+  }
+
+  /** Straight back to the same seat. The deck only matters if the server lost it. */
+  async function rejoin(session: SavedSession): Promise<void> {
     const selection = session.deckFile ? await selectDeck(index, session.deckFile, session.commanders).catch(() => null) : null;
     await enter({ how: 'join', room: session.room, roomName: 'your room' }, session.name, selection);
   }
@@ -535,10 +557,10 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
   const watch = seats.watching();
   if (session && seats.seatKey(session.room) !== undefined) {
     linked = null;
-    void rejoin(session);
+    comeBack(() => void rejoin(session));
   } else if (watch) {
     linked = null;
-    void enter({ how: 'watch', room: watch.room, roomName: 'the game', side: watch.side }, '');
+    comeBack(() => void enter({ how: 'watch', room: watch.room, roomName: 'the game', side: watch.side }, ''));
   } else showHome();
 
   return {
@@ -548,9 +570,9 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     findServer() {
       if (!server.asks) return;
       // In a room the choice waits for the next time the home screen is drawn.
-      if (!home) return void (search = 'not yet');
+      if (!home && !resume) return void (search = 'not yet');
       lookForHost();
-      showHome(homeError);
+      if (home) showHome(homeError);
     },
   };
 }

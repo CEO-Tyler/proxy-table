@@ -145,7 +145,7 @@ docs/RULES-ENGINE.md; what card text still cannot say is listed in
   - The table: `table.ts` builds it; `playerArea.ts` (seat plates, battlefields, piles),
     `cards.ts` and `cardFace.ts` (a card with no picture drawn as text), `hand.ts`,
     `lifePanel.ts` (your plate), `turnBar.ts` (the free table's turn bar), `rail.ts` (the right
-    panel and its fold), `overlays.ts` (pile viewer, look and search panel, token picker),
+    panel and its fold), `overlays.ts` (pile viewer, look and search panel, token picker), `escape.ts` (which of the open panels Escape closes),
     `menus.ts`, `hoverZoom.ts` (the enlarged card), `layout/` (sizes of the regions, compact tiles
     on crowded boards).
   - Settings and polish: `settingsDialog.ts` (tabs Gameplay, Board, Display and Sound),

@@ -20,8 +20,21 @@ export function startCosmetics(doc: Document = document): void {
   const style = doc.createElement('style');
   style.id = 'pt-cosmetics';
   let shown: string | undefined;
+  /** Themes that threw: the app has its ordinary look instead, and can still be used and updated. */
+  const broken = new Set<string>();
   const apply = (): void => {
-    const themeId = equipped('theme')[0];
+    const worn = equipped('theme')[0];
+    const themeId = worn !== undefined && broken.has(worn) ? undefined : worn;
+    try {
+      put(themeId);
+    } catch (error) {
+      if (themeId === undefined) throw error;
+      broken.add(themeId);
+      console.error(`The theme ${themeId} failed and is turned off until Proxy Table is started again.`, error);
+      put(undefined);
+    }
+  };
+  const put = (themeId: string | undefined): void => {
     style.textContent = cosmeticCss(themeId);
     // The scene is only redrawn when the theme changes: a moving one would start over.
     if (themeId === shown) return;
