@@ -358,6 +358,10 @@ function answerTo(t: Table, p: Prompt, memory: BotMemory, o: BotOptions): Action
     if (memory.doing) memory.shelved.push(memory.doing);
     return { t: 'cancel' };
   };
+  // Never on a default: a reading the engine doubts is declined however long the turn has been (think has the why).
+  if (p.body.k === 'confirmReading') return give({ k: 'confirmReading', apply: false });
+  // Nor is a spell with nothing to pay X with cast for nothing because the turn has been long (think, 'x').
+  if (memory.moves > MAX_PER_TURN && p.body.k === 'x' && !(p.body.max !== null && p.body.max > 0) && canCancel) return back();
   // Refused once, or too long about it: take the answer that is always legal.
   if (memory.shelved.includes('answer ' + p.id) || memory.moves > MAX_PER_TURN) {
     return p.body.k === 'pay' && p.body.plan === null && canCancel ? back() : give(p.default);

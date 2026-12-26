@@ -74,4 +74,21 @@ describe('"another target" (CR 601.2c, 115.3)', () => {
     expect(firstTargets([any, another], [[a], [a]])).toBeNull();
     expect(firstTargets([any, any], [[a], [a]])).toStrictEqual([[a], [a]]);
   });
+
+  it('firstTargets finds a choice of many targets that the order offered hides', () => {
+    const all = Array.from({ length: 18 }, (_x, i) => ({ obj: 'a' + i }));
+    const ten: TargetReq = { ...any, min: 10, max: 10, text: 'ten target creatures' };
+    const found = firstTargets([ten, another], [all, [all[0]!]]);
+    expect(found?.[0]?.length).toBe(10);
+    expect(found?.[1]).toStrictEqual([all[0]]);
+    expect(found?.[0]).not.toContainEqual(all[0]);
+  });
+
+  it('firstTargets says there is none without trying every part of a choice that cannot be completed', () => {
+    const all = Array.from({ length: 30 }, (_x, i) => ({ obj: 'a' + i }));
+    const every: TargetReq = { ...any, min: 30, max: 30, text: 'thirty target creatures' };
+    expect(firstTargets([every, another], [all, all])).toBeNull();
+    const most: TargetReq = { ...any, min: 15, max: 15, text: 'fifteen target creatures' };
+    expect(firstTargets([most, { ...another, min: 16, max: 16 }], [all, all])).toBeNull();
+  });
 });

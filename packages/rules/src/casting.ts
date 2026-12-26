@@ -24,7 +24,7 @@ import { minConfidence } from './ir.js';
 import type { CardLibrary } from './library.js';
 import { faceOf, getDef, isModalDfc, manaValueOf } from './library.js';
 import { manaSources, xManaSources } from './mana.js';
-import { activateForbidden, castForbidden, landDropsFromEffects, playLandForbidden, targetForbidden } from './playerRules.js';
+import { activateForbidden, castForbidden, landDropsFromEffects, playLandForbidden, reductionAims, targetForbidden } from './playerRules.js';
 import { givePriority } from './priority.js';
 import { activationLimitProblem, castOnlyProblem, mayActivate } from './restrictions.js';
 import { extraLandDrops, untargetable } from './rules.js';
@@ -632,7 +632,7 @@ function withModeCosts(state: GameState, lib: CardLibrary, obj: GameObject, step
   return any ? { ...cost, mana, parts } : cost;
 }
 
-/** The most a loyalty ability with "+X" is asked for: its cost puts counters on, so nothing in the game bounds it. */
+/** The most a loyalty ability with "+X" is asked for (its cost puts counters on, so nothing in the game bounds it), and the most any X is. */
 const MAX_PLUS_X = 99;
 
 /**
@@ -640,30 +640,56 @@ const MAX_PLUS_X = 99;
  * cost (CR 601.2f, as far as it is known before targets are chosen) the player could pay as
  * things stand; 0 when not even that can be paid (the payment then has no proposal, and the way
  * on is to cancel). The cost only grows with X, so the largest is found by halving.
+ *
+ * A reduction for spells that target a chosen player is counted when this one could be aimed at
+ * that player: the targets come after X (CR 601.2b-c), and the payment is checked again once
+ * they are chosen, so an X that needs the reduction is not refused before it could be had.
  */
 function maxX(state: GameState, lib: CardLibrary, seat: Seat, obj: GameObject, steps: readonly StepIR[]): number {
   const st = obj.stack;
   if (!st) return 0;
   const was = st.x;
+  const aimed = st.targets;
+  const reqs = announcedReqs(state, lib, obj);
+  const aims: Target[][][] = [];
+  for (const player of reductionAims(state, lib)) {
+    const i = reqs.findIndex((req) => req.max > 0 && targetCandidates(state, lib, obj, req).some((c) => 'player' in c && c.player === player));
+    if (i >= 0) aims.push(reqs.map((_r, j) => (j === i ? [{ player }] : [])));
+  }
   const payable = (x: number): boolean => {
     st.x = x;
     const cost = withKicker(state, lib, obj, withModeCosts(state, lib, obj, steps, costs.totalCost(state, lib, obj.id)));
     return costs.couldPayFor(state, lib, seat, cost, obj.id, x);
   };
-  try {
-    // No X is above the mana there could be, plus what cost reductions might take off.
-    const made = manaSources(state, lib, seat).reduce((n, s) => n + Math.max(0, ...s.produces.map((p) => p.length)), 0);
-    let hi = Math.min(MAX_PLUS_X, playerOf(state, seat).pool.length + made + 20);
+  // Seldom is X above the mana there could be and a little that cost reductions take off: looked for there first.
+  const made = manaSources(state, lib, seat).reduce((n, s) => n + Math.max(0, ...s.produces.map((p) => p.length)), 0);
+  const near = Math.min(MAX_PLUS_X, playerOf(state, seat).pool.length + made + 20);
+  const most = (): number => {
     if (!payable(0)) return 0;
-    if (payable(hi)) return hi;
     let lo = 0;
+    let hi = near;
+    if (payable(hi)) {
+      // Reductions took off more than that: up to the most any X is asked for.
+      if (hi === MAX_PLUS_X || payable(MAX_PLUS_X)) return MAX_PLUS_X;
+      lo = hi;
+      hi = MAX_PLUS_X;
+    }
     while (hi - lo > 1) {
       const mid = Math.floor((lo + hi) / 2);
       if (payable(mid)) lo = mid; else hi = mid;
     }
     return lo;
+  };
+  try {
+    let best = most();
+    for (const aim of aims) {
+      st.targets = aim;
+      best = Math.max(best, most());
+    }
+    return best;
   } finally {
     st.x = was;
+    st.targets = aimed;
   }
 }
 

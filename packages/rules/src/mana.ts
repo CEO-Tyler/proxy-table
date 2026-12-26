@@ -186,7 +186,8 @@ export function matchesFilter(f: ObjectFilter, d: Derived, ctx: { controller?: S
   if (f.toughness && (d.toughness === null || !compare(f.toughness[0], d.toughness, f.toughness[1]))) return false;
   if (f.manaValue && !compare(f.manaValue[0], d.manaValue, f.manaValue[1])) return false;
   if (f.nameIsSelf && ctx.source !== undefined && ctx.source !== null && d.id !== ctx.source) return false;
-  if (f.name !== undefined && d.name !== f.name) return false;
+  // A chosen name is the same name however it was typed (as chosen.chosenFits and the other name filters have it).
+  if (f.name !== undefined && d.name.toLowerCase() !== f.name.toLowerCase()) return false;
   return true;
 }
 
@@ -396,10 +397,15 @@ export function runTask(state: GameState, lib: CardLibrary, t: Task): void {
   const picked = [...(memo.picked ?? [])];
   let x = memo.x;
   const left = (): number => (x ?? 0) - picked.reduce((a, b) => a + b, 0);
+  // Fewer counters than when X was chosen (a fix): X is what can still be paid, and what was allotted of the
+  // larger X is asked again (CR 107.3a, 118.3), so that no more mana is added than counters are removed.
+  const less = x !== null && x > max;
+  if (less) { x = max; picked.length = 0; }
   if (answer !== undefined) {
     const n = answer.k === 'chooseNumber' ? Math.floor(answer.n) : answer.k === 'modes' ? answer.modes[0] ?? 0 : 0;
     if (x === null) x = Math.max(0, Math.min(max, n));
-    else if (made?.combination) picked.push(Math.max(0, Math.min(left(), n)));
+    // (An amount answered of the larger X is not kept: the question comes again.)
+    else if (made?.combination) { if (!less) picked.push(Math.max(0, Math.min(left(), n))); }
     // "X mana of any one color": the choice named is all of it.
     else if (made) { for (let i = 0; i < made.choices.length; i++) picked[i] = i === Math.max(0, Math.min(made.choices.length - 1, n)) ? x : 0; }
   }

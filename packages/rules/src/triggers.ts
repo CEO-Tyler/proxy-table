@@ -467,8 +467,10 @@ function factsOf(e: GameEvent, find: (id: ObjId) => Derived | null, around: Arou
       const f = objFact('attacks', b.obj);
       if (f && 'player' in b.target) f.bindings.defender = { player: b.target.player };
       if (f) f.attacked = 'player' in b.target ? b.target.player : null;
-      // CR 508.1b: a planeswalker (or battle) attacked; whose it is, for "attacks you or a planeswalker you control".
-      if (f && 'obj' in b.target) f.attackedOf = find(b.target.obj)?.controller ?? null;
+      // CR 508.1b: a planeswalker attacked; whose it is, for "attacks you or a planeswalker you control".
+      // A battle attacked (CR 310.5) is neither a player nor a planeswalker: nobody's.
+      const hit = f && 'obj' in b.target ? find(b.target.obj) : null;
+      if (f && 'obj' in b.target) f.attackedOf = hit && hasType(hit, 'planeswalker') ? hit.controller : null;
       return f ? [f] : [];
     }
     case 'block': {

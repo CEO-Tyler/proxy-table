@@ -106,7 +106,7 @@ describe('a decision', () => {
   }
 
   /** Seat 0 casts the card; the computer player answers what seat 0 is asked, everyone else takes defaults. Returns its answers and the end state. */
-  function castAndAnswer(card: CardSpec, trustPartial = false) {
+  function castAndAnswer(card: CardSpec, trustPartial = false, moves = 0) {
     const sc = scenario({ players: 2, hands: [[card], []], pools: ['G', ''], libraries: [Array.from({ length: 9 }, (_, i) => basic('Forest', 'Wood ' + i)), [basic('Forest', 'Far Wood')]], settings: { trustPartial } });
     let state = sc.state;
     const answers: unknown[] = [];
@@ -119,7 +119,7 @@ describe('a decision', () => {
     for (let i = 0; i < 40 && (state.zones.stack.length > 0 || state.pending); i++) {
       const seat = waitingOn(state)[0]!.seat;
       const view = viewFor(state, sc.lib, seat);
-      const mine = seat === 0 && view.myPrompt ? decide(view, Object.assign(newMemory(), { stopsSet: true }), { level: 'steady', own: () => undefined, dice: () => 0.99 }) : null;
+      const mine = seat === 0 && view.myPrompt ? decide(view, Object.assign(newMemory(), { stopsSet: true, turn: view.turn.number, moves }), { level: 'steady', own: () => undefined, dice: () => 0.99 }) : null;
       if (mine?.t === 'answer') answers.push(mine.answer);
       step(seat, mine ?? defaultAnswer(state, sc.lib, seat)!);
     }
@@ -137,6 +137,12 @@ describe('a decision', () => {
     expect(doubt.state.events.some((e) => e.e.k === 'noEffect')).toBe(true);
     // Where the room trusts such readings nobody is asked, and it is carried out.
     expect(castAndAnswer(draws('partial'), true).hand).toBe(7);
+  });
+
+  it('declines a doubted reading also when it has made too many moves this turn and takes defaults', () => {
+    const tired = castAndAnswer(draws('partial'), false, 500);
+    expect(tired.answers.filter((a) => (a as { k: string }).k !== 'pay')).toStrictEqual([{ k: 'confirmReading', apply: false }, { k: 'resolveByHand', done: true }]);
+    expect(tired.hand).toBe(0);
   });
 
   it('answers "done" to a card that is by hand as a whole, and to a part of one, without doing it', () => {
@@ -184,6 +190,11 @@ describe('its remarks', () => {
     // "$&" in a name or a text is only that, and a long text still fits a chat message (500).
     expect(notDoneRemark('$&', "$' $1")).toContain('$&: "$\' $1"');
     expect(notDoneRemark('Oak Bear', 'word '.repeat(200)).length).toBeLessThan(500);
+    // A long card name comes out of what is quoted, not on top of it.
+    const long = notDoneRemark('Long Name '.repeat(10), 'word '.repeat(200));
+    expect(long.length).toBeLessThanOrEqual(500);
+    expect(long).toContain('Long Name '.repeat(10));
+    expect(notDoneRemark('N'.repeat(600), 'word '.repeat(200)).length).toBeLessThanOrEqual(500);
   });
 
   it('never depends on its own hand', () => {
