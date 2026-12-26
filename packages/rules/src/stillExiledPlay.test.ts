@@ -68,6 +68,15 @@ describe('"exile the top X cards ... you may play those cards until your next en
     expect(t.life(1)).toBe(35 - 2 - 6);
   });
 
+  it('in one sentence, "..., where X is ..., then you may play those cards ...": X is the number said, counted as it resolves', () => {
+    const rite = written('Test Rite', 'Sorcery', '{R}', 'Exile the top X cards of your library, where X is the number of creatures you control, then you may play those cards until your next end step.');
+    expect(rite.extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const t = playTable({ hands: [[rite], []], battlefield: [[beast('Test Giant', '4/4'), beast('Test Cub', '2/2'), ...lands()], []], libraries: [[beast('Test Pup', '1/1'), beast('Test Kit', '1/1'), ...deck('a')], deck('b')] });
+    t.cast(0, 'Test Rite');
+    expect([zone(t, 'Test Pup'), zone(t, 'Test Kit'), zone(t, 'Spare Forest a0')]).toStrictEqual(['exile', 'exile', 'library']);
+    expect(offered(t, 'cast', 'Test Pup')).toBe(true);
+  });
+
   it('no creature with power 4 or greater: nothing is exiled and nobody is dealt damage', () => {
     const small = written('Test Finch', 'Creature — Bird', '{1}{G}', 'Whenever Test Finch enters or attacks, ' + TEXT.replace('NAME', 'Test Finch'), { pt: '1/1' });
     const t = playTable({ hands: [[small], []], battlefield: [lands(), []], libraries: [[beast('Test Pup', '1/1'), ...deck('a')], deck('b')] });

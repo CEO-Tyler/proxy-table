@@ -341,8 +341,9 @@ const impulseDur: P<'untilEOT' | 'untilYourNextTurn' | 'untilEndOfYourNextTurn'>
 const impulse: P<Steps> = alt(
   // "Exile the top X cards of your library, where X is .... You may play those cards until your next end step."
   // (The X stays X here: the sentence's own "where X is" fills it in, effectBody.)
-  map(seq(word('exile'), topCards, opt(whereX), breakWord, lit('you may play'), thoseCards, alt(impulseDur, map(alt(lit('until your next end step'), lit('until the beginning of your next end step')), () => 'untilYourNextEndStep' as const))),
-    ([, n, x, , , , dur]) => (x !== undefined && !(typeof n === 'object' && 'x' in n) ? null : one({ op: 'impulse', who: 'you', n, dur }))),
+  // In one sentence ("..., where X is ..., then you may play those cards ...") nothing fills it in later: the X is what was said here.
+  map(seq(word('exile'), topCards, opt(whereX), alt(map(punct('.'), () => true), map(breakWord, () => false)), lit('you may play'), thoseCards, alt(impulseDur, map(alt(lit('until your next end step'), lit('until the beginning of your next end step')), () => 'untilYourNextEndStep' as const))),
+    ([, n, x, ends, , , dur]) => (x !== undefined && !(typeof n === 'object' && 'x' in n) ? null : one({ op: 'impulse', who: 'you', n: x !== undefined && !ends ? x : n, dur }))),
   map(seq(word('exile'), topCards, breakWord, lit('you may play'), thoseCards, impulseDur), ([, n, , , , dur]) => one({ op: 'impulse', who: 'you', n, dur })),
   map(seq(word('exile'), topCards, breakWord, impulseDur, opt(punct(',')), lit('you may play'), thoseCards), ([, n, , dur]) => one({ op: 'impulse', who: 'you', n, dur })),
 );
