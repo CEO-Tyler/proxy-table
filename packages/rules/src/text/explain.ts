@@ -1071,6 +1071,9 @@ function ruleText(r: Extract<StaticIR, { rule: unknown }>['rule']): string {
     case 'castFrom':
       if (r.cards.nameIsSelf) return 'You may cast ~ from your ' + r.zone;
       if (r.zone === 'library') return 'You may ' + (r.play ? 'play ' + filterText(r.cards, true) : 'cast ' + filterText({ ...r.cards, zone: 'stack' }, true)) + ' from the top of your library';
+      // "Once during each of your turns, you may cast a Dragon creature spell from your graveyard" (grammar/casts.ts).
+      if (r.oncePerTurn && r.yourTurn) return 'Once during each of your turns, you may cast ' + article(filterText({ ...r.cards, zone: 'stack' })) + ' from your ' + r.zone;
+      if (!r.play && !(r.cards.types ?? []).includes('land') && Object.keys(r.cards).length > 0) return 'You may cast ' + filterText({ ...r.cards, zone: 'stack' }, true) + ' from your ' + r.zone;
       return 'You may play ' + filterText(r.cards, true) + ' from your ' + r.zone;
     case 'manual': return r.text;
     case 'cantBeCountered': return "~ can't be countered";

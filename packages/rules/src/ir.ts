@@ -1015,7 +1015,9 @@ export type RuleModIR =
    * graveyard" (CR 601.2a, 601.3, 305.1): zone 'library' is its top card only. play: "play", so a
    * land that fits may be played from there too (a filter that names lands says so by itself).
    */
-  | { k: 'castFrom'; zone: ZoneName; cards: ObjectFilter; who: PlayerRef; play?: true }
+  | { k: 'castFrom'; zone: ZoneName; cards: ObjectFilter; who: PlayerRef; play?: true;
+      /** "Once during each of your turns, you may cast ...": only during its controller's own turns, and one spell a turn by this permission (castWays.ts). */
+      oncePerTurn?: true; yourTurn?: true }
   /** "You may cast creature spells as though they had flash" (CR 601.3b). */
   | { k: 'flashFor'; spells: ObjectFilter; who: PlayerRef }
   /** "You may look at the top card of your library any time" (CR 401.5): only those players see it (view.ts). */

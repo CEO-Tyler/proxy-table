@@ -22,6 +22,7 @@ import { markKicked, wasKicked } from './kicker.js';
 import { copyBecomesToken } from './copies.js';
 import { SUSPEND_TAG, hasteFromSuspend } from './suspend.js';
 import { DASH_TAG, dashedEnters } from './dash.js';
+import { carryToPermanent } from './spellEffects.js';
 
 export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
   // CR 608.2c-m: the instructions are carried out by effects.ts, which keeps its own place.
@@ -152,6 +153,8 @@ function leaveStackResolved(state: GameState, lib: CardLibrary, obj: GameObject)
     // CR 702.138c: a permanent "escaped" if the spell it was had been cast for its escape cost.
     if (now && escaped && !(now.designations ?? []).includes('escaped')) now.designations = [...(now.designations ?? []), 'escaped'];
     // CR 702.62a: a creature cast by suspend's last ability has haste (suspend.ts).
+    // CR 400.7a: what an effect gave the spell, the permanent keeps (spellEffects.ts).
+    if (now) carryToPermanent(state, id, now.id);
     if (now && suspended) hasteFromSuspend(state, now);
     // CR 702.109a: cast for its dash cost, it has haste and goes back to its owner's hand at the next end step (dash.ts).
     if (now && dashed) dashedEnters(state, now);

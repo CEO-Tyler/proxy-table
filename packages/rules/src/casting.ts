@@ -43,7 +43,7 @@ import { firstTargets } from './targetChoice.js';
 import { kickerTask, runKicker, settleKicked, withKicker } from './kicker.js';
 import type { WayOption } from './castWays.js';
 import { finishSpecial, suspendProblem } from './suspend.js';
-import { castWays, castableElsewhere, extraTask, flashPermitted, mayPlayLandFrom, runExtra, runWay, wayCost, wayTask, zonePermits } from './castWays.js';
+import { castWays, castableElsewhere, extraTask, flashPermitted, mayPlayLandFrom, runExtra, runWay, usePermission, wayCost, wayTask, zonePermits } from './castWays.js';
 
 const no = (reason: string): Refusal => ({ ok: false, reason, fix: null });
 
@@ -554,6 +554,8 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
         const cast = emit(state, 'public', { k: 'cast', obj: obj.id, controller: seat });
         // "When that mana is spent to cast ...": what the mana that paid for it carries (spentRiders.ts).
         manaSpentTriggers(state, lib, obj, seat, cast.seq);
+        // "Once during each of your turns, you may cast ...": that permission is used up (castWays.ts).
+        usePermission(state, st.way);
       } else {
         const source = st.source === null ? undefined : findObject(state, st.source);
         const limited = st.ability?.kind === 'activated' && (st.ability.limit === 'oncePerTurn' || st.ability.loyalty !== undefined);

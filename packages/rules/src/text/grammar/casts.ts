@@ -44,12 +44,30 @@ const spells: P<ObjectFilter> = map(filterPhrase, (f) => {
   return sortFilter(out);
 });
 
+/** "Dragon creature spells from your graveyard": what the spells are, or null when the words name no spells of your own graveyard. */
+function spellsFromYard(f: ObjectFilter): ObjectFilter | null {
+  if (f.zone !== 'graveyard' || f.controller !== 'you') return null;
+  const { zone: _zone, controller: _controller, ...cards } = f;
+  return Object.keys(cards).length === 0 ? null : sortFilter(cards);
+}
+
 /** Static abilities about what their controller may cast and see. */
 export const castStatics: P<StaticRead>[] = [
   // CR 601.3b. ("as though it had flash" of several spells is a slip the group makes.)
   map(seq(lit('you may cast'), spells, lit('as though'), word('it', 'they'), lit('had flash')), ([, f]) => ({ mods: [rule({ k: 'flashFor', spells: f, who: 'you' })] })),
   // CR 401.5.
   map(seq(lit('you may look at the top card of your library'), opt(alt(lit('any time'), lit('at any time')))), () => ({ mods: [rule({ k: 'lookAtTop', who: 'you' })] })),
+  // "Once during each of your turns, you may cast a Dragon creature spell from your graveyard" (CR 601.2a): one spell a turn by this permission.
+  // (The description takes "from your graveyard" with it, as the zone of your own cards.)
+  map(seq(lit('once during each of your turns'), opt(punct(',')), lit('you may cast'), word('a', 'an'), filterPhrase), ([, , , , f]) => {
+    const cards = f.plural ? null : spellsFromYard(f.f);
+    return cards === null ? null : { mods: [rule({ k: 'castFrom', zone: 'graveyard', cards, who: 'you', oncePerTurn: true, yourTurn: true })] };
+  }),
+  // "You may cast Dragon creature spells from your graveyard."
+  map(seq(lit('you may cast'), filterPhrase), ([, f]) => {
+    const cards = f.plural ? spellsFromYard(f.f) : null;
+    return cards === null ? null : { mods: [rule({ k: 'castFrom', zone: 'graveyard', cards, who: 'you' })] };
+  }),
   // CR 305.1, 601.2a.
   map(lit('you may play lands and cast spells from the top of your library'), () =>
     ({ mods: [rule({ k: 'castFrom', zone: 'library', cards: {}, who: 'you', play: true })] })),
