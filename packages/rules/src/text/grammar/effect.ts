@@ -103,6 +103,8 @@ const life = (verbs: string[], op: 'gainLife' | 'loseLife'): P<Steps> => longest
 const damageSource: P<Ref> = alt<P<Ref>[]>(
   map(lit('~'), () => ({ t: 'self' as const })), itRef, target,
   map(lit('enchanted creature'), () => ({ t: 'enchanted' as const })), map(lit('equipped creature'), () => ({ t: 'equipped' as const })),
+  // "each Dragon you control deals 1 damage to that creature": every one of them is a source of its own (CR 120.1).
+  eachRef,
 );
 
 /** The source is left out when it is the ability's own source. */
