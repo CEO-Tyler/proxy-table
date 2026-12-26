@@ -38,8 +38,10 @@ export class Room {
   private readonly sent = new WeakMap<Peer, Map<string, { msg: AnyServerMsg; digest: string }>>();
   /** Connections watching without a seat. They are sent the spectator's view only and never count as a seat. */
   private readonly spectators = new Set<Peer>();
-  /** When each seat lost its connection, for the away timer. */
+  /** When each seat lost its connection, for the away timer; moved on by any time nobody at all was connected. */
   private readonly awaySince = new Map<number, number>();
+  /** Since when no person has been connected; null while somebody is. The timers do not count that time. */
+  private nobodySince: number | null = null;
   private readonly rulesClock: RulesClock;
   idleTimer: TimerId | undefined;
   /** Seats of a started game whose player left it on purpose and has not come back. */
@@ -305,6 +307,12 @@ export class Room {
     if (previous !== peer) this.pov.reset(seat);
     this.awaySince.delete(seat);
     this.left.delete(seat);
+    if (!(peer instanceof BotSeat) && this.nobodySince !== null) {
+      // Everyone still away was away the whole time the room stood empty, and none of it counts.
+      const empty = this.now() - this.nobodySince;
+      for (const [other, since] of this.awaySince) this.awaySince.set(other, since + empty);
+      this.nobodySince = null;
+    }
     // It waits while nobody is here.
     if (!(peer instanceof BotSeat) && this.connected === 1) for (const { bot } of this.bots) bot.wake();
     return previous;
@@ -315,6 +323,7 @@ export class Room {
     if (this.peers.get(seat) !== peer) return false;
     this.peers.delete(seat);
     this.awaySince.set(seat, this.now());
+    if (this.connected === 0) this.nobodySince ??= this.now();
     this.pov.reset(seat);
     return true;
   }

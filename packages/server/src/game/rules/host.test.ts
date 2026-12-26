@@ -155,6 +155,58 @@ describe('the rules room on a manual clock', () => {
     expect(clock.pending).toBe(0); // no countdown is left waiting either
   });
 
+  /** Ann and Bob in a started rules game with these timers; `waited` is the one the game asks first. */
+  function timed(settings: Record<string, number>) {
+    const { reg, clock } = rulesRegistry(5);
+    const room = reg.create('TIME', 'rules')!;
+    const [ann, bob] = [sit(room, 'Ann'), sit(room, 'Bob')];
+    act(room, ann, { t: 'settings', ...settings } as never);
+    for (const [s, p] of [ann, bob].entries()) {
+      act(room, p, { t: 'rulesCards', cards: rulesCards('S' + s), reset: true } as never);
+      act(room, p, rulesDeck('S' + s));
+    }
+    act(room, ann, { t: 'start' });
+    const seat = lastView(ann.got)!.waiting[0]!.seat;
+    const [waited, other] = seat === 0 ? [ann, bob] : [bob, ann];
+    const names = seat === 0 ? ['Ann', 'Bob'] : ['Bob', 'Ann'];
+    const v = () => lastView(room.game.standing(0))!.v;
+    return { clock, room, waited, other, names, v };
+  }
+
+  it('stops the turn timer while nobody is connected, and goes on from where it was', () => {
+    const { clock, room, waited, other, names, v } = timed({ turnTimerSeconds: 60, absentSeconds: 0 });
+    const v0 = v();
+    clock.advance(20_000);
+    drop(room, waited);
+    drop(room, other);
+    clock.advance(50_000);
+    // The first one back is not made to watch the other, who is still reconnecting, be answered for.
+    const back = sit(room, names[1]!, other.seatKey);
+    clock.advance(0);
+    expect(v()).toBe(v0);
+    clock.advance(39_999);
+    expect(v()).toBe(v0);
+    clock.advance(1);
+    expect(v()).toBeGreaterThan(v0);
+    expect(back.view().log.filter((l) => /the game gave their default answer/.test(l))).toHaveLength(1);
+  });
+
+  it('does not count the time nobody was connected as a player being away', () => {
+    const { clock, room, waited, other, names, v } = timed({ absentSeconds: 30 });
+    const v0 = v();
+    drop(room, waited);
+    clock.advance(10_000);
+    drop(room, other);
+    clock.advance(50_000);
+    const back = sit(room, names[1]!, other.seatKey);
+    clock.advance(19_999);
+    expect(v()).toBe(v0);
+    expect(back.view().log.some((l) => l.includes('is away'))).toBe(false);
+    clock.advance(1);
+    expect(v()).toBeGreaterThan(v0);
+    expect(back.view().log.some((l) => l.startsWith(names[0] + ' is away: the game gave their default answer'))).toBe(true);
+  });
+
   it('drops the card data, the library and the game when the room closes', () => {
     const { reg } = rulesRegistry(5);
     const room = reg.create('SHUT', 'rules')!;
