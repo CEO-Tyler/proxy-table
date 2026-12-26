@@ -834,7 +834,7 @@ export const collect: TriggersModule['collect'] = (state, lib) => {
     for (const fact of factsOf(e, find, around)) {
       if (fact.ev === 'cast' && e.e.k === 'cast') fact.nth = readTurnLog(state)?.spells[e.e.controller] ?? 1;
       if (fact.ev === 'cast' && e.e.k === 'cast') fact.before = Math.max(0, (readTurnLog(state)?.spells ?? []).reduce((a, b) => a + b, 0) - 1);
-      if (range && (fact.ev === 'draws' || fact.ev === 'losesLife')) fact.nthRange = range;
+      if (range && (fact.ev === 'draws' || fact.ev === 'losesLife' || fact.ev === 'gainsLife')) fact.nthRange = range;
       // Triggered abilities of objects (CR 603.2, 603.6, 603.10).
       for (const c of pool) {
         if (!saw(c, e, fact, runOf)) continue;

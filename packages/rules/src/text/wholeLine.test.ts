@@ -116,10 +116,37 @@ describe('class 2: a trigger event is read to its comma or not at all', () => {
     const a = one('Whenever ~ attacks for the first time each turn, untap it.');
     expect(a.kind === 'triggered' && [a.when, a.limit]).toStrictEqual([{ ev: 'attacks', filter: { nameIsSelf: true } }, 'oncePerTurn']);
     expect(explainAbility(a)).toBe('Whenever ~ attacks, untap it. This ability triggers only once each turn.');
-    expect(one('Whenever you gain life for the first time each turn, surveil 1.')).toMatchObject({ kind: 'triggered', limit: 'oncePerTurn' });
     // With a condition, or said of any creature, the words could mean more than one thing: unread.
     expect(one('Whenever ~ attacks for the first time each turn, if you control a Mountain, untap it.').kind).toBe('unread');
     expect(one('Whenever a creature you control attacks for the first time each turn, draw a card.').kind).toBe('unread');
+  });
+
+  it('the first time of an event that is not about the card is the event\'s own count, never "once each turn"', () => {
+    // The card may arrive after the first time: an ability that has not triggered yet proves nothing.
+    const gain = one('Whenever you gain life for the first time each turn, surveil 1.');
+    expect(gain.kind === 'triggered' && [gain.when, gain.limit]).toStrictEqual([{ ev: 'gainsLife', whose: 'your', nth: 1 }, undefined]);
+    expect(explainAbility(gain)).toBe('Whenever you gain life for the first time each turn, surveil 1.');
+    const lose = one('Whenever you lose life for the first time each turn, draw a card.');
+    expect(lose.kind === 'triggered' && [lose.when, lose.limit]).toStrictEqual([{ ev: 'losesLife', whose: 'your', nth: 1 }, undefined]);
+    // Events the turn keeps no such count of are not read.
+    for (const text of [
+      'Whenever enchanted creature attacks for the first time each turn, draw a card.',
+      'Whenever one or more creatures you control attack for the first time each turn, draw a card.',
+      'Whenever you sacrifice a permanent for the first time each turn, draw a card.',
+      'Whenever you gain life for the second time each turn, draw a card.',
+    ]) expect(one(text).kind, text).toBe('unread');
+  });
+
+  it('a line put back together keeps the modes written under it', () => {
+    const text = '{T}: Add {G}. Whenever a zorp happens, choose one —\n• Draw a card.\n• You gain 2 life.';
+    const a = one(text);
+    expect(a.kind === 'activated' && a.cost).toMatchObject({ tap: true });
+    byHand(a, text);
+    expect(a.span.text).toBe(text);
+    // Read whole, the same line is two abilities and the modes are the second one's.
+    const read = compileText(text.replace('a zorp happens', 'a creature dies'));
+    expect(read.map((x) => [x.kind, x.conf])).toStrictEqual([['activated', 'understood'], ['triggered', 'understood']]);
+    expect(steps(read[1] as AbilityIR)).toMatchObject([{ op: 'modal' }]);
   });
 
   it('an event with words the reader has no place for never triggers by itself', () => {
