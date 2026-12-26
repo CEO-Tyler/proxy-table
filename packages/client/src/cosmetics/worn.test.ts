@@ -94,6 +94,37 @@ describe('a cosmetic that throws', () => {
     expect(errors).toHaveBeenCalledTimes(1);
   });
 
+  it('is taken off a tile that stands still, which is not drawn again', () => {
+    const [tile, other, moving] = [card(), card(), card()];
+    worn.dress(asElement(tile), { border: 'frame-a', aura: 'aura-a' }, { still: true });
+    worn.dress(asElement(other), { border: 'frame-b' }, { still: true });
+    frame();
+    expect([tile, other].map(canvases)).toEqual([4, 2]);
+    bad.add('frame-a');
+    worn.dress(asElement(moving), { border: 'frame-a' });
+    frame();
+    frame();
+    expect([tile, other, moving].map(canvases)).toEqual([2, 2, 0]);
+  });
+
+  it('stops an entrance and an attack already under way, and no other', () => {
+    const [from, to] = [card(), card()];
+    worn.playEntrance(asElement(from), 'ground-a');
+    worn.playAttack(asElement(from), asElement(to), 'aim-a');
+    frame();
+    frame();
+    expect(body.childNodes).toHaveLength(5);
+    bad.add('ground-a at the start');
+    worn.playEntrance(asElement(to), 'ground-a');
+    frame();
+    const before = { ...drawn };
+    frame();
+    // The entrance's two pictures are gone; the attack's one goes on.
+    expect(body.childNodes).toHaveLength(3);
+    expect(drawn['ground-a']).toBe(before['ground-a']);
+    expect(drawn['aim-a']).toBe(before['aim-a']! + 1);
+  });
+
   it.each(['', ' at the start'])('leaves no picture over the window when an entrance or attack fails%s', (when) => {
     const [from, to] = [card(), card()];
     worn.dress(asElement(from), { border: 'frame-b' });

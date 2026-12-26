@@ -32,10 +32,25 @@ interface Worn {
 
 /** Cosmetics that threw: each is left off until the page is loaded again, and the rest go on. */
 const broken = new Set<string>();
+/**
+ * Turns a cosmetic off and takes it off everything wearing or playing it now: a tile that stands
+ * still is not painted again, so it cannot wait for the next painting.
+ */
 function fail(id: string, error: unknown): void {
   if (broken.has(id)) return;
   broken.add(id);
   console.error(`The cosmetic ${id} failed and is turned off until Proxy Table is started again.`, error);
+  for (const entry of worn.values()) {
+    entry.running = entry.running.filter((run) => {
+      if (run.id === id) for (const c of run.canvases) c.remove();
+      return run.id !== id;
+    });
+  }
+  for (const run of passing) {
+    if (run.id !== id) continue;
+    passing.delete(run);
+    for (const c of run.canvases) c.remove();
+  }
 }
 
 const worn = new Map<HTMLElement, Worn>();
@@ -118,11 +133,6 @@ function paint(entry: Worn, dt: number): void {
       fail(id, error);
     }
   }
-  if (broken.size === 0) return;
-  entry.running = entry.running.filter(({ id, canvases }) => {
-    if (broken.has(id)) for (const c of canvases) c.remove();
-    return !broken.has(id);
-  });
 }
 
 const onScreen = (el: HTMLElement): boolean => {

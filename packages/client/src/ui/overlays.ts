@@ -165,6 +165,7 @@ export class Overlays {
 
   openTokens(): void {
     this.tokensOpen = true;
+    this.layers.tokens.set(false); // choosing Token… again makes it the latest again
     this.tokenSearch.value = '';
     this.render();
     this.tokenSearch.focus();

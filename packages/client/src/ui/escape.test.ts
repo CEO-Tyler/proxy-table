@@ -67,6 +67,15 @@ describe('Escape with two things open', () => {
     expect([t.panel('pile-viewer').hidden, t.panel('token-picker').hidden]).toEqual([true, false]);
   });
 
+  it('counts the token picker as opened last when Token… is chosen again', () => {
+    const t = kept(mountTable());
+    t.root.button('Token…').click();
+    t.root.byTitle("Look at Birch's graveyard").click();
+    t.root.button('Token…').click();
+    escape();
+    expect([t.panel('token-picker').hidden, t.panel('pile-viewer').hidden]).toEqual([true, false]);
+  });
+
   it('gives up "Attach to…", then closes the pile', () => {
     const t = attachTable();
     t.root.byTitle("Look at Birch's graveyard").click();

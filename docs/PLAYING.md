@@ -304,8 +304,9 @@ If something goes wrong:
 - If the player whose turn it is has disconnected, anyone can press **Pass turn** for them. The log says it
   was done for a disconnected player.
 - A room with no player connected disappears from the list at once. If everyone pressed **Leave**, it is
-  closed there and then. If the connections just dropped, it waits five minutes so that reloading the page,
-  or a computer that went to sleep for a moment, still gets you back.
+  closed there and then. If the connections just dropped, a game that has started waits five minutes so
+  that reloading the page, or a computer that went to sleep for a moment, still gets you back. A room
+  that has not started yet waits only two minutes, and each seat in it is freed after 60 seconds as above.
 - A rules game that has been decided leaves the list at once. Closing your rewards (**Continue**) shows
   the table again, with a bar at the top that takes you home: press **Back to the main menu**, or it
   goes by itself after a minute. If the result is wrong, press **Stay at the table** and put it right
