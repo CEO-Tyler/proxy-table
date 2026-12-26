@@ -46,6 +46,28 @@ describe('dash (CR 702.109)', () => {
     expect(t.sc.find('Test Raider').zone).toBe('battlefield');
   });
 
+  it('a copy of the spell cast for its dash cost: the token it becomes has haste and leaves at the next end step too (CR 707.10, 702.109a)', () => {
+    const mirror = () => written('Test Mirrorer', 'Enchantment', '{2}{G}', 'Whenever you cast a creature spell, copy that spell.');
+    // Not legendary, so that the card and the token both stay (CR 704.5j).
+    const runner = () => written('Test Runner', 'Creature — Goblin', '{3}{R}', 'Dash {2}{R}', { pt: '3/2' });
+    const raiders = (t: PlayTable) => Object.values(t.sc.state.objects).filter((o) => o.zone === 'battlefield' && t.names([o.id])[0] === 'Test Runner');
+    const hasty = (t: PlayTable): [string, boolean][] => raiders(t).map((o): [string, boolean] => [o.kind, chars(t.sc.state, t.sc.lib, o.id).keywords.includes('haste')]).sort();
+    expect(runner().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const t = playTable({ pools: ['RRR', ''], hands: [[runner()], []], battlefield: [[mirror()], []], libraries: [deck(), deck()] });
+    t.cast(0, 'Test Runner', way(/dash/));
+    expect(hasty(t)).toStrictEqual([['card', true], ['token', true]]);
+    advance(t, cleanup(t.sc.state.turn.number));
+    expect(raiders(t)).toStrictEqual([]);
+    expect(t.sc.find('Test Runner').zone).toBe('hand');
+    expect(Object.values(t.sc.state.objects).some((o) => o.kind === 'token')).toBe(false);
+    // Cast for its mana cost, the copy is like the spell: no haste, and both stay.
+    const plain = playTable({ hands: [[runner()], []], battlefield: [[mirror()], []], libraries: [deck(), deck()] });
+    plain.cast(0, 'Test Runner', way(/mana cost/));
+    expect(hasty(plain)).toStrictEqual([['card', false], ['token', false]]);
+    advance(plain, cleanup(plain.sc.state.turn.number));
+    expect(raiders(plain).map((o) => o.kind).sort()).toStrictEqual(['card', 'token']);
+  });
+
   it('if it has left the battlefield before the end step, it stays where it went', () => {
     const kill = written('Test Doom', 'Instant', '{1}{B}', 'Destroy target creature.');
     const t = playTable({ hands: [[raider(), kill], []], libraries: [deck(), deck()] });

@@ -153,11 +153,16 @@ function carryWithRiot(state: GameState, lib: CardLibrary, spell: ObjId, permane
 function leaveStackResolved(state: GameState, lib: CardLibrary, obj: GameObject): void {
   const id = obj.id;
   const there = new Set(state.zones.battlefield);
+  // CR 707.10: a copy of a spell has the choices made for it, the dash cost paid among them (copySpellOnStack keeps the way).
+  const dashedCopy = obj.kind === 'spellCopy' && obj.stack?.way?.tag === DASH_TAG;
   if (copyBecomesToken(state, lib, obj)) {
     // CR 707.10f, 608.3f: a copy of a permanent spell became a token (copies.ts).
     // CR 400.7a: what an effect gave the copy, the token it became keeps (spellEffects.ts).
     const token = state.zones.battlefield.find((x) => !there.has(x));
     if (token !== undefined) carryWithRiot(state, lib, id, token);
+    // CR 702.109a: the token is the permanent that spell became: haste, and it leaves at the next end step (dash.ts).
+    const made = token !== undefined && dashedCopy ? findObject(state, token) : undefined;
+    if (made) dashedEnters(state, made);
   } else if (obj.kind === 'ability') {
     // CR 608.2n: an ability is removed from the stack and ceases to exist (zones deletes it whatever the zone named).
     zones.moveObject(state, lib, makeMoveRequest(id, 'graveyard', 'resolve'));

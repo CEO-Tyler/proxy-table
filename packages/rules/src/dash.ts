@@ -1,7 +1,9 @@
 // Dash (CR 702.109): the card may be cast for its dash cost rather than its mana cost
 // (castWays.ts offers that way). If that cost was paid, the permanent the spell becomes has haste,
 // and is returned to its owner's hand at the beginning of the next end step if it is still on the
-// battlefield then. Both hang on that one permanent: a copy of it has neither (CR 707.2).
+// battlefield then. Both hang on that one permanent: a copy of the permanent has neither (CR 707.2).
+// A copy of the spell on the stack is another matter: the dash cost counts as paid for it too
+// (CR 707.10), so the token it becomes has both (stack.ts).
 import { keywordAbility } from './ir.js';
 import { newId } from './rng.js';
 import type { GameObject, GameState } from './state.js';
