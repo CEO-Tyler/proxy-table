@@ -34,6 +34,14 @@ describe('"permanent card"', () => {
     expect(explainAbility(one('You may put a permanent card from your hand onto the battlefield.'))).toContain('a permanent card from your hand');
   });
 
+  it('"permanent spell" is a spell that is no instant and no sorcery (CR 110.4b), and is explained so', () => {
+    const a = one('Permanent spells you cast cost {1} less to cast.', false);
+    expect(a).toMatchObject({ kind: 'static', conf: 'understood', mods: [{ rule: { k: 'costChange', spells: NOT_SPELLS } }] });
+    expect(explainAbility(a)).toBe('Noninstant nonsorcery spells you cast cost {1} less to cast.');
+    expect(one('Whenever you cast a permanent spell, draw a card.', false)).toMatchObject({ kind: 'triggered', when: { ev: 'cast', filter: NOT_SPELLS } });
+    expect(JSON.stringify(one('Whenever you cast a spell, draw a card.', false))).not.toContain('"not"');
+  });
+
   it('"permanent" alone is still a thing on the battlefield', () => {
     expect(one('Destroy target nonland permanent.')).toMatchObject({ effect: { steps: [{ what: { req: { filter: { not: { types: ['land'] }, zone: 'battlefield' } } } }] } });
   });
