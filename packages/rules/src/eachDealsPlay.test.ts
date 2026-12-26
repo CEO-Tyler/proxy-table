@@ -99,6 +99,29 @@ describe('several sources that deal damage at once (CR 120.1, 120.10)', () => {
     expect(['Test Two', 'Test Five', 'Test Three'].map((n) => t.sc.find(n).damage)).toStrictEqual([2, 5, 3]);
   });
 
+  it('"each creature deals 1 damage to itself. Tap them": every one that was dealt damage is "them", not the first alone (CR 608.2c)', () => {
+    const jolt = written('Test Jolt', 'Sorcery', '{R}', 'Each creature deals 1 damage to itself. Tap them.');
+    expect(jolt.extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const t = playTable({ hands: [[jolt], []], battlefield: [[beast('Test Two', '2/9'), beast('Test Five', '5/9')], [beast('Test Three', '3/9')]], libraries: [deck(), deck()] });
+    t.cast(0, 'Test Jolt');
+    expect(['Test Two', 'Test Five', 'Test Three'].map((n) => [t.sc.find(n).damage, t.sc.find(n).status.tapped])).toStrictEqual([[1, true], [1, true], [1, true]]);
+  });
+
+  it('"to itself" is the one dealing the damage also when a trigger spoke of another creature; "to that creature" is still the one that entered (CR 608.2h)', () => {
+    const thorn = (to: string) => written('Test Thorn', 'Enchantment', '{R}', 'Whenever a creature you control enters, each creature you control deals 1 damage to ' + to + '.');
+    const prick = written('Test Prick', 'Enchantment', '{R}', 'Whenever a creature you control enters, target creature deals 2 damage to itself.');
+    for (const card of [thorn('itself'), thorn('that creature'), prick]) expect(card.extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    expect(explainAbility(thorn('itself').extra[0]!)).toBe('Whenever a creature you control enters, each creature you control deals 1 damage to itself.');
+    const after = (card: CardSpec): number[] => {
+      const t = playTable({ hands: [[beast('Test New', '3/9')], []], battlefield: [[card, beast('Test Two', '2/9'), beast('Test Five', '5/9')], [beast('Test Wall', '0/20')]], libraries: [deck(), deck()] });
+      t.cast(0, 'Test New', aimAt(['Test Wall']));
+      return ['Test Two', 'Test Five', 'Test New', 'Test Wall'].map((n) => t.sc.find(n).damage);
+    };
+    expect(after(thorn('itself'))).toStrictEqual([1, 1, 1, 0]);
+    expect(after(thorn('that creature'))).toStrictEqual([0, 0, 3, 0]);
+    expect(after(prick)).toStrictEqual([0, 0, 0, 2]);
+  });
+
   it('"its power" is each source\'s own also when something else was spoken of before: the creature that entered (CR 608.2h)', () => {
     const horn = written('Test Horn', 'Enchantment', '{R}', 'Whenever a creature you control enters, each creature you control deals damage equal to its power to target creature.');
     expect(horn.extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);

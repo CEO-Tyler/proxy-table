@@ -115,6 +115,8 @@ export const damageRecipient: P<Ref> = alt<P<Ref>[]>(
   map(lit('that player'), () => ({ t: 'bound' as const, name: 'player' })),
   map(lit('~'), () => ({ t: 'self' as const })),
   eachRef,
+  // "deals 1 damage to itself": the one that deals it, also when a trigger or an earlier instruction spoke of something else (CR 608.2h).
+  map(word('itself'), () => ({ t: 'it' as const, itself: true as const })),
   itRef,
 );
 

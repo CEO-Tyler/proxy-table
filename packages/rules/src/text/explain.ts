@@ -147,7 +147,7 @@ function aFilter(f: ObjectFilter): string {
 function refText(r: Ref): string {
   switch (r.t) {
     case 'self': return '~';
-    case 'it': return r.noun ? 'that ' + r.noun : 'it';
+    case 'it': return r.noun ? 'that ' + r.noun : r.itself ? 'itself' : 'it';
     case 'target': return r.req.text;
     case 'each': return 'each ' + filterText(r.filter);
     case 'enchanted': return 'enchanted ' + (r.noun ?? 'creature');
