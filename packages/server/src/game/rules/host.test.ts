@@ -343,6 +343,27 @@ describe('a finished rules game in its room', () => {
     expect(back.of('gameResult' as never)).toEqual([expect.objectContaining({ won: true, supersedes: first })]);
   });
 
+  it('still owes a player the result that could not be sent on a closing connection', () => {
+    const { reg, room, ann, bob, end } = started();
+    // Bob's connection is on its way out: nothing can be sent on it, and the room has not heard yet.
+    const closing = Object.assign(peer(), { send: () => false });
+    room.attach(1, closing);
+    end();
+    drop(room, closing);
+    reg.release(room);
+    drop(room, ann);
+    reg.release(room);
+    // Nobody is connected, and the room is kept for Bob all the same.
+    expect(reg.get('OVER')).toBe(room);
+    const back = sit(room, 'Bob', bob.seatKey);
+    reg.activate(room);
+    room.sendResult(1, back);
+    expect(back.of('gameResult' as never)).toEqual([expect.objectContaining({ won: false })]);
+    drop(room, back);
+    reg.release(room);
+    expect(reg.size).toBe(0);
+  });
+
   it('tells each player the whole table and how long the game took', () => {
     const { clock, ann, bob, end } = started();
     clock.advance(95_000);
