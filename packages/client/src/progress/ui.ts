@@ -252,7 +252,7 @@ export function challengeBoard(): HTMLElement {
         return card;
       }),
     );
-    root.replaceChildren(head, make('p', 'pg-dim', p.deck ? `Dealt for your deck: ${p.deck.name}` : 'Pick a deck to get challenges about its cards.'), list);
+    root.replaceChildren(head, make('p', 'pg-dim', p.deck ? `Dealt for your deck: ${p.deck.name}` : 'Finish a game to get challenges about the cards in your deck.'), list);
   };
   draw();
   const off = onProfile(() => (root.isConnected ? draw() : off()));

@@ -71,9 +71,22 @@ const ALL_CURSORS = 'watch.allCursors';
 const AUTO_FOLLOW = 'watch.autoFollow';
 type Entry = { how: 'create'; mode: RoomSummary['mode']; roomName: string; versus?: boolean } | { how: 'join'; room: string; roomName: string } | { how: 'watch'; room: string; roomName: string; side?: number | null | undefined };
 
-export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEditor, onStore, progression, desktop = isDesktopApp(), hosts, homeExtra }: LobbyServices): Lobby {
+export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEditor, onStore, progression: rewards, desktop = isDesktopApp(), hosts, homeExtra }: LobbyServices): Lobby {
   /** The cards in use; a re-scan replaces them. Only from the home screen, so never under a room. */
   let index = loaded;
+  /**
+   * The challenge board is dealt from the deck a finished game was played with, told just before the
+   * game is paid. Not from every deck tried on in the waiting room: that dealt away part-done challenges.
+   */
+  const progression: LobbyServices['progression'] = rewards && {
+    ...rewards,
+    paid(result, done, cards) {
+      // This player's own reading of the deck, with its name, is better than the server's.
+      const played = deck ? profileOf(deck.summary.name, deck.summary.cards, index) : result.deck;
+      if (played) rewards.deck(played);
+      rewards.paid(result, done, cards);
+    },
+  };
   const seats = createSeatStore();
   const preferences = browserStrings('localStorage');
   const prefer = (key: string, value: string): void => {
@@ -348,7 +361,6 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
       onStart: () => client?.send({ t: 'start' }),
       onDeck: (selection) => {
         deck = selection;
-        noteDeck();
         if (client && client.room !== '') remember(client.room);
         client?.setDeck(deckChoice(selection.summary, selection.commanders));
       },
@@ -501,15 +513,9 @@ export function enterLobby({ root, index: loaded, rescan, overrides, onDeckEdito
     );
     client.onChange(render);
     client.onCursors(() => atTable && showGhosts(ghosts(), root));
-    noteDeck();
     client.onError((text) => (atTable ? tableNotice(text, root) : waiting?.showError(text)));
     showWaitingRoom(enteringText);
     render();
-  }
-
-  /** The challenge board is dealt from whatever deck is equipped. */
-  function noteDeck(): void {
-    if (progression && deck) progression.deck(profileOf(deck.summary.name, deck.summary.cards, index));
   }
 
   /** Forgets the connection and the room to return to. In a game the seat key stays; a lobby seat is given up. */

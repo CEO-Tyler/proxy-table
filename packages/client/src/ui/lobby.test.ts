@@ -469,6 +469,36 @@ describe('leaving while the last deck is still being read', () => {
   });
 });
 
+describe('the deck the challenges are dealt from', () => {
+  it('is the one a finished game was played with, not every deck tried on in the waiting room', async () => {
+    const told: string[] = [];
+    const decks = { ...index, listDecks: async () => [{ file: 'A.cod', name: 'A' }, { file: 'B.cod', name: 'B' }], loadDeck: async (file: string) => ({ ...SOLDIERS, name: file.slice(0, 1) }) } as unknown as CardIndex;
+    const progression = { storeLocked: () => false, card: () => asElement(new FakeElement('section')), deck: (d: { name: string }) => void told.push(`deck ${d.name}`), paid: () => void told.push('paid'), onChange: () => {} };
+    FakeWebSocket.all = [];
+    root = new FakeElement('div');
+    enterLobby({ root: asElement(root), index: decks, overrides: new Overrides(null), progression });
+    const ws = await seated();
+    for (const file of ['A.cod', 'B.cod', 'A.cod', 'B.cod']) {
+      root.find(file, (el) => el.tagName === 'button' && el.dataset.file === file).click();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(told).toEqual([]);
+    ws.receive({ t: 'gameResult', gameId: 'g1', deck: null } as unknown as ServerMsg);
+    expect(told).toEqual(['deck B', 'paid']);
+  });
+
+  it("is the server's reading of it when the deck file could not be read again after a reload", async () => {
+    const told: string[] = [];
+    const progression = { storeLocked: () => false, card: () => asElement(new FakeElement('section')), deck: (d: { name: string }) => void told.push(`deck ${d.name}`), paid: () => void told.push('paid'), onChange: () => {} };
+    FakeWebSocket.all = [];
+    root = new FakeElement('div');
+    enterLobby({ root: asElement(root), index, overrides: new Overrides(null), progression });
+    const ws = await seated();
+    ws.receive({ t: 'gameResult', gameId: 'g1', deck: { name: 'Invented', cards: [], colors: [], types: {} } } as unknown as ServerMsg);
+    expect(told).toEqual(['deck Invented', 'paid']);
+  });
+});
+
 describe('in a room', () => {
   it('explains it when the old seat is gone and the player was seated anew', async () => {
     await seated();
