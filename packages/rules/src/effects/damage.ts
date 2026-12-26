@@ -78,12 +78,13 @@ export function damage(run: Run, step: StepOf<'damage'>, answers: Answer[] | nul
   let n = whole(quantity(run, step.n));
   // "Each Dragon you control deals 1 damage to ...": every one of them deals it, at the same time (CR 120.1, 608.2c).
   const group = step.from?.t === 'each' ? objectsOf(run, step.from).map((id) => chars(state, lib, id)) : null;
-  // None of them is there: nothing deals damage.
-  if (group !== null && group.length === 0 && run.blind == null) return 'next';
+  // None of them is there: nothing deals damage, and nothing was dealt "this way" (what an instruction before dealt is forgotten).
+  if (group !== null && group.length === 0 && run.blind == null) { began(run, 'damage'); return 'next'; }
   const src = group ? group[0] ?? null : step.from ? derivedOf(run, step.from) : sourceDerived(run);
   // "~ deals damage equal to its power" with nothing spoken of before: "its" is the source dealing it.
   // With several sources each deals what its own power comes to (CR 608.2h): the amount is worked out for each.
-  const own = n === null && typeof step.n === 'object' && 'stat' in step.n && step.n.of.t === 'it' ? step.n.stat : null;
+  // Among several sources "its" is each of them, whatever else was spoken of before (the creature that entered, say).
+  const own = (group !== null || n === null) && typeof step.n === 'object' && 'stat' in step.n && step.n.of.t === 'it' ? step.n.stat : null;
   const ownOf = (d: Derived): number => Math.max(0, (own === 'manaValue' ? d.manaValue : own === 'power' ? d.power : d.toughness) ?? 0);
   if (own !== null && src) n = ownOf(src);
   // "Divided as you choose among ...": the shares announced with the targets (CR 601.2d, division.ts).

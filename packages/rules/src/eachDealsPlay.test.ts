@@ -90,6 +90,31 @@ describe('several sources that deal damage at once (CR 120.1, 120.10)', () => {
     expect(t.sc.find('Test Wall').damage).toBe(7);
   });
 
+  it('"its power" is each source\'s own also when something else was spoken of before: the creature that entered (CR 608.2h)', () => {
+    const horn = written('Test Horn', 'Enchantment', '{R}', 'Whenever a creature you control enters, each creature you control deals damage equal to its power to target creature.');
+    expect(horn.extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const t = playTable({ hands: [[beast('Test Three', '3/3')], []], battlefield: [[horn, beast('Test Two', '2/2'), beast('Test Five', '5/5')], [beast('Test Wall', '0/20')]], libraries: [deck(), deck()] });
+    const dealt = damageOf(t.cast(0, 'Test Three', aimAt(['Test Wall']))).map((e) => [t.names([e.src])[0], e.n]).sort();
+    expect(dealt).toStrictEqual([['Test Five', 5], ['Test Three', 3], ['Test Two', 2]]);
+    expect(t.sc.find('Test Wall').damage).toBe(10);
+  });
+
+  it('with no source there, no excess damage "was dealt this way": what the mode before dealt is not counted', () => {
+    const burn = () => written('Test Burn', 'Sorcery', '{R}', 'Choose one or both —\n• Test Burn deals 3 damage to target creature.\n• Each Dragon you control deals 1 damage to target creature. If excess damage was dealt this way, you gain 5 life.');
+    expect(burn().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const bothModes: Chooser = (p) => (p.body.k === 'modes' ? { k: 'modes', modes: [0, 1] } : undefined);
+    // No Dragon: the first mode deals 2 more than lethal to the Pup, the second deals nothing.
+    const t = playTable({ hands: [[burn()], []], battlefield: [[beast('Test One', '1/1')], [beast('Test Pup', '1/1'), beast('Test Wall', '0/20')]], libraries: [deck(), deck()] });
+    const dealt = damageOf(t.cast(0, 'Test Burn', (p, tt) => bothModes(p, tt) ?? aimAt(['Test Pup'], ['Test Wall'])(p, tt)));
+    expect(dealt.map((e) => e.n)).toStrictEqual([3]);
+    expect(t.sc.find('Test Pup').zone).toBe('graveyard');
+    expect(t.life(0)).toBe(40);
+    // With two Dragons the second mode deals 2 to a 1/1: 1 excess.
+    const dragons = playTable({ hands: [[burn()], []], battlefield: [[whelp('Test Whelp A'), whelp('Test Whelp B')], [beast('Test Pup', '1/1'), beast('Test Cub', '1/1')]], libraries: [deck(), deck()] });
+    dragons.cast(0, 'Test Burn', (p, tt) => bothModes(p, tt) ?? aimAt(['Test Pup'], ['Test Cub'])(p, tt));
+    expect(dragons.life(0)).toBe(45);
+  });
+
   it('damage that was prevented is no part of the excess: 1 of 2 prevented on a 1/1 is exactly lethal', () => {
     expect(breath().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
     const t = playTable({ hands: [[breath(), guard()], []], battlefield: [[beast('Test One', '1/1'), beast('Test Other', '1/1')], [beast('Test Pup', '1/1')]], libraries: [deck(), deck()] });
