@@ -100,7 +100,7 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `mulligan.ts` | Declarations in turn order, simultaneous mulligans, free first mulligan in multiplayer, London bottom | 103.5, 103.5c |
 | `fix.ts` | Manual corrections, applied through `zones.ts` so triggers still see them | 734 spirit |
 | `view.ts` | Per-seat projection: the engine's only exit for information | — |
-| `log.ts` | Events to public log lines, using the same naming rules as `game/cards.ts` `label()` | — |
+| `log.ts` | Events to public log lines, using the same naming rules as `game/cards.ts` `label()`. A permanent, spell or ability is said with whose it is ("Ann's X", "an ability of Ann's X") when another seat has something of that name where everyone can see it and the sentence does not already name who acts; cards in hands and libraries never change the wording | — |
 | `ir.ts` | Ability IR types (§3.1) | 113 |
 | (Stage 2, not written) `text/normalize.ts`, `text/split.ts`, `text/lexer.ts`, `text/grammar/*.ts`, `text/templates/*.ts`, `text/compile.ts`, `text/explain.ts`, `text/coverage.ts` | The text compiler (§3) | 113, 207.2, 702 |
 | `overrides.ts` (Stage 2, not written) | Card override file format (versioned JSON), merging, validation | — |
