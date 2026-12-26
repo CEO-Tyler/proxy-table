@@ -409,7 +409,8 @@ function think(t: Table, p: Prompt, o: BotOptions): Answer | 'back' | null {
       const n = Math.max(b.min, Math.min(b.max, scores.filter((s) => s.score > 0.3).length));
       return { k: 'modes', modes: scores.slice(0, n).map((s) => s.i).sort((x, y) => x - y) };
     }
-    case 'x': return { k: 'x', x: b.max ?? 1 };
+    // All he can pay (the engine says how much that is). An X of nothing is not worth the card: think again.
+    case 'x': return b.max !== null && b.max > 0 ? { k: 'x', x: b.max } : 'back';
     case 'pay': return b.plan === null ? 'back' : { k: 'pay', plan: b.plan };
     case 'attackers': {
       const a = chooseAttacks(t, b, nerve);
@@ -448,7 +449,11 @@ function think(t: Table, p: Prompt, o: BotOptions): Answer | 'back' | null {
     }
     case 'legend': return { k: 'legend', keep: top(b.objs, 1, (id) => { const x = find(t, id); return x ? worthOf(x) - (x.tapped ? 0.2 : 0) : 0; })[0] ?? b.objs[0] ?? '' };
     case 'commanderToCommand': return { k: 'commanderToCommand', move: b.to !== 'hand' };
-    case 'confirmReading': return { k: 'confirmReading', apply: true };
+    // A reading the engine itself doubts is not applied on his say-so: he declines, the card is then
+    // asked by hand as a whole, and he says at the table what was not carried out (notDoneRemark).
+    case 'confirmReading': return { k: 'confirmReading', apply: false };
+    // He never types a fix: "done" without doing it, and whoever seats him says so by name (server bot.ts).
+    case 'resolveByHand': return { k: 'resolveByHand', done: true };
     default: return null;
   }
 }

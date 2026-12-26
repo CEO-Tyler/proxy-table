@@ -16,6 +16,7 @@
 //  - Who "you" is for a static ability is its permanent's base controller, corrected for
 //    stored control effects that name the permanent (CR 613.1b).
 import type { AbilityIR, Comparison, ConditionIR, ObjectFilter, Quantity, StaticIR } from './ir.js';
+import { worksIn } from './ir.js';
 import type { CardLibrary } from './library.js';
 import { faceOf, findDef, manaValueOf, printedValues } from './library.js';
 import { chosenOf, wordHolds } from './chosen.js';
@@ -242,7 +243,8 @@ function abilityEffects(
   you: Seat, everyone: () => Printed[], timestamp: number,
 ): ContinuousEffect[] {
   const out: ContinuousEffect[] = [];
-  if (a.zone !== undefined && a.zone !== 'battlefield') return out;
+  // CR 113.6: where the ability says it works. An emblem's work from the command zone as a permanent's do from the battlefield (CR 114.4).
+  if (!worksIn(a, obj.zone === 'command' && obj.kind === 'card' ? 'command' : 'battlefield')) return out;
   if (!a.mods.some((m) => !('rule' in m))) return out;
   if (a.cond && conditionPrinted(state, a.cond, everyone(), you, obj.id) !== true) return out;
   let first = LAYERS.length;
@@ -337,6 +339,11 @@ function sourcesOf(state: GameState, lib: CardLibrary): ObjId[] {
     const o = state.objects[id];
     return o !== undefined && !o.status.faceDown && makesEffects(abilitiesOf(state, lib, o));
   });
+  // And the cards in the command zone with a static ability that says it works from there (CR 113.6, 903).
+  for (const id of state.zones.command) {
+    const o = state.objects[id];
+    if (o !== undefined && o.kind === 'card' && abilitiesOf(state, lib, o).some((a) => a.kind === 'static' && worksIn(a, 'command') && a.mods.some((m) => !('rule' in m)))) ids.push(id);
+  }
   SOURCES.set(state, { ts: state.nextTimestamp, seq: state.eventSeq, n, ids });
   return ids;
 }
@@ -358,7 +365,7 @@ function makesEffects(abilities: readonly AbilityIR[]): boolean {
   let known = MAKES.get(abilities);
   if (known === undefined) {
     known = abilities.some((a) => (a.kind === 'keyword' && a.kw === 'devoid')
-      || (a.kind === 'static' && (a.zone === undefined || a.zone === 'battlefield') && a.mods.some((m) => !('rule' in m))));
+      || (a.kind === 'static' && worksIn(a, 'battlefield') && a.mods.some((m) => !('rule' in m))));
     MAKES.set(abilities, known);
   }
   return known;

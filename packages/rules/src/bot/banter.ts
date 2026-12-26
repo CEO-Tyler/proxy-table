@@ -76,12 +76,12 @@ export const LINES = {
     'Well played, {you}. I shall be reviewing that at some length.',
   ],
   draw: ['A draw. How diplomatic of us.'],
-  byHand: ['A word about my {card}: part of it must be carried out by hand, so I shall do without that part. It seems only fair.'],
+  notDone: ['I have not carried out this part of {card}: "{text}" I never type a fix. If it matters, one of you may do it for me.'],
 } as const;
 type Occasion = keyof typeof LINES;
 
 /** Occasions that are always worth a line. The rest wait their turn. */
-const ALWAYS: readonly Occasion[] = ['hello', 'helloAll', 'won', 'lost', 'draw', 'byHand'];
+const ALWAYS: readonly Occasion[] = ['hello', 'helloAll', 'won', 'lost', 'draw'];
 /** Turns of quiet after an optional line. */
 const QUIET_TURNS = 3;
 
@@ -159,8 +159,18 @@ export function remark(before: SeatView | null, now: SeatView, talk: TalkMemory,
   return null;
 }
 
-/** Its own card asks for something only the players can do by hand. Said once for each card, three times a game at most. */
-export function byHandRemark(card: string, talk: TalkMemory, o: TalkOptions): string | null {
-  if (talk.said.filter((s) => s.startsWith('hand ')).length >= 3) return null;
-  return once(talk, 'hand ' + card, () => say(talk, 0, 'byHand', o, { card }));
+/** The most of a card's words a line quotes: the whole line must fit a chat message. */
+const MAX_QUOTED = 300;
+
+/**
+ * It was asked to carry something out by hand and answered "done" without doing it (it never types
+ * a fix). Said every time, with the card's name and the words that were not carried out, so that
+ * nothing is passed over in silence and the people at the table can do it with a fix. card: the
+ * name of the spell or of the ability's source, null when it has none to give.
+ */
+export function notDoneRemark(card: string | null, text: string): string {
+  const words = text.replace(/\s+/g, ' ').trim();
+  const quoted = words.length > MAX_QUOTED ? words.slice(0, MAX_QUOTED - 1) + '\u2026' : words;
+  // As functions, so that a "$&" in a name or a text is only that.
+  return LINES.notDone[0].replaceAll('{card}', () => card ?? 'an effect').replaceAll('{text}', () => quoted);
 }

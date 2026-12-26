@@ -100,7 +100,7 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `mulligan.ts` | Declarations in turn order, simultaneous mulligans, free first mulligan in multiplayer, London bottom | 103.5, 103.5c |
 | `fix.ts` | Manual corrections, applied through `zones.ts` so triggers still see them | 734 spirit |
 | `view.ts` | Per-seat projection: the engine's only exit for information | — |
-| `log.ts` | Events to public log lines, using the same naming rules as `game/cards.ts` `label()` | — |
+| `log.ts` | Events to public log lines, using the same naming rules as `game/cards.ts` `label()`. A permanent, spell or ability is said with whose it is ("Ann's X", "an ability of Ann's X") when another seat has something of that name where everyone can see it and the sentence does not already name who acts; cards in hands and libraries never change the wording | — |
 | `ir.ts` | Ability IR types (§3.1) | 113 |
 | (Stage 2, not written) `text/normalize.ts`, `text/split.ts`, `text/lexer.ts`, `text/grammar/*.ts`, `text/templates/*.ts`, `text/compile.ts`, `text/explain.ts`, `text/coverage.ts` | The text compiler (§3) | 113, 207.2, 702 |
 | `overrides.ts` (Stage 2, not written) | Card override file format (versioned JSON), merging, validation | — |
@@ -421,6 +421,8 @@ Specific procedures:
 
 **Mana abilities as data.** Basic land types give intrinsic abilities (305.6), with no text reading needed. Other mana abilities come from the IR (Stage 2) or from `CardDef.extraAbilities` in tests.
 
+**A mana ability with X in its cost** ("{T}, Remove X storage counters from ~: Add X mana in any combination of colors", 107.3, 605.3): the `manaAbility` action queues the `xMana` task of `mana.ts`, which asks for X (0 to the counters there are) and then for the mana, pays and adds it at once. It is offered with priority only, never tapped by a payment plan, and refused while a payment is open (cancel, activate it, pay from the pool).
+
 **`payment.ts` (new): a concrete planner.**
 - It is a small backtracking search over the pool plus the untapped, legally activatable mana abilities, and it returns `PaymentPlan { taps: {source, ability, choice}[]; fromPool: number[]; life: number; x?: number }`.
 - Preference order: pool mana first; sources with a single colour before flexible ones; lands before creatures; avoid sacrifice sources (Treasure) and Phyrexian life unless they are the only way.
@@ -617,6 +619,7 @@ These sit beside `packages/client/src/ui/overrides.ts` (mana overrides) and use 
 | Commander damage | 903.10a, 704.6c | Combat damage only, tracked per commander card (partners separately) in `commanderDamage[CardKey]`; SBA loss at 21 |
 | Colour identity | 903.4, 903.4c-d | `colorIdentityOf()` from `shared/colorIdentity.ts`, plus back faces (903.4d); combined for partners (702.124c); established at game start (903.4a) |
 | Deck legality | 903.5a-e | `commander.ts checkDeck()` returns **warnings only**, shown in the lobby: 100 cards; singleton except basics and "any number of cards named ~"; identity subset; basic land types (903.5d); commander is a legendary creature/Vehicle/Spacecraft or says "can be your commander"; partner pairing |
+| Abilities from the command zone | 113.6, 903 | A static or triggered ability with `zone: 'command'` works while its card is in the command zone, and only there unless `alsoIn: ['battlefield']` says both (`ir.worksIn`): cost changes and the other rules about players and objects (`rules.ruleBoard`), changes to characteristics (`statics.ts`), triggers (`triggers.ts`). The text reader does not set these yet |
 | Elimination | 800.4a-k, 104.3a | Concede at any time. Objects the player owns leave the game; their non-card stack objects cease to exist; objects they still control are exiled; control effects end; priority passes on (800.4a). Their turn continues without an active player (800.4j); their future turns are skipped (800.4k); "until your next turn" durations end when that turn would have begun (800.4m) |
 | Game end | 104.2a, 104.4a | Last player standing wins; a draw if all lose at once |
 | Players | 903.2, 806.2b | 2-4, `LIMITS.maxPlayers`; attack-multiple-players option (802) |
@@ -1065,8 +1068,12 @@ engine and applied with fix, as before.
 - 701.15: goad forces the attack and, while there is another player to attack for nothing, keeps the
   creature off those who goaded it (`combat.ts openTargets`).
 - 701.20e, 701.22: after scry, surveil and `dig` the cards not moved keep their order.
-- 601.2c: "another target" and the same object chosen for two requirements are not checked across
-  requirements. 603.12 after a payment ("when you do" following "you may pay") is carried out as
+- 601.2c, 115.3: "another target" is checked across requirements where the requirement is marked
+  `apart` (`TargetReq.apart`, `targetChoice.ts`): its targets are none of those chosen for the
+  requirements before it, the default answer respects that, and a spell or ability with no such
+  set of targets cannot be cast (a trigger is removed, 603.3d). Without the mark the same object
+  may be chosen for two different "target"s, as the rules allow. The text reader does not set the
+  mark yet. 603.12 after a payment ("when you do" following "you may pay") is carried out as
   "if you do": its targets are chosen with the ability's.
 - 707.2: a token copy takes the printed values of the object (not other copy effects on it).
 - 701.23: a card revealed by a search stays known to everyone while it is in the hand.

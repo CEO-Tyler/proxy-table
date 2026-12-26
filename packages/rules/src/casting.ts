@@ -23,7 +23,7 @@ import type { AbilityIR, AbilityOf, Comparison, Confidence, KeywordId, ObjectFil
 import { minConfidence } from './ir.js';
 import type { CardLibrary } from './library.js';
 import { faceOf, getDef, isModalDfc, manaValueOf } from './library.js';
-import { manaSources } from './mana.js';
+import { manaSources, xManaSources } from './mana.js';
 import { activateForbidden, castForbidden, landDropsFromEffects, playLandForbidden, targetForbidden } from './playerRules.js';
 import { givePriority } from './priority.js';
 import { activationLimitProblem, castOnlyProblem, mayActivate } from './restrictions.js';
@@ -31,12 +31,13 @@ import { extraLandDrops, untargetable } from './rules.js';
 import type { CardType, CastStage, Derived, GameObject, GameState, ObjId, Seat, Target, Task } from './state.js';
 import {
   cardOf, castTaskOf, findObject, getObject, isCommander, isPlaying, isSummoningSick, livingSeats, makeMoveRequest, makeStackData, objectsIn,
-  permanentsOf, sameTarget, task,
+  permanentsOf, playerOf, sameTarget, task,
 } from './state.js';
 import { effectText } from './text/explain.js';
 import { collect, condition } from './triggers.js';
 import { chosenModes, noModeLeft, noteModes } from './turnFacts.js';
 import * as zones from './zones.js';
+import { firstTargets } from './targetChoice.js';
 import { kickerTask, runKicker, settleKicked, withKicker } from './kicker.js';
 import type { WayOption } from './castWays.js';
 import { finishSpecial, suspendProblem } from './suspend.js';
@@ -475,10 +476,12 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
       }
       if (stage === 2) {
         if (hasX(state, lib, obj)) {
-          // CR 107.3a. What the player can afford is the payment's business: no upper bound here.
-          // CR 606.6: "-X" can take no more loyalty counters than the planeswalker has.
+          // CR 107.3a, 601.2h: X is bounded by what the player could pay as things stand, so that
+          // any X that may be announced can be paid (mana made by hand first counts: it is in the pool).
+          // CR 606.6: "-X" can take no more loyalty counters than the planeswalker has; "+X" is asked up to MAX_PLUS_X.
           const source = st.source === null ? undefined : findObject(state, st.source);
-          const max = st.ability?.kind === 'activated' && st.ability.loyaltyX === '-' ? source?.counters.loyalty ?? 0 : null;
+          const max = st.ability?.kind === 'activated' && st.ability.loyaltyX === '-' ? source?.counters.loyalty ?? 0
+            : st.ability?.kind === 'activated' && st.ability.loyaltyX === '+' ? MAX_PLUS_X : maxX(state, lib, seat, obj, steps);
           const prompt = makePrompt(state, { seat, for: obj.id, title: 'choosing a value for X', body: { k: 'x', max }, default: { k: 'x', x: 0 } });
           ask(state, prompt, { ...t, stage: 3 });
           return;
@@ -497,7 +500,8 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
       const reqs = announcedReqs(state, lib, obj);
       if (reqs.length === 0) return next('divide');
       const legal = reqs.map((req) => targetCandidates(state, lib, obj, req));
-      if (reqs.some((req, i) => (legal[i] as Target[]).length < req.min)) {
+      const first = firstTargets(reqs, legal);
+      if (first === null) {
         // CR 601.2c, 601.2e: a target it requires cannot be chosen, so it cannot be cast: back to before (CR 734.1).
         endCast(state, 'cancelled');
         return;
@@ -505,7 +509,7 @@ export const continueCast: CastingModule['continueCast'] = (state, lib, t) => {
       const prompt = makePrompt(state, {
         seat, for: obj.id, title: 'choosing targets',
         body: { k: 'targets', reqs, legal },
-        default: { k: 'targets', chosen: reqs.map((req, i) => (legal[i] as Target[]).slice(0, req.min)) },
+        default: { k: 'targets', chosen: first },
       });
       ask(state, prompt, { ...t, stage: 1 });
       return;
@@ -626,6 +630,41 @@ function withModeCosts(state: GameState, lib: CardLibrary, obj: GameObject, step
     parts.push(...clone(extra.parts));
   }
   return any ? { ...cost, mana, parts } : cost;
+}
+
+/** The most a loyalty ability with "+X" is asked for: its cost puts counters on, so nothing in the game bounds it. */
+const MAX_PLUS_X = 99;
+
+/**
+ * The most X can be for the spell or ability being cast (CR 107.3a): the largest X whose total
+ * cost (CR 601.2f, as far as it is known before targets are chosen) the player could pay as
+ * things stand; 0 when not even that can be paid (the payment then has no proposal, and the way
+ * on is to cancel). The cost only grows with X, so the largest is found by halving.
+ */
+function maxX(state: GameState, lib: CardLibrary, seat: Seat, obj: GameObject, steps: readonly StepIR[]): number {
+  const st = obj.stack;
+  if (!st) return 0;
+  const was = st.x;
+  const payable = (x: number): boolean => {
+    st.x = x;
+    const cost = withKicker(state, lib, obj, withModeCosts(state, lib, obj, steps, costs.totalCost(state, lib, obj.id)));
+    return costs.couldPayFor(state, lib, seat, cost, obj.id, x);
+  };
+  try {
+    // No X is above the mana there could be, plus what cost reductions might take off.
+    const made = manaSources(state, lib, seat).reduce((n, s) => n + Math.max(0, ...s.produces.map((p) => p.length)), 0);
+    let hi = Math.min(MAX_PLUS_X, playerOf(state, seat).pool.length + made + 20);
+    if (!payable(0)) return 0;
+    if (payable(hi)) return hi;
+    let lo = 0;
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (payable(mid)) lo = mid; else hi = mid;
+    }
+    return lo;
+  } finally {
+    st.x = was;
+  }
 }
 
 /** The mana cost being paid has {X} in it (CR 107.3). */
@@ -967,7 +1006,10 @@ function targetsThere(state: GameState, lib: CardLibrary, seat: Seat, as: GameOb
   const modal = steps.find((s) => s.op === 'modal');
   const caster = { ...as, controller: seat };
   const modes = modal && modal.op === 'modal' ? suggestedModes(state, lib, caster, steps, modal) : [];
-  return targetReqs(steps, modes).every((req) => req.min === 0 || targetCandidates(state, lib, caster, req).length >= req.min);
+  const reqs = targetReqs(steps, modes);
+  if (!reqs.some((req) => req.apart)) return reqs.every((req) => req.min === 0 || targetCandidates(state, lib, caster, req).length >= req.min);
+  // CR 601.2c, 115.3: with "another target", there must be different ones to choose.
+  return firstTargets(reqs, reqs.map((req) => (req.min === 0 ? [] : targetCandidates(state, lib, caster, req)))) !== null;
 }
 
 export const checkAnswer: CastingModule['checkAnswer'] = (state, lib, prompt, answer) => {
@@ -1067,6 +1109,10 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
         if (targetsThere(state, lib, seat, asAbility)) hints.push({ action: { t: 'activate', obj: perm.id, ability: i }, obj: perm.id, label: a.ir.span.text });
       });
     }
+  }
+  if (free) {
+    // CR 107.3a, 605.3a: a mana ability with X in its cost asks for X, so it is offered with priority only.
+    for (const src of xManaSources(state, lib, seat)) hints.push({ action: { t: 'manaAbility', obj: src.source, ability: src.ability, choice: null }, obj: src.source, label: src.text });
   }
   if (free || paying) {
     // CR 605.3a: mana abilities with priority, or while paying.
