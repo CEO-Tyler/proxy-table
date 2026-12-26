@@ -38,6 +38,7 @@ function combat(t: PlayTable, attacks: [string, Target][], choose: Chooser = () 
     if (!fallback) throw new Error('no default');
     if (fallback.t !== 'answer') { events.push(...t.d.act(waiting.seat, fallback).events); continue; }
     const prompt = state.pending?.prompts.find((p) => p.id === fallback.prompt) as Prompt;
+    t.asked.push(prompt);
     let answer: Answer = choose(prompt, t) ?? fallback.answer;
     if (prompt.body.k === 'attackers') {
       offered.push(...t.names(prompt.body.options.map((o) => o.id)));
