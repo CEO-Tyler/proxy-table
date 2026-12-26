@@ -421,6 +421,8 @@ Specific procedures:
 
 **Mana abilities as data.** Basic land types give intrinsic abilities (305.6), with no text reading needed. Other mana abilities come from the IR (Stage 2) or from `CardDef.extraAbilities` in tests.
 
+**A mana ability with X in its cost** ("{T}, Remove X storage counters from ~: Add X mana in any combination of colors", 107.3, 605.3): the `manaAbility` action queues the `xMana` task of `mana.ts`, which asks for X (0 to the counters there are) and then for the mana, pays and adds it at once. It is offered with priority only, never tapped by a payment plan, and refused while a payment is open (cancel, activate it, pay from the pool).
+
 **`payment.ts` (new): a concrete planner.**
 - It is a small backtracking search over the pool plus the untapped, legally activatable mana abilities, and it returns `PaymentPlan { taps: {source, ability, choice}[]; fromPool: number[]; life: number; x?: number }`.
 - Preference order: pool mana first; sources with a single colour before flexible ones; lands before creatures; avoid sacrifice sources (Treasure) and Phyrexian life unless they are the only way.

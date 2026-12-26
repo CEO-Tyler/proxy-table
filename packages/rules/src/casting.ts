@@ -23,7 +23,7 @@ import type { AbilityIR, AbilityOf, Comparison, Confidence, KeywordId, ObjectFil
 import { minConfidence } from './ir.js';
 import type { CardLibrary } from './library.js';
 import { faceOf, getDef, isModalDfc, manaValueOf } from './library.js';
-import { manaSources } from './mana.js';
+import { manaSources, xManaSources } from './mana.js';
 import { activateForbidden, castForbidden, landDropsFromEffects, playLandForbidden, targetForbidden } from './playerRules.js';
 import { givePriority } from './priority.js';
 import { activationLimitProblem, castOnlyProblem, mayActivate } from './restrictions.js';
@@ -1072,6 +1072,10 @@ export function playableActions(state: GameState, lib: CardLibrary, seat: Seat):
         if (targetsThere(state, lib, seat, asAbility)) hints.push({ action: { t: 'activate', obj: perm.id, ability: i }, obj: perm.id, label: a.ir.span.text });
       });
     }
+  }
+  if (free) {
+    // CR 107.3a, 605.3a: a mana ability with X in its cost asks for X, so it is offered with priority only.
+    for (const src of xManaSources(state, lib, seat)) hints.push({ action: { t: 'manaAbility', obj: src.source, ability: src.ability, choice: null }, obj: src.source, label: src.text });
   }
   if (free || paying) {
     // CR 605.3a: mana abilities with priority, or while paying.
