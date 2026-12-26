@@ -1120,6 +1120,13 @@ export type ReplacementOutcome =
 
 /** unless: the replacement does not apply while this holds ("enters tapped unless you control ...", CR 614.1c). */
 export interface ReplacementIR { event: ReplacedEvent; match: EventFilter; apply: ReplacementOutcome; optional?: true; unless?: ConditionIR;
+  /**
+   * With entersTapped on the permanent itself: "As ~ enters, you may reveal a Dragon card from your
+   * hand. ~ enters tapped unless you revealed a Dragon card this way [or ...]" and "... If you don't,
+   * ~ enters tapped" (CR 614.1c, 614.12): its controller may reveal a card from hand that fits, and
+   * then it does not enter tapped (enterReveal.ts).
+   */
+  unlessReveal?: ObjectFilter;
   /** "Once each turn, if ...": it applies to one event a turn. */
   limit?: 'oncePerTurn' }
 
