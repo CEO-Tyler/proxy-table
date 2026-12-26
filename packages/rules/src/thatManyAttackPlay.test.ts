@@ -77,3 +77,34 @@ describe('"whenever one or more Dragons you control attack, draw that many cards
     expect(t2.hand(0)).toHaveLength(2);
   });
 });
+
+describe('"that many" in what an effect sets up for later (CR 603.12, 603.7)', () => {
+  const lands = (): CardSpec[] => Array.from({ length: 4 }, (_x, i) => basic('Mountain', 'My Mountain ' + i));
+  const raider = () => written('Test Raider', 'Creature — Ogre', '{2}{R}', 'Whenever Test Raider deals damage to a player, you may discard a card. When you do, draw that many cards.', { pt: '3/3' });
+  const vow = () => written('Test Vow', 'Sorcery', '{R}', 'Until end of turn, whenever you gain life, draw that many cards.');
+  const balm = () => written('Test Balm', 'Sorcery', '{R}', 'You gain 3 life.');
+
+  it('a reflexive "when you do" keeps the damage dealt: discard one, draw three', () => {
+    expect(raider().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const t = playTable({ hands: [[basic('Mountain', 'Held A'), basic('Mountain', 'Held B')], []], battlefield: [[raider()], []], libraries: [deck(), deck()] });
+    fight(t, [['Test Raider', 1]], [], both(say(true), pick('Held A')));
+    expect(t.sc.find('Held A').zone).toBe('graveyard');
+    expect(t.hand(0)).toHaveLength(4);
+  });
+
+  it('a delayed "whenever you gain life" draws the life gained', () => {
+    expect(vow().extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const t = playTable({ hands: [[vow(), balm()], []], battlefield: [lands(), []], libraries: [deck(), deck()] });
+    t.cast(0, 'Test Vow');
+    expect(t.hand(0)).toHaveLength(1);
+    t.cast(0, 'Test Balm');
+    expect(t.hand(0)).toHaveLength(3);
+  });
+
+  it('with no number to stand on, the line stays unread', () => {
+    const reads = (text: string, type = 'Sorcery') => written('Test Card', type, '{R}', text).extra.map((a) => isAutomatic(a));
+    expect(reads('Whenever Test Card enters, you may discard a card. When you do, draw that many cards.', 'Creature — Ogre')).toStrictEqual([false]);
+    expect(reads('Until end of turn, whenever a creature dies, draw that many cards.')).toStrictEqual([false]);
+    expect(reads('Whenever Test Card deals damage to a player, at the beginning of the next end step, draw that many cards.', 'Creature — Ogre')).toStrictEqual([false]);
+  });
+});

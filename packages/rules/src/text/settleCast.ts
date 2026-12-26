@@ -3,9 +3,15 @@
 // be something the engine keeps no such record of, and the line is left to the players.
 import type { AbilityBody } from './templates/table.js';
 
+/**
+ * An ability's own words, without the quoted abilities it hands to something else (CR 113.3): each
+ * of those is read, and judged, as the line it is.
+ */
+export const ownWords = (x: unknown): string => JSON.stringify(x, (key, value: unknown) => (key === 'abilities' ? undefined : value)) ?? '';
+
 /** null when "you cast it" is said anywhere but there. */
 export function settleCast(body: AbilityBody): AbilityBody | null {
-  const words = JSON.stringify(body);
+  const words = ownWords(body);
   const said = (words.match(/"c":"youCast"/g) ?? []).length;
   if (said === 0) return body;
   if (body.kind !== 'triggered' || said !== 1 || body.ifCond?.c !== 'youCast') return null;

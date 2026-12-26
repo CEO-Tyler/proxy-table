@@ -224,3 +224,28 @@ describe('"~ becomes a copy of target creature until end of turn. It gains haste
     expect(kws(dById(t, t.sc.id('Test Ogre')))).toStrictEqual([]);
   });
 });
+
+describe('"Target creature becomes a copy of another target creature until end of turn."', () => {
+  const shift = () => written('Test Shift', 'Instant', '{R}', 'Target creature becomes a copy of another target creature until end of turn.');
+
+  it('asks for two targets, one for each creature, and the first becomes a copy of the second', () => {
+    const t = playTable({ hands: [[shift()], []], battlefield: [[ogre(), ...lands()], [drake()]], libraries: [deck('a'), deck('b')] });
+    const id = t.sc.id('Test Ogre');
+    t.cast(0, 'Test Shift', aimAt(['Test Ogre'], ['Test Drake']));
+    const asked = t.asked.flatMap((p) => (p.body.k === 'targets' ? [p.body.reqs.map((r) => r.text)] : []));
+    expect(asked).toStrictEqual([['target creature', 'another target creature']]);
+    const now = dById(t, id);
+    expect([now.name, now.power, now.toughness, kws(now).sort()]).toStrictEqual(['Test Drake', 3, 2, ['flying', 'haste']]);
+    expect(d(t, 'Test Drake').name).toBe('Test Drake');
+  });
+});
+
+describe('"except its name is ~" is said of the source', () => {
+  it('is read when the source becomes the copy, and left by hand when another permanent does', () => {
+    const own = written('Test Mirror', 'Artifact Creature — Shapeshifter', '{3}', '{2}: Test Mirror becomes a copy of target creature until end of turn, except its name is Test Mirror.', { pt: '1/1' });
+    expect(own.extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['understood', true]]);
+    const other = written('Test Mirror', 'Artifact Creature — Shapeshifter', '{3}', '{2}: Target creature becomes a copy of Test Mirror until end of turn, except its name is Test Mirror.', { pt: '1/1' });
+    expect(other.extra.map((a) => [a.conf, isAutomatic(a)])).toStrictEqual([['none', false]]);
+    expect(JSON.stringify(other.extra)).not.toContain('keepName');
+  });
+});

@@ -84,3 +84,13 @@ describe('"4 damage to any target and 3 damage to each of up to two other target
     expect(t.life(1)).toBe(40);
   });
 });
+
+describe('two amounts with "it" as the source', () => {
+  it('are left by hand: after the first damage "it" would be what was damaged', () => {
+    const pyre = (text: string) => written('Test Pyre', 'Enchantment', '{R}', text).extra.map((a) => [a.conf, isAutomatic(a)]);
+    expect(pyre('Whenever another creature you control enters, it deals 4 damage to target creature and 3 damage to any other target.')).toStrictEqual([['none', false]]);
+    // One amount, and the source by its name, read as before.
+    expect(pyre('Whenever another creature you control enters, it deals 4 damage to target creature.')).toStrictEqual([['understood', true]]);
+    expect(pyre('Whenever another creature you control enters, Test Pyre deals 4 damage to target creature and 3 damage to any other target.')).toStrictEqual([['understood', true]]);
+  });
+});
