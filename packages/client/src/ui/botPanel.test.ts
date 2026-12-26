@@ -102,6 +102,16 @@ describe('the computer player box', () => {
     expect(recentDecks()).toEqual(['Deck 3']);
     p.update(view(['Ann']), [], true);
     expect(recentDecks()).toEqual([]);
+    // Nor one found after the host stopped waiting for it: given a copy, or sent away, mid-search.
+    p.update(v, [bot(1)], true);
+    byClass(root, 'ptl-bot-copy').click();
+    await searched();
+    expect(recentDecks()).toEqual([]);
+    expect(root.textContent).toContain('Playing a copy of your deck');
+    byClass(root, 'ptl-bot-own').click();
+    p.update(view(['Ann']), [], true);
+    await searched();
+    expect(recentDecks()).toEqual([]);
   });
 
   it('says so when he can make no deck, and leaves one he already has alone', async () => {

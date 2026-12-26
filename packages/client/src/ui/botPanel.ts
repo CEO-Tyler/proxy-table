@@ -153,10 +153,15 @@ export function createBotPanel(options: BotPanelOptions): BotPanel {
       // Let the words be drawn first: going through thirty thousand cards takes a moment.
       await new Promise((done) => setTimeout(done, 30));
       const found = await find(name).catch(() => null);
+      // While he looked the host gave him another deck, or sent him away: this one is not his.
+      if (mode !== 'his' || rows.get(name)?.element !== element) {
+        search = 'no';
+        return;
+      }
       search = found ? 'no' : 'failed';
       his = found;
       if (found) rememberDeck(found.key);
-      if (mode === 'his' && rows.get(name)?.element === element) deal(online);
+      deal(online);
     }
 
     const element = h(
