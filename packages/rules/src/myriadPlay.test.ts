@@ -10,7 +10,7 @@ import type { Answer, Prompt } from './prompts.js';
 import type { GameObject, Seat } from './state.js';
 import { explainAbility } from './text/explain.js';
 import { both, fight, playTable, written, type Chooser, type PlayTable } from './testing/play.js';
-import { basic, placed, type CardSpec } from './testing/scenario.js';
+import { basic, placed, type CardSpec, type Placed } from './testing/scenario.js';
 
 const raider = () => written('Test Raider', 'Creature — Human Warrior', '{3}{R}', 'Myriad\nWhenever a creature you control attacks, you gain 1 life.', { pt: '4/3' });
 const brute = () => written('Test Brute', 'Creature — Ogre', '{2}{R}', '', { pt: '3/3' });
@@ -57,7 +57,7 @@ function fightAndLook(t: PlayTable, attacks: [string, Seat][], choose: Chooser, 
 }
 
 describe('myriad', () => {
-  const table = (players: number, theirs: CardSpec[][] = []): PlayTable => playTable({
+  const table = (players: number, theirs: (CardSpec | Placed)[][] = []): PlayTable => playTable({
     players, battlefield: [[raider(), basic('Mountain', 'My Mountain')], ...Array.from({ length: players - 1 }, (_x, i) => theirs[i] ?? [])], libraries: decks(players),
   });
 
