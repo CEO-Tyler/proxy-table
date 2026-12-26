@@ -84,10 +84,22 @@ function reduceColored(cost: { generic: number; rest: CostSymbol[] }, deltas: re
     const at = cost.rest.findIndex((s) => s.kind === 'color' && s.c === d.c);
     if (at >= 0) cost.rest.splice(at, 1); else left.push(d.c);
   }
-  for (const c of left) {
-    const at = cost.rest.findIndex((s) => (s.kind === 'hybrid' && s.options.includes(c)) || (s.kind === 'phyrexian' && s.c === c));
-    if (at >= 0) cost.rest.splice(at, 1);
-  }
+  // Each color left takes a symbol the payer could pay with it, no symbol twice. Which half of a
+  // hybrid symbol is paid is the payer's choice (CR 601.2b), so the colors are matched to the
+  // symbols in the way that takes the most off: {W}{U} less takes both of {W/U}{W/B}, in either order.
+  const takes = (s: CostSymbol | undefined, c: Color | undefined): boolean => s !== undefined && ((s.kind === 'hybrid' && c !== undefined && s.options.includes(c)) || (s.kind === 'phyrexian' && s.c === c));
+  const by: number[] = cost.rest.map(() => -1);
+  const place = (k: number, seen: Set<number>): boolean => {
+    for (let at = 0; at < cost.rest.length; at++) {
+      if (seen.has(at) || !takes(cost.rest[at], left[k])) continue;
+      seen.add(at);
+      const holder = by[at] as number;
+      if (holder < 0 || place(holder, seen)) { by[at] = k; return true; }
+    }
+    return false;
+  };
+  left.forEach((_c, k) => place(k, new Set()));
+  for (let at = cost.rest.length - 1; at >= 0; at--) if ((by[at] as number) >= 0) cost.rest.splice(at, 1);
 }
 
 /** Cost changes of static abilities on the battlefield that apply to this spell (CR 601.2f, 613.11). */

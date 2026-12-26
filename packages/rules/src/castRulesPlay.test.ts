@@ -121,3 +121,23 @@ describe('a colored-only reduction when the spell is paid for (CR 118.7c, 601.2f
     expect(t.sc.state.players[0]!.pool).toHaveLength(0);
   });
 });
+
+describe('a colored-only reduction and hybrid symbols (CR 118.7c, 601.2b)', () => {
+  const prism = read('Test Prism', 'Enchantment', '{G}', 'Spells you cast cost {W}{U} less to cast. This effect reduces only the amount of colored mana you pay.');
+
+  it('{W}{U} less takes both symbols of {W/U}{W/B}, whichever is written first', () => {
+    for (const cost of ['{W/U}{W/B}', '{W/B}{W/U}']) {
+      const t = playTable({ pools: ['', ''], hands: [[written('Twin Cat', 'Creature — Cat', cost, '', { pt: '1/1' })], []], battlefield: [[prism], []], libraries: [deck(), deck()] });
+      expect(offered(t, 0, 'Twin Cat'), cost).toBe(true);
+      t.cast(0, 'Twin Cat');
+      expect(t.sc.find('Twin Cat').zone, cost).toBe('battlefield');
+    }
+  });
+
+  it('a color that fits no symbol takes nothing off: {W}{U} less leaves {B/R} of {W/B}{B/R}', () => {
+    const t = playTable({ pools: ['', ''], hands: [[written('Odd Cat', 'Creature — Cat', '{W/B}{B/R}', '', { pt: '1/1' })], []], battlefield: [[prism], []], libraries: [deck(), deck()] });
+    expect(offered(t, 0, 'Odd Cat')).toBe(false);
+    t.sc.state.players[0]!.pool.push({ type: 'R', snow: false, source: null, restriction: null });
+    expect(offered(t, 0, 'Odd Cat')).toBe(true);
+  });
+});
