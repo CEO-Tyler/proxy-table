@@ -90,6 +90,17 @@ describe('a type a land you control could produce (CR 106.7)', () => {
   });
 });
 
+describe('a land whose mana is counted (CR 106.7)', () => {
+  const vault = () => read('Counted Vault', 'Land', '{T}: Add {G} for each charge counter on Counted Vault.');
+
+  it('with no counter it would add nothing, so it lends no colour; with one it lends green', () => {
+    const t = playTable({ ...noPool, battlefield: [[pool(), vault()], []] });
+    expect(offers(t, 0, 'Mirror Pond')).toStrictEqual(['']);
+    t.sc.find('Counted Vault').counters.charge = 1;
+    expect(offers(t, 0, 'Mirror Pond')).toStrictEqual(['G']);
+  });
+});
+
 describe('lands that look at each other', () => {
   it('make nothing between themselves, and everything a real land lets one of them make', () => {
     const lone = playTable({ ...noPool, battlefield: [[orchard()], [orchard('Their Grove'), pool()]] });

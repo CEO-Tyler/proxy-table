@@ -7,6 +7,7 @@
 import { allChars } from './characteristics.js';
 import { manaOfChosen } from './chosen.js';
 import { identity } from './commander.js';
+import { countersOf } from './filterMore.js';
 import type { LandsMana } from './ir.js';
 import type { CardLibrary } from './library.js';
 import type { Derived, GameState, ManaType, Seat } from './state.js';
@@ -26,6 +27,10 @@ function ofLand(state: GameState, lib: CardLibrary, d: Derived, lands: readonly 
     if (ir.kind !== 'activated' || !ir.mana) continue;
     for (const step of ir.effect.steps) {
       if (step.op !== 'addMana') continue;
+      // "Add {G} for each charge counter on ~" with no counter on it would add nothing now (CR 106.7),
+      // as would an amount of none; an amount the engine cannot tell is taken to be some.
+      const n = typeof step.n === 'number' ? step.n : typeof step.n === 'object' && 'countersOn' in step.n && step.n.countersOn.t === 'self' ? countersOf(d.counters, step.n.kind) : null;
+      if (n !== null && n <= 0) continue;
       const c = step.choices;
       if (c === 'anyColor') for (const m of COLORS) out.add(m);
       else if (c === 'chosenColor') for (const g of manaOfChosen(d)) for (const m of g) out.add(m as ManaType);
