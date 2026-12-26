@@ -36,6 +36,8 @@ const becomes: P<Copy> = map(
     if (lead !== undefined && tail !== undefined) return null;
     const said = except ? except[2] : [];
     if (said.filter((x) => x === 'name').length > 1) return null;
+    // "Except its name is ~" is the source's own name: read only when the source is what becomes the copy (CR 707.9b).
+    if (said.includes('name') && what.t !== 'self') return null;
     const mods = said.filter((x): x is Modification => x !== 'name');
     return {
       op: 'becomeCopy', what, of, dur: lead !== undefined || tail !== undefined ? 'untilEOT' : 'permanent',
