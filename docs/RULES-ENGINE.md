@@ -80,7 +80,7 @@ Scale: the app is for one friend group of at most about ten people and is never 
 | `sba.ts` | 704.5a-z (the supported subset) and 704.6c/d; loop until stable | 704, 104.3 |
 | `triggers.ts` | Matches events to triggers, intervening "if", APNAP ordering prompt, delayed triggers | 603 |
 | `turnFacts.ts` | What the turn's log keeps beyond the counts of `state.ts` (cards drawn, permanents sacrificed, damage to players and what dealt it, what entered, who blocked whom) and the counts of a turn about one permanent's ability (a triggered ability's limit, how often an ability resolved, modes chosen). `triggers.collect` notes each event here; a resolving effect that asks about the turn brings the log up to date first (`triggers.syncTurnLog`) | 603.2h, 608.2h, 700.2 |
-| `effects.ts`, `effects/` | The executor: one function per IR op (in `effects/`, see below), run from `stack.ts` as a resumable task that may ask mid-resolution; partial readings run what was read and ask by hand for the rest, in order; counterspells and payments inside effects; `isAutomatic(ability)` | 608.2, 610, 701, 118.12 |
+| `effects.ts`, `effects/` | The executor: one function per IR op (in `effects/`, see below), run from `stack.ts` as a resumable task that may ask mid-resolution; a `manual` step is asked by hand in its place (the reader only makes one that holds the whole printed line); counterspells and payments inside effects; `isAutomatic(ability)` | 608.2, 610, 701, 118.12 |
 | `damage.ts` | Dealing damage, shared by combat and effects: protection and static prevention, infect, wither, toxic, deathtouch, lifelink, commander damage, planeswalkers. `shieldQuestion` is the decision an affected player owes before the damage is dealt | 120, 702.2, 702.15, 702.90 |
 | `shields.ts` | Prevention shields that are used up (`PreventionShield.left`): a plan that replays the affected players' picks, which of several simultaneous hits a shield is used on and which of two prevention effects on one hit applies first; unpreventable damage leaves a shield alone; a `prevented` event for "when damage is prevented this way" | 615.7, 615.12, 615.13, 616.1 |
 | `spent.ts` | The mana spent on a spell or ability (`StackData.paid`), kept on the permanent a spell becomes only when one of its abilities asks (`GameObject.castMana`), and what produced it | 106.3, 601.2h |
@@ -437,8 +437,8 @@ Specific procedures:
 When a stack object resolves and its confidence is:
 - **understood:** it resolves automatically (`effects.ts`). Every automatic outcome is logged and can be corrected with fix. A step whose amount or object the engine cannot work out at that moment falls back to a by-hand prompt for that step alone. That holds for the lookups too: a step that speaks of "defending player", "that player" or a named thing the engine cannot place (as opposed to: placed, and nobody is there) sets `Run.blind`, and the driver asks for that step by hand instead of skipping it.
 - **Nothing is skipped in silence.** When the instructions of a spell or ability (automatic or by hand) leave the game exactly as it was, the public event `noEffect` says so in the log ("X changes nothing as it resolves. If it should have, use a fix."). Often that is right (nothing to destroy, X is 0); when it is not, the table sees it at once. `textCardsEffect.test.ts` plays every spell and enters ability of the random games' text cards on a board where it has something to do and fails on that event; `properties.node.test.ts` checks the same on whatever the random games play.
-- **partly understood:** the steps that were read are carried out, and each part that was not is asked by hand, in order, with only that part's words in the prompt. When nothing in the effect itself is by hand (the reading is partial for another reason) the controller gets `confirmReading` first, with **Apply** and **Resolve by hand**; the room setting "trust partly understood readings" skips that confirmation.
-- **not understood:** the controller gets `resolveByHand`. While it is pending:
+- **partly understood:** a reading whose instructions were all read but whose doubt lies elsewhere (a choice the card makes as it enters that the engine does not follow, a rule flagged by the layers). The controller gets `confirmReading` first, with **Apply** and **Resolve by hand**; the room setting "trust partly understood readings" skips that confirmation. The reader never produces a reading that mixes read steps with unread words (see "The whole-line rule" in 3.1); an ability given as data may still hold a `manual` step, which is then asked by hand in its place with that step's words.
+- **not understood:** the controller gets `resolveByHand`, which shows the whole printed line (for a spell, the card's whole text). While it is pending:
   - the controller may use the manual verbs on any **public** object, logged as "resolving X by hand: …";
   - they may hand the next part to another player ("Ask Bob to act"), for example a discard from Bob's hand, which stays Bob's hidden zone;
   - then they press **Done**.
@@ -486,7 +486,7 @@ type StepIR =
   | { op: 'addMana'; choices: ManaChoice[] | 'anyColor' | 'commanderIdentity'; n: Quantity; restriction?: SpendRestrictionIR }
   | { op: 'modal'; min: number; max: number; modes: EffectIR[] } | { op: 'may'; who: PlayerRef; body: EffectIR; ifYouDo?: EffectIR }
   | { op: 'delayed'; when: TriggerIR; body: EffectIR } | { op: 'attach'; what: Ref; to: Ref }
-  | { op: 'manual'; text: string };                                // one unread step inside an otherwise read ability → 'partial'
+  | { op: 'manual'; text: string };                                // the printed line, left to the players whole (the whole-line rule)
 type Ref = { t: 'self' } | { t: 'target'; i: number; req: TargetReq } | { t: 'it' } | { t: 'bound'; name: string }
          | { t: 'each'; filter: ObjectFilter } | { t: 'enchanted' | 'equipped' } | { t: 'player'; p: PlayerRef };
 type PlayerRef = 'you' | 'eachOpponent' | 'eachPlayer' | 'targetPlayer' | 'defendingPlayer' | 'controllerOfIt' | 'ownerOfIt';
@@ -500,8 +500,19 @@ type Duration = 'untilEOT' | 'untilYourNextTurn' | 'whileSource' | 'permanent';
 ```
 
 **Confidence:**
-- An ability's confidence is the lowest of its nodes. A `manual` step or an `unread` cost part makes it `partial`; a fully unmatched line is `unread`/`none`.
-- A filler word the grammar skips (from a whitelist such as "then", "also", "just") costs nothing. An unknown word lowers the ability to `partial`.
+- An ability's confidence is the lowest of its nodes. A fully unmatched line is `unread`/`none`.
+- **The whole-line rule.** Nothing of a printed line runs by itself unless every word of that line (reminder text aside) was read. A line with any unread word, a `manual` step, an unread cost part, an unread condition, a quoted ability that was not read inside an effect, or a reference nobody can place ("that creature" with two creatures it could be, `settleThat.ts`), becomes ONE by-hand step whose text is the printed line, with confidence `none` (`compile.ts finish` and `byHand`). What still happens for such a line:
+  - *Costs are paid.* An activated ability keeps its cost, timing and restrictions; the engine takes the payment and then asks. It is never a mana ability (it uses the stack), so mana it should make is added by the player while it resolves.
+  - *A trigger still triggers only when its event and its intervening condition were read whole.* Then the engine puts it on the stack at the right moment and asks. When the event was cut short (words between the event and its comma were not read, a missing comma with unread words after it) or the condition was not read, the ability is `unread` and never fires by itself: the players do it with the manual verbs. "For the first time each turn" is read only where it can mean nothing else (an event about the card itself, what it is attached to, a group, or what you do; and no condition).
+  - *No target is chosen by the engine.* The players point at things as they carry the line out.
+  - *A spell* with such a line resolves by hand as a whole (the lowest confidence of its lines), showing the card's text.
+  - *Sentences of one printed line.* A sentence that starts its own trigger is an ability of its own only when it and its neighbours each read whole. A sentence that speaks of the one before it ("When you do", "this way", "that mana", "it", "that creature") is never split off; an unread sentence takes the whole printed line with it.
+  - *Statics.* A static ability is judged by its own words; a quoted ability it hands out ("creatures you control have \"...\"") is a line of its own and may be by hand while the static still applies. Keyword lists are one ability for each keyword.
+  - The guard `readWholeOrByHand` in `compile.ts` checks every ability that leaves the compiler, and `text/wholeLine.test.ts` runs it over invented wordings: an ability with unread words and an automatic step cannot be produced.
+- **References.** "It" is what the instruction before acted on, or before any instruction the object of the trigger event. "That creature", "that land", "that spell" carry their noun while the text is read: when the noun fits what "it" would be, it stays "it"; when it does not, the one earlier target or event object the noun fits is named instead; with none or several the line is not understood (`text/settleThat.ts`, CR 608.2c). "Permanent card" is a card that is no instant and no sorcery (CR 110.4a). A word of the card's name becomes "~" only where it stands bare, never where it names a kind of thing ("for each Whelp you control").
+- **Who is attacked, who is damaged.** "Attacks you", "attacks you or a planeswalker you control", "attacks a player", "attacks one of your opponents", "deals combat damage to you / an opponent / a player", "is put into your graveyard from the battlefield" are read (`TriggerIR.defender`, `whose`, `from`). "Enters tapped", "attacks enchanted player" and other events the IR cannot say stay unread.
+- **The explanation says everything the reading does** (`explain.ts`): a payment that stops a counter, what X is, counters on a returned card, whose untap step, what an Aura is on. Where it cannot, that is a bug.
+- A filler word the grammar skips (from a whitelist such as "then", "also", "just") costs nothing. An unknown word makes the line by hand (the whole-line rule).
 - Target requirements are **never guessed**. If the target phrase is not understood, the whole ability is `none`, so automation never picks wrong targets.
 
 ### 3.2 Text-to-IR compiler (`text/`)
@@ -931,7 +942,7 @@ a partly understood one asks only for the part that was not read.
   shuffle, attach, transform, counter (also "unless its controller pays"), pay inside an effect,
   one-shot rule changes ("can't block this turn", "doesn't untap during its controller's next
   untap step"), "may", "if you do", "when you do" (reflexive, 603.12), "if ..., otherwise ...",
-  modal, delayed triggers, and `manual` (asked by hand, only that part).
+  modal, delayed triggers, and `manual` (asked by hand; from the reader it is always the whole printed line).
 - **Resolution** follows 608.2: an illegal target is skipped, a spell or ability whose targets are
   all illegal does nothing (608.2b), an intervening "if" is checked again (603.4). A resolution
   can ask in the middle and is resumed from the agenda; a fix while it waits asks again.
@@ -1033,7 +1044,7 @@ a partly understood one asks only for the part that was not read.
   IR or the reader still lacks. The coverage report (`text/coverage.ts`) also counts the abilities
   the engine carries out entirely by itself (`isAutomatic`).
 
-**What still resolves by hand:** anything read as `none`; the manual steps of a partial reading;
+**What still resolves by hand:** anything read as `none`, which includes every line with a word nobody read (the whole-line rule, 3.1);
 a step whose amount cannot be worked out; dividing damage among targets (601.2d); cascade,
 kicker, storm, convoke; explore on the Map token; sagas; copying spells; the choices listed in
 `text/gaps.ts`. A static or replacement ability the reader did not understand is ignored by the

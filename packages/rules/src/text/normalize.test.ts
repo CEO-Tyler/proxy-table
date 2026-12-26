@@ -39,7 +39,8 @@ describe('normalizeLine: wording, typos and punctuation', () => {
     ['{T} Add {G}.', '{T}: Add {G}.'],
     ['{T}Add {W}', '{T}: Add {W}'],
     ['{T}: Add {R} to your mana pool.', '{T}: Add {R}.'],
-    ['When ~ enters draw a card.', 'When ~ enters, draw a card.'],
+    // (A trigger's missing comma is not put in: compile.ts reads on from the event, and keeps the line only when every word reads.)
+    ['When ~ enters draw a card.', 'When ~ enters draw a card.'],
     ['Destroy target creature with converted mana cost 2 or less.', 'Destroy target creature with mana value 2 or less.'],
     ['It gets +1/+1 until the end of turn.', 'It gets +1/+1 until end of turn.'],
     ['Target creature gets +2 +2 until end of turn.', 'Target creature gets +2/+2 until end of turn.'],

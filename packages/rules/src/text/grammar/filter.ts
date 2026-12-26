@@ -42,13 +42,15 @@ const adjective: P<Adj> = tok((tk) => {
     if ((SUPERTYPES as readonly string[]).includes(rest)) return { nonSuper: rest as Supertype };
     const c = COLOR_WORDS[rest];
     if (c) return { nonColor: c };
-    if (/^non-[A-Z]/.test(tk.raw)) return { nonSub: rest.charAt(0).toUpperCase() + rest.slice(1) };
+    if (/^[Nn]on-[A-Z]/.test(tk.raw)) return { nonSub: rest.charAt(0).toUpperCase() + rest.slice(1) };
   }
   return null;
 });
 
 /** One noun: a card type, a subtype, "permanent", "spell", "card", with "token"/"card"/"spell" after. */
-interface Noun { types: CardType[]; subtypes: string[]; allTypes?: CardType[]; allSubtypes?: string[]; zone?: ZoneName; token?: true; plural: boolean }
+interface Noun { types: CardType[]; subtypes: string[]; allTypes?: CardType[]; allSubtypes?: string[]; zone?: ZoneName; token?: true; plural: boolean;
+  /** "permanent card": a card that is no instant and no sorcery (CR 110.4a), wherever it is. */
+  permanentCard?: true }
 
 const typeWord: P<{ type: CardType; plural: boolean }> = tok((tk) => {
   if (tk.k !== 'word') return null;
@@ -78,13 +80,16 @@ const noun: P<Noun> = (t, i, c) => {
     out.plural ||= second.v.plural;
     at = second.i;
   }
+  let permanent = false;
   for (;;) {
     const k = kindWord(t, at, c);
     if (!k) break;
     out.plural ||= k.v.plural;
     if (k.v.kind === 'token') out.token = true;
     else if (k.v.kind === 'spell') out.zone = 'stack';
-    else if (k.v.kind === 'permanent') out.zone = 'battlefield';
+    else if (k.v.kind === 'permanent') { out.zone = 'battlefield'; permanent = true; }
+    // "Permanent card": the card is not on the battlefield, and "permanent" says which cards (CR 110.4a).
+    else if (k.v.kind === 'card' && permanent && out.zone === 'battlefield') { delete out.zone; out.permanentCard = true; }
     at = k.i;
   }
   if (at === i) return null;
@@ -250,6 +255,11 @@ export const filterPhrase: P<{ f: ObjectFilter; plural: boolean }> = (t, i, c) =
     f.token = true;
   }
   if (n.zone) f.zone = n.zone;
+  if (n.permanentCard) {
+    const next = addNot(f, { types: ['instant', 'sorcery'] });
+    if (next === null) return null;
+    f = next;
+  }
   for (const s of sufs.v) {
     if (s.not) {
       // "without flying": never mixed with "non-" words, since not means "matches none of these".

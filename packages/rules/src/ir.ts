@@ -544,10 +544,12 @@ export interface BecomeMod { layer: Layer; modify: Modification }
 export type Ref =
   | { t: 'self' }                              // the source of the ability ("~")
   | { t: 'target'; i: number; req: TargetReq } // the i-th target requirement of the ability
-  | { t: 'it' }                                // what the previous instruction or the trigger event was about
+  /** What the previous instruction or the trigger event was about. noun: only while the text is read ("that creature": text/settleThat.ts decides what is meant and takes it off); never in a finished ability. */
+  | { t: 'it'; noun?: 'creature' | 'artifact' | 'enchantment' | 'land' | 'planeswalker' | 'permanent' | 'card' | 'spell' | 'token' }
   | { t: 'bound'; name: string }               // a StackData binding by name
   | { t: 'each'; filter: ObjectFilter }        // every object that matches when the instruction runs
-  | { t: 'enchanted' | 'equipped' }            // what the source is attached to
+  /** What the source is attached to. noun: the card's word for it when that is not "creature" ("enchanted land"), for the explanation; the engine takes whatever it is attached to. */
+  | { t: 'enchanted' | 'equipped'; noun?: 'permanent' | 'land' | 'artifact' | 'planeswalker' }
   /** "one of them", "one of those cards": the controller picks one of what of names as the instruction runs (CR 608.2d); not a target. */
   | { t: 'oneOf'; of: Ref }
   | { t: 'player'; p: PlayerRef }
@@ -872,8 +874,13 @@ export interface TriggerIR {
   attackers?: [Comparison, number];
   /** "~ and at least two other creatures attack": how many other creatures attack with the subject (CR 508.1). */
   alongside?: [Comparison, number];
-  /** For attacks: the player attacked is the ability's controller, or is another player ("attacks a player other than you", CR 506.2). */
-  defender?: 'you' | 'notYou';
+  /**
+   * For attacks: who is attacked (CR 506.2, 508.1b). you: the ability's controller; notYou: another
+   * player ("a player other than you", "one of your opponents"); player: any player, not a
+   * planeswalker; youOrYours: "you or a planeswalker you control"; notYouOrTheirs: "one of your
+   * opponents or a planeswalker an opponent controls".
+   */
+  defender?: 'you' | 'notYou' | 'player' | 'youOrYours' | 'notYouOrTheirs';
   /** Damage events: only damage that is not combat damage (CR 120.2). */
   noncombat?: true;
   /** For countersPut and counterRemoved: only counters of this kind. */

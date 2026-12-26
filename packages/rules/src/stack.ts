@@ -73,9 +73,9 @@ export const resolveTop: StackModule['resolveTop'] = (state, lib, t) => {
       // without data, text the compiler understood nothing of (docs section 2.6).
       const noAbility = st.kind !== 'spell' && st.ability === null;
       if (st.kind === 'manual' || noAbility || st.confidence === 'none') return go('byHand');
-      // A partly read text whose unread parts are marked is carried out as far as it was read,
-      // each unread part asked by hand in its place. One whose doubt is not in an instruction
-      // (a condition, a cost) is shown to its controller first.
+      // The reader hands over a line with unread words as one by-hand step of confidence 'none'
+      // (the whole-line rule, docs section 3.1), so nothing of it runs here. A partial reading has
+      // every instruction read and its doubt elsewhere: it is shown to its controller first.
       if (st.confidence === 'partial' && !state.settings.trustPartial && fullyAutomatic(steps)) return go('confirm');
       return go('effects');
     }

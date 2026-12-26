@@ -37,7 +37,8 @@ describe('explain: IR back to English, and back again', () => {
   it.each(lines.map((l) => [l.text, l] as const))('%s', (_t, l) => {
     const irs = compileText(l.text, { isSpell: l.spell });
     for (const ir of irs) {
-      if (ir.kind === 'unread') continue;
+      // (A line left to the players whole is explained as that, which is no card text.)
+      if (ir.kind === 'unread' || ir.conf === 'none') continue;
       const english = explainAbility(ir);
       expect(withoutSpans(compileText(english, { isSpell: l.spell })), english).toStrictEqual(withoutSpans([ir]));
     }

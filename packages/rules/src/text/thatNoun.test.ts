@@ -1,0 +1,61 @@
+// "That creature", "that land": bound by what the words can mean, not by what was touched last
+// (CR 608.2c; settleThat.ts).
+import { describe, expect, it } from 'vitest';
+import { isAutomatic } from '../effects/automatic.js';
+import type { AbilityIR, StepIR } from '../ir.js';
+import { compileText } from './compile.js';
+import { explainAbility } from './explain.js';
+
+const one = (text: string, isSpell = false): AbilityIR => {
+  const got = compileText(text, { isSpell });
+  expect(got, text).toHaveLength(1);
+  return got[0]!;
+};
+const steps = (a: AbilityIR): StepIR[] => (a.kind === 'spell' || a.kind === 'activated' || a.kind === 'triggered' ? a.effect.steps : []);
+
+describe('"that <noun>" after an instruction about something the noun does not fit', () => {
+  const DRAIN = "Target creature you control gets +1/+1 until end of turn. Destroy target artifact. You gain life equal to that creature's power.";
+
+  it('is the earlier target the noun fits', () => {
+    const a = one(DRAIN, true);
+    expect(a.conf).toBe('understood');
+    expect(steps(a)[2]).toMatchObject({ op: 'gainLife', n: { stat: 'power', of: { t: 'target', i: 0 } } });
+  });
+
+  it('the explanation names it by its noun, and reads back to the same ability', () => {
+    const a = one(DRAIN, true);
+    expect(explainAbility(a)).toContain("that creature's power");
+    expect(compileText(explainAbility(a), { isSpell: true }).map((x) => ({ ...x, span: null }))).toStrictEqual([{ ...a, span: null }]);
+  });
+
+  it('is the object of the trigger event when that is what the noun fits', () => {
+    const a = one('Whenever a land you control enters, ~ deals 1 damage to any target. If that land is a Swamp, ~ deals 2 damage instead.');
+    expect(a.conf).toBe('understood');
+    expect(steps(a)[0]).toMatchObject({ op: 'if', cond: { c: 'is', what: { t: 'it' }, filter: { subtypes: ['Swamp'] } } });
+    const b = one('When a nonblack creature enters, sacrifice ~. If you do, destroy that creature.');
+    expect(JSON.stringify(b)).toContain('{"op":"destroy","what":{"t":"bound","name":"it"}}');
+  });
+
+  it('stays "it" when the noun fits what the instruction before acted on', () => {
+    const a = one("Destroy target creature. You gain life equal to that creature's toughness.", true);
+    expect(steps(a)[1]).toStrictEqual({ op: 'gainLife', who: 'you', n: { stat: 'toughness', of: { t: 'it' } } });
+    const b = one('Whenever a creature attacks you, that creature gets -1/-0 until end of turn.');
+    expect(steps(b)[0]).toMatchObject({ op: 'pump', what: { t: 'it' } });
+  });
+
+  it('with two things it could be, or none that can be named, the line is not understood', () => {
+    const two = one("Target creature gets +1/+1 until end of turn. Target creature gains flying until end of turn. Destroy target artifact. You gain life equal to that creature's power.", true);
+    expect([two.conf, isAutomatic(two)]).toStrictEqual(['none', false]);
+    expect(two.why).toContain('which creature "that creature" means');
+    const event = one('Whenever a creature you control enters, ~ deals 1 damage to any target. If that creature is a Bear, ~ deals 2 damage instead.');
+    expect([event.conf, isAutomatic(event)]).toStrictEqual(['none', false]);
+    const token = one('At the beginning of your upkeep, create a 1/1 red Goblin creature token. Put a +1/+1 counter on target creature. Sacrifice that token at the beginning of the next end step.');
+    expect(token.conf).toBe('none');
+  });
+
+  it('no finished ability carries the noun', () => {
+    for (const text of [DRAIN, 'Creatures you control have "Whenever this creature attacks, destroy target artifact. You gain life equal to that artifact\'s mana value."', "Whenever you cast a creature spell, you gain life equal to that spell's mana value."]) {
+      expect(JSON.stringify(compileText(text, { isSpell: text === DRAIN }))).not.toContain('"noun"');
+    }
+  });
+});
